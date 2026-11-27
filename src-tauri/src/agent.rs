@@ -22,7 +22,7 @@ use crate::secrets::{account, env_account, Keychain, SecretStore};
 use crate::util::quiet_command;
 
 /// Commands the sidecar understands; anything else is refused here.
-const COMMANDS: &[&str] = &["start", "send", "interrupt", "approve", "answer", "set", "compact", "clear", "close", "listModels", "remember", "draft", "browser_result"];
+const COMMANDS: &[&str] = &["start", "send", "interrupt", "approve", "answer", "set", "compact", "clear", "close", "listModels", "remember", "draft", "browser_result", "mcp_probe"];
 
 /// Provider kinds that take an API key.
 fn needs_key(kind: &str) -> bool {
@@ -75,7 +75,37 @@ pub fn prepare(mut cmd: Value, secrets: &dyn SecretStore) -> Result<(String, Vec
             env.insert("secretValues".into(), Value::Object(vals));
         }
     }
+    // MCP servers' secret variables and headers, the same way (Settings › MCP).
+    let fill = c == "start" || c == "mcp_probe";
+    if let Some(list) = obj.get_mut("mcp").and_then(Value::as_array_mut) {
+        for srv in list.iter_mut().filter_map(Value::as_object_mut) {
+            fill_server(srv, fill, secrets, &mut used)?;
+        }
+    }
+    if let Some(srv) = obj.get_mut("server").and_then(Value::as_object_mut) {
+        fill_server(srv, fill, secrets, &mut used)?;
+    }
     Ok((serde_json::to_string(&cmd).map_err(|e| e.to_string())?, used))
+}
+
+/// Drops any secret value the UI sent for an MCP server and, when `fill`,
+/// puts in the ones from the keychain (account `env:mcp-<id>:<NAME>`).
+fn fill_server(s: &mut serde_json::Map<String, Value>, fill: bool, secrets: &dyn SecretStore, used: &mut Vec<String>) -> Result<(), String> {
+    s.remove("secretValues");
+    if !fill {
+        return Ok(());
+    }
+    let id = s.get("id").and_then(Value::as_str).unwrap_or_default().to_string();
+    let names: Vec<String> = s.get("secrets").and_then(Value::as_array).map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect()).unwrap_or_default();
+    let mut vals = serde_json::Map::new();
+    for n in names {
+        if let Some(v) = secrets.get(&env_account(&format!("mcp-{id}"), &n)?)? {
+            vals.insert(n, Value::String(v.clone()));
+            used.push(v);
+        }
+    }
+    s.insert("secretValues".into(), Value::Object(vals));
+    Ok(())
 }
 
 /// Replaces every known key in `s`.
@@ -314,6 +344,27 @@ mod tests {
         // Names are checked.
         let bad = json!({"sid": "a", "c": "start", "env": {"id": "pg", "secrets": ["A-B"]}});
         assert!(prepare(bad, &store()).is_err());
+    }
+
+    #[test]
+    fn mcp_secrets_come_from_the_keychain() {
+        let st = MemoryStore::default();
+        st.set(&env_account("mcp-echo", "ECHO_TOKEN").unwrap(), "mcp-sentinel-1234567").unwrap();
+        st.set(&env_account("mcp-web", "X-Api-Key").unwrap(), "hdr-sentinel-7654321").unwrap();
+        let cmd = json!({"sid": "a", "c": "start", "provider": {"id": "ollama", "kind": "ollama"},
+            "mcp": [{"id": "echo", "secrets": ["ECHO_TOKEN"], "secretValues": {"ECHO_TOKEN": "from-the-ui"}}]});
+        let (line, used) = prepare(cmd, &st).unwrap();
+        let v: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(v["mcp"][0]["secretValues"], json!({"ECHO_TOKEN": "mcp-sentinel-1234567"}));
+        assert_eq!(used, vec!["mcp-sentinel-1234567".to_string()]);
+        assert!(!line.contains("from-the-ui"));
+        let probe = json!({"sid": "settings", "c": "mcp_probe", "id": "p1", "root": ".", "server": {"id": "web", "secrets": ["X-Api-Key"]}});
+        let (line, _) = prepare(probe, &st).unwrap();
+        assert!(line.contains("hdr-sentinel-7654321"));
+        // Other commands never carry values.
+        let send = json!({"sid": "a", "c": "send", "mcp": [{"id": "echo", "secrets": ["ECHO_TOKEN"], "secretValues": {"X": "y"}}]});
+        let (line, used) = prepare(send, &st).unwrap();
+        assert!(used.is_empty() && !line.contains("secretValues"));
     }
 
     #[test]

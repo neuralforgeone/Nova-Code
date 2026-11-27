@@ -50,7 +50,17 @@ pub fn local_url(line: &str) -> Option<String> {
 /// Starts `command` for session `sid` in `cwd`, with `vars` added to the
 /// environment. Lines come back as `{sid, stream, line}`, then `{sid, exit}`.
 #[tauri::command]
-pub fn devserver_start(state: State<'_, DevServers>, sid: String, cwd: String, command: String, vars: HashMap<String, String>, channel: Channel<Value>) -> Result<(), String> {
+#[allow(clippy::too_many_arguments)]
+pub fn devserver_start(
+    state: State<'_, DevServers>,
+    sid: String,
+    cwd: String,
+    command: String,
+    vars: HashMap<String, String>,
+    env_id: Option<String>,
+    secrets: Option<Vec<String>>,
+    channel: Channel<Value>,
+) -> Result<(), String> {
     if !sid_ok(&sid) {
         return Err("bad session id".into());
     }
@@ -68,10 +78,12 @@ pub fn devserver_start(state: State<'_, DevServers>, sid: String, cwd: String, c
     }
     let mut c = shell(&command);
     c.current_dir(&dir).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).env("FORCE_COLOR", "0").env("BROWSER", "none");
-    for (k, v) in &vars {
-        if crate::sessions::valid_var(k) {
-            c.env(k, v);
-        }
+    // Plain variables plus the environment's keychain secrets, as terminals get them.
+    let names = secrets.unwrap_or_default();
+    let all = crate::sessions::env_with_secrets(&crate::secrets::Keychain, env_id.as_deref(), &vars, &names)?;
+    let secret_values: Vec<String> = all.iter().filter(|(k, _)| names.contains(k)).map(|(_, v)| v.clone()).collect();
+    for (k, v) in &all {
+        c.env(k, v);
     }
     #[cfg(unix)]
     {
@@ -83,10 +95,10 @@ pub fn devserver_start(state: State<'_, DevServers>, sid: String, cwd: String, c
         let Some(pipe) = pipe else { continue };
         let ch = channel.clone();
         let sid = sid.clone();
+        let secret_values = secret_values.clone();
         std::thread::spawn(move || {
             for line in BufReader::new(pipe).lines().map_while(Result::ok) {
-                // Plain variables are not secrets; token shapes are still removed.
-                let line = redact(&line, &[]);
+                let line = clean_line(&line, &secret_values);
                 let url = local_url(&line);
                 let _ = ch.send(json!({ "sid": sid, "stream": stream, "line": line, "url": url }));
             }
@@ -97,6 +109,13 @@ pub fn devserver_start(state: State<'_, DevServers>, sid: String, cwd: String, c
     }
     map.insert(sid, child);
     Ok(())
+}
+
+/// A log line as the UI sees it: secret values and token shapes removed.
+/// Plain variables are not secrets and stay readable.
+pub fn clean_line(line: &str, secret_values: &[String]) -> String {
+    let refs: Vec<&str> = secret_values.iter().map(String::as_str).collect();
+    redact(line, &refs)
 }
 
 #[tauri::command]
@@ -137,6 +156,15 @@ fn kill_tree(c: &mut Child) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn secret_values_never_reach_the_log() {
+        let secrets = vec!["s3cret-db-password".to_string()];
+        let out = clean_line("connecting with s3cret-db-password to HOST=localhost:5432", &secrets);
+        assert!(!out.contains("s3cret-db-password"), "{out}");
+        assert!(out.contains("HOST=localhost:5432"), "{out}");
+        assert!(!clean_line("token ghp_abcdefghijklmnopqrstuvwxyz0123", &[]).contains("ghp_"));
+    }
 
     #[test]
     fn finds_the_local_address_a_server_prints() {

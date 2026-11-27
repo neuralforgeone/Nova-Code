@@ -208,3 +208,5 @@ body.resizing-v,body.resizing-v *{cursor:row-resize!important}
 
 /* Reduced motion: no slides, fades or transitions anywhere. */
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+.setnav .setq{margin:0 4px 6px;font-size:12.5px}
+.setnav .noresult{color:var(--dim);font-size:12.5px;padding:8px 10px}

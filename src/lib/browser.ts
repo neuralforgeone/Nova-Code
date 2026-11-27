@@ -26,7 +26,7 @@ export interface BrowserApi {
   clearData(): Promise<void>;
   testExternal(): Promise<string | null>;
   events(cb: (e: Record<string, unknown>) => void): Promise<void>;
-  devStart(sid: string, cwd: string, command: string, vars: Record<string, string>, cb: (e: Record<string, unknown>) => void): Promise<void>;
+  devStart(sid: string, cwd: string, command: string, vars: Record<string, string>, cb: (e: Record<string, unknown>) => void, env?: { id: string; secrets: string[] }): Promise<void>;
   devStop(sid: string): Promise<void>;
   /** Sessions whose dev server the core still runs (after the window reloaded). */
   devRunning?(): Promise<string[]>;
@@ -56,8 +56,10 @@ export interface BrowserDeps {
   /** Adds a chip to the composer of the session on screen. */
   addExtra: (x: Extra) => void;
   currentSid: () => string | null;
+  /** A session's title, for "Browser busy with …". */
+  titleOf?: (sid: string) => string;
   /** The folder, dev command and variables for a session's dev server. */
-  devFor: (sid: string) => Promise<{ cwd: string; command: string; vars: Record<string, string> } | null>;
+  devFor: (sid: string) => Promise<{ cwd: string; command: string; vars: Record<string, string>; envId?: string; secrets?: string[] } | null>;
   showTab: () => void;
   showDevLogs: () => void;
   toast: (s: string) => void;
@@ -106,6 +108,9 @@ export function createBrowser(d: BrowserDeps) {
   const [menu, setMenu] = createSignal<string | null>(null);
   const [dev, setDev] = createSignal<Record<string, DevState>>({});
   const [lightbox, setLightbox] = createSignal<string | null>(null);
+  /** The session driving the browser; another session's calls wait for it. */
+  const [owner, setOwner] = createSignal<string | null>(null);
+  let freed: (() => void)[] = [];
   const [testExternal, setTestExternal] = createSignal<string | null>(null);
   const stopped = new Set<string>();
   /** Origins the user allowed once, per session, for the current run. */
@@ -266,18 +271,38 @@ export function createBrowser(d: BrowserDeps) {
 
   // ── the agent's calls ───────────────────────────────────────
 
+  /** A waiting state in the session's status line (a hold names its own wait). */
+  const hold = (sid: string, kind: "hold" | "approve" | "browse", target: string) => d.inject(sid, { t: "status", kind, target });
+
   /** Waits while the user has the browser; false if they stopped it meanwhile. */
   async function waitHandBack(sid: string): Promise<boolean> {
+    if (takeover() && !stopped.has(sid)) hold(sid, "hold", "Waiting for you to hand back the browser");
     while (takeover() && !stopped.has(sid)) await new Promise<void>((r) => resume.push(r));
     return !stopped.has(sid);
+  }
+
+  /** The browser belongs to one session at a time; others wait until it is free. */
+  async function claim(sid: string) {
+    if (owner() && owner() !== sid) hold(sid, "hold", `Browser busy with ${d.titleOf?.(owner()!) ?? "another session"}`);
+    while (owner() && owner() !== sid) await new Promise<void>((r) => freed.push(r));
+    setOwner(sid);
+  }
+  function release(sid: string) {
+    if (owner() !== sid) return;
+    setOwner(null);
+    const f = freed;
+    freed = [];
+    f.forEach((x) => x());
   }
 
   async function askSite(sid: string, o: string): Promise<"once" | "always" | "block"> {
     const id = `site-${now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
     const p = new Promise<"once" | "always" | "block">((r) => siteWaits.set(id, r));
     d.inject(sid, { t: "site", id, origin: o });
+    hold(sid, "approve", o);
     const decision = await p;
     d.inject(sid, { t: "site", id, origin: o, decision });
+    hold(sid, "browse", o);
     if (decision !== "once") d.setSettings({ ...d.settings(), sites: { ...d.settings().sites, [o]: decision === "always" ? "allow" : "block" } });
     return decision;
   }
@@ -405,8 +430,9 @@ export function createBrowser(d: BrowserDeps) {
     const sid = e.sid;
     let res: BrowserAnswer;
     if (!d.settings().enabled) res = { ok: false, text: "The browser is turned off in Settings › Browser." };
-    else if (stopped.has(sid) || !(await waitHandBack(sid))) res = { ok: false, text: "The user stopped the browser for this run. Do not use the browser tools again in this run; carry on without them." };
+    else if (stopped.has(sid) || (await claim(sid), !(await waitHandBack(sid)))) res = { ok: false, text: "The user stopped the browser for this run. Do not use the browser tools again in this run; carry on without them." };
     else {
+      hold(sid, "browse", stepLabel(e.op, e.args));
       clearTimeout(agentTimer);
       setAgent({ sid, label: stepLabel(e.op, e.args) });
       try {
@@ -421,6 +447,7 @@ export function createBrowser(d: BrowserDeps) {
 
   /** The agent's run ended: its stop and the banner are over. */
   function runEnded(sid: string) {
+    release(sid);
     stopped.delete(sid);
     onceAllowed.delete(sid);
     if (agent()?.sid === sid) {
@@ -442,6 +469,7 @@ export function createBrowser(d: BrowserDeps) {
   function stop() {
     const a = agent();
     if (a) stopped.add(a.sid);
+    if (a) release(a.sid);
     else for (const sid of Object.keys(dev())) stopped.add(sid);
     handBack();
     setAgent(null);
@@ -466,7 +494,7 @@ export function createBrowser(d: BrowserDeps) {
         return;
       }
       patchDev(sid, (s) => ({ ...s, lines: [...s.lines.slice(-999), { stream: String(e.stream), line: String(e.line) }], url: s.url ?? (typeof e.url === "string" ? e.url : null) }));
-    });
+    }, cfg.envId ? { id: cfg.envId, secrets: cfg.secrets ?? [] } : undefined);
     if (!wait) return { ok: true, text: "Starting the dev server." };
     for (let i = 0; i < 100; i++) {
       const s = dev()[sid];
@@ -558,6 +586,7 @@ export function createBrowser(d: BrowserDeps) {
     consoleLines,
     errors,
     agent,
+    owner,
     takeover,
     picking,
     menu,

@@ -72,11 +72,14 @@ export function Sidebar(props: { app: AppState }): JSX.Element {
           <Icon name="dash" size={15} />
           <span>Dashboard</span>
         </button>
-        <button disabled title="arrives in M6">
+        <button onClick={() => app.actions.openSettings("scheduled")} title="prompts that start sessions on a schedule">
           <Icon name="clock" size={15} />
           <span>Scheduled</span>
+          <Show when={app.scheduler.tasks().some((t) => t.missed)}>
+            <span class="tag2" title="a task missed its run">missed</span>
+          </Show>
         </button>
-        <button disabled title="arrives in M6">
+        <button onClick={() => app.actions.openSettings("skills")} title="skills and MCP servers">
           <Icon name="plug" size={15} />
           <span>Plugins</span>
         </button>

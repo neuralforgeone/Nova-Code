@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-skills-dir"
+description = "Enables the skills_dir command without any pre-configured scope."
+commands.allow = ["skills_dir"]
+
+[[permission]]
+identifier = "deny-skills-dir"
+description = "Denies the skills_dir command without any pre-configured scope."
+commands.deny = ["skills_dir"]

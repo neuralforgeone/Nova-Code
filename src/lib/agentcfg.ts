@@ -2,6 +2,7 @@
 // the picked model, effort, approvals and the auto-compact threshold.
 
 import { APPROVALS, EFFORTS, type Approvals, type Effort, type ProviderKind } from "../../sidecar/protocol.ts";
+import { DEFAULT_POWER, sanitizePower, type PowerSettings } from "./powercfg";
 
 export interface ModelEntry {
   id: string;
@@ -41,6 +42,8 @@ export interface AgentSettings {
   memory: MemorySettings;
   /** "Always in this project" approvals, per project root. */
   projectAllow: Record<string, { edits: boolean; commands: string[] }>;
+  /** M6: roles, skills, MCP servers, hooks and trusted repo files. */
+  power: PowerSettings;
 }
 
 export interface MemorySettings {
@@ -72,6 +75,7 @@ export const DEFAULT_AGENT: Readonly<AgentSettings> = Object.freeze({
   compactAt: COMPACT.default,
   memory: { ...DEFAULT_MEMORY, projects: {} },
   projectAllow: {},
+  power: sanitizePower(DEFAULT_POWER),
 });
 
 export interface CatalogEntry {
@@ -158,6 +162,7 @@ export function sanitizeAgent(raw: unknown): AgentSettings {
     compactAt: Math.min(COMPACT.max, Math.max(COMPACT.min, Math.round(c * 100) / 100)),
     memory: sanitizeMemory(r.memory),
     projectAllow: sanitizeAllow(r.projectAllow),
+    power: sanitizePower(r.power),
   };
 }
 

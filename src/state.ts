@@ -15,6 +15,11 @@ import type { EnvConfig } from "./lib/envcfg";
 import type { Approvals, Effort } from "../sidecar/protocol.ts";
 import { createProviders } from "./lib/providers";
 import { createSessions } from "./lib/sessions";
+import { SECTIONS } from "./lib/setreg";
+import { createPower, tauriPowerApi } from "./lib/power";
+import { createMultiRun } from "./lib/multirun";
+import { createScheduler, type Task } from "./lib/scheduled";
+import type { ModelRef } from "./lib/agentcfg";
 import { createShip } from "./lib/ship";
 import { createBrowser } from "./lib/browser";
 import { browserApi } from "./lib/browserapi";
@@ -75,7 +80,7 @@ export function createAppState(store: SettingsStore) {
   /** Which settings section opens next (the chat's "connect a provider" link). */
   const [settingsSection, setSettingsSection] = createSignal<string>("appearance");
   /** The composer popover that is open, if any. */
-  const [chatMenu, setChatMenu] = createSignal<null | "model" | "agent" | "plus" | "ctx">(null);
+  const [chatMenu, setChatMenu] = createSignal<null | "model" | "agent" | "plus" | "ctx" | "goal" | "runs">(null);
   /** Chat takes the whole window (the expand button in the chat header). */
   const [chatFocus, setChatFocus] = createSignal(false);
   /** The dashboard overlay. */
@@ -128,8 +133,13 @@ export function createAppState(store: SettingsStore) {
     }
   }
 
+  const power = createPower({ api: tauriPowerApi, agentApi: aapi, agent: () => settings().agent, setAgent, ask: (title, body, options) => ask({ title, body, cancelId: "no", options }) });
   const sessions = createSessions({
     api: aapi,
+    power,
+    diffOf: (m) => shipApi().rangeDiff(m.folder, m.baseRef ?? m.base ?? "HEAD", true),
+    // Late-bound: the multi-run store is made after the sessions.
+    discardRuns: (m) => multi.discardAll(m),
     sapi: sessionApi(),
     providers,
     agent: () => settings().agent,
@@ -178,6 +188,33 @@ export function createAppState(store: SettingsStore) {
   const chat = () => sessions.current();
   const sessionsLoaded = sessions.load();
 
+  /** A model's display name ("Opus 5.5"), for runs and tasks. */
+  const modelName = (r: ModelRef | null | undefined) => {
+    if (!r) return "default model";
+    const p = settings().agent.providers.find((x) => x.id === r.provider);
+    return p?.models.find((m) => m.id === r.id)?.name ?? r.id;
+  };
+  const multi = createMultiRun({
+    sessions,
+    diff: (m) => shipApi().rangeDiff(m.folder, m.baseRef ?? m.base ?? "HEAD", true),
+    runBranchDelete: (r, b) => tauriPowerApi.runBranchDelete(r, b),
+    modelName,
+    ask: (title, body, options) => ask({ title, body, cancelId: "cancel", options }),
+    toast,
+    showFolder,
+    prefix: () => settings().git.prefix,
+  });
+  /** Starts a scheduled task as a normal session, tagged "scheduled". */
+  async function runTask(t: Task): Promise<string | null> {
+    await sessionsLoaded;
+    const title = t.name.trim() || (t.prompt.length > 60 ? t.prompt.slice(0, 58) + "…" : t.prompt);
+    const m = sessions.create(t.project, t.envId, { title, tag: "scheduled", taskId: t.id, model: t.model ?? undefined, approvals: t.approvals, role: t.role });
+    const ok = await sessions.chatFor(m.id).send(t.prompt);
+    toast(ok ? "Scheduled task started: " + title : 'The scheduled task "' + title + '" could not start; its session says why');
+    return m.id;
+  }
+  const scheduler = createScheduler({ now: () => Date.now(), load: () => sessionApi().stateLoad("scheduled"), save: (d) => sessionApi().stateSave("scheduled", d), run: runTask, toast });
+
   const terms = createTerminals({
     scrollback: () => settings().terminal.scrollback,
     fontFamily: () => settings().terminal.fontFamily,
@@ -217,6 +254,7 @@ export function createAppState(store: SettingsStore) {
     inject: (sid, e) => sessions.chatFor(sid).inject(e),
     addExtra: (x) => sessions.chat(sessions.currentId() ?? "")?.addExtra(x),
     currentSid: () => sessions.currentId(),
+    titleOf: (sid) => sessions.meta(sid)?.title ?? "another session",
     devFor: async (sid) => {
       const m = sessions.meta(sid);
       if (!m) return null;
@@ -226,7 +264,7 @@ export function createAppState(store: SettingsStore) {
         const { envApi } = await import("./lib/agentapi");
         command = (await envApi.detect(m.folder).catch(() => null))?.dev ?? "";
       }
-      return { cwd: m.folder, command, vars: env?.vars ?? {} };
+      return { cwd: m.folder, command, vars: env?.vars ?? {}, envId: env?.id, secrets: env?.secrets ?? [] };
     },
     showTab: () => ws.openBrowser(),
     showDevLogs: () => {
@@ -442,6 +480,8 @@ export function createAppState(store: SettingsStore) {
     { id: "view.toggleChat", title: "Toggle chat", keywords: "right panel hide show", run: () => actions.toggle("chat") },
     { id: "view.resetSizes", title: "Reset panel sizes", keywords: "layout width height default", run: actions.resetSizes },
     { id: "settings.open", title: "Open settings", keywords: "preferences", run: actions.openSettings },
+    // Every settings section, so settings search also works from the palette.
+    ...SECTIONS.map((x) => ({ id: `settings.${x.id}`, title: `Settings: ${x.title}`, keywords: x.keywords, run: () => actions.openSettings(x.id) })),
     ...LOOKS.map((l) => ({
       id: `look.${l}`,
       title: `Look: ${l}`,
@@ -584,11 +624,16 @@ export function createAppState(store: SettingsStore) {
     },
     providers,
     sessions,
+    power,
+    multi,
+    scheduler,
+    modelName,
     projectRoot,
     /** Starts receiving agent events for every session. */
     listenAgent: () =>
       aapi.attach((e) => {
         if (drafts.onEvent(e)) return;
+        if (power.onEvent(e)) return;
         if (e.t === "browser_call") return void browser.handle(e);
         if (e.t === "done") browser.runEnded(e.sid);
         sessions.dispatch(e);

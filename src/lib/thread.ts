@@ -8,14 +8,16 @@ export type Item =
   | { k: "text"; id: string; text: string; narration: boolean; open: boolean }
   | { k: "think"; id: string; ms: number; summary: string }
   | { k: "step"; id: string; kind: StepKind; target: string; state: "run" | "ok" | "fail"; meta: string; detail?: StepDetail }
-  | { k: "approval"; id: string; tool: "edit" | "command"; title: string; detail?: StepDetail }
+  | { k: "approval"; id: string; tool: "edit" | "command" | "mcp"; title: string; detail?: StepDetail }
   | { k: "question"; id: string; question: string; options: QuestionOption[]; answer?: string | null; done: boolean }
   | { k: "divider"; id: string; before: number; after: number; auto: boolean }
   | { k: "error"; id: string; kind: string; message: string }
   | { k: "note"; id: string; text: string }
   | { k: "memory"; id: string; name: string; scope: "global" | "project"; updated: boolean }
   | { k: "shot"; id: string; file: string; caption: string; url?: string }
-  | { k: "site"; id: string; origin: string; decision?: "once" | "always" | "block" };
+  | { k: "site"; id: string; origin: string; decision?: "once" | "always" | "block" }
+  /** A Review-role comment on a line of the diff. */
+  | { k: "comment"; id: string; path: string; line: number; body: string };
 
 export interface Status {
   kind: StatusKind;
@@ -121,6 +123,8 @@ export function reduce(s: ThreadState, e: AgentEvent, now: number): ThreadState 
       if (s.items.some((i) => i.k === "site" && i.id === e.id)) return { ...s, items: s.items.map((i) => (i.k === "site" && i.id === e.id ? { ...i, decision: e.decision } : i)) };
       return { ...s, items: [...s.items, { k: "site", id: e.id, origin: e.origin, decision: e.decision }] };
     }
+    case "comment":
+      return { ...s, items: [...s.items, { k: "comment", id: e.id, path: e.path, line: e.line, body: e.body }] };
     case "checkpoint":
       return { ...s, resume: e.state };
     case "error":

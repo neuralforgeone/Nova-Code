@@ -90,6 +90,12 @@ export function App(props: { app: AppState }): JSX.Element {
     });
     unlisten.push(app.ws.stop);
     void app.listenAgent().catch((e) => console.error("novacode: agent channel", e));
+    // Scheduled tasks run only while this window runs (one scheduler, here).
+    if (inTauri())
+      void app.scheduler.load().then(() => {
+        app.scheduler.start();
+        unlisten.push(app.scheduler.stop);
+      });
     if (inTauri()) void import("./lib/mini").then((m) => m.startMiniSync(app.sessions)).then((stop) => unlisten.push(stop));
 
     onCleanup(() => {

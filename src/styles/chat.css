@@ -224,3 +224,14 @@
 .an .ah{display:flex;gap:8px;align-items:baseline}
 .an .ah b{font-weight:500;color:var(--fg);font-family:var(--prose);font-size:13px}
 .an .ah .m{color:var(--dim)}
+/* The thread never scrolls sideways: long targets and results end in an ellipsis
+   (full text in the tooltip and in the expanded row). */
+.thread{overflow-x:hidden}
+.ti,.msg{min-width:0;max-width:100%}
+.trow{grid-template-columns:18px 52px minmax(0,1fr) minmax(0,max-content)}
+.trow .m{max-width:42ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.msg{overflow-wrap:anywhere}
+.approve .apargs{margin:0 0 10px;max-height:180px;overflow:auto;font:12px/1.5 var(--mono);background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:8px 10px;white-space:pre-wrap;overflow-wrap:anywhere}
+.cmtc{max-width:720px;margin:4px 0 10px;border-left:2px solid var(--acc);padding:6px 12px;background:var(--panel);border-radius:0 var(--r) var(--r) 0}
+.cmtc .cmtloc{font:12px var(--mono);color:var(--acc)}
+.cmtc .md{font-size:13.5px;margin-top:4px}

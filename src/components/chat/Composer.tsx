@@ -67,7 +67,16 @@ export function Composer(props: { app: AppState; chat: Chat }): JSX.Element {
   const anchors: Record<string, HTMLElement> = {};
   const pops: Record<string, HTMLElement> = {};
 
-  const agent = () => app.settings().agent;
+  // The session's own settings: its role's defaults and anything pinned to it.
+  const agent = () => app.sessions.effectiveAgent(chat.sid);
+  const meta = () => app.sessions.meta(chat.sid);
+  const role = () => (meta() ? app.sessions.roleOf(meta()!) : null);
+  /** + › Run on several models: the picked models (2–5), until the next message. */
+  const [runModels, setRunModels] = createSignal<{ provider: string; id: string }[]>([]);
+  const [goalText, setGoalText] = createSignal("");
+  const [goalLimit, setGoalLimit] = createSignal("10");
+  const allModels = () => app.settings().agent.providers.flatMap((p) => p.models.filter((m) => m.on).map((m) => ({ ref: { provider: p.id, id: m.id }, label: m.name, provider: p.name })));
+  const runLabel = () => runModels().map((r) => app.modelName(r)).join(", ");
   const cur = () => chat.current();
   const running = () => chat.thread().running;
   const pct = () => contextPct(chat.thread().usage);
@@ -136,7 +145,9 @@ export function Composer(props: { app: AppState; chat: Chat }): JSX.Element {
     setText("");
     ta.value = "";
     autosize();
-    const ok = await chat.send(t);
+    // Several models picked: the message starts one run per model instead.
+    const many = runModels();
+    const ok = many.length >= 2 && !t.startsWith("/") ? await app.multi.start(chat.sid, t, many).then((r) => (r && setRunModels([]), r)) : await chat.send(t);
     if (!ok && !t.startsWith("/")) {
       // Keep what was typed when it could not go out.
       setText(t);
@@ -172,12 +183,14 @@ export function Composer(props: { app: AppState; chat: Chat }): JSX.Element {
   }
 
   // ── popovers ──────────────────────────────────────────
-  function toggleMenu(name: "model" | "agent" | "plus" | "ctx") {
+  function toggleMenu(name: "model" | "agent" | "plus" | "ctx" | "goal" | "runs") {
     setMenu(menu() === name ? null : name);
   }
   const position = (name: string, right = false) => (el: HTMLElement) => {
     pops[name] = el;
-    requestAnimationFrame(() => anchors[name] && placeAbove(el, anchors[name], right));
+    // The goal and runs popovers open from the + button (or their chips).
+    const at = () => anchors[name] ?? anchors.plus;
+    requestAnimationFrame(() => at() && placeAbove(el, at(), right));
   };
   const onDocDown = (e: MouseEvent) => {
     const t = e.target as Node;
@@ -255,8 +268,8 @@ export function Composer(props: { app: AppState; chat: Chat }): JSX.Element {
     { k: "file", label: "Attach a file…", hint: "or type @" },
     { k: "image", label: "Attach an image", hint: "", later: "M5" },
     { k: "folder", label: "Attach a folder…", hint: "its files, up to 20" },
-    { k: "runs", label: "Run on several models…", hint: "", later: "M6" },
-    { k: "goal", label: "Set a goal…", hint: "", later: "M6" },
+    { k: "runs", label: "Run on several models…", hint: "2 to 5, side by side" },
+    { k: "goal", label: "Set a goal…", hint: "keeps going until it is met" },
   ];
 
   return (
@@ -283,6 +296,27 @@ export function Composer(props: { app: AppState; chat: Chat }): JSX.Element {
             </span>
           )}
         </For>
+        <Show when={runModels().length}>
+          <span class="chip rchip" title={runLabel()}>
+            <button type="button" class="qt" aria-label="change the models" onClick={() => setMenu("runs")}>
+              {runModels().length} models · {runLabel()}
+            </button>
+            <button type="button" class="k" aria-label="back to a single run" onClick={() => setRunModels([])}>
+              ×
+            </button>
+          </span>
+        </Show>
+        <Show when={chat.goal() && chat.goal()!.state !== "met"}>
+          <span class="chip gchip" title={chat.goal()!.text}>
+            <button type="button" class="qt" aria-label="edit the goal" onClick={() => (setGoalText(chat.goal()!.text), setMenu("goal"))}>
+              goal · {chipText(chat.goal()!.text)} · {chat.goal()!.turns}/{chat.goal()!.limit}
+              {chat.goal()!.state === "stopped" ? " · paused" : chat.goal()!.state === "limit" ? " · at the limit" : ""}
+            </button>
+            <button type="button" class="k" aria-label="clear the goal" onClick={() => chat.clearGoal()}>
+              ×
+            </button>
+          </span>
+        </Show>
         <For each={chat.queue()}>
           {(q) => (
             <Show
@@ -396,7 +430,9 @@ export function Composer(props: { app: AppState; chat: Chat }): JSX.Element {
             <Icon name="plus" />
           </button>
           <button type="button" class="csel" ref={(el) => (anchors.agent = el)} aria-haspopup="true" aria-expanded={menu() === "agent"} aria-label="agent and approvals" title="agent role and approvals" onClick={() => toggleMenu("agent")}>
-            <span>Build · {agent().approvals}</span>
+            <span>
+              {role()?.name ?? "Build"} · {agent().approvals}
+            </span>
             <Icon name="chev" size={12} />
           </button>
           <button
@@ -442,11 +478,84 @@ export function Composer(props: { app: AppState; chat: Chat }): JSX.Element {
         </div>
       </form>
 
+      <Show when={menu() === "runs"}>
+        <div class="pop rpop" ref={position("runs")} role="dialog" aria-label="run on several models">
+          <div class="h">run on several models</div>
+          <div class="d">Pick 2 to 5. Each runs the next message in its own worktree and branch; you compare and keep one.</div>
+          <div class="mlist">
+            <For each={allModels()} fallback={<span class="d">Connect a provider first.</span>}>
+              {(m) => {
+                const on = () => runModels().some((r) => r.provider === m.ref.provider && r.id === m.ref.id);
+                return (
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={on()}
+                      disabled={!on() && runModels().length >= 5}
+                      onChange={() => setRunModels(on() ? runModels().filter((r) => !(r.provider === m.ref.provider && r.id === m.ref.id)) : [...runModels(), m.ref])}
+                    />
+                    {m.label} <span class="k">{m.provider}</span>
+                  </label>
+                );
+              }}
+            </For>
+          </div>
+          <div class="row">
+            <button
+              class="btn pri"
+              disabled={runModels().length < 2}
+              onClick={() => {
+                setMenu(null);
+                ta.focus();
+              }}
+            >
+              {runModels().length < 2 ? "pick at least 2" : `use ${runModels().length} models`}
+            </button>
+            <button class="btn" onClick={() => (setRunModels([]), setMenu(null))}>
+              single run
+            </button>
+          </div>
+        </div>
+      </Show>
+
+      <Show when={menu() === "goal"}>
+        <div class="pop gpop" ref={position("goal")} role="dialog" aria-label="set a goal">
+          <div class="h">session goal</div>
+          <div class="d">After each turn the agent checks the goal and keeps going until it is met, the turn limit is hit, or you stop it.</div>
+          <textarea class="sin" aria-label="goal" placeholder="e.g. all tests pass and login is rate limited" value={goalText()} onInput={(e) => setGoalText(e.currentTarget.value)} ref={(el) => queueMicrotask(() => el.focus())} />
+          <div class="row">
+            <span class="d">turn limit</span>
+            <input class="sin" aria-label="turn limit" style={{ width: "60px" }} value={goalLimit()} onInput={(e) => setGoalLimit(e.currentTarget.value)} />
+            <span style={{ flex: "1" }} />
+            <button
+              class="btn pri"
+              onClick={() => {
+                const n = Math.round(Number(goalLimit()));
+                if (!goalText().trim()) return toast("Describe the goal first");
+                if (!Number.isFinite(n) || n < 1 || n > 100) return toast("Turn limit: 1 to 100");
+                chat.startGoal(goalText(), n);
+                setMenu(null);
+                if (!chat.thread().running && !text().trim() && chat.thread().items.length) void chat.send("Work toward the session goal.");
+                else toast("Goal set. It starts with your next message");
+                ta.focus();
+              }}
+            >
+              set goal
+            </button>
+            <Show when={chat.goal()}>
+              <button class="btn" onClick={() => (chat.clearGoal(), setMenu(null))}>
+                clear
+              </button>
+            </Show>
+          </div>
+        </div>
+      </Show>
+
       <Show when={menu() === "plus"}>
         <div class="pop menu" ref={position("plus")} role="menu" aria-label="attach and more">
           <For each={PLUS}>
             {(it) => (
-              <button class="it2" role="menuitem" disabled={!!it.later} onClick={() => (it.k === "file" ? void attachFile() : it.k === "folder" ? void attachFolder() : undefined)}>
+              <button class="it2" role="menuitem" disabled={!!it.later} onClick={() => (it.k === "file" ? void attachFile() : it.k === "folder" ? void attachFolder() : it.k === "runs" ? setMenu("runs") : it.k === "goal" ? (setGoalText(chat.goal()?.text ?? ""), setMenu("goal")) : undefined)}>
                 {it.label}
                 <span class="k">{it.later ? `arrives in ${it.later}` : it.hint}</span>
               </button>
@@ -473,11 +582,25 @@ export function Composer(props: { app: AppState; chat: Chat }): JSX.Element {
       <Show when={menu() === "agent"}>
         <div class="pop menu" ref={position("agent")} role="menu" aria-label="agent and approvals">
           <div class="h">agent</div>
-          <button class="it2" role="menuitemradio" aria-checked="true">
-            Build<span class="k">writes and edits code</span>
-          </button>
-          <button class="it2" role="menuitem" disabled>
-            Plan, review, debug…<span class="k">arrive in M6</span>
+          <For each={app.power.roles()}>
+            {(r) => (
+              <button
+                class="it2"
+                role="menuitemradio"
+                aria-checked={role()?.id === r.id}
+                onClick={() => {
+                  app.sessions.setRole(chat.sid, r.id);
+                  setMenu(null);
+                  toast(`${r.name}: ${r.desc || "custom role"}`);
+                }}
+              >
+                {r.name}
+                <span class="k">{r.desc || "custom role"}</span>
+              </button>
+            )}
+          </For>
+          <button class="it2" role="menuitem" onClick={() => (setMenu(null), app.actions.openSettings("agents"))}>
+            Edit roles…<span class="k">Settings › Agents</span>
           </button>
           <hr />
           <div class="h">approvals</div>

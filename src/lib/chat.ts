@@ -19,8 +19,10 @@ import { addNote, canResume, carryOver, emptyThread, persistable, reduce, restor
 export interface ChatHooks {
   /** Before the first message of a session: creates its worktree and shows the steps. False stops the send. */
   beforeSend?(text: string, chat: Chat): Promise<boolean>;
-  /** Extra start options: environment, memory, project approvals. */
-  startExtras?(): Pick<StartOptions, "env" | "memory" | "allow" | "browser">;
+  /** Extra start options: environment, memory, project approvals, role, skills, MCP, hooks. */
+  startExtras?(): Promise<Partial<StartOptions>> | Partial<StartOptions>;
+  /** Attachments every message gets (the Review role's diff). */
+  attachments?(): Promise<Attachment[]>;
   /** The user picked "always in this project". */
   onRemember?(tool: "edit" | "command", command?: string): void;
   /** The environment finished its first-start steps. */
@@ -49,6 +51,38 @@ export interface ChatDeps {
 /** The chat file key for a session (the Rust core hashes it into a file name). */
 export const chatKey = (sid: string) => `session:${sid}`;
 
+/** A session goal (+ › Set a goal): the agent keeps going until it is met or the turn limit is hit. */
+export interface Goal {
+  text: string;
+  limit: number;
+  /** Turns run toward it so far. */
+  turns: number;
+  state: "active" | "met" | "limit" | "stopped";
+  /** What the agent said is left, when it stopped at the limit. */
+  left?: string;
+}
+
+export const GOAL_LIMIT = 10;
+
+/** What every message says while a goal is active. */
+export const goalSuffix = (g: Goal) =>
+  `\n\n---\nSession goal (turn ${g.turns + 1} of ${g.limit}): ${g.text}\nWork toward it. End your reply with one line: "GOAL: met" when the goal is fully met, or "GOAL: not met: <what is left, in one sentence>".`;
+
+/** The goal line of a reply: met, not met with what is left, or none. */
+export function goalVerdict(text: string): { met: boolean; left: string } | null {
+  const m = /GOAL:\s*(met|not met)\b:?\s*(.*)$/im.exec(text);
+  if (!m) return null;
+  return { met: m[1].toLowerCase() === "met", left: m[2].trim() };
+}
+
+function restoreGoal(v: unknown): Goal | null {
+  if (!v || typeof v !== "object") return null;
+  const r = v as Record<string, unknown>;
+  if (typeof r.text !== "string" || !r.text.trim()) return null;
+  const st = ["active", "met", "limit", "stopped"].includes(r.state as string) ? (r.state as Goal["state"]) : "stopped";
+  return { text: r.text, limit: Math.max(1, Math.min(100, Number(r.limit) || GOAL_LIMIT)), turns: Math.max(0, Number(r.turns) || 0), state: st, ...(typeof r.left === "string" ? { left: r.left } : {}) };
+}
+
 export function createChat(d: ChatDeps) {
   const now = d.now ?? (() => performance.now());
   const sid = d.sid;
@@ -60,6 +94,7 @@ export function createChat(d: ChatDeps) {
   /** Chips that are not files: a picked element or a screenshot from the browser. */
   const [extras, setExtras] = createSignal<{ id: string; label: string; text: string; image?: string }[]>([]);
   const [expanded, setExpanded] = createSignal<Record<string, boolean>>({});
+  const [goal, setGoalRaw] = createSignal<Goal | null>(null);
   let started = ""; // what the sidecar session was started with
   let saveTimer: ReturnType<typeof setTimeout> | undefined;
   let loaded = false;
@@ -86,7 +121,7 @@ export function createChat(d: ChatDeps) {
     clearTimeout(saveTimer);
     saveTimer = undefined;
     if (!loaded) return;
-    const data = JSON.stringify({ v: 2, sid, ...persistable(thread()), draft: draft(), queue: queue() });
+    const data = JSON.stringify({ v: 2, sid, ...persistable(thread()), draft: draft(), queue: queue(), ...(goal() ? { goal: goal() } : {}) });
     await d.api.chatSave(chatKey(sid), data).catch((e) => console.error("novacode: could not save the chat", e));
   }
 
@@ -108,6 +143,9 @@ export function createChat(d: ChatDeps) {
       setThreadRaw(restore(raw));
       setDraftRaw(typeof raw?.draft === "string" ? raw.draft : "");
       setQueueRaw(Array.isArray(raw?.queue) ? (raw!.queue as Queued[]).filter((q) => q && typeof q.text === "string" && typeof q.id === "string") : []);
+      // A goal never picks itself up after a restart: it waits for the user.
+      const g = restoreGoal(raw?.goal);
+      setGoalRaw(g && g.state === "active" && (restore(raw).interrupted || restore(raw).running) ? { ...g, state: "stopped" } : g);
     });
     loaded = true;
     if (thread().interrupted) await save(); // records the interruption so a second restart says it once
@@ -150,13 +188,20 @@ export function createChat(d: ChatDeps) {
     if (e.t !== "text" && e.t !== "usage") d.hooks?.onActivity?.(e);
     if (e.t === "done") {
       void save();
+      const g = goal();
+      // A stop or an error pauses the goal; the user picks it up with a message.
+      if (e.reason !== "end") {
+        if (g?.state === "active") setGoal({ ...g, state: "stopped" });
+        return;
+      }
       // Queued follow-ups wait after a stop or an error; only a finished run sends the next.
-      if (e.reason !== "end") return;
       const [nx, rest] = takeNext(queue());
       if (nx) {
         setQueue(rest);
         setTimeout(() => void send(nx.text), 350);
+        return;
       }
+      if (g?.state === "active") goalStep(g);
     }
   }
 
@@ -211,7 +256,10 @@ export function createChat(d: ChatDeps) {
     const cur = current();
     const root = d.root();
     if (!cur || !root) return false;
-    const key = `${startKey(cur.provider, cur.model)}|${root}`;
+    const extras = (await d.hooks?.startExtras?.()) ?? {};
+    // A changed role, skill, MCP server or hook starts the engine again (the thread carries over).
+    const power = JSON.stringify([extras.role ?? null, extras.skills ?? [], extras.mcp ?? [], extras.hooks ?? [], !!extras.browser]);
+    const key = `${startKey(cur.provider, cur.model)}|${root}|${power}`;
     if (started === key) return true;
     const a = d.agent();
     // The new engine resumes its own state when it has some; otherwise it
@@ -231,7 +279,7 @@ export function createChat(d: ChatDeps) {
       compactAt: a.compactAt,
       resume: resumable ? thread().resume : undefined,
       carry: prior || undefined,
-      ...(d.hooks?.startExtras?.() ?? {}),
+      ...extras,
     };
     await d.api.send(cmd);
     started = key;
@@ -246,6 +294,7 @@ export function createChat(d: ChatDeps) {
       if (t !== null) out.push({ path: p, text: t.length > 200_000 ? t.slice(0, 200_000) + "\n…(cut at 200 kB)" : t });
     }
     for (const x of extras()) out.push({ path: x.label, text: x.text });
+    if (d.hooks?.attachments) out.push(...(await d.hooks.attachments().catch(() => [])));
     return out;
   }
 
@@ -279,6 +328,9 @@ export function createChat(d: ChatDeps) {
       // Write-ahead: the message is on disk before it goes anywhere.
       await save();
       d.hooks?.onActivity?.(null);
+      // A message to a paused goal picks it up again.
+      const g = goal();
+      if (g?.state === "stopped") setGoal({ ...g, state: "active" });
       // Every send checks the folder: a worktree that failed (or was cut short
       // by a crash) is made now, never silently replaced by the project folder.
       if (d.hooks?.beforeSend && !(await d.hooks.beforeSend(t, api))) {
@@ -289,7 +341,8 @@ export function createChat(d: ChatDeps) {
         inject({ t: "done", reason: "error" });
         return false;
       }
-      await d.api.send({ sid, c: "send", text: t, attachments: atts });
+      const gl = goal();
+      await d.api.send({ sid, c: "send", text: gl?.state === "active" ? t + goalSuffix(gl) : t, attachments: atts });
       return true;
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
@@ -433,6 +486,48 @@ export function createChat(d: ChatDeps) {
     void d.api.send({ sid, c: "answer", id, answer: a }).catch((e) => d.toast(String(e)));
   }
 
+  function setGoal(g: Goal | null) {
+    setGoalRaw(g);
+    scheduleSave(200);
+  }
+
+  /** After a finished turn: met, out of turns, or one more turn toward the goal. */
+  function goalStep(g: Goal) {
+    const lastText = [...thread().items].reverse().find((i) => i.k === "text") as { text: string } | undefined;
+    const v = goalVerdict(lastText?.text ?? "");
+    const turns = g.turns + 1;
+    if (v?.met) {
+      setGoal({ ...g, turns, state: "met" });
+      setThread(addNote(thread(), `**Goal met** after ${turns} turn${turns === 1 ? "" : "s"}: ${g.text}`));
+      return;
+    }
+    if (turns >= g.limit) {
+      const left = v?.left || "The agent did not say what is left.";
+      setGoal({ ...g, turns, state: "limit", left });
+      setThread(addNote(thread(), `**Stopped at the turn limit** (${g.limit}) before the goal was met.\n\nWhat is left: ${left}`));
+      void save();
+      return;
+    }
+    setGoal({ ...g, turns });
+    setTimeout(() => {
+      if (goal()?.state === "active" && !thread().running) void send(`Continue toward the goal (turn ${turns + 1} of ${g.limit}).${v?.left ? ` Left last time: ${v.left}` : ""}`);
+    }, 400);
+  }
+
+  /** + › Set a goal. Starts with the next message (or right away when `now` and the thread is idle). */
+  function startGoal(text: string, limit = GOAL_LIMIT) {
+    const t = text.trim();
+    if (!t) return;
+    setGoal({ text: t, limit: Math.max(1, Math.min(100, Math.round(limit) || GOAL_LIMIT)), turns: 0, state: "active" });
+  }
+
+  /** A kept run's thread becomes this session's (multi-run keep). */
+  function adopt(t: ThreadState) {
+    setThread({ ...t, running: false, status: null, interrupted: false });
+    started = "";
+    void save();
+  }
+
   /** The engine must start again (provider key changed, environment edited). */
   function restart() {
     started = "";
@@ -475,6 +570,14 @@ export function createChat(d: ChatDeps) {
     },
     detach: (p: string) => setAttached(attached().filter((x) => x !== p)),
     extras,
+    goal,
+    startGoal,
+    clearGoal: () => setGoal(null),
+    stopGoal: () => {
+      const g = goal();
+      if (g?.state === "active") setGoal({ ...g, state: "stopped" });
+    },
+    adopt,
     addExtra: (x: { id: string; label: string; text: string; image?: string }) => setExtras([...extras().filter((y) => y.id !== x.id), x]),
     removeExtra: (id: string) => setExtras(extras().filter((x) => x.id !== id)),
     editQueued: (id: string, text: string) => setQueue(editQueued(queue(), id, text)),

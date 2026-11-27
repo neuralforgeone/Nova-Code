@@ -25,7 +25,11 @@ export type StatusKind =
   | "reply"
   | "ask"
   | "approve"
-  | "pick";
+  | "pick"
+  /** UI only: a multi-run's runs are going (the compare view). */
+  | "multi"
+  /** Waiting on the user for something the UI names in `target` (take over, a busy browser). */
+  | "hold";
 
 export type Approvals = "ask" | "auto edits" | "full auto";
 export const APPROVALS: readonly Approvals[] = ["ask", "auto edits", "full auto"];
@@ -34,7 +38,7 @@ export type Effort = "low" | "medium" | "high" | "xhigh" | "max";
 export const EFFORTS: readonly Effort[] = ["low", "medium", "high", "xhigh", "max"];
 
 /** Tool step kinds as the chat draws them. */
-export type StepKind = "read" | "grep" | "glob" | "edit" | "write" | "run" | "skill" | "agent" | "browse" | "setup";
+export type StepKind = "read" | "grep" | "glob" | "edit" | "write" | "run" | "skill" | "agent" | "browse" | "setup" | "hook" | "mcp";
 
 /** One unified-diff line: sign, old line number, new line number, text. */
 export type DiffLine = ["+" | "-" | " " | "@", number | null, number | null, string];
@@ -79,7 +83,7 @@ export type AgentEvent =
   | { t: "thinking"; id: string; ms: number; summary: string }
   | { t: "step"; id: string; kind: StepKind; target: string; parent?: string }
   | { t: "step_end"; id: string; ok: boolean; meta: string; detail?: StepDetail }
-  | { t: "approval"; id: string; tool: "edit" | "command"; title: string; detail?: StepDetail }
+  | { t: "approval"; id: string; tool: "edit" | "command" | "mcp"; title: string; detail?: StepDetail }
   | { t: "approval_end"; id: string; decision: Decision }
   | { t: "question"; id: string; question: string; options: QuestionOption[] }
   | { t: "question_end"; id: string; answer: string | null }
@@ -101,6 +105,10 @@ export type AgentEvent =
   | { t: "log"; level: "info" | "warn"; message: string }
   /** The user picked "always in this project": the UI stores it per project. */
   | { t: "remember"; tool: "edit" | "command"; command?: string }
+  /** A Review-role comment on a line of the session's diff. */
+  | { t: "comment"; id: string; path: string; line: number; body: string }
+  /** The answer to `mcp_probe`: connected with its tools, or the error. */
+  | { t: "mcp_status"; id: string; ok: boolean; error?: string; tools: { name: string; description: string }[] }
   /** The environment's first-start steps finished; they do not run again. */
   | { t: "env_ready" }
   /** The agent (or /remember) saved a memory. */
@@ -193,6 +201,14 @@ export interface StartOptions {
   carry?: string;
   /** Settings › Browser: the agent may use the built-in browser this session. */
   browser?: boolean;
+  /** Settings › Agents: the role and its limits, enforced in the approval layer. */
+  role?: RoleSpec;
+  /** Settings › Skills: enabled skills (names and descriptions go in the prompt). */
+  skills?: SkillRef[];
+  /** Settings › MCP: enabled, trusted servers. */
+  mcp?: McpServerSpec[];
+  /** Settings › Hooks: enabled, trusted hooks. */
+  hooks?: HookSpec[];
   env?: EnvSpec;
   memory?: MemoryOpts | null;
   allow?: ProjectAllow;
@@ -213,8 +229,76 @@ export type AgentCommand =
   | { c: "remember"; text: string }
   /** The UI's answer to a `browser_call`. */
   | { c: "browser_result"; id: string; ok: boolean; text: string; page?: { origin: string; text: string } }
+  /** Settings › MCP: connect to one server, list its tools, disconnect. */
+  | { c: "mcp_probe"; id: string; server: McpServerSpec; root: string }
   /** A commit message, pull request or walkthrough: one model call, outside the thread. */
   | { c: "draft"; id: string; provider: ProviderRef; model: string; kind: "commit" | "pr" | "walkthrough"; input: { diff: string; commits?: string[]; thread?: string; branch?: string; base?: string } };
+
+/** What a role may use. Plan and Review cannot edit or run commands. */
+export interface RoleTools {
+  read: boolean;
+  edit: boolean;
+  shell: boolean;
+  browser: boolean;
+  /** MCP servers by id: every enabled one, or only these. */
+  mcp: "all" | string[];
+}
+
+export interface RoleSpec {
+  id: string;
+  name: string;
+  /** Added to the system prompt. */
+  prompt: string;
+  tools: RoleTools;
+  /** May start subagents (the SDK path's Agent tool; the native loop has none). */
+  subagents: boolean;
+  /** Gets the comment_on_diff tool (the Review role). */
+  comments: boolean;
+}
+
+export interface SkillRef {
+  name: string;
+  description: string;
+  /** The skill's folder; SKILL.md is read from it when the agent loads the skill. */
+  dir: string;
+  scope: "global" | "project";
+}
+
+export interface McpToolCfg {
+  on: boolean;
+  approval: "ask" | "auto";
+}
+
+export interface McpServerSpec {
+  id: string;
+  name: string;
+  type: "stdio" | "http";
+  command?: string;
+  args?: string[];
+  url?: string;
+  /** Plain environment variables (stdio) or headers (http). */
+  env: Record<string, string>;
+  /** Names of secret variables or headers; values live in the OS keychain. */
+  secrets: string[];
+  /** Filled in by the Rust core from the keychain; never set by the UI. */
+  secretValues?: Record<string, string>;
+  /** Per-tool switches and approvals; tools not listed are on and ask. */
+  tools: Record<string, McpToolCfg>;
+}
+
+export type HookEvent = "session_start" | "before_tool" | "after_tool" | "prompt_submit" | "stop";
+export const HOOK_EVENTS: readonly HookEvent[] = ["session_start", "before_tool", "after_tool", "prompt_submit", "stop"];
+
+export interface HookSpec {
+  id: string;
+  event: HookEvent;
+  /** Tool events: a tool-name pattern (* matches any run of characters; empty matches all). */
+  matcher: string;
+  command: string;
+  /** Seconds. */
+  timeout: number;
+  source: "global" | "project";
+}
 
 /** A line on the wire: every event and command names its chat session. */
 export type Envelope<T> = T & { sid: string };
@@ -231,4 +315,4 @@ export type BrowserOp =
   | "browser_screenshot"
   | "browser_console";
 
-export const isWaiting = (k: StatusKind) => k === "ask" || k === "approve" || k === "pick";
+export const isWaiting = (k: StatusKind) => k === "ask" || k === "approve" || k === "pick" || k === "hold";

@@ -191,7 +191,7 @@
 .scrim.dlgs{z-index:85;align-items:flex-start;padding-top:22vh}
 .dlg{width:min(420px,92vw);background:var(--s2);border:1px solid var(--line2);border-radius:var(--r);box-shadow:var(--shadow);padding:16px 18px 14px;animation:popin .26s var(--ease)}
 .dlg h3{margin:0 0 6px;font:500 15px/1.35 var(--prose);color:var(--fg)}
-.dlg p{margin:0 0 14px;color:var(--mid);font:13.5px/1.55 var(--prose)}
+.dlg p{margin:0 0 14px;color:var(--mid);font:13.5px/1.55 var(--prose);white-space:pre-line;overflow-wrap:anywhere;max-height:50vh;overflow:auto}
 .dlg .da{display:flex;justify-content:flex-end;gap:6px}
 
 /* ── title bar project switcher ────────────────────────── */

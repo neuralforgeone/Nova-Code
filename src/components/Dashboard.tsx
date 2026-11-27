@@ -10,7 +10,7 @@ export function Dashboard(props: { app: AppState }): JSX.Element {
   const app = props.app;
   const s = app.sessions;
   let done!: HTMLButtonElement;
-  const live = createMemo(() => s.list().filter((m) => !m.archived));
+  const live = createMemo(() => s.list().filter((m) => !m.archived && !m.runOf));
   const need = () => live().filter((m) => s.state(m) === "waiting");
   const work = () => live().filter((m) => s.state(m) === "working");
   const interrupted = () => live().filter((m) => m.last === "interrupted" && s.state(m) !== "working" && s.state(m) !== "waiting");

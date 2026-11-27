@@ -271,7 +271,7 @@ export function DetailCard(props: { d: StepDetail; kind: string; jump: Jump }): 
 /** Inline `code` in card titles. */
 const titleHtml = (t: string) => esc(t).replace(/`([^`]+)`/g, "<code>$1</code>");
 
-export function ApprovalCard(props: { title: string; tool: "edit" | "command"; detail?: StepDetail; jump: Jump; onDecide: (d: Decision) => void }): JSX.Element {
+export function ApprovalCard(props: { title: string; tool: "edit" | "command" | "mcp"; detail?: StepDetail; jump: Jump; onDecide: (d: Decision) => void }): JSX.Element {
   let first!: HTMLButtonElement;
   onMount(() => first?.focus({ preventScroll: true }));
   return (
@@ -282,6 +282,9 @@ export function ApprovalCard(props: { title: string; tool: "edit" | "command"; d
           <DetailCard d={props.detail!} kind="edit" jump={props.jump} />
         </div>
       </Show>
+      <Show when={props.detail && props.detail.kind === "text"}>
+        <pre class="apargs">{(props.detail as { text: string }).text}</pre>
+      </Show>
       <div class="acts">
         <button ref={first} class="btn pri" onClick={() => props.onDecide("once")}>
           allow once
@@ -289,9 +292,11 @@ export function ApprovalCard(props: { title: string; tool: "edit" | "command"; d
         <button class="btn" onClick={() => props.onDecide("always")} title={props.tool === "command" ? "this exact command runs without asking until the chat is cleared" : "edits apply without asking until the chat is cleared"}>
           always for this session
         </button>
-        <button class="btn" onClick={() => props.onDecide("project")} title={props.tool === "command" ? "this exact command runs without asking in this project, in every session" : "edits apply without asking in this project, in every session"}>
-          always in this project
-        </button>
+        <Show when={props.tool !== "mcp"}>
+          <button class="btn" onClick={() => props.onDecide("project")} title={props.tool === "command" ? "this exact command runs without asking in this project, in every session" : "edits apply without asking in this project, in every session"}>
+            always in this project
+          </button>
+        </Show>
         <button class="btn" onClick={() => props.onDecide("deny")}>
           deny
         </button>

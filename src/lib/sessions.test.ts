@@ -120,7 +120,7 @@ describe("fetch base before a new session", () => {
     await h.s.load();
     const m = (await h.s.newSession())!;
     await h.s.chatFor(m.id).send("Add rate limiting to login");
-    const step = h.s.chat(m.id)!.thread().items.find((i) => i.k === "step" && i.target === "fetch origin/main");
+    const step = h.s.chat(m.id)!.thread().items.find((i) => i.k === "step" && i.target === "fetch skipped");
     expect(step).toMatchObject({ state: "ok", meta: "no remote" });
   });
 });

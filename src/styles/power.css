@@ -1,0 +1,61 @@
+/* M6: Agents, Skills, MCP, Hooks and Scheduled settings; multi-run compare; goal chip. */
+.tr2.rolerow,.tr2.prow{grid-template-columns:minmax(0,1fr) minmax(0,1.1fr) auto}
+.tr2 .a1 small{display:block;color:var(--dim);font-size:11.5px;margin-top:2px;font-family:var(--ui)}
+.rmeta{color:var(--dim);font-size:11.5px;line-height:1.5;overflow-wrap:anywhere}
+.racts{display:flex;gap:4px;justify-content:flex-end;align-items:center;flex-wrap:wrap}
+.rtools{display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center}
+.rtool{display:inline-flex;gap:6px;align-items:center;color:var(--mid);font-size:12px}
+.lockd{flex-basis:100%;color:var(--acc)}
+.agf textarea.sin{min-height:70px;resize:vertical;font:12.5px/1.5 var(--mono)}
+.agf .acts,.pform .acts{display:flex;gap:8px;flex-wrap:wrap}
+.pbar{display:flex;gap:8px;align-items:center;padding:6px 0 10px;flex-wrap:wrap;max-width:880px}
+.pbar .sp{flex:1}
+.pst{font-size:11.5px;color:var(--dim)}
+.pst.ok{color:var(--add)}
+.pst.bad{color:var(--del)}
+.pst.wait{color:var(--acc)}
+.ptools{grid-column:1/-1;margin:2px 0 6px;padding:8px 10px;border:1px solid var(--line);border-radius:var(--r2);background:var(--s1)}
+.ptool{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:10px;align-items:center;padding:4px 0;font-size:12px;border-bottom:1px solid var(--line)}
+.ptool:last-child{border-bottom:0}
+.ptool small{display:block;color:var(--dim);font-size:11px}
+.perr{grid-column:1/-1;color:var(--del);font:11.5px/1.5 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere;margin:0 0 6px}
+.ptrust{max-width:880px;border:1px solid var(--acc);border-radius:var(--r2);padding:10px 12px;margin:8px 0 12px;background:var(--accbg);font-size:12.5px}
+.ptrust pre{margin:6px 0 8px;font:12px/1.5 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere;color:var(--fg)}
+.ptrust .acts{display:flex;gap:8px}
+.pform{max-width:880px}
+.skview{grid-column:1/-1;margin:2px 0 8px;max-height:280px;overflow:auto;font:12px/1.5 var(--mono);white-space:pre-wrap;background:var(--s1);border:1px solid var(--line);border-radius:var(--r2);padding:8px 10px}
+.missed{color:var(--acc);font-size:11.5px}
+.h3{font-family:var(--prose);font-size:14px;margin:18px 0 6px}
+
+/* Multi-run compare view */
+.runs{flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;padding:14px 18px;display:flex;flex-direction:column;min-width:0}
+.runs .rhead{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:10px}
+.runs .rhead h3{margin:0;font-family:var(--prose);font-size:15px;font-weight:500}
+.rgrid{flex-shrink:0;display:grid;grid-auto-flow:column;grid-auto-columns:minmax(250px,1fr);gap:10px;overflow-x:auto;padding-bottom:4px;min-width:0}
+.rcol{border:1px solid var(--line);border-radius:var(--r);background:var(--s1);display:flex;flex-direction:column;min-width:0}
+.rcol.fu{border-color:var(--acc)}
+.rcol header{padding:8px 10px;border-bottom:1px solid var(--line);display:flex;gap:8px;align-items:baseline;flex-wrap:wrap}
+.rcol header b{font-family:var(--mono);font-size:12px}
+.rcol header span{color:var(--mid);font-size:12.5px}
+.rstats{display:grid;grid-template-columns:auto 1fr;gap:3px 10px;padding:8px 10px;font-size:12px;color:var(--dim)}
+.rstats b{color:var(--fg);font-weight:400}
+.rstats .ok{color:var(--add)}
+.rstats .bad{color:var(--del)}
+.rdiff{margin:0;padding:6px 10px;max-height:230px;overflow:auto;font:11.5px/1.45 var(--mono);border-top:1px solid var(--line);white-space:pre;flex:1}
+.rdiff .a{color:var(--add)}
+.rdiff .r{color:var(--del)}
+.rdiff .h{color:var(--dim)}
+.rcol footer{padding:8px 10px;border-top:1px solid var(--line);display:flex;gap:6px;flex-wrap:wrap}
+.rwhy{padding:8px 10px;border-top:1px solid var(--line);font-size:12.5px;max-height:160px;overflow:auto}
+.rfuse{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:12px;padding:10px 12px;border:1px dashed var(--line2);border-radius:var(--r);font-size:12.5px;color:var(--mid)}
+
+/* Goal and runs chips, popovers */
+.gpop,.rpop{width:340px;padding:12px}
+.gpop textarea{width:100%;min-height:64px;resize:vertical}
+.gpop .row,.rpop .row{display:flex;gap:8px;align-items:center;margin-top:8px;flex-wrap:wrap}
+.rpop .mlist{max-height:240px;overflow:auto;display:flex;flex-direction:column;gap:2px;margin-top:6px}
+.rpop label{display:flex;gap:8px;align-items:center;font-size:12.5px;padding:4px 2px;color:var(--mid)}
+.chip.gchip,.chip.rchip{border-color:var(--acc);color:var(--fg)}
+.goalbar{display:flex;gap:8px;align-items:center;font-size:12px;color:var(--mid);padding:2px 0;min-width:0}
+.goalbar b{color:var(--acc);font-weight:500}
+.goalbar span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}

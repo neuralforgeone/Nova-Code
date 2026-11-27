@@ -15,6 +15,11 @@ import { MEMORY_TOOL, MEMORY_TYPES, memoryFor, memoryPrompt } from "./memory.ts"
 import { BROWSER_PROMPT, BROWSER_TOOLS, BrowserBridge, toolText } from "./browsertools.ts";
 import { z } from "zod";
 import { diffDetail, projectPath, ToolError } from "./tools.ts";
+import { runHooks } from "./hooks.ts";
+import { SKILL_TOOL, loadSkill } from "./skills.ts";
+import { COMMENT_TOOL, lineOf, powerPrompt } from "./power.ts";
+import { commandEnv } from "./session.ts";
+import type { McpServerSpec } from "./protocol.ts";
 
 /** Built-in tools NovaCode allows. Nothing web-facing until the browser milestone. */
 export const SDK_TOOLSET = ["Read", "Edit", "Write", "Glob", "Grep", "Bash", ...(process.platform === "win32" ? ["PowerShell"] : []), "AskUserQuestion", "Agent", "TodoWrite"];
@@ -25,12 +30,53 @@ export function classOf(tool: string): ToolClass {
   if (tool === "Edit" || tool === "Write" || tool === "NotebookEdit") return "edit";
   if (tool === "Bash" || tool === "PowerShell") return "command";
   if (tool === "AskUserQuestion") return "question";
-  // Browser tools are gated by site permissions and take over in the UI, not by approvals.
   // Starting the dev server runs a command from the repo: approved like Bash.
   if (tool === "mcp__nova__dev_server_start") return "command";
-  if (tool.startsWith("mcp__nova__browser_")) return "read";
-  if (tool === "Read" || tool === "Glob" || tool === "Grep" || tool === "TodoWrite" || tool === "Agent") return "read";
+  // Browser tools are gated by site permissions and take over in the UI, not by approvals.
+  if (tool.startsWith("mcp__nova__browser_")) return "browser";
+  if (tool === `mcp__nova__${SKILL_TOOL.name}`) return "skill";
+  if (tool === `mcp__nova__${COMMENT_TOOL.name}`) return "comment";
+  if (tool === "mcp__nova__memory_save") return "other";
+  if (tool.startsWith("mcp__")) return "mcp";
+  if (tool === "Agent") return "subagent";
+  if (tool === "Read" || tool === "Glob" || tool === "Grep" || tool === "TodoWrite") return "read";
   return "other";
+}
+
+/** The SDK's MCP server config for one of the user's servers (secrets from the keychain). */
+export function sdkServer(s: McpServerSpec): Record<string, unknown> {
+  const vars = { ...s.env, ...(s.secretValues ?? {}) };
+  return s.type === "http" ? { type: "http", url: s.url ?? "", headers: vars } : { type: "stdio", command: s.command ?? "", args: s.args ?? [], env: { ...envVarsBase(), ...vars } };
+}
+const envVarsBase = (): Record<string, string> => Object.fromEntries(Object.entries(commandEnv()).filter((e): e is [string, string] => typeof e[1] === "string"));
+
+/**
+ * What a session's SDK options hold besides the engine wiring, as plain data
+ * (unit-tested: this path cannot run without an API key): the built-in tools
+ * the role allows, the user's MCP servers, switched-off tools and the prompt.
+ */
+export function sdkPlan(o: Pick<StartOptions, "role" | "skills" | "mcp" | "browser" | "memory">, memWrite: boolean) {
+  const r = o.role;
+  const tools = SDK_TOOLSET.filter((t) => {
+    if (!r) return true;
+    const c = classOf(t);
+    if (c === "edit") return r.tools.edit;
+    if (c === "command") return r.tools.shell;
+    if (c === "subagent") return r.subagents;
+    if (t === "Read" || t === "Glob" || t === "Grep") return r.tools.read;
+    return true;
+  });
+  const browser = !!o.browser && r?.tools.browser !== false;
+  const allowedServer = (id: string) => !r || r.tools.mcp === "all" || r.tools.mcp.includes(id);
+  const servers = (o.mcp ?? []).filter((s) => allowedServer(s.id) && s.id !== "nova");
+  const disallowed = servers.flatMap((s) => Object.entries(s.tools).filter(([, c]) => !c.on).map(([t]) => `mcp__${s.id}__${t}`));
+  const novaAllowed = [
+    ...(memWrite ? [`mcp__nova__${MEMORY_TOOL.name}`] : []),
+    ...(browser ? BROWSER_TOOLS.map((t) => `mcp__nova__${t.name}`) : []),
+    ...(o.skills?.length ? [`mcp__nova__${SKILL_TOOL.name}`] : []),
+    ...(r?.comments ? [`mcp__nova__${COMMENT_TOOL.name}`] : []),
+  ];
+  return { tools, browser, servers, disallowed, novaAllowed, prompt: powerPrompt(o) };
 }
 
 /** The guard: a file tool's path must stay in the project folder. */
@@ -108,7 +154,7 @@ export class SdkEngine implements Engine {
     this.o = o;
     // SDK error text names the engine it bundles; NovaCode never shows that name.
     this.emit = (e) => emit(e.t === "error" || e.t === "log" ? { ...e, message: unbrand(e.message) } : e);
-    this.policy = new Policy(o.approvals, o.allow);
+    this.policy = new Policy(o.approvals, o.allow, o.role);
     const r = o.resume as { sdk?: string } | undefined;
     this.session = r?.sdk ?? null;
     if (!this.session && o.carry) this.carry = o.carry;
@@ -138,12 +184,18 @@ export class SdkEngine implements Engine {
     const bad = guardPath(this.o.root, tool, input);
     if (bad) return { ok: false, reason: bad };
     const cls = classOf(tool);
-    const cmd = cls === "command" ? String(input.command ?? "") : undefined;
+    const why = this.limit(tool);
+    if (why) return { ok: false, reason: `Refused by NovaCode: ${why}` };
+    const cmd = cls === "command" ? String(input.command ?? "") : cls === "mcp" ? tool : undefined;
     if (!this.policy.needsApproval(cls, cmd)) return { ok: true };
     const id = newId("ap");
     let title = `NovaCode wants to use ${tool}`;
     let detail: StepDetail | undefined;
-    if (cls === "command") {
+    if (cls === "mcp") {
+      const [, server, name] = /^mcp__([^_]+(?:_[^_]+)*?)__(.+)$/.exec(tool) ?? [, "", tool];
+      title = `NovaCode wants to use \`${name}\` from the ${server} MCP server`;
+      detail = { kind: "text", text: JSON.stringify(input, null, 2).slice(0, 4000) };
+    } else if (cls === "command") {
       title = `NovaCode wants to run \`${cmd}\``;
       detail = { kind: "run", command: cmd ?? "", output: "", code: null };
     } else if (cls === "edit") {
@@ -160,7 +212,7 @@ export class SdkEngine implements Engine {
       title = `NovaCode wants to ${!before && tool === "Write" ? "create" : "edit"} \`${rel}\``;
     }
     this.emit({ t: "status", kind: "approve", target: title.replace(/^NovaCode wants to /, "").replace(/`/g, "") });
-    this.emit({ t: "approval", id, tool: cls === "command" ? "command" : "edit", title, detail });
+    this.emit({ t: "approval", id, tool: cls === "command" ? "command" : cls === "mcp" ? "mcp" : "edit", title, detail });
     let d: Decision;
     try {
       d = await this.approvals.wait(id, signal);
@@ -173,6 +225,29 @@ export class SdkEngine implements Engine {
     if (this.policy.remember(d, cls, cmd)) this.emit({ t: "remember", tool: cls === "command" ? "command" : "edit", command: cmd });
     return { ok: true };
   }
+
+  /** Role limits and switched-off MCP tools: why this tool call is refused, or null. */
+  limit(tool: string): string | null {
+    const cls = classOf(tool);
+    if (cls === "mcp") {
+      const m = /^mcp__(.+?)__(.+)$/.exec(tool);
+      const spec = (this.o.mcp ?? []).find((s) => s.id === m?.[1]);
+      if (spec && m) this.policy.addMcpTool(tool, spec.id, spec.tools[m[2]] ?? { on: true, approval: "ask" });
+    }
+    return this.policy.limit(cls, tool) ?? (tool === "mcp__nova__dev_server_start" ? this.policy.limit("command") : null);
+  }
+
+  private hookCtx(signal?: AbortSignal) {
+    return { root: this.o.root, env: commandEnv(), emit: this.emit, signal };
+  }
+
+  /** PostToolUse: after-tool hooks see the result. */
+  postToolUse: HookCallback = async (input, _id, opts) => {
+    if (input.hook_event_name !== "PostToolUse" || !this.o.hooks?.length) return {};
+    const res = (input as { tool_response?: unknown }).tool_response;
+    await runHooks(this.o.hooks, "after_tool", { tool: input.tool_name, input: input.tool_input, result: (typeof res === "string" ? res : JSON.stringify(res ?? "")).slice(0, 20_000) }, this.hookCtx(this.turn?.ctl.signal ?? opts.signal));
+    return {};
+  };
 
   /** The SDK's prompt callback: questions, and anything the hook left to it. */
   private canUseTool: CanUseTool = async (tool, input, opts) => {
@@ -214,11 +289,18 @@ export class SdkEngine implements Engine {
     const bad = guardPath(this.o.root, input.tool_name, ti);
     if (bad) return deny(bad);
     const cls = classOf(input.tool_name);
+    // Role limits first, for every tool: no approval mode or "always" answer gets past them.
+    const why = this.limit(input.tool_name);
+    if (why) return deny(`Refused by NovaCode: ${why}`);
+    if (cls !== "question" && this.o.hooks?.length) {
+      const h = await runHooks(this.o.hooks, "before_tool", { tool: input.tool_name, input: ti }, this.hookCtx(this.turn?.ctl.signal ?? opts.signal));
+      if (h.blocked) return deny(`A before-tool hook blocked this call: ${h.blocked}`);
+    }
     if (cls === "edit") {
       const p = String(ti.file_path ?? ti.notebook_path ?? "");
       if (p) this.mapper.noteBefore(input.tool_use_id, p);
     }
-    if (cls !== "edit" && cls !== "command") return {}; // reads and questions follow the normal flow
+    if (cls !== "edit" && cls !== "command" && cls !== "mcp") return {}; // reads and questions follow the normal flow
     const r = await this.approveCall(input.tool_name, ti, this.turn?.ctl.signal ?? opts.signal);
     if (!r.ok) return deny(r.reason ?? "denied");
     this.cleared.add(input.tool_use_id);
@@ -271,9 +353,28 @@ export class SdkEngine implements Engine {
           }),
         )
       : [];
-    const novaTools = [...memTools, ...browserTools];
+    const plan = sdkPlan(this.o, !!mem?.write);
+    const skillTools = this.o.skills?.length
+      ? [
+          tool(SKILL_TOOL.name, SKILL_TOOL.description, { name: z.string(), reason: z.string() }, async (args) => {
+            const r = await loadSkill(this.o.skills, args.name);
+            return { content: [{ type: "text", text: r.text }], ...(r.ok ? {} : { isError: true }) };
+          }),
+        ]
+      : [];
+    const commentTools = this.o.role?.comments
+      ? [
+          tool(COMMENT_TOOL.name, COMMENT_TOOL.description, { path: z.string(), line: z.number(), body: z.string() }, async (args) => {
+            this.emit({ t: "comment", id: newId("cm"), path: args.path, line: lineOf(args.line), body: args.body });
+            return { content: [{ type: "text", text: "Comment added to the diff." }] };
+          }),
+        ]
+      : [];
+    const novaTools = [...memTools, ...(plan.browser ? browserTools : []), ...skillTools, ...commentTools];
     const nova = novaTools.length ? createSdkMcpServer({ name: "nova", version: "0.1.0", tools: novaTools }) : null;
-    const novaAllowed = [...(mem?.write ? [`mcp__nova__${MEMORY_TOOL.name}`] : []), ...(this.o.browser ? BROWSER_TOOLS.map((t) => `mcp__nova__${t.name}`) : [])];
+    const novaAllowed = plan.novaAllowed;
+    const external = Object.fromEntries(plan.servers.map((s) => [s.id, sdkServer(s)]));
+
     const configDir = path.join(process.env.NOVA_DATA_DIR ?? path.join(this.o.root, ".novacode"), "claude");
     this.inbox = new Inbox();
     const options: Options = {
@@ -281,22 +382,24 @@ export class SdkEngine implements Engine {
       effort: this.o.effort,
       cwd: this.o.root,
       permissionMode: "default",
-      tools: SDK_TOOLSET,
+      tools: plan.tools,
+      ...(plan.disallowed.length ? { disallowedTools: plan.disallowed } : {}),
       settingSources: [],
       settings: { autoCompactEnabled: false },
       env: { ...sdkEnv(process.env, key, configDir), ...envVars(this.o.env) },
-      ...(nova ? { mcpServers: { nova }, allowedTools: novaAllowed } : {}),
+      ...(nova || plan.servers.length ? { mcpServers: { ...(nova ? { nova } : {}), ...external } as Options["mcpServers"], allowedTools: novaAllowed } : {}),
       includePartialMessages: true,
       canUseTool: this.canUseTool,
       // No timeout worth hitting: the hook waits for the user's approval.
-      hooks: { PreToolUse: [{ hooks: [this.preToolUse], timeout: 86_400 }] },
+      hooks: { PreToolUse: [{ hooks: [this.preToolUse], timeout: 86_400 }], PostToolUse: [{ hooks: [this.postToolUse], timeout: 900 }] },
       systemPrompt: {
         type: "preset",
         preset: "claude_code",
         append:
           "You are running inside NovaCode, a desktop coding workspace, and you call yourself NovaCode. Before each group of tool calls, write one short sentence saying what you are about to do." +
           (memIndex ? "\n\n" + memIndex : "") +
-          (this.o.browser ? "\n\n" + BROWSER_PROMPT : ""),
+          (plan.browser ? "\n\n" + BROWSER_PROMPT : "") +
+          (plan.prompt ? "\n\n" + plan.prompt : ""),
       },
       stderr: (s) => this.emit({ t: "log", level: "warn", message: s.trim().slice(0, 500) }),
       ...(this.session ? { resume: this.session } : {}),
@@ -360,9 +463,23 @@ export class SdkEngine implements Engine {
     return out;
   }
 
+  /** Session-start hooks ran (once per engine). */
+  private started = false;
+
   async send(text: string, atts: Attachment[]) {
     let reason: "end" | "interrupted" | "error" = "end";
     this.turnFailed = false;
+    // Same order as NovaCode's own loop: session start once, then prompt submit.
+    if (!this.started) {
+      this.started = true;
+      await runHooks(this.o.hooks, "session_start", {}, this.hookCtx());
+    }
+    const pre = await runHooks(this.o.hooks, "prompt_submit", { prompt: text }, this.hookCtx());
+    if (pre.blocked) {
+      this.emit({ t: "error", kind: "internal", message: `A prompt-submit hook blocked this message: ${pre.blocked}` });
+      this.emit({ t: "done", reason: "error" });
+      return;
+    }
     if (this.o.env?.firstRun && !this.envReady) {
       const ctl = new AbortController();
       this.turn = { done: () => {}, ctl };
@@ -387,6 +504,7 @@ export class SdkEngine implements Engine {
       this.emit({ t: "error", kind: errorKind(e), message: (e as Error).message ?? String(e) });
     }
     if (reason === "end" && this.o.window && this.context / this.o.window >= this.o.compactAt) await this.compact(true).catch(() => {});
+    await runHooks(this.o.hooks, "stop", { result: reason }, this.hookCtx()).catch(() => ({}));
     this.emit({ t: "done", reason });
   }
 

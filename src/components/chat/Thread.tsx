@@ -166,7 +166,7 @@ export function Thread(props: {
           <span class="p" title={rp.it.target}>
             {rp.it.target}
           </span>
-          <span class="m">
+          <span class="m" title={rp.it.meta || undefined}>
             <Meta it={rp.it} frame={frame()} />
           </span>
         </div>
@@ -292,6 +292,16 @@ export function Thread(props: {
             </Match>
             <Match when={it.k === "site" && it}>
               {(s) => <SiteCard id={s().id} origin={s().origin} decision={s().decision} decide={props.decideSite} />}
+            </Match>
+            <Match when={it.k === "comment" && it}>
+              {(c) => (
+                <div class="cmtc" role="note" aria-label={`review comment on ${c().path} line ${c().line}`}>
+                  <button class="lnk2 cmtloc" title="open this line" onClick={() => props.jump(c().path, c().line)}>
+                    {c().path}:{c().line}
+                  </button>
+                  <div class="md" innerHTML={renderMarkdown(c().body)} />
+                </div>
+              )}
             </Match>
             <Match when={it.k === "memory" && it}>
               {(m) => (

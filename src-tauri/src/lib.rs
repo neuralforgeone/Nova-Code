@@ -5,6 +5,7 @@ mod commands;
 mod devserver;
 mod envdetect;
 mod git;
+mod power;
 mod github;
 mod pty;
 mod redact;
@@ -69,6 +70,12 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
             commands::open_project,
+            power::skills_list,
+            power::skills_read,
+            power::skills_import,
+            power::skills_dir,
+            power::repo_config,
+            power::run_branch_delete,
             commands::close_project,
             commands::project_branch,
             commands::list_dir,

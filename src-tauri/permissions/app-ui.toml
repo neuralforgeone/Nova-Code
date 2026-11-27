@@ -5,6 +5,12 @@ identifier = "app-ui"
 description = "Every NovaCode command, for the app's own webviews (main and mini) only."
 permissions = [
   "allow-open-project",
+  "allow-skills-list",
+  "allow-skills-read",
+  "allow-skills-import",
+  "allow-skills-dir",
+  "allow-repo-config",
+  "allow-run-branch-delete",
   "allow-close-project",
   "allow-project-branch",
   "allow-list-dir",

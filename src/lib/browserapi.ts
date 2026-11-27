@@ -24,11 +24,11 @@ export const tauriBrowserApi: BrowserApi = {
     ch.onmessage = cb;
     await invoke("browser_events", { channel: ch });
   },
-  devStart: async (sid, cwd, command, vars, cb) => {
+  devStart: async (sid, cwd, command, vars, cb, env) => {
     const { Channel } = await import("@tauri-apps/api/core");
     const ch = new Channel<Record<string, unknown>>();
     ch.onmessage = cb;
-    await invoke("devserver_start", { sid, cwd, command, vars, channel: ch });
+    await invoke("devserver_start", { sid, cwd, command, vars, envId: env?.id ?? null, secrets: env?.secrets ?? null, channel: ch });
   },
   devStop: (sid) => invoke("devserver_stop", { sid }),
   devRunning: () => invoke("devserver_running"),

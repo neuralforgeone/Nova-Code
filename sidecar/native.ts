@@ -7,7 +7,11 @@ import { Policy, type ToolClass } from "./policy.ts";
 import { makeEnvironment, type Environment } from "./env.ts";
 import { MEMORY_TOOL, memoryPrompt, type MemoryStore } from "./memory.ts";
 import { BROWSER_PROMPT, BROWSER_TOOLS, BROWSER_TOOL_NAMES, BrowserBridge, stepLabel, toolText } from "./browsertools.ts";
-import type { Approvals, Attachment, Decision, Effort, ProjectAllow, StatusKind, StepDetail, StepKind } from "./protocol.ts";
+import type { Approvals, Attachment, Decision, Effort, HookSpec, McpServerSpec, ProjectAllow, RoleSpec, SkillRef, StatusKind, StepDetail, StepKind } from "./protocol.ts";
+import { runHooks } from "./hooks.ts";
+import { McpHub } from "./mcp.ts";
+import { SKILL_TOOL, loadSkill } from "./skills.ts";
+import { COMMENT_TOOL, lineOf, powerPrompt } from "./power.ts";
 import {
   TOOL_SPECS,
   ToolError,
@@ -58,7 +62,10 @@ export interface ModelRequest {
 
 /** One provider's chat call. Adapters stream chunks; the loop does the rest. */
 /** The system prompt for these options (the browser section when the tools are on). */
-const systemFor = (o: { root: string; browser?: boolean }) => SYSTEM_PROMPT(o.root) + (o.browser ? "\n\n" + BROWSER_PROMPT : "");
+const systemFor = (o: { root: string; browser?: boolean; role?: RoleSpec; skills?: SkillRef[] }) => {
+  const extra = powerPrompt(o);
+  return SYSTEM_PROMPT(o.root) + (o.browser && o.role?.tools.browser !== false ? "\n\n" + BROWSER_PROMPT : "") + (extra ? "\n\n" + extra : "");
+};
 
 export interface ChatModel {
   stream(req: ModelRequest): AsyncIterable<Chunk>;
@@ -89,6 +96,11 @@ export interface NativeOptions {
   browser?: boolean;
   /** The environment's dev-server command, for the approval card. */
   devCommand?: string;
+  /** Settings › Agents: the role; its limits are enforced in runCall. */
+  role?: RoleSpec;
+  skills?: SkillRef[];
+  mcp?: McpServerSpec[];
+  hooks?: HookSpec[];
 }
 
 export const SYSTEM_PROMPT = (root: string) =>
@@ -108,7 +120,17 @@ const CLASS: Record<string, ToolClass> = {
   write_file: "edit",
   run_command: "command",
   ask_user: "question",
+  memory_save: "other",
+  [SKILL_TOOL.name]: "skill",
+  [COMMENT_TOOL.name]: "comment",
 };
+
+/** The approval-layer class of a native tool call. */
+export function nativeClass(name: string): ToolClass {
+  if (name.startsWith("mcp__")) return "mcp";
+  if (BROWSER_TOOL_NAMES.has(name)) return "browser";
+  return CLASS[name] ?? "other";
+}
 
 const STEP: Record<string, { kind: StepKind; status: StatusKind }> = {
   read_file: { kind: "read", status: "read" },
@@ -136,7 +158,7 @@ export class NativeEngine implements Engine {
     this.model = model;
     this.o = o;
     this.emit = emit;
-    this.policy = new Policy(o.approvals, o.allow);
+    this.policy = new Policy(o.approvals, o.allow, o.role);
     this.history = o.history?.length ? [...o.history] : [{ role: "system", content: systemFor(o) }];
     // A resumed history gets a fresh system message: the memory index (and the
     // switches) are this start's, never the ones saved with an older run.
@@ -155,9 +177,42 @@ export class NativeEngine implements Engine {
     return this.environment.fs;
   }
 
-  private toolList(): readonly ToolSpec[] {
-    const base: ToolSpec[] = this.o.memory?.write ? [...TOOL_SPECS, MEMORY_TOOL] : [...TOOL_SPECS];
-    return this.o.browser ? [...base, ...(BROWSER_TOOLS as unknown as ToolSpec[])] : base;
+  /** The tools the model sees: what the role allows (runCall refuses the rest anyway). */
+  toolList(): readonly ToolSpec[] {
+    const ok = (name: string) => !this.policy.limit(nativeClass(name), name);
+    const base: ToolSpec[] = [...TOOL_SPECS].filter((t) => ok(t.name));
+    if (this.o.memory?.write) base.push(MEMORY_TOOL);
+    if (this.o.browser && this.o.role?.tools.browser !== false) base.push(...(BROWSER_TOOLS as unknown as ToolSpec[]));
+    if (this.o.skills?.length) base.push(SKILL_TOOL as unknown as ToolSpec);
+    if (this.o.role?.comments) base.push(COMMENT_TOOL as unknown as ToolSpec);
+    for (const [full, t] of this.hub.tools) if (ok(full)) base.push({ name: full, description: `[${t.server}] ${t.tool.description}`.slice(0, 1000), parameters: t.tool.inputSchema });
+    return base;
+  }
+
+  private hub = new McpHub();
+  private powerReady = false;
+
+  /** First turn only: connects the MCP servers and runs the session-start hooks. */
+  private async initPower(signal: AbortSignal) {
+    if (this.powerReady) return;
+    this.powerReady = true;
+    const servers = (this.o.mcp ?? []).filter((s) => this.policy.roleAllowsServer(s.id));
+    if (servers.length) {
+      await this.hub.connect(servers, this.o.env, this.o.root, (s, r) => {
+        const id = newId("mc");
+        this.emit({ t: "step", id, kind: "mcp", target: `connect ${s.name}` });
+        this.emit({ t: "step_end", id, ok: r.ok, meta: r.ok ? r.text : "error", detail: { kind: "text", text: r.text } });
+      });
+      for (const [full, t] of this.hub.tools) {
+        const spec = servers.find((s) => s.id === t.server);
+        this.policy.addMcpTool(full, t.server, spec?.tools[t.tool.name] ?? { on: true, approval: "ask" });
+      }
+    }
+    await runHooks(this.o.hooks, "session_start", {}, this.hookCtx(signal));
+  }
+
+  private hookCtx(signal?: AbortSignal) {
+    return { root: this.o.root, env: this.o.env, emit: this.emit, signal };
   }
 
   private bridge = new BrowserBridge((e) => this.emit(e));
@@ -243,6 +298,7 @@ export class NativeEngine implements Engine {
   }
   close() {
     this.interrupt();
+    this.hub.close();
   }
 
   private checkpoint() {
@@ -273,6 +329,17 @@ export class NativeEngine implements Engine {
       this.ctl = null;
     }
     this.ready = true;
+    {
+      const ctl = (this.ctl = new AbortController());
+      await this.initPower(ctl.signal).catch((e) => this.emit({ t: "log", level: "warn", message: `setup failed: ${e}` }));
+      const h = await runHooks(this.o.hooks, "prompt_submit", { prompt: text }, this.hookCtx(ctl.signal));
+      this.ctl = null;
+      if (h.blocked || ctl.signal.aborted) {
+        if (h.blocked) this.emit({ t: "error", kind: "internal", message: `A prompt-submit hook blocked this message: ${h.blocked}` });
+        this.emit({ t: "done", reason: ctl.signal.aborted ? "interrupted" : "error" });
+        return;
+      }
+    }
     // A carried-over thread that would not leave room for the turn is compacted first.
     if (this.o.window && this.lastContext / this.o.window >= this.o.compactAt) {
       await this.compact(true).catch((e) => this.emit({ t: "log", level: "warn", message: `compact before the turn failed: ${e}` }));
@@ -312,6 +379,7 @@ export class NativeEngine implements Engine {
     if (reason === "end" && this.o.window && this.lastContext / this.o.window >= this.o.compactAt) {
       await this.compact(true).catch((e) => this.emit({ t: "log", level: "warn", message: `auto-compact failed: ${e}` }));
     }
+    await runHooks(this.o.hooks, "stop", { result: reason }, this.hookCtx()).catch(() => ({}));
     this.emit({ t: "done", reason });
   }
 
@@ -392,13 +460,83 @@ export class NativeEngine implements Engine {
     return { text, calls, output };
   }
 
-  /** Runs one tool call with approvals; returns what goes back to the model. */
+  /**
+   * The gate every tool call passes: role limits and switched-off MCP tools
+   * first (no approval mode gets past them), then before-tool hooks, then
+   * the call with its approvals, then after-tool hooks.
+   */
   private async runCall(call: ToolCall, signal: AbortSignal): Promise<string> {
+    const cls = nativeClass(call.name);
+    const why = this.policy.limit(cls, call.name) ?? (call.name === "dev_server_start" ? this.policy.limit("command") : null);
+    if (why) {
+      const id = newId("st");
+      const a = call.args ?? {};
+      const kind: StepKind = STEP[call.name]?.kind ?? (cls === "browser" ? "browse" : cls === "mcp" ? "mcp" : "skill");
+      this.emit({ t: "step", id, kind, target: str(a.command ?? a.path ?? a.pattern ?? a.url ?? call.name) || call.name });
+      this.emit({ t: "step_end", id, ok: false, meta: this.policy.role && cls !== "mcp" ? `not allowed in ${this.policy.role.name}` : "switched off", detail: { kind: "text", text: why } });
+      return `Refused by NovaCode: ${why}`;
+    }
+    if (cls !== "question" && this.o.hooks?.length) {
+      const h = await runHooks(this.o.hooks, "before_tool", { tool: call.name, input: call.args }, this.hookCtx(signal));
+      if (signal.aborted) throw new Interrupted();
+      if (h.blocked) return `A before-tool hook blocked this call: ${h.blocked}`;
+    }
+    const out = await this.runTool(call, signal);
+    if (cls !== "question" && this.o.hooks?.length) await runHooks(this.o.hooks, "after_tool", { tool: call.name, input: call.args, result: out.slice(0, 20_000) }, this.hookCtx(signal));
+    return out;
+  }
+
+  private async runMcp(call: ToolCall, signal: AbortSignal): Promise<string> {
+    const t = this.hub.tools.get(call.name);
+    if (!t) return `Unknown MCP tool ${call.name}.`;
+    const id = newId("st");
+    const server = this.o.mcp?.find((x) => x.id === t.server)?.name ?? t.server;
+    const target = `${server} · ${t.tool.name}`;
+    this.emit({ t: "status", kind: "run", target });
+    this.emit({ t: "step", id, kind: "mcp", target });
+    const args = (call.args ?? {}) as Record<string, unknown>;
+    if (this.policy.needsApproval("mcp", call.name)) {
+      const d = await this.askApproval("mcp", `NovaCode wants to use \`${t.tool.name}\` from the ${server} MCP server`, { kind: "text", text: JSON.stringify(args, null, 2).slice(0, 4000) }, signal);
+      this.emit({ t: "status", kind: "run", target });
+      if (d === "deny") return this.denied(id, "The user denied this MCP tool call. Do not retry it; carry on without it or ask.");
+      this.policy.remember(d, "mcp", call.name);
+    }
+    try {
+      const r = await t.client.callTool(t.tool.name, args, signal);
+      this.emit({ t: "step_end", id, ok: !r.isError, meta: (r.text.split("\n")[0] ?? "").slice(0, 60) || (r.isError ? "error" : "ok"), detail: { kind: "text", text: r.text.slice(0, 8000) } });
+      return r.isError ? `Error from the MCP tool: ${r.text}` : r.text || "(no output)";
+    } catch (e) {
+      if (signal.aborted) {
+        this.emit({ t: "step_end", id, ok: false, meta: "stopped" });
+        throw new Interrupted();
+      }
+      const msg = (e as Error).message;
+      this.emit({ t: "step_end", id, ok: false, meta: "failed", detail: { kind: "text", text: msg } });
+      return `Error: ${msg}`;
+    }
+  }
+
+  /** Runs one tool call with approvals; returns what goes back to the model. */
+  private async runTool(call: ToolCall, signal: AbortSignal): Promise<string> {
     const a = call.args ?? {};
     const root = this.o.root;
     if (call.name === "ask_user") return this.ask(call, signal);
     if (call.name === MEMORY_TOOL.name) return this.saveMemory(call);
     if (BROWSER_TOOL_NAMES.has(call.name)) return this.runBrowser(call, signal);
+    if (call.name.startsWith("mcp__")) return this.runMcp(call, signal);
+    if (call.name === SKILL_TOOL.name) {
+      const id = newId("st");
+      const reason = str(a.reason);
+      this.emit({ t: "status", kind: "skill", target: str(a.name) });
+      this.emit({ t: "step", id, kind: "skill", target: str(a.name) });
+      const r = await loadSkill(this.o.skills, str(a.name));
+      this.emit({ t: "step_end", id, ok: r.ok, meta: r.ok ? (reason.length > 60 ? reason.slice(0, 58) + "…" : reason || "loaded") : "not found", detail: { kind: "text", text: r.ok ? `Why: ${reason || "(no reason given)"}\nFrom: ${r.skill!.dir} (${r.skill!.scope})` : r.text } });
+      return r.text;
+    }
+    if (call.name === COMMENT_TOOL.name) {
+      this.emit({ t: "comment", id: newId("cm"), path: str(a.path), line: lineOf(a.line), body: str(a.body) });
+      return "Comment added to the diff.";
+    }
     const meta = STEP[call.name];
     if (!meta) return `Unknown tool ${call.name}. Use one of: ${TOOL_SPECS.map((t) => t.name).join(", ")}.`;
     const target = call.name === "run_command" ? str(a.command) : call.name === "grep" || call.name === "glob" ? str(a.pattern) : str(a.path);
@@ -456,7 +594,7 @@ export class NativeEngine implements Engine {
     return msg;
   }
 
-  private async askApproval(tool: "edit" | "command", title: string, detail: StepDetail, signal: AbortSignal) {
+  private async askApproval(tool: "edit" | "command" | "mcp", title: string, detail: StepDetail, signal: AbortSignal) {
     const id = newId("ap");
     this.emit({ t: "status", kind: "approve", target: title.replace(/^NovaCode wants to /, "").replace(/`/g, "") });
     this.emit({ t: "approval", id, tool, title, detail });
@@ -534,7 +672,7 @@ export class NativeEngine implements Engine {
       this.ctl = null;
     }
     this.history = [
-      { role: "system", content: SYSTEM_PROMPT(this.o.root) },
+      { role: "system", content: systemFor(this.o) },
       { role: "user", content: `Summary of the conversation so far (older turns were compacted):\n${summary.trim()}` },
       { role: "assistant", content: "Understood. I will continue from this summary." },
     ];

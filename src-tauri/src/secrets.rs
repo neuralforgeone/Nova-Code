@@ -28,7 +28,9 @@ fn id_ok(s: &str, max: usize) -> bool {
 
 /// A secret variable of an environment, as `env:<env id>:<NAME>`.
 pub fn env_account(env: &str, name: &str) -> Result<String, String> {
-    let name_ok = !name.is_empty() && name.len() <= 128 && !name.starts_with(|c: char| c.is_ascii_digit()) && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+    // MCP servers' secrets may be HTTP headers (X-Api-Key), so they may hold dashes.
+    let dash = env.starts_with("mcp-");
+    let name_ok = !name.is_empty() && name.len() <= 128 && !name.starts_with(|c: char| c.is_ascii_digit()) && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || (dash && c == '-'));
     if id_ok(env, 64) && name_ok {
         Ok(format!("env:{env}:{name}"))
     } else {

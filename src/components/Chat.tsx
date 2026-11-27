@@ -3,6 +3,7 @@
 // The agent itself runs in the sidecar (src/lib/chat.ts).
 
 import { For, Show, createEffect, createSignal, on, onCleanup, onMount, type JSX } from "solid-js";
+import { RunsPanel } from "./Runs";
 import { isRetired, prLine } from "../lib/sessions";
 import type { Chat as ChatStore } from "../lib/chat";
 import { ENV_TYPES } from "../lib/envcfg";
@@ -87,7 +88,12 @@ function ChatView(props: { app: AppState; chat: ChatStore }): JSX.Element {
   onCleanup(() => document.removeEventListener("keydown", onKey));
 
   const cur = () => chat.current();
-  const fresh = () => !chat.thread().items.some((i) => i.k === "user");
+  const fresh = () => !chat.thread().items.some((i) => i.k === "user") && !meta()?.multi;
+  const eff = () => app.sessions.effectiveAgent(chat.sid);
+  const role = () => (meta() ? app.sessions.roleOf(meta()!) : null);
+  /** A multi-run waiting for a pick shows the compare view instead of a thread. */
+  const comparing = () => !!meta()?.multi && !meta()!.multi!.picked;
+  const parent = () => (meta()?.runOf ? app.sessions.meta(meta()!.runOf!) : undefined);
   return (
     <div class="chatcol" ref={host}>
       <div class="sky">
@@ -107,6 +113,34 @@ function ChatView(props: { app: AppState; chat: ChatStore }): JSX.Element {
         </div>
         <div class="skytext">
           <h1>{meta()?.title ?? "New session"}</h1>
+          <Show when={chat.goal()}>
+            {(g) => (
+              <div class="goalbar" role="status" aria-label="session goal">
+                <b>{g().state === "met" ? "goal met" : g().state === "limit" ? "goal · stopped at the limit" : g().state === "stopped" ? "goal · paused" : "goal"}</b>
+                <span title={g().text}>{g().text}</span>
+                <b>
+                  turn {Math.min(g().turns + (g().state === "active" && chat.thread().running ? 1 : 0), g().limit)} of {g().limit}
+                </b>
+              </div>
+            )}
+          </Show>
+          <Show when={parent()}>
+            {(p) => (
+              <div class="goalbar" role="status">
+                <b>{meta()!.fusion ? "fusion run" : `run r${meta()!.runNo}`}</b>
+                <span>of “{p().title}”</span>
+                <button class="lnk2" onClick={() => void app.sessions.open(p().id)}>
+                  back to compare
+                </button>
+              </div>
+            )}
+          </Show>
+          <Show when={meta()?.tag === "scheduled"}>
+            <div class="goalbar" role="status">
+              <b>scheduled</b>
+              <span>started by a scheduled task</span>
+            </div>
+          </Show>
           {/* One row that truncates: model, effort, approvals, environment, branch. */}
           <div class="meta one">
             <Show when={meta()?.pr}>
@@ -132,11 +166,14 @@ function ChatView(props: { app: AppState; chat: ChatStore }): JSX.Element {
                   <span title={`model ${c().model.name}`}>
                     model <b>{c().model.name}</b>
                   </span>
-                  <span title={`effort ${app.settings().agent.effort}`}>
-                    effort <b>{app.settings().agent.effort}</b>
+                  <span title={`agent role ${role()?.name ?? "Build"}`}>
+                    agent <b>{role()?.name ?? "Build"}</b>
                   </span>
-                  <span title={`approvals ${app.settings().agent.approvals}`}>
-                    approvals <b>{app.settings().agent.approvals}</b>
+                  <span title={`effort ${eff().effort}`}>
+                    effort <b>{eff().effort}</b>
+                  </span>
+                  <span title={`approvals ${eff().approvals}`}>
+                    approvals <b>{eff().approvals}</b>
                   </span>
                 </>
               )}
@@ -164,6 +201,10 @@ function ChatView(props: { app: AppState; chat: ChatStore }): JSX.Element {
           </div>
         </div>
       </div>
+      <Show when={comparing()}>
+        <RunsPanel app={app} parentId={chat.sid} />
+      </Show>
+      <Show when={!comparing()}>
       <Thread
         chat={chat}
         jump={jump}
@@ -173,11 +214,18 @@ function ChatView(props: { app: AppState; chat: ChatStore }): JSX.Element {
         decideSite={(id, d) => app.browser.decideSite(id, d)}
       />
       <StatusLine status={chat.thread().status} tokens={chat.thread().tokens} mine={chat.thread().running} />
+      </Show>
       <Show when={fresh() && meta()}>{(m) => <EnvBar app={app} meta={m()} />}</Show>
       <Show
-        when={isRetired(meta())}
+        when={isRetired(meta()) || comparing() || !!meta()?.runOf}
         fallback={<Composer app={app} chat={chat} />}
       >
+        <Show when={comparing() || meta()?.runOf}>
+          <div class="retired" role="status">
+            <span>{comparing() ? "Compare the runs, then keep one to continue in this session." : "A run takes no messages of its own. Keep it from the compare view to continue with it."}</span>
+          </div>
+        </Show>
+        <Show when={isRetired(meta())}>
         <div class="retired" role="status">
           <span>
             Merged #{meta()!.pr!.number}. Its worktree was removed.
@@ -192,6 +240,7 @@ function ChatView(props: { app: AppState; chat: ChatStore }): JSX.Element {
             new session from {meta()?.base ?? "main"}
           </button>
         </div>
+        </Show>
       </Show>
     </div>
   );

@@ -52,6 +52,7 @@ function harness(o: { url?: string; testExternal?: string | null; dev?: boolean 
       inject: (_sid, e) => void injected.push(e),
       addExtra: (x) => void extras.push(x),
       currentSid: () => "s1",
+      titleOf: (sid) => (sid === "s1" ? "the first session" : "another"),
       devFor: async () => ({ cwd: "C:/w/wt", command: "npm run dev", vars: {} }),
       showTab: () => {},
       showDevLogs: () => {},
@@ -137,9 +138,10 @@ describe("the agent's browser calls", () => {
     expect(r.ok).toBe(false);
     expect(h.settings().sites["https://bad.example"]).toBe("block");
     // Blocked now: no new card.
-    const before = h.injected.length;
+    const cards = () => h.injected.filter((e) => e.t === "site").length;
+    const before = cards();
     expect((await h.call("browser_navigate", { url: "https://bad.example/again" })).ok).toBe(false);
-    expect(h.injected.length).toBe(before);
+    expect(cards()).toBe(before);
   });
 
   it("a click that lands on another site asks before the next page call", async () => {
@@ -202,6 +204,35 @@ describe("the agent's browser calls", () => {
     // The next run may use it again.
     h.b.runEnded("s1");
     expect((await h.call("browser_snapshot")).ok).toBe(true);
+  });
+
+  it("waits on the user show as waiting states, not as work", async () => {
+    const h = harness();
+    const p = h.call("browser_navigate", { url: "https://docs.example.com/" });
+    for (let i = 0; i < 4; i++) await tick();
+    expect(h.injected.filter((e) => e.t === "status").pop()).toMatchObject({ kind: "approve", target: "https://docs.example.com" });
+    h.b.decideSite((h.injected.find((e) => e.t === "site") as { id: string }).id, "once");
+    await p;
+    h.b.takeOver();
+    const q = h.call("browser_snapshot");
+    await tick();
+    expect(h.injected.filter((e) => e.t === "status").pop()).toMatchObject({ kind: "hold", target: "Waiting for you to hand back the browser" });
+    h.b.handBack();
+    await q;
+  });
+
+  it("the browser belongs to one session; another waits with Browser busy", async () => {
+    const h = harness();
+    await h.call("browser_navigate", { url: "http://127.0.0.1:4317/login" });
+    expect(h.b.owner()).toBe("s1");
+    let done = false;
+    const other = h.b.handle({ sid: "s2", t: "browser_call", id: "x1", op: "browser_snapshot", args: {} } as never).then(() => (done = true));
+    for (let i = 0; i < 4; i++) await tick();
+    expect(done).toBe(false);
+    expect(h.injected.filter((e) => e.t === "status").pop()).toMatchObject({ kind: "hold", target: "Browser busy with the first session" });
+    h.b.runEnded("s1");
+    await other;
+    expect(h.b.owner()).toBe("s2");
   });
 
   it("the switch off answers every call with why", async () => {

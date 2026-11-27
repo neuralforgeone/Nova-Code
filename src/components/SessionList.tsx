@@ -19,7 +19,8 @@ export function SessionList(props: { app: AppState }): JSX.Element {
   const [renaming, setRenaming] = createSignal<string | null>(null);
   const [menuFor, setMenuFor] = createSignal<{ id: string; x: number; y: number } | null>(null);
 
-  const mine = createMemo(() => s.list().filter((m) => m.project === app.projectRoot()));
+  // A multi-run's runs show in its compare view, not as sessions of their own.
+  const mine = createMemo(() => s.list().filter((m) => m.project === app.projectRoot() && !m.runOf));
   const shown = createMemo(() => {
     const f = q().trim().toLowerCase();
     return mine()
@@ -129,6 +130,12 @@ export function SessionList(props: { app: AppState }): JSX.Element {
                         {s.metaLine(m)}
                         <Show when={changesText(m.changes).uncommitted}>
                           <span class="unc"> · {changesText(m.changes).uncommitted} uncommitted</span>
+                        </Show>
+                        <Show when={m.tag === "scheduled"}>
+                          <span class="tag2">scheduled</span>
+                        </Show>
+                        <Show when={m.multi && !m.multi.picked}>
+                          <span class="tag2">{m.multi!.runs.length} runs</span>
                         </Show>
                         <Show when={m.branch}>
                           <span class="sbr"> · {m.branch}</span>

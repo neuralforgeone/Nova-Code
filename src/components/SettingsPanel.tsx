@@ -1,7 +1,13 @@
-// Settings stub (ctrl ,): Appearance and Keyboard shortcuts only. The full
-// 15-section settings page from the mockup comes in later milestones.
+// Settings (ctrl ,): the sections in lib/setreg.ts, with search. The mockup's
+// sections that are not here yet are listed in docs/POWER.md.
 
-import { For, Show, onCleanup, onMount, type JSX } from "solid-js";
+import { For, Show, createMemo, createSignal, onCleanup, onMount, type JSX } from "solid-js";
+import { searchSections, type SettingsSection } from "../lib/setreg";
+import { AgentsSettings } from "./AgentsSettings";
+import { SkillsSettings } from "./SkillsSettings";
+import { McpSettings } from "./McpSettings";
+import { HooksSettings } from "./HooksSettings";
+import { ScheduledSettings } from "./ScheduledSettings";
 import { displayCombo } from "../lib/keybindings";
 import { SCROLLBACK } from "../lib/settings";
 import { APPROVALS, EFFORTS } from "../../sidecar/protocol.ts";
@@ -29,6 +35,17 @@ export function SettingsPanel(props: { app: AppState }): JSX.Element {
   void app.terms.loadShells();
   const prevFocus = document.activeElement as HTMLElement | null;
   let done!: HTMLButtonElement;
+  const [q, setQ] = createSignal("");
+  const found = createMemo(() => searchSections(q()));
+  const groups = createMemo(() => {
+    const out: { name: string; items: SettingsSection[] }[] = [];
+    for (const it of found()) {
+      const g = out.find((x) => x.name === it.group);
+      if (g) g.items.push(it);
+      else out.push({ name: it.group, items: [it] });
+    }
+    return out;
+  });
 
   // Capture phase: runs before the palette's own Esc handler, so an Esc meant
   // for the palette (open on top of settings) leaves settings open.
@@ -48,36 +65,37 @@ export function SettingsPanel(props: { app: AppState }): JSX.Element {
     <div class="set" role="dialog" aria-label="settings">
       <nav class="setnav" aria-label="settings sections">
         <div class="sh">settings</div>
-        <div class="sgh">GENERAL</div>
-        <button aria-current={section() === "appearance"} onClick={() => setSection("appearance")}>
-          Appearance
-        </button>
-        <button aria-current={section() === "keys"} onClick={() => setSection("keys")}>
-          Keyboard shortcuts
-        </button>
-        <div class="sgh">AI</div>
-        <button aria-current={section() === "providers"} onClick={() => setSection("providers")}>
-          Providers
-        </button>
-        <button aria-current={section() === "agent"} onClick={() => setSection("agent")}>
-          Agent
-        </button>
-        <button aria-current={section() === "memory"} onClick={() => setSection("memory")}>
-          Memory
-        </button>
-        <div class="sgh">WORKSPACE</div>
-        <button aria-current={section() === "envs"} onClick={() => setSection("envs")}>
-          Environments
-        </button>
-        <button aria-current={section() === "browser"} onClick={() => setSection("browser")}>
-          Browser
-        </button>
-        <button aria-current={section() === "git"} onClick={() => setSection("git")}>
-          Git &amp; GitHub
-        </button>
-        <button aria-current={section() === "terminal"} onClick={() => setSection("terminal")}>
-          Terminal
-        </button>
+        <input
+          class="sin setq"
+          placeholder="search settings"
+          aria-label="search settings"
+          value={q()}
+          onInput={(e) => setQ(e.currentTarget.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && found()[0]) setSection(found()[0].id);
+            if (e.key === "Escape" && q()) {
+              e.stopPropagation();
+              setQ("");
+            }
+          }}
+        />
+        <For each={groups()}>
+          {(g) => (
+            <>
+              <div class="sgh">{g.name}</div>
+              <For each={g.items}>
+                {(it) => (
+                  <button aria-current={section() === it.id} onClick={() => setSection(it.id)}>
+                    {it.title}
+                  </button>
+                )}
+              </For>
+            </>
+          )}
+        </For>
+        <Show when={!found().length}>
+          <div class="noresult">No setting matches “{q()}”.</div>
+        </Show>
       </nav>
       <div class="setbody">
         <Show when={section() === "appearance"}>
@@ -205,6 +223,21 @@ export function SettingsPanel(props: { app: AppState }): JSX.Element {
               <span>{Math.round(app.settings().agent.compactAt * 100)}%</span>
             </div>
           </div>
+        </Show>
+        <Show when={section() === "agents"}>
+          <AgentsSettings app={app} />
+        </Show>
+        <Show when={section() === "skills"}>
+          <SkillsSettings app={app} />
+        </Show>
+        <Show when={section() === "mcp"}>
+          <McpSettings app={app} />
+        </Show>
+        <Show when={section() === "hooks"}>
+          <HooksSettings app={app} />
+        </Show>
+        <Show when={section() === "scheduled"}>
+          <ScheduledSettings app={app} />
         </Show>
         <Show when={section() === "terminal"}>
           <h2>Terminal</h2>

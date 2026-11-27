@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-skills-read"
+description = "Enables the skills_read command without any pre-configured scope."
+commands.allow = ["skills_read"]
+
+[[permission]]
+identifier = "deny-skills-read"
+description = "Denies the skills_read command without any pre-configured scope."
+commands.deny = ["skills_read"]

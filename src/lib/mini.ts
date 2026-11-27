@@ -41,7 +41,7 @@ export function snapshot(s: Sessions): MiniSnapshot {
   const now = performance.now();
   const sessions = s
     .list()
-    .filter((m) => !m.archived)
+    .filter((m) => !m.archived && !m.runOf)
     .sort((a, b) => b.updatedAt - a.updatedAt)
     .slice(0, 30)
     .map((m): MiniSession => {

@@ -299,6 +299,76 @@ function constFixStep(step: number, file: string, read: string): Turn | null {
 }
 
 /** Index of the assistant message being produced in the current user turn. */
+/**
+ * M6 scripts: the Review role's comments, skills, MCP tools, and a role that
+ * may not edit. Returns undefined when none applies.
+ */
+function powerStep(step: number, lastUser: string, messages: Msg[], tools: readonly { name: string }[]): Turn | null | undefined {
+  const has = (n: string) => tools.some((t) => t.name === n);
+  const lastResult = step > 0 ? ([...messages].reverse().find((m) => m.role === "tool")?.content ?? "") : "";
+  // Review: one comment per magic number on an added line of the attached diff.
+  if (has("comment_on_diff") && /\breview\b/i.test(lastUser)) {
+    if (step === 0) {
+      const found = diffLines(lastUser).filter((l) => /from_secs\(60\)|\b(5|10|3)\b.*attempts/.test(l.text)).slice(0, 2);
+      if (!found.length) return { text: "I read the changes and found nothing to comment on. Verdict: looks good." };
+      return {
+        text: "Reading the changes and leaving comments where something needs a fix.",
+        calls: found.map((f) => ({ name: "comment_on_diff", args: { path: f.path, line: f.line, body: /from_secs/.test(f.text) ? "The window is a bare `60`. Name it (`const WINDOW: Duration = Duration::from_secs(60);`) so the limit and its window read together." : "The limit is a literal here. Keep it in one named constant so the tests and the code cannot drift apart." } })),
+      };
+    }
+    return { text: "Verdict: the change works, with the comments above to address before merging." };
+  }
+  // Skills: a message that names an enabled skill loads it first.
+  if (has("load_skill")) {
+    const listed = [...(messages[0]?.content ?? "").matchAll(/^- ([\w.-]+): /gm)].map((m) => m[1]);
+    const name = listed.find((n) => lastUser.toLowerCase().includes(n.toLowerCase()));
+    if (name) {
+      if (step === 0) return { text: `Loading the ${name} skill first.`, calls: [{ name: "load_skill", args: { name, reason: `the task asks for ${name}` } }] };
+      const first = lastResult.split("\n").find((l) => l.trim() && !l.startsWith("#") && !l.startsWith("(folder")) ?? "";
+      return { text: `I followed the ${name} skill. Its first instruction: "${first.trim()}".` };
+    }
+  }
+  // MCP: "use the echo tool", "check the token", "add 2 and 3".
+  const mcp = tools.filter((t) => t.name.startsWith("mcp__")).map((t) => t.name);
+  if (mcp.length && /\b(mcp|echo|token|add \d)/i.test(lastUser)) {
+    if (step === 0) {
+      const pick = /token/i.test(lastUser) ? mcp.find((n) => n.endsWith("__token_check")) : /add \d/i.test(lastUser) ? mcp.find((n) => n.endsWith("__add")) : mcp.find((n) => n.endsWith("__echo"));
+      if (!pick) return { text: "None of the connected MCP tools fits that." };
+      const nums = [...lastUser.matchAll(/\d+/g)].map((m) => +m[0]);
+      const args = pick.endsWith("__add") ? { a: nums[0] ?? 2, b: nums[1] ?? 3 } : pick.endsWith("__echo") ? { text: /say (.+)$/i.exec(lastUser)?.[1]?.trim() ?? "hello from NovaCode" } : {};
+      return { text: "Asking the MCP server.", calls: [{ name: pick, args }] };
+    }
+    return { text: `The MCP tool answered: ${lastResult.split("\n")[0]}` };
+  }
+  return undefined;
+}
+
+/** Added lines of a unified diff with their new-file line numbers. */
+function diffLines(text: string): { path: string; line: number; text: string }[] {
+  const out: { path: string; line: number; text: string }[] = [];
+  let path = "";
+  let n = 0;
+  for (const l of text.split("\n")) {
+    const f = /^\+\+\+ (?:b\/)?(.+)$/.exec(l);
+    if (f) {
+      path = f[1].trim();
+      continue;
+    }
+    const h = /^@@ -\d+(?:,\d+)? \+(\d+)/.exec(l);
+    if (h) {
+      n = +h[1];
+      continue;
+    }
+    if (!path || !n) continue;
+    if (l.startsWith("+")) out.push({ path, line: n++, text: l.slice(1) });
+    else if (!l.startsWith("-")) n++;
+  }
+  return out;
+}
+
+/** Variant models give the same task different answers, for multi-run. */
+const VARIANT_MAX: Record<string, number> = { "scripted-strict": 3, "scripted-lenient": 10 };
+
 function stepOf(messages: Msg[]): number {
   let n = 0;
   for (let i = messages.length - 1; i >= 0; i--) {
@@ -344,8 +414,15 @@ export class ScriptedModel implements ChatModel {
 
     await sleep(this.pace * 12, signal);
     const step = stepOf(messages);
-    let turn: Turn | null;
-    if (/\b(check|test|verify|try)\b.*\b(login|sign-?in) page/i.test(lastUser) && req.tools.some((t) => t.name === "browser_navigate")) {
+    let turn: Turn | null | undefined;
+    const refused = step > 0 && /^Refused by NovaCode/.test([...messages].reverse().find((m) => m.role === "tool")?.content ?? "");
+    const fusion = /^Fuse these runs/i.test(lastUser);
+    if (refused) {
+      // A role that may not edit or run commands: the plan, in words.
+      turn = { text: "I cannot make that change in this role, so here is the plan instead:\n\n1. Add `src/limiter.rs` with a fixed-window limiter per IP.\n2. Keep it in `App` and check it first in `login`, returning `429` with the wait time.\n3. Add tests for the limit and for other IPs, then run `cargo test`.\n\nSwitch to Build to make the change." };
+    } else if (!fusion && (turn = powerStep(step, lastUser, messages, req.tools)) !== undefined) {
+      /* an M6 script */
+    } else if (/\b(check|test|verify|try)\b.*\b(login|sign-?in) page/i.test(lastUser) && req.tools.some((t) => t.name === "browser_navigate")) {
       turn = loginCheckStep(step, messages);
     } else if (/^\s*open (https?:\/\/\S+)/i.test(lastUser) && req.tools.some((t) => t.name === "browser_navigate")) {
       // "open <url> in the browser": open it and say what is there.
@@ -357,18 +434,22 @@ export class ScriptedModel implements ChatModel {
           : step === 1 && !/^Error/.test(res)
             ? { text: "Reading it.", calls: [{ name: "browser_snapshot", args: {} }] }
             : { text: /^Error/.test(res) ? `I could not open ${target}: ${res.replace(/^Error:\s*/, "").split("\n")[0]}` : `${target} is open in the Browser tab.` };
-    } else if (/magic number|named const|const for the 60|Duration::from_secs\(60\)/i.test(lastUser)) {
+    } else if (!fusion && /magic number|named const|const for the 60|Duration::from_secs\(60\)/i.test(lastUser)) {
       // A failing lint check or a review comment sent back from the pull request.
       const file = /([\w./-]+\.rs)/.exec(lastUser)?.[1] ?? "src/limiter.rs";
       const read = step >= 1 ? ([...messages].reverse().find((m) => m.role === "tool" && m.name === "read_file")?.content ?? "") : "";
       turn = constFixStep(step, file, read);
-    } else if (/rate.?limit/i.test(lastUser)) {
+    } else if (/rate.?limit/i.test(lastUser) || fusion) {
       const answer = messages.find((m) => m.role === "tool" && m.name === "ask_user")?.content ?? "";
-      const max = /\b10\b/.test(answer) ? 10 : 5;
+      // Variants and fusion skip the question: their limit is set.
+      const preset = fusion ? fusedMax(lastUser) : VARIANT_MAX[req.model];
+      const max = preset ?? (/\b10\b/.test(answer) ? 10 : 5);
       const lastResult = [...messages].reverse().find((m) => m.role === "tool")?.content ?? "";
       const readTest = [...messages].reverse().find((m) => m.role === "tool" && m.name === "read_file" && m.content.includes("fn form("));
       const testFile = readTest ? readTest.content.split("\n").map((l) => l.replace(/^\s*\d+\t/, "")).join("\n") : "";
-      turn = rateLimitStep(step, { max, lastResult, testFile });
+      turn = rateLimitStep(preset !== undefined && step >= 2 ? step + 1 : step, { max, lastResult, testFile });
+      if (fusion && turn && !turn.calls?.length && /exit code: 0/.test(lastResult))
+        turn = { text: `Fused the runs into one change.\n\n**Why:** the runs differ only in the limit (${[...new Set(limitsIn(lastUser))].join(", ")} attempts per minute). I kept the shared limiter, wiring and tests, and took ${max} per minute: the middle value, strict enough for sign-in and gentle on shared office IPs. All tests pass.` };
       // A denied edit ends the script politely.
       if (/^Denied by the user/.test(lastResult) && step > 0) turn = { text: "Understood, I left that change out. Tell me how you would like the limit to work instead." };
     } else if (/^\s*remember\b/i.test(lastUser) && req.tools.some((t) => t.name === "memory_save")) {
@@ -385,6 +466,11 @@ export class ScriptedModel implements ChatModel {
       };
     }
     if (!turn) turn = { text: "Done." };
+    // Session goals: the last reply of a turn says whether the goal is met.
+    if (!turn.calls?.length && /GOAL: met/.test(lastUser)) {
+      const met = /tests pass|Fused the runs|followed the|MCP tool answered|plan instead/i.test(turn.text);
+      turn = { ...turn, text: `${turn.text}\n\nGOAL: ${met ? "met" : "not met: the scripted demo model only knows its one demo task, so the rest of the goal is still open"}` };
+    }
     if (turn.thinking) yield* words(turn.thinking, "thinking", this.pace / 3);
     if (turn.text) yield* words(turn.text, "text", this.pace);
     for (const c of turn.calls ?? []) {
@@ -396,4 +482,17 @@ export class ScriptedModel implements ChatModel {
   }
 }
 
-export const SCRIPTED_MODELS = [{ id: "scripted-demo", name: "Scripted demo", window: 200_000 }];
+/** The limits named in a fusion prompt's diffs ("N attempts per minute"). */
+function limitsIn(text: string): number[] {
+  return [...text.matchAll(/(\d+) attempts per minute/g)].map((m) => +m[1]);
+}
+function fusedMax(text: string): number {
+  const v = [...new Set(limitsIn(text))].sort((a, b) => a - b);
+  return v.length ? v[Math.floor((v.length - 1) / 2)] : 5;
+}
+
+export const SCRIPTED_MODELS = [
+  { id: "scripted-demo", name: "Scripted demo", window: 200_000 },
+  { id: "scripted-strict", name: "Scripted strict (3 per minute)", window: 200_000 },
+  { id: "scripted-lenient", name: "Scripted lenient (10 per minute)", window: 200_000 },
+];

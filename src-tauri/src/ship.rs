@@ -251,7 +251,37 @@ pub fn range_diff(root: &Path, base: &str, worktree: bool) -> Result<String, Str
     } else {
         c.arg(format!("{mb}..HEAD"));
     }
-    Ok(String::from_utf8_lossy(&run(c)?).into_owned())
+    let mut out = String::from_utf8_lossy(&run(c)?).into_owned();
+    if worktree {
+        out.push_str(&untracked_diff(root));
+    }
+    Ok(out)
+}
+
+/// New files git does not track yet, as new-file diffs (an agent's new
+/// module is part of its change). Big and binary files are left out.
+pub fn untracked_diff(root: &Path) -> String {
+    let mut c = git(root);
+    c.args(["ls-files", "--others", "--exclude-standard", "-z"]);
+    let Ok(list) = run(c) else { return String::new() };
+    let mut out = String::new();
+    for rel in String::from_utf8_lossy(&list).split('\0').filter(|s| !s.is_empty()).take(200) {
+        let p = root.join(rel);
+        let Ok(meta) = std::fs::metadata(&p) else { continue };
+        if !meta.is_file() || meta.len() > 512 * 1024 {
+            continue;
+        }
+        let mut d = git(root);
+        // --no-index exits 1 when the files differ, which they always do here.
+        d.args(["diff", "--no-color", "--no-ext-diff", "--no-index", "-U3", "--", "/dev/null", rel]);
+        if let Ok(o) = d.output() {
+            let text = String::from_utf8_lossy(&o.stdout);
+            if !text.contains("Binary files") {
+                out.push_str(&text);
+            }
+        }
+    }
+    out
 }
 
 /// Subjects of this branch's commits since `base`, oldest first.
@@ -612,6 +642,10 @@ mod tests {
         assert_eq!(b.branch.as_deref(), Some("nova/x"));
         assert_eq!((b.ahead, b.since_base, b.upstream), (1, 1, None));
         assert!(range_diff(p, "main", false).unwrap().contains("+b"));
+        // The worktree diff also shows files git does not track yet.
+        std::fs::write(p.join("new.rs"), "fn fresh() {}\n").unwrap();
+        let wt = range_diff(p, "main", true).unwrap();
+        assert!(wt.contains("+++ b/new.rs") && wt.contains("+fn fresh() {}"), "{wt}");
         assert_eq!(log_since(p, "main"), vec!["Add b".to_string()]);
     }
 

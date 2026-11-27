@@ -22,6 +22,17 @@ export const SDK_TOOLS: Record<string, { kind: StepKind; status: StatusKind; fie
   WebFetch: { kind: "browse", status: "browse", field: "url" },
 };
 
+/** MCP tools as steps: skills, browser, the user's servers. null: no row (a comment card shows instead). */
+export function mcpStep(name: string, input: Record<string, unknown>): { kind: StepKind; status: StatusKind; target: string } | null | undefined {
+  if (!name.startsWith("mcp__")) return undefined;
+  if (name === "mcp__nova__comment_on_diff") return null;
+  if (name === "mcp__nova__load_skill") return { kind: "skill", status: "skill", target: String(input.name ?? "") };
+  if (name.startsWith("mcp__nova__browser_") || name === "mcp__nova__dev_server_start") return { kind: "browse", status: "browse", target: name.slice(11) };
+  if (name === "mcp__nova__memory_save") return { kind: "skill", status: "think", target: "memory" };
+  const m = /^mcp__(.+?)__(.+)$/.exec(name);
+  return { kind: "mcp", status: "run", target: m ? `${m[1]} · ${m[2]}` : name };
+}
+
 export interface MapperDeps {
   /** Project root, to show paths relative to it. */
   root: string;
@@ -159,6 +170,13 @@ export class SdkMapper {
         const prev = this.steps.get(String(b.id));
         this.steps.set(String(b.id), { name, input, before: prev?.before, path: prev?.path });
         if (info?.kind === "agent") this.subagents.set(String(b.id), target || "subagent");
+        const mc = mcpStep(name, input);
+        if (mc === null) continue;
+        if (mc) {
+          out.push({ t: "status", kind: mc.status, target: mc.target });
+          out.push({ t: "step", id: String(b.id), kind: mc.kind, target: mc.target });
+          continue;
+        }
         out.push({ t: "status", kind: info?.status ?? "think", target });
         out.push({ t: "step", id: String(b.id), kind: info?.kind ?? "skill", target: target || name });
       }
@@ -207,6 +225,10 @@ export class SdkMapper {
   private describe(s: { name: string; input: Record<string, unknown>; before?: string; path?: string }, text: string, ok: boolean): { meta: string; detail?: StepDetail } {
     const kind = SDK_TOOLS[s.name]?.kind;
     if (!ok) return { meta: text.length > 60 ? text.slice(0, 58) + "…" : text || "failed", detail: { kind: "text", text } };
+    if (s.name === "mcp__nova__load_skill") {
+      const why = String(s.input.reason ?? "");
+      return { meta: why.length > 60 ? why.slice(0, 58) + "…" : why || "loaded", detail: { kind: "text", text: `Why: ${why || "(no reason given)"}` } };
+    }
     if (kind === "read") {
       const lines: string[] = [];
       let start = 0;

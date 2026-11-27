@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-skills-import"
+description = "Enables the skills_import command without any pre-configured scope."
+commands.allow = ["skills_import"]
+
+[[permission]]
+identifier = "deny-skills-import"
+description = "Denies the skills_import command without any pre-configured scope."
+commands.deny = ["skills_import"]

@@ -8,6 +8,7 @@ import { makeEnvironment } from "./env.ts";
 import { fromRemember, memoryFor } from "./memory.ts";
 import { listMuseModels, MuseEngine } from "./muse.ts";
 import { NativeEngine } from "./native.ts";
+import { probe } from "./mcp.ts";
 import type { AgentCommand, AgentEvent, StartOptions } from "./protocol.ts";
 import { SCRIPTED_MODELS, ScriptedModel } from "./scripted.ts";
 
@@ -151,6 +152,11 @@ export class Session {
         } catch (e) {
           this.emit({ t: "error", kind: "internal", message: (e as Error).message });
         }
+        return;
+      }
+      case "mcp_probe": {
+        const r = await probe(cmd.server, commandEnv(), cmd.root);
+        this.emit({ t: "mcp_status", id: cmd.id, ...r });
         return;
       }
       case "browser_result": {

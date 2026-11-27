@@ -35,6 +35,8 @@ export const VERB: Record<StatusKind, [keyof typeof GLY, string]> = {
   ask: ["wait", "Waiting for your answer"],
   approve: ["wait", "Waiting for your approval"],
   pick: ["wait", "Waiting for you to pick a run"],
+  multi: ["agent", "Running in parallel on"],
+  hold: ["wait", ""],
 };
 
 const shortT = (t: string) => (t.length > 52 ? "…" + t.slice(-50) : t);
@@ -68,7 +70,8 @@ export function StatusLine(props: { status: Status | null; tokens: number; mine:
       () => props.status && [props.status.kind, props.status.target],
       (v, prev) => {
         if (!v || !props.status || !verb) return;
-        const text = VERB[props.status.kind][1];
+        // A hold names its own wait ("Waiting for you to hand back the browser").
+        const text = props.status.kind === "hold" ? props.status.target : VERB[props.status.kind][1];
         // Waiting states say it all; the card above shows what is asked.
         const t = isWaiting(props.status.kind) ? "" : shortT(props.status.target);
         if (!prev || prev[0] !== v[0]) decode(verb, text, 200);
@@ -79,7 +82,7 @@ export function StatusLine(props: { status: Status | null; tokens: number; mine:
   return (
     <Show when={props.status}>
       {(st) => (
-        <div class="agstat" data-g={isWaiting(st().kind) ? "wait" : g()} role="status" aria-live="polite" aria-label={`${VERB[st().kind][1]} ${st().target}`}>
+        <div class="agstat" data-g={isWaiting(st().kind) ? "wait" : g()} role="status" aria-live="polite" aria-label={st().kind === "hold" ? st().target : `${VERB[st().kind][1]} ${st().target}`}>
           <span class="agi" aria-hidden="true">
             {glyph()}
           </span>
