@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-ship-log"
+description = "Enables the ship_log command without any pre-configured scope."
+commands.allow = ["ship_log"]
+
+[[permission]]
+identifier = "deny-ship-log"
+description = "Denies the ship_log command without any pre-configured scope."
+commands.deny = ["ship_log"]

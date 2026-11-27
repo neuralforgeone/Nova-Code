@@ -6,6 +6,7 @@ import { Interrupted, Waiters, carryIntro, errorKind, estTokens, isNarration, ne
 import { Policy, type ToolClass } from "./policy.ts";
 import { makeEnvironment, type Environment } from "./env.ts";
 import { MEMORY_TOOL, memoryPrompt, type MemoryStore } from "./memory.ts";
+import { BROWSER_PROMPT, BROWSER_TOOLS, BROWSER_TOOL_NAMES, BrowserBridge, stepLabel, toolText } from "./browsertools.ts";
 import type { Approvals, Attachment, Decision, Effort, ProjectAllow, StatusKind, StepDetail, StepKind } from "./protocol.ts";
 import {
   TOOL_SPECS,
@@ -56,6 +57,9 @@ export interface ModelRequest {
 }
 
 /** One provider's chat call. Adapters stream chunks; the loop does the rest. */
+/** The system prompt for these options (the browser section when the tools are on). */
+const systemFor = (o: { root: string; browser?: boolean }) => SYSTEM_PROMPT(o.root) + (o.browser ? "\n\n" + BROWSER_PROMPT : "");
+
 export interface ChatModel {
   stream(req: ModelRequest): AsyncIterable<Chunk>;
 }
@@ -81,6 +85,10 @@ export interface NativeOptions {
   allow?: ProjectAllow;
   /** Run the environment's setup steps before the first turn. */
   envFirstRun?: boolean;
+  /** The built-in browser tools (Settings › Browser). */
+  browser?: boolean;
+  /** The environment's dev-server command, for the approval card. */
+  devCommand?: string;
 }
 
 export const SYSTEM_PROMPT = (root: string) =>
@@ -129,10 +137,10 @@ export class NativeEngine implements Engine {
     this.o = o;
     this.emit = emit;
     this.policy = new Policy(o.approvals, o.allow);
-    this.history = o.history?.length ? [...o.history] : [{ role: "system", content: SYSTEM_PROMPT(o.root) }];
+    this.history = o.history?.length ? [...o.history] : [{ role: "system", content: systemFor(o) }];
     // A resumed history gets a fresh system message: the memory index (and the
     // switches) are this start's, never the ones saved with an older run.
-    if (this.history[0]?.role === "system") this.history[0] = { role: "system", content: SYSTEM_PROMPT(o.root) };
+    if (this.history[0]?.role === "system") this.history[0] = { role: "system", content: systemFor(o) };
     if (!o.history?.length && o.carry) {
       this.history.push({ role: "user", content: carryIntro(o.carry) }, { role: "assistant", content: "Understood. I will continue from there." });
       this.lastContext = estTokens(JSON.stringify(this.history));
@@ -148,7 +156,36 @@ export class NativeEngine implements Engine {
   }
 
   private toolList(): readonly ToolSpec[] {
-    return this.o.memory?.write ? [...TOOL_SPECS, MEMORY_TOOL] : TOOL_SPECS;
+    const base: ToolSpec[] = this.o.memory?.write ? [...TOOL_SPECS, MEMORY_TOOL] : [...TOOL_SPECS];
+    return this.o.browser ? [...base, ...(BROWSER_TOOLS as unknown as ToolSpec[])] : base;
+  }
+
+  private bridge = new BrowserBridge((e) => this.emit(e));
+  browserResult(id: string, a: { ok: boolean; text: string; page?: { origin: string; text: string } }) {
+    this.bridge.resolve(id, a);
+  }
+
+  /** One browser tool call: the UI runs it; page text comes back marked untrusted. */
+  private async runBrowser(call: ToolCall, signal: AbortSignal): Promise<string> {
+    if (!this.o.browser) return "The browser is turned off for this session (Settings › Browser).";
+    const a = (call.args ?? {}) as Record<string, unknown>;
+    const id = newId("st");
+    const target = stepLabel(call.name, a);
+    this.emit({ t: "status", kind: "browse", target });
+    this.emit({ t: "step", id, kind: "browse", target });
+    // Starting the dev server runs a command from the repo: it is approved like run_command.
+    if (call.name === "dev_server_start") {
+      const cmd = this.o.devCommand ?? "";
+      if (this.policy.needsApproval("command", cmd || "dev server")) {
+        const d = await this.askApproval("command", `NovaCode wants to start the dev server${cmd ? `: \`${cmd}\`` : " (the command detected from the project)"}`, { kind: "run", command: cmd || "dev server", output: "", code: null }, signal);
+        this.emit({ t: "status", kind: "browse", target });
+        if (d === "deny") return this.denied(id, "The user did not let the dev server start. Do not start it; ask them to start it or carry on without it.");
+        if (this.policy.remember(d, "command", cmd || "dev server")) this.emit({ t: "remember", tool: "command", command: cmd || "dev server" });
+      }
+    }
+    const r = await this.bridge.call(call.name as never, a, signal);
+    this.emit({ t: "step_end", id, ok: r.ok, meta: r.ok ? (r.text.split("\n")[0] ?? "").slice(0, 60) : "failed", detail: { kind: "text", text: toolText(r).slice(0, 4000) } });
+    return toolText(r);
   }
 
   /** Loads the memory index into the system prompt, once per engine. */
@@ -199,7 +236,7 @@ export class NativeEngine implements Engine {
     this.answers.resolve(id, a);
   }
   clear() {
-    this.history = [{ role: "system", content: SYSTEM_PROMPT(this.o.root) }];
+    this.history = [{ role: "system", content: systemFor(this.o) }];
     this.policy.reset();
     this.lastContext = 0;
     this.checkpoint();
@@ -361,6 +398,7 @@ export class NativeEngine implements Engine {
     const root = this.o.root;
     if (call.name === "ask_user") return this.ask(call, signal);
     if (call.name === MEMORY_TOOL.name) return this.saveMemory(call);
+    if (BROWSER_TOOL_NAMES.has(call.name)) return this.runBrowser(call, signal);
     const meta = STEP[call.name];
     if (!meta) return `Unknown tool ${call.name}. Use one of: ${TOOL_SPECS.map((t) => t.name).join(", ")}.`;
     const target = call.name === "run_command" ? str(a.command) : call.name === "grep" || call.name === "glob" ? str(a.pattern) : str(a.path);

@@ -13,7 +13,9 @@ export type Item =
   | { k: "divider"; id: string; before: number; after: number; auto: boolean }
   | { k: "error"; id: string; kind: string; message: string }
   | { k: "note"; id: string; text: string }
-  | { k: "memory"; id: string; name: string; scope: "global" | "project"; updated: boolean };
+  | { k: "memory"; id: string; name: string; scope: "global" | "project"; updated: boolean }
+  | { k: "shot"; id: string; file: string; caption: string; url?: string }
+  | { k: "site"; id: string; origin: string; decision?: "once" | "always" | "block" };
 
 export interface Status {
   kind: StatusKind;
@@ -112,6 +114,13 @@ export function reduce(s: ThreadState, e: AgentEvent, now: number): ThreadState 
       };
     case "memory":
       return { ...s, items: [...s.items, { k: "memory", id: uid("m"), name: e.name, scope: e.scope, updated: e.updated }] };
+    case "shot":
+      return { ...s, items: [...s.items, { k: "shot", id: e.id, file: e.file, caption: e.caption, url: e.url }] };
+    case "site": {
+      // The answer updates the card in place.
+      if (s.items.some((i) => i.k === "site" && i.id === e.id)) return { ...s, items: s.items.map((i) => (i.k === "site" && i.id === e.id ? { ...i, decision: e.decision } : i)) };
+      return { ...s, items: [...s.items, { k: "site", id: e.id, origin: e.origin, decision: e.decision }] };
+    }
     case "checkpoint":
       return { ...s, resume: e.state };
     case "error":

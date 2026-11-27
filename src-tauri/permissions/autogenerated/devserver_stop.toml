@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-devserver-stop"
+description = "Enables the devserver_stop command without any pre-configured scope."
+commands.allow = ["devserver_stop"]
+
+[[permission]]
+identifier = "deny-devserver-stop"
+description = "Denies the devserver_stop command without any pre-configured scope."
+commands.deny = ["devserver_stop"]

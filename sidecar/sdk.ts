@@ -12,6 +12,7 @@ import type { Approvals, Attachment, Decision, Effort, StartOptions, StepDetail 
 import { SdkMapper } from "./sdkmap.ts";
 import { envVars, makeEnvironment } from "./env.ts";
 import { MEMORY_TOOL, MEMORY_TYPES, memoryFor, memoryPrompt } from "./memory.ts";
+import { BROWSER_PROMPT, BROWSER_TOOLS, BrowserBridge, toolText } from "./browsertools.ts";
 import { z } from "zod";
 import { diffDetail, projectPath, ToolError } from "./tools.ts";
 
@@ -24,6 +25,10 @@ export function classOf(tool: string): ToolClass {
   if (tool === "Edit" || tool === "Write" || tool === "NotebookEdit") return "edit";
   if (tool === "Bash" || tool === "PowerShell") return "command";
   if (tool === "AskUserQuestion") return "question";
+  // Browser tools are gated by site permissions and take over in the UI, not by approvals.
+  // Starting the dev server runs a command from the repo: approved like Bash.
+  if (tool === "mcp__nova__dev_server_start") return "command";
+  if (tool.startsWith("mcp__nova__browser_")) return "read";
   if (tool === "Read" || tool === "Glob" || tool === "Grep" || tool === "TodoWrite" || tool === "Agent") return "read";
   return "other";
 }
@@ -227,11 +232,9 @@ export class SdkEngine implements Engine {
     const mem = memoryFor(this.o);
     const memIndex = mem ? memoryPrompt(mem.read ? await mem.store.index().catch(() => "") : "", mem.write) : "";
     // The memory tool runs in this process; the SDK sees it as an MCP tool.
-    const nova = mem?.write
-      ? createSdkMcpServer({
-          name: "nova",
-          version: "0.1.0",
-          tools: [
+    // Memory and browser tools run in this process; the SDK sees them as MCP tools.
+    const memTools = mem?.write
+      ? [
             tool(
               MEMORY_TOOL.name,
               MEMORY_TOOL.description,
@@ -246,9 +249,31 @@ export class SdkEngine implements Engine {
                 }
               },
             ),
-          ],
-        })
-      : null;
+        ]
+      : [];
+    const shape: Record<string, Record<string, z.ZodTypeAny>> = {
+      dev_server_start: {},
+      browser_navigate: { url: z.string() },
+      browser_snapshot: {},
+      browser_click: { ref: z.string() },
+      browser_type: { ref: z.string(), text: z.string(), submit: z.boolean().optional() },
+      browser_press: { key: z.string() },
+      browser_scroll: { direction: z.enum(["up", "down"]) },
+      browser_wait_for: { text: z.string(), timeout_ms: z.number().optional() },
+      browser_screenshot: { caption: z.string() },
+      browser_console: {},
+    };
+    const browserTools = this.o.browser
+      ? BROWSER_TOOLS.map((t) =>
+          tool(t.name, t.description, shape[t.name], async (args) => {
+            const r = await this.bridge.call(t.name as never, args as Record<string, unknown>, this.browserSignal.signal);
+            return { content: [{ type: "text", text: toolText(r) }], ...(r.ok ? {} : { isError: true }) };
+          }),
+        )
+      : [];
+    const novaTools = [...memTools, ...browserTools];
+    const nova = novaTools.length ? createSdkMcpServer({ name: "nova", version: "0.1.0", tools: novaTools }) : null;
+    const novaAllowed = [...(mem?.write ? [`mcp__nova__${MEMORY_TOOL.name}`] : []), ...(this.o.browser ? BROWSER_TOOLS.map((t) => `mcp__nova__${t.name}`) : [])];
     const configDir = path.join(process.env.NOVA_DATA_DIR ?? path.join(this.o.root, ".novacode"), "claude");
     this.inbox = new Inbox();
     const options: Options = {
@@ -260,7 +285,7 @@ export class SdkEngine implements Engine {
       settingSources: [],
       settings: { autoCompactEnabled: false },
       env: { ...sdkEnv(process.env, key, configDir), ...envVars(this.o.env) },
-      ...(nova ? { mcpServers: { nova }, allowedTools: [`mcp__nova__${MEMORY_TOOL.name}`] } : {}),
+      ...(nova ? { mcpServers: { nova }, allowedTools: novaAllowed } : {}),
       includePartialMessages: true,
       canUseTool: this.canUseTool,
       // No timeout worth hitting: the hook waits for the user's approval.
@@ -270,7 +295,8 @@ export class SdkEngine implements Engine {
         preset: "claude_code",
         append:
           "You are running inside NovaCode, a desktop coding workspace, and you call yourself NovaCode. Before each group of tool calls, write one short sentence saying what you are about to do." +
-          (memIndex ? "\n\n" + memIndex : ""),
+          (memIndex ? "\n\n" + memIndex : "") +
+          (this.o.browser ? "\n\n" + BROWSER_PROMPT : ""),
       },
       stderr: (s) => this.emit({ t: "log", level: "warn", message: s.trim().slice(0, 500) }),
       ...(this.session ? { resume: this.session } : {}),
@@ -382,6 +408,12 @@ export class SdkEngine implements Engine {
     if (!this.q && !this.session) return;
     await this.runTurn("/compact");
     await this.refreshUsage();
+  }
+
+  private bridge = new BrowserBridge((e) => this.emit(e));
+  private browserSignal = new AbortController();
+  browserResult(id: string, a: { ok: boolean; text: string; page?: { origin: string; text: string } }) {
+    this.bridge.resolve(id, a);
   }
 
   interrupt() {

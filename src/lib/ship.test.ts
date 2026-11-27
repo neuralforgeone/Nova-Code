@@ -2,7 +2,7 @@ import { createRoot } from "solid-js";
 import { describe, expect, it } from "vitest";
 import { DEFAULT_AGENT, type AgentSettings } from "./agentcfg";
 import { DEFAULT_GIT, apiOk, prefixOk, sanitizeGit, webBase, type GitSettings } from "./gitcfg";
-import { checkFollowUp, checkState, commentFollowUp, createShip, duration, summarize, threadText, trimLog } from "./ship";
+import { checkFollowUp, checkState, commentFollowUp, createShip, duration, notPassingText, summarize, threadText, trimLog } from "./ship";
 import { metaLine, prLine, restoreList, type SessionMeta } from "./sessions";
 import { createDrafts, type Check, type Pr, type ShipApi } from "./shipapi";
 
@@ -166,6 +166,10 @@ describe("pull request state words", () => {
     expect(prLine(summarize(pr({ mergeableState: "dirty" }), [], "nova", "nova-api"))).toBe("PR #12 · merge conflicts");
     expect(metaLine(meta({ pr: { ...s, state: "merged" } }), undefined, 0)).toBe("merged #12 · just now");
     expect(duration(cs[0])).toBe("1 m 5 s");
+    expect(notPassingText([check("a", "in_progress", null), check("b", "queued", null), check("c", "in_progress", null)])).toBe("3 checks still running");
+    expect(notPassingText(cs)).toBe("1 failing, 1 running");
+    expect(notPassingText([check("a", "completed", "failure"), check("bb", "completed", "failure")])).toBe("2 checks failing");
+    expect(notPassingText([check("a", "in_progress", null)])).toBe("1 check still running");
     expect(restoreList({ sessions: [{ ...meta(), pr: s }] })[0].pr).toEqual(s);
     expect(restoreList({ sessions: [{ ...meta(), pr: { number: "x" } }] })[0].pr).toBeUndefined();
   });

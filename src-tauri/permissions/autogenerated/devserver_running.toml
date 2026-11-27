@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-devserver-running"
+description = "Enables the devserver_running command without any pre-configured scope."
+commands.allow = ["devserver_running"]
+
+[[permission]]
+identifier = "deny-devserver-running"
+description = "Denies the devserver_running command without any pre-configured scope."
+commands.deny = ["devserver_running"]

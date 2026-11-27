@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-env-tools"
+description = "Enables the env_tools command without any pre-configured scope."
+commands.allow = ["env_tools"]
+
+[[permission]]
+identifier = "deny-env-tools"
+description = "Denies the env_tools command without any pre-configured scope."
+commands.deny = ["env_tools"]

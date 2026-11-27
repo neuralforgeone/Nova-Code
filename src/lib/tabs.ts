@@ -1,7 +1,7 @@
 // Editor tab state, kept free of the DOM so it is easy to test. A tab is
 // either a file (the editable document) or a diff (HEAD vs. the work tree).
 
-export type TabKind = "file" | "diff";
+export type TabKind = "file" | "diff" | "browser";
 
 export interface Tab {
   id: string;

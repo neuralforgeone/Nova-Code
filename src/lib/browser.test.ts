@@ -1,0 +1,240 @@
+import { createRoot } from "solid-js";
+import { describe, expect, it } from "vitest";
+import type { AgentEvent, BrowserOp, Envelope } from "../../sidecar/protocol.ts";
+import { createBrowser, type BrowserAnswer, type BrowserApi, type Extra } from "./browser";
+import { addressOf, DEFAULT_BROWSER, isLocalOrigin, sanitizeBrowser, siteVerdict, type BrowserSettings } from "./browsercfg";
+
+const SNAP = { url: "http://127.0.0.1:4317/login", title: "Sign in", lines: ['textbox "Email" [ref=e1]', 'textbox "Password" [ref=e2] (password)', 'button "Sign in" [ref=e3]'] };
+
+function harness(o: { url?: string; testExternal?: string | null; dev?: boolean } = {}) {
+  let settings: BrowserSettings = { ...DEFAULT_BROWSER, sites: {} };
+  const cdp: { method: string; params: Record<string, unknown> }[] = [];
+  const answers: { sid: string; id: string; a: BrowserAnswer }[] = [];
+  const injected: AgentEvent[] = [];
+  const extras: Extra[] = [];
+  let page = o.url ?? "http://127.0.0.1:4317/login";
+  let passwordField = true;
+  let devCb: ((e: Record<string, unknown>) => void) | null = null;
+  const api: BrowserApi = {
+    open: async (url) => void (page = url),
+    place: async () => {},
+    close: async () => {},
+    cdp: async (method, params) => {
+      cdp.push({ method, params });
+      if (method !== "Runtime.evaluate") return {};
+      const ex = String(params.expression);
+      const v = (x: unknown) => ({ result: { value: JSON.stringify(x) } });
+      if (ex.includes("data-nova-ref") && ex.includes("lines")) return v({ ...SNAP, url: page });
+      if (ex.includes("location.href, title")) return v({ url: page, title: "Sign in", ready: "complete" });
+      if (ex.includes("getBoundingClientRect") && ex.includes("scrollIntoView")) return v({ x: 100, y: 200, tag: "INPUT", type: ex.includes('"e2"') && passwordField ? "password" : "email", label: "Email" });
+      if (ex.includes("innerText") && ex.includes("includes")) return v(ex.includes("Signed in"));
+      return v(true);
+    },
+    screenshot: async (sid) => ({ file: `${sid}/1.png`, url: "data:image/png;base64,AA==" }),
+    shotRead: async () => "data:image/png;base64,AA==",
+    openExternal: async () => {},
+    clearData: async () => {},
+    testExternal: async () => o.testExternal ?? null,
+    events: async () => {},
+    devStart: async (_sid, _cwd, _cmd, _vars, cb) => {
+      devCb = cb;
+      if (o.dev !== false) queueMicrotask(() => cb({ sid: "s1", stream: "out", line: "nova-api web: listening on http://127.0.0.1:4317", url: "http://127.0.0.1:4317" }));
+    },
+    devStop: async () => {},
+    devRunning: async () => ["s9"],
+  };
+  const b = createRoot(() =>
+    createBrowser({
+      api,
+      settings: () => settings,
+      setSettings: (s) => (settings = s),
+      answer: async (sid, id, a) => void answers.push({ sid, id, a }),
+      inject: (_sid, e) => void injected.push(e),
+      addExtra: (x) => void extras.push(x),
+      currentSid: () => "s1",
+      devFor: async () => ({ cwd: "C:/w/wt", command: "npm run dev", vars: {} }),
+      showTab: () => {},
+      showDevLogs: () => {},
+      toast: () => {},
+      covered: () => false,
+      sleep: () => new Promise((r) => setTimeout(r, 0)),
+    }),
+  );
+  b.setHost({ x: 300, y: 80, w: 900, h: 600 });
+  let n = 0;
+  const call = async (op: BrowserOp, args: Record<string, unknown> = {}) => {
+    const id = `c${++n}`;
+    await b.handle({ sid: "s1", t: "browser_call", id, op, args } as Envelope<Extract<AgentEvent, { t: "browser_call" }>>);
+    return answers.find((x) => x.id === id)!.a;
+  };
+  return { b, call, cdp, answers, injected, extras, settings: () => settings, setPassword: (v: boolean) => (passwordField = v), devCb: () => devCb, setPage: (u: string) => (page = u) };
+}
+
+const tick = () => new Promise((r) => setTimeout(r, 0));
+
+describe("site rules", () => {
+  it("allow this computer, ask or follow the user's rules elsewhere", () => {
+    const s = { ...DEFAULT_BROWSER, sites: { "https://docs.example.com": "allow" as const, "https://bad.example": "block" as const } };
+    expect(siteVerdict("http://localhost:4317/login", s)).toBe("allow");
+    expect(siteVerdict("http://127.0.0.1:8080/", s)).toBe("allow");
+    expect(siteVerdict("http://app.localhost/", s)).toBe("allow");
+    expect(siteVerdict("https://docs.example.com/x", s)).toBe("allow");
+    expect(siteVerdict("https://bad.example/", s)).toBe("block");
+    expect(siteVerdict("https://new.example/", s)).toBe("ask");
+    expect(siteVerdict("https://new.example/", { ...s, askNewSites: false })).toBe("allow");
+    expect(siteVerdict("file:///C:/x.html", s)).toBe("block");
+    // The test-only override treats one local origin as external.
+    expect(isLocalOrigin("http://127.0.0.1:4318", "http://127.0.0.1:4318")).toBe(false);
+    expect(siteVerdict("http://127.0.0.1:4318/", s, "http://127.0.0.1:4318")).toBe("ask");
+  });
+
+  it("sanitize settings and addresses", () => {
+    expect(sanitizeBrowser(undefined)).toEqual(DEFAULT_BROWSER);
+    expect(sanitizeBrowser({ sites: { "https://ok.example": "allow", "nope": "allow", "https://x.example/path": "block" }, cookies: "forever" })).toMatchObject({ sites: { "https://ok.example": "allow" }, cookies: "session" });
+    expect(addressOf("localhost:4317/login")).toBe("http://localhost:4317/login");
+    expect(addressOf("example.com")).toBe("https://example.com");
+    expect(addressOf("javascript:alert(1)")).toBeNull();
+  });
+});
+
+describe("the agent's browser calls", () => {
+  it("dev server, open, snapshot, type, wait and screenshot", async () => {
+    const h = harness();
+    expect(await h.call("dev_server_start")).toMatchObject({ ok: true, text: "The dev server is running at http://127.0.0.1:4317" });
+    expect((await h.call("browser_navigate", { url: "http://127.0.0.1:4317/login" })).ok).toBe(true);
+    const snap = await h.call("browser_snapshot");
+    expect(snap.page?.text).toContain('textbox "Email" [ref=e1]');
+    expect(snap.page?.origin).toBe("http://127.0.0.1:4317");
+    expect((await h.call("browser_type", { ref: "e1", text: "ada@example.com" })).ok).toBe(true);
+    const pw = await h.call("browser_type", { ref: "e2", text: "correct horse", submit: true });
+    expect(pw.ok).toBe(true);
+    expect(pw.text).not.toContain("correct horse");
+    expect(h.cdp.some((c) => c.method === "Input.insertText" && c.params.text === "correct horse")).toBe(true);
+    expect(h.cdp.some((c) => c.method === "Input.dispatchKeyEvent" && c.params.key === "Enter")).toBe(true);
+    // The visible cursor showed the typing, with the password masked.
+    expect(h.cdp.some((c) => String(c.params.expression ?? "").includes("typing ••••"))).toBe(true);
+    expect((await h.call("browser_wait_for", { text: "Signed in", timeout_ms: 300 })).ok).toBe(true);
+    expect((await h.call("browser_screenshot", { caption: "Sign-in works" })).ok).toBe(true);
+    expect(h.injected).toContainEqual(expect.objectContaining({ t: "shot", file: "s1/1.png", caption: "Sign-in works" }));
+  });
+
+  it("a site off this computer asks first: once, always, block", async () => {
+    const h = harness();
+    const p = h.call("browser_navigate", { url: "https://docs.example.com/" });
+    await tick();
+    await tick();
+    const card = h.injected.find((e) => e.t === "site") as { id: string; origin: string };
+    expect(card.origin).toBe("https://docs.example.com");
+    h.b.decideSite(card.id, "always");
+    expect((await p).ok).toBe(true);
+    expect(h.settings().sites["https://docs.example.com"]).toBe("allow");
+    const q = h.call("browser_navigate", { url: "https://bad.example/" });
+    await tick();
+    await tick();
+    const card2 = h.injected.filter((e) => e.t === "site").pop() as { id: string };
+    h.b.decideSite(card2.id, "block");
+    const r = await q;
+    expect(r.ok).toBe(false);
+    expect(h.settings().sites["https://bad.example"]).toBe("block");
+    // Blocked now: no new card.
+    const before = h.injected.length;
+    expect((await h.call("browser_navigate", { url: "https://bad.example/again" })).ok).toBe(false);
+    expect(h.injected.length).toBe(before);
+  });
+
+  it("a click that lands on another site asks before the next page call", async () => {
+    const h = harness();
+    await h.call("browser_navigate", { url: "http://127.0.0.1:4317/login" });
+    // A link took the page elsewhere.
+    h.setPage("https://elsewhere.example/landing");
+    await h.call("browser_click", { ref: "e3" }).catch(() => {});
+    const p = h.call("browser_snapshot");
+    for (let i = 0; i < 5; i++) await tick();
+    const card = h.injected.filter((e) => e.t === "site").pop() as { id: string; origin: string } | undefined;
+    expect(card?.origin).toBe("https://elsewhere.example");
+    h.b.decideSite(card!.id, "block");
+    const r = await p;
+    expect(r.ok).toBe(false);
+    expect(r.text).toContain("blocked https://elsewhere.example");
+  });
+
+  it("page-authored text (title, element labels) stays inside the page part", async () => {
+    const h = harness();
+    const r = await h.call("browser_navigate", { url: "http://127.0.0.1:4317/login" });
+    expect(r.text).not.toContain("Sign in");
+    expect(r.page?.text).toContain("title: Sign in");
+    const c = await h.call("browser_click", { ref: "e3" });
+    expect(c.text).not.toContain("Email");
+    expect(c.page?.text).toContain("clicked element");
+  });
+
+  it("never types a password into a site that is not on this computer", async () => {
+    const h = harness({ url: "http://127.0.0.1:4318/login", testExternal: "http://127.0.0.1:4318" });
+    const p = h.call("browser_navigate", { url: "http://127.0.0.1:4318/login" });
+    await tick();
+    await tick();
+    h.b.decideSite((h.injected.find((e) => e.t === "site") as { id: string }).id, "once");
+    await p;
+    const r = await h.call("browser_type", { ref: "e2", text: "correct horse" });
+    expect(r.ok).toBe(false);
+    expect(h.cdp.some((c) => c.method === "Input.insertText")).toBe(false);
+  });
+
+  it("take over waits at the next step; stop ends the browser for the run", async () => {
+    const h = harness();
+    await h.call("browser_navigate", { url: "http://127.0.0.1:4317/login" });
+    h.b.takeOver();
+    let done = false;
+    const p = h.call("browser_snapshot").then((a) => ((done = true), a));
+    await tick();
+    expect(done).toBe(false);
+    h.b.handBack();
+    expect((await p).ok).toBe(true);
+    // Stop: this and later calls in the run fail, with a clear message.
+    h.b.takeOver();
+    const q = h.call("browser_click", { ref: "e3" });
+    await tick();
+    h.b.stop();
+    const r = await q;
+    expect(r.ok).toBe(false);
+    expect(r.text).toContain("stopped the browser");
+    expect((await h.call("browser_snapshot")).ok).toBe(false);
+    // The next run may use it again.
+    h.b.runEnded("s1");
+    expect((await h.call("browser_snapshot")).ok).toBe(true);
+  });
+
+  it("the switch off answers every call with why", async () => {
+    const h = harness();
+    h.b.setViewport("mobile");
+    expect(h.settings().viewport).toBe("mobile");
+    const s = h.settings();
+    s.enabled = false;
+    expect((await h.call("browser_snapshot")).text).toContain("turned off");
+  });
+
+  it("a dev server that never prints an address reports its output", async () => {
+    const h = harness({ dev: false });
+    const p = h.call("dev_server_start");
+    await tick();
+    h.devCb()!({ sid: "s1", stream: "err", line: "Error: Cannot find module web/server.mjs" });
+    h.devCb()!({ sid: "s1", exit: true });
+    const r = await p;
+    expect(r.ok).toBe(false);
+    expect(r.page?.text).toContain("Cannot find module");
+  });
+
+  it("dev servers the core still runs after a reload show as running", async () => {
+    const h = harness();
+    await tick();
+    expect(h.b.dev().s9).toMatchObject({ running: true, url: null });
+  });
+
+  it("screenshot to chat and the picker add composer chips", async () => {
+    const h = harness();
+    await h.call("browser_navigate", { url: "http://127.0.0.1:4317/login" });
+    await h.b.screenshotToChat();
+    expect(h.extras[0]).toMatchObject({ image: "s1/1.png" });
+    expect(h.extras[0].label).toContain("127.0.0.1:4317");
+  });
+});

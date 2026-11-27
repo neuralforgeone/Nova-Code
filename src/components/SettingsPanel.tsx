@@ -8,6 +8,7 @@ import { APPROVALS, EFFORTS } from "../../sidecar/protocol.ts";
 import { COMPACT } from "../lib/agentcfg";
 import { Environments } from "./Environments";
 import { GitSettings } from "./GitSettings";
+import { BrowserSettings } from "./BrowserSettings";
 import { MemorySettings } from "./MemorySettings";
 import { Providers } from "./Providers";
 import { ACCENTS, LOOKS, type Look } from "../lib/theme";
@@ -67,6 +68,9 @@ export function SettingsPanel(props: { app: AppState }): JSX.Element {
         <div class="sgh">WORKSPACE</div>
         <button aria-current={section() === "envs"} onClick={() => setSection("envs")}>
           Environments
+        </button>
+        <button aria-current={section() === "browser"} onClick={() => setSection("browser")}>
+          Browser
         </button>
         <button aria-current={section() === "git"} onClick={() => setSection("git")}>
           Git &amp; GitHub
@@ -134,6 +138,9 @@ export function SettingsPanel(props: { app: AppState }): JSX.Element {
               reset all
             </button>
           </div>
+        </Show>
+        <Show when={section() === "browser"}>
+          <BrowserSettings app={app} />
         </Show>
         <Show when={section() === "git"}>
           <GitSettings app={app} />

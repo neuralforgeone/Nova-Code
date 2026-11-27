@@ -11,6 +11,7 @@ import "./styles/workspace.css";
 import "./styles/chat.css";
 import "./styles/sessions.css";
 import "./styles/ship.css";
+import "./styles/browser.css";
 
 // Settings load before the first render, so the saved look and panel sizes are
 // on screen from the first frame (no flash of defaults, no slide into place).

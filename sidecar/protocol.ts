@@ -92,6 +92,12 @@ export type AgentEvent =
   | { t: "models"; provider: string; models: ModelInfo[]; error?: string }
   /** The answer to a `draft` command: text, or why there is none. */
   | { t: "draft"; id: string; text?: string; error?: string }
+  /** The agent wants the browser: the UI runs it and answers with `browser_result`. */
+  | { t: "browser_call"; id: string; op: BrowserOp; args: Record<string, unknown> }
+  /** UI only: a screenshot card in the thread (the file is under app data shots/). */
+  | { t: "shot"; id: string; file: string; caption: string; url?: string }
+  /** UI only: the agent asks to use a site that is not on this computer. */
+  | { t: "site"; id: string; origin: string; decision?: "once" | "always" | "block" }
   | { t: "log"; level: "info" | "warn"; message: string }
   /** The user picked "always in this project": the UI stores it per project. */
   | { t: "remember"; tool: "edit" | "command"; command?: string }
@@ -112,6 +118,8 @@ export interface EnvSpec {
   type: EnvType;
   /** Setup script, run once when the session first starts. */
   setup?: string;
+  /** The dev-server command, when the environment names one. */
+  dev?: string;
   /** Plain variables for commands and terminals. */
   vars: Record<string, string>;
   /** Names of secret variables; their values live in the OS keychain. */
@@ -183,6 +191,8 @@ export interface StartOptions {
    * starts from it, compacting first when it would not fit.
    */
   carry?: string;
+  /** Settings › Browser: the agent may use the built-in browser this session. */
+  browser?: boolean;
   env?: EnvSpec;
   memory?: MemoryOpts | null;
   allow?: ProjectAllow;
@@ -201,10 +211,24 @@ export type AgentCommand =
   | { c: "listModels"; provider: ProviderRef }
   /** "Remember this" from the chat: saves a memory without a model turn. */
   | { c: "remember"; text: string }
+  /** The UI's answer to a `browser_call`. */
+  | { c: "browser_result"; id: string; ok: boolean; text: string; page?: { origin: string; text: string } }
   /** A commit message, pull request or walkthrough: one model call, outside the thread. */
   | { c: "draft"; id: string; provider: ProviderRef; model: string; kind: "commit" | "pr" | "walkthrough"; input: { diff: string; commits?: string[]; thread?: string; branch?: string; base?: string } };
 
 /** A line on the wire: every event and command names its chat session. */
 export type Envelope<T> = T & { sid: string };
+
+export type BrowserOp =
+  | "dev_server_start"
+  | "browser_navigate"
+  | "browser_snapshot"
+  | "browser_click"
+  | "browser_type"
+  | "browser_press"
+  | "browser_scroll"
+  | "browser_wait_for"
+  | "browser_screenshot"
+  | "browser_console";
 
 export const isWaiting = (k: StatusKind) => k === "ask" || k === "approve" || k === "pick";

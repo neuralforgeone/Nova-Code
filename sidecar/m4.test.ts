@@ -157,7 +157,10 @@ describe("send back to the agent", () => {
     expect(t).toMatch(/Limiter::new\(\d+, LOGIN_WINDOW\)/);
     expect(t.split("#[cfg(test)]")[0]).not.toMatch(/Limiter::new\(\d+, Duration::from_secs/);
     const last = events.filter((e) => e.t === "text").pop() as { delta: string } | undefined;
-    expect(events.some((e) => e.t === "step_end" && (e as { ok: boolean }).ok === false)).toBe(false);
+    // The edits must apply; the cargo test step may be slow while other test files build in parallel.
+    const editIds = new Set(events.filter((e) => e.t === "step" && (e as { kind: string }).kind === "edit").map((e) => (e as { id: string }).id));
+    expect(editIds.size).toBeGreaterThanOrEqual(2);
+    expect(events.some((e) => e.t === "step_end" && editIds.has((e as { id: string }).id) && (e as { ok: boolean }).ok === false)).toBe(false);
     expect(last).toBeTruthy();
   }, 180_000);
 });

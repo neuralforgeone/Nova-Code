@@ -1,0 +1,149 @@
+//! Dev servers: one per session, started from the environment's dev-server
+//! command in the session's folder. Output lines stream to the UI's
+//! "Dev server" tab; the process tree is killed on stop and at quit.
+
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::io::{BufRead, BufReader};
+use std::path::PathBuf;
+use std::process::{Child, Stdio};
+use std::sync::{Arc, Mutex};
+use tauri::ipc::Channel;
+use tauri::State;
+
+use crate::redact::redact;
+
+#[derive(Default)]
+pub struct DevServers(Arc<Mutex<HashMap<String, Child>>>);
+
+fn sid_ok(s: &str) -> bool {
+    !s.is_empty() && s.len() <= 64 && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
+/// The shell command line for `cmd`: `cmd /C` on Windows, `sh -c` elsewhere.
+fn shell(cmd: &str) -> std::process::Command {
+    #[cfg(windows)]
+    {
+        let mut c = crate::util::quiet_command("cmd");
+        c.arg("/C").arg(cmd);
+        c
+    }
+    #[cfg(not(windows))]
+    {
+        let mut c = std::process::Command::new("sh");
+        c.arg("-c").arg(cmd);
+        c
+    }
+}
+
+/// The first local http address a line mentions, e.g. "Listening on http://localhost:4317".
+pub fn local_url(line: &str) -> Option<String> {
+    let i = line.find("http://")?;
+    let rest = &line[i..];
+    let end = rest.find(|c: char| c.is_whitespace() || c == '"' || c == '\'' || c == ')' || c == ',').unwrap_or(rest.len());
+    let url = rest[..end].trim_end_matches(['.', '/']).to_string();
+    let host = url.trim_start_matches("http://").split(['/', ':']).next().unwrap_or("");
+    let local = host == "localhost" || host == "127.0.0.1" || host == "[::1]" || host == "0.0.0.0" || host.ends_with(".localhost");
+    local.then(|| url.replacen("://0.0.0.0", "://localhost", 1))
+}
+
+/// Starts `command` for session `sid` in `cwd`, with `vars` added to the
+/// environment. Lines come back as `{sid, stream, line}`, then `{sid, exit}`.
+#[tauri::command]
+pub fn devserver_start(state: State<'_, DevServers>, sid: String, cwd: String, command: String, vars: HashMap<String, String>, channel: Channel<Value>) -> Result<(), String> {
+    if !sid_ok(&sid) {
+        return Err("bad session id".into());
+    }
+    let dir = PathBuf::from(&cwd);
+    if !dir.is_absolute() || !dir.is_dir() {
+        return Err(format!("{cwd} is not a folder"));
+    }
+    let command = command.trim().to_string();
+    if command.is_empty() || command.contains('\n') {
+        return Err("Set a dev-server command in Settings › Environments.".into());
+    }
+    let mut map = state.0.lock().unwrap();
+    if let Some(mut old) = map.remove(&sid) {
+        kill_tree(&mut old);
+    }
+    let mut c = shell(&command);
+    c.current_dir(&dir).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).env("FORCE_COLOR", "0").env("BROWSER", "none");
+    for (k, v) in &vars {
+        if crate::sessions::valid_var(k) {
+            c.env(k, v);
+        }
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        c.process_group(0);
+    }
+    let mut child = c.spawn().map_err(|e| format!("could not start the dev server: {e}"))?;
+    for (stream, pipe) in [("out", child.stdout.take().map(|p| Box::new(p) as Box<dyn std::io::Read + Send>)), ("err", child.stderr.take().map(|p| Box::new(p) as Box<dyn std::io::Read + Send>))] {
+        let Some(pipe) = pipe else { continue };
+        let ch = channel.clone();
+        let sid = sid.clone();
+        std::thread::spawn(move || {
+            for line in BufReader::new(pipe).lines().map_while(Result::ok) {
+                // Plain variables are not secrets; token shapes are still removed.
+                let line = redact(&line, &[]);
+                let url = local_url(&line);
+                let _ = ch.send(json!({ "sid": sid, "stream": stream, "line": line, "url": url }));
+            }
+            if stream == "out" {
+                let _ = ch.send(json!({ "sid": sid, "exit": true }));
+            }
+        });
+    }
+    map.insert(sid, child);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn devserver_stop(state: State<'_, DevServers>, sid: String) {
+    if let Some(mut c) = state.0.lock().unwrap().remove(&sid) {
+        kill_tree(&mut c);
+    }
+}
+
+#[tauri::command]
+pub fn devserver_running(state: State<'_, DevServers>) -> Vec<String> {
+    let mut map = state.0.lock().unwrap();
+    map.retain(|_, c| matches!(c.try_wait(), Ok(None)));
+    map.keys().cloned().collect()
+}
+
+impl DevServers {
+    pub fn kill_all(&self) {
+        for (_, mut c) in self.0.lock().unwrap().drain() {
+            kill_tree(&mut c);
+        }
+    }
+}
+
+fn kill_tree(c: &mut Child) {
+    #[cfg(windows)]
+    {
+        let _ = crate::util::quiet_command("taskkill").args(["/T", "/F", "/PID", &c.id().to_string()]).output();
+    }
+    #[cfg(unix)]
+    {
+        let _ = std::process::Command::new("kill").args(["-TERM", &format!("-{}", c.id())]).output();
+    }
+    let _ = c.kill();
+    let _ = c.wait();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn finds_the_local_address_a_server_prints() {
+        assert_eq!(local_url("Listening on http://localhost:4317").as_deref(), Some("http://localhost:4317"));
+        assert_eq!(local_url("  ➜  Local:   http://127.0.0.1:5173/").as_deref(), Some("http://127.0.0.1:5173"));
+        assert_eq!(local_url("ready on http://0.0.0.0:3000.").as_deref(), Some("http://localhost:3000"));
+        assert_eq!(local_url("docs at http://example.com/x"), None);
+        assert_eq!(local_url("no address here"), None);
+    }
+}

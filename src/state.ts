@@ -16,6 +16,10 @@ import type { Approvals, Effort } from "../sidecar/protocol.ts";
 import { createProviders } from "./lib/providers";
 import { createSessions } from "./lib/sessions";
 import { createShip } from "./lib/ship";
+import { createBrowser } from "./lib/browser";
+import { browserApi } from "./lib/browserapi";
+import type { BrowserSettings } from "./lib/browsercfg";
+import { dialogState } from "./lib/dialog";
 import { createDrafts, shipApi } from "./lib/shipapi";
 import type { GitSettings } from "./lib/gitcfg";
 import { SLASH } from "./lib/slash";
@@ -138,6 +142,8 @@ export function createAppState(store: SettingsStore) {
     ask: (title, body, options) => ask({ title, body, cancelId: "cancel", options }),
     onRemove: (id) => terms.dropGroup(id),
     branchPrefix: () => settings().git.prefix,
+    fetchBase: () => ({ enabled: settings().git.fetchBase, remote: settings().git.remote, api: settings().git.api }),
+    browserEnabled: () => settings().browser.enabled,
     fileText: async (rel) => {
       const open = ws.docText(rel);
       if (open !== undefined) return open;
@@ -201,6 +207,36 @@ export function createAppState(store: SettingsStore) {
     hidden: () => document.hidden,
   });
   document.addEventListener("visibilitychange", () => ship.onVisible());
+
+  // The built-in browser, shared by the sessions; the agent's calls come in on the agent channel.
+  const browser = createBrowser({
+    api: browserApi(),
+    settings: () => settings().browser,
+    setSettings: (b) => update({ browser: b }),
+    answer: (sid, id, a) => aapi.send({ sid, c: "browser_result", id, ok: a.ok, text: a.text, page: a.page }),
+    inject: (sid, e) => sessions.chatFor(sid).inject(e),
+    addExtra: (x) => sessions.chat(sessions.currentId() ?? "")?.addExtra(x),
+    currentSid: () => sessions.currentId(),
+    devFor: async (sid) => {
+      const m = sessions.meta(sid);
+      if (!m) return null;
+      const env = settings().environments.find((e) => e.id === m.envId);
+      let command = env?.dev ?? "";
+      if (!command) {
+        const { envApi } = await import("./lib/agentapi");
+        command = (await envApi.detect(m.folder).catch(() => null))?.dev ?? "";
+      }
+      return { cwd: m.folder, command, vars: env?.vars ?? {} };
+    },
+    showTab: () => ws.openBrowser(),
+    showDevLogs: () => {
+      actions.setBottomTab("devserver");
+      actions.show("bottom", true);
+    },
+    toast,
+    covered: () => settingsOpen() || paletteOpen() || dashOpen() || !!dialogState.current() || !!chatMenu(),
+  });
+  createEffect(on(() => [settingsOpen(), paletteOpen(), dashOpen(), dialogState.current(), chatMenu()], () => void browser.sync(), { defer: true }));
   createEffect(on(() => sessions.currentId(), () => void ship.refresh()));
 
   createEffect(
@@ -318,6 +354,7 @@ export function createAppState(store: SettingsStore) {
     setEnvironments: (envs: EnvConfig[]) => update({ environments: envs }),
     setDefaultEnv: (id: string) => update({ defaultEnv: id }),
     setGit: (g: GitSettings) => update({ git: g }),
+    setBrowser: (b: BrowserSettings) => update({ browser: b }),
     setMemory: (m: MemorySettings) => {
       update({ agent: { ...settings().agent, memory: m } });
       sessions.restartAll();
@@ -477,6 +514,8 @@ export function createAppState(store: SettingsStore) {
           },
         ]
       : []),
+    { id: "browser.open", title: "Open the Browser tab", keywords: "preview web page dev server", run: () => ws.openBrowser() },
+    { id: "browser.devserver", title: "Start the dev server", keywords: "browser run serve", run: () => { const id = sessions.currentId(); if (id) void browser.startDev(id, false).then((r) => !r.ok && toast(r.text)); } },
     { id: "walkthrough.start", title: "Walk me through the changes", keywords: "review explain diff", run: () => void ship.startWalk() },
     { id: "walkthrough.next", title: "Walkthrough: next step", keywords: "review", run: () => void (ship.walk() ? ship.next() : undefined) },
     { id: "walkthrough.prev", title: "Walkthrough: previous step", keywords: "review", run: () => void (ship.walk() ? ship.prev() : undefined) },
@@ -547,7 +586,14 @@ export function createAppState(store: SettingsStore) {
     sessions,
     projectRoot,
     /** Starts receiving agent events for every session. */
-    listenAgent: () => aapi.attach((e) => drafts.onEvent(e) || sessions.dispatch(e)),
+    listenAgent: () =>
+      aapi.attach((e) => {
+        if (drafts.onEvent(e)) return;
+        if (e.t === "browser_call") return void browser.handle(e);
+        if (e.t === "done") browser.runEnded(e.sid);
+        sessions.dispatch(e);
+      }),
+    browser,
     ship,
     started,
     setStarted,

@@ -62,6 +62,17 @@ export function summarize(pr: Pr, checks: Check[], owner: string, repo: string):
 
 export { prLine };
 
+/** "3 checks still running", "1 failing, 2 running", "2 checks failing". */
+export function notPassingText(checks: Check[]): string {
+  const st = checks.map(checkState);
+  const fail = st.filter((s) => s === "fail").length;
+  const run = st.filter((s) => s === "pending").length;
+  if (fail && run) return `${fail} failing, ${run} running`;
+  if (fail) return `${fail} check${fail === 1 ? "" : "s"} failing`;
+  if (run) return `${run} check${run === 1 ? "" : "s"} still running`;
+  return "all checks passed";
+}
+
 export function duration(c: Check, now = Date.now()): string {
   if (!c.startedAt) return c.status === "queued" ? "queued" : "";
   const end = c.completedAt ? Date.parse(c.completedAt) : now;
@@ -125,6 +136,8 @@ export function createShip(d: ShipDeps) {
 
   const m = () => d.meta();
   const base = () => m()?.base ?? "main";
+  /** What diffs and counts compare with: the fetched remote base when there is one. */
+  const cmp = () => m()?.baseRef ?? base();
   const api = () => d.git().api;
 
   function reset() {
@@ -165,7 +178,7 @@ export function createShip(d: ShipDeps) {
     }
     const folder = s.folder;
     const [b, id, r, who] = await Promise.all([
-      d.api.branchInfo(folder, base()).catch(() => null),
+      d.api.branchInfo(folder, cmp()).catch(() => null),
       d.api.identity(folder).catch(() => null),
       d.api.remote(folder, d.git().remote).catch(() => null),
       d.api.ghStatus(api()).catch(() => null),
@@ -287,7 +300,7 @@ export function createShip(d: ShipDeps) {
     setMessage("");
     d.toast(`Committed ${r.files} file${r.files === 1 ? "" : "s"}: ${r.summary}`);
     await d.refreshStatus();
-    setBranch(await d.api.branchInfo(s.folder, base()).catch(() => branch()));
+    setBranch(await d.api.branchInfo(s.folder, cmp()).catch(() => branch()));
     return true;
   }
 
@@ -299,7 +312,7 @@ export function createShip(d: ShipDeps) {
     if (out === undefined) return false;
     setPushOut(out);
     d.toast(`Pushed to ${d.git().remote}/${b.branch}`);
-    setBranch(await d.api.branchInfo(s.folder, base()).catch(() => b));
+    setBranch(await d.api.branchInfo(s.folder, cmp()).catch(() => b));
     if (pr()) {
       await refreshPr();
       kick();
@@ -311,7 +324,7 @@ export function createShip(d: ShipDeps) {
     const s = m();
     if (!s) return;
     await guard("draft", async () => {
-      const [diff, commits] = await Promise.all([d.api.rangeDiff(s.folder, base(), false), d.api.log(s.folder, base())]);
+      const [diff, commits] = await Promise.all([d.api.rangeDiff(s.folder, cmp(), false), d.api.log(s.folder, cmp())]);
       const text = await draft("pr", { diff, commits, thread: threadText(d.chatOf(s.id)?.thread().items ?? []), branch: branch()?.branch ?? undefined, base: base() });
       const [title, ...rest] = text.split("\n");
       setPrDraft({ title: title.trim(), body: rest.join("\n").trim(), draft: d.git().draftPrs });
@@ -405,7 +418,7 @@ export function createShip(d: ShipDeps) {
     const s = m();
     if (!s) return;
     await guard("walk", async () => {
-      const diff = await d.api.rangeDiff(s.folder, base(), true);
+      const diff = await d.api.rangeDiff(s.folder, cmp(), true);
       if (!diff.trim()) throw new Error("Nothing to walk through in this session yet.");
       const steps = JSON.parse(await draft("walkthrough", { diff })) as WalkStep[];
       if (!steps.length) throw new Error("The agent could not point at the changes. Try again.");

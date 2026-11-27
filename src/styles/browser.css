@@ -1,0 +1,92 @@
+/* The built-in browser: Browser tab toolbar and banner, the area the native
+   webview covers, screenshot and site cards, composer chips, Dev server tab,
+   Settings › Browser and the screenshot lightbox. */
+
+.bview{display:flex;flex-direction:column;height:100%;min-height:0;background:var(--bg)}
+.pvbar{display:flex;align-items:center;gap:4px;padding:6px 8px;border-bottom:1px solid var(--line);background:var(--s1);flex:none}
+.pvbar .ib:disabled{opacity:.4;cursor:default}
+.pvbar .ib[aria-pressed="true"]{color:var(--acc);background:var(--accbg)}
+.pvaddr{flex:1;min-width:120px;background:var(--bg);border:1px solid var(--line);border-radius:var(--r2);color:var(--fg);font:12.5px var(--ui);padding:5px 10px;outline:0}
+.pvaddr:focus{border-color:var(--acc)}
+.pvm{position:relative}
+.csel{display:inline-flex;align-items:center;gap:4px;border:1px solid var(--line);border-radius:var(--r2);padding:4px 8px;color:var(--mid);font:12px var(--ui);background:transparent;white-space:nowrap}
+.csel:hover{color:var(--fg)}
+.pvpop{position:absolute;top:calc(100% + 4px);left:0;z-index:30;min-width:180px;background:var(--s2);border:1px solid var(--line2);border-radius:var(--r2);box-shadow:var(--shadow);padding:4px;display:flex;flex-direction:column}
+.pvpop.right{left:auto;right:0}
+.pvpop button{text-align:left;padding:6px 10px;border-radius:6px;color:var(--mid);font:12.5px var(--prose);white-space:nowrap}
+.pvpop button:hover:not(:disabled){background:var(--s3);color:var(--fg)}
+.pvpop button:disabled{opacity:.45}
+.pvpop button[aria-checked="true"]{color:var(--acc)}
+.pvpop button[aria-checked="true"]::before{content:"● ";font-size:9px}
+.pvpop .danger{color:var(--del)}
+.pvpop .pvsep{height:1px;background:var(--line);margin:4px 2px}
+.pvpop .pvh{color:var(--faint);font-size:10.5px;padding:4px 10px 2px;text-transform:uppercase;letter-spacing:.06em}
+.pverr{border:1px solid var(--del);color:var(--del);border-radius:999px;padding:2px 8px;font:11px var(--ui);background:var(--delbg)}
+
+.pvagent{display:flex;align-items:center;gap:8px;padding:7px 10px;background:var(--accbg);border-bottom:1px solid var(--acc);color:var(--fg);font:12.5px var(--prose);flex:none}
+.pvagent .pvat{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pvagent .sp{flex:1}
+.pvagent .dotw{width:8px;height:8px;border-radius:50%;background:var(--acc);flex:none;animation:pulse 1.4s ease-in-out infinite}
+.pvagent.mine .dotw{animation:none;background:var(--fg)}
+@keyframes pulse{50%{opacity:.35}}
+@media (prefers-reduced-motion: reduce){.pvagent .dotw{animation:none}}
+
+.pvcon{border-bottom:1px solid var(--line);background:var(--s1);max-height:40%;display:flex;flex-direction:column;flex:none}
+.pvconh{display:flex;align-items:center;padding:4px 10px;color:var(--dim);font-size:11px}
+.pvconh .sp{flex:1}
+.pvconb{overflow:auto;font:11.5px/1.45 var(--ui);padding:0 10px 8px}
+.pvconb .cl{white-space:pre-wrap;word-break:break-word;color:var(--mid);border-bottom:1px solid var(--line);padding:2px 0}
+.pvconb .cl.error{color:var(--del)}
+.pvconb .cl.warn{color:var(--acc)}
+
+/* The native webview is placed over this box by the core. */
+.pvhost{flex:1;min-height:0;position:relative;background:var(--s1)}
+.pvempty{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;text-align:center;padding:24px;color:var(--dim);font-family:var(--prose);font-size:13px}
+.pvempty b{color:var(--fg);font-size:14px;font-weight:500}
+.pvempty span{max-width:360px;line-height:1.5}
+.pvempty .row{margin-top:8px;display:flex;gap:8px}
+.pvcovered{color:var(--faint);font-size:12px}
+
+/* Screenshot card in the thread */
+.shotc{margin:6px 0 12px;max-width:520px;border:1px solid var(--line);border-radius:var(--r2);overflow:hidden;background:var(--s1)}
+.shotb{display:block;width:100%;padding:0;background:var(--bg);cursor:zoom-in;border-bottom:1px solid var(--line)}
+.shotb img{display:block;width:100%;max-height:260px;object-fit:cover;object-position:top}
+.shotph{display:block;padding:40px 0;color:var(--faint);font-size:12px;text-align:center}
+.shotc figcaption{display:flex;flex-direction:column;gap:2px;padding:8px 10px}
+.shotcap{font-family:var(--prose);font-size:13px;color:var(--fg)}
+.shoturl{font-size:11px;color:var(--dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+/* Site permission card */
+.sitec{margin:6px 0 12px;max-width:520px;border:1px solid var(--acc);border-radius:var(--r2);background:var(--s1);padding:10px 12px;display:flex;flex-direction:column;gap:8px}
+.sitet{font-family:var(--prose);font-size:13px;color:var(--mid)}
+.sitet b{color:var(--fg);font-weight:500}
+.sitea{display:flex;gap:6px;flex-wrap:wrap}
+.sited{font-size:12px;color:var(--dim)}
+
+/* Composer chips for a picked element or a screenshot */
+.xchip{display:inline-flex;align-items:center;gap:6px;max-width:320px}
+.xchip .xl{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.xthumb{width:28px;height:20px;object-fit:cover;border-radius:3px;border:1px solid var(--line);flex:none}
+
+/* Dev server tab */
+.devp{display:flex;flex-direction:column;height:100%;min-height:0}
+.devh{display:flex;align-items:center;gap:8px;padding:6px 12px;border-bottom:1px solid var(--line);font-size:12px;color:var(--mid);flex:none}
+.devh .sp{flex:1}
+.devlog{flex:1;min-height:0;overflow:auto;padding:6px 12px;font:12px/1.5 var(--ui);color:var(--mid)}
+.devlog .dl{white-space:pre-wrap;word-break:break-word}
+.devlog .dl.err{color:var(--del)}
+.devlog .dl.sys{color:var(--faint)}
+
+/* Settings › Browser */
+.sub.sm{margin:-2px 0 8px;font-size:12.5px}
+.sitelist{display:flex;flex-direction:column;border:1px solid var(--line);border-radius:var(--r2);max-width:880px}
+.siterow{display:flex;align-items:center;gap:10px;padding:6px 10px;border-bottom:1px solid var(--line);font-size:12.5px}
+.siterow:last-child{border-bottom:0}
+.siterow .so{flex:1;color:var(--fg);font-family:var(--ui)}
+.siterow .sr3{color:var(--add);font-size:11.5px}
+.siterow .sr3.block{color:var(--del)}
+
+/* Screenshot lightbox */
+.lightbox{position:fixed;inset:0;z-index:200;background:#000c;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;outline:0;cursor:zoom-out}
+.lightbox img{max-width:92vw;max-height:86vh;border-radius:6px;box-shadow:0 10px 40px #0008;background:#fff}
+.lightbox .lbh{color:#fffa;font:12px var(--ui)}

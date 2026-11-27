@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-ship-file-diff"
+description = "Enables the ship_file_diff command without any pre-configured scope."
+commands.allow = ["ship_file_diff"]
+
+[[permission]]
+identifier = "deny-ship-file-diff"
+description = "Denies the ship_file_diff command without any pre-configured scope."
+commands.deny = ["ship_file_diff"]

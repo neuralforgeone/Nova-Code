@@ -523,6 +523,8 @@ export function createWorkspace(deps: WorkspaceDeps) {
     openFile,
     openAt,
     openDiff: (path: string) => setTabs((s) => T.openTab(s, "diff", path)),
+    /** The Browser tab (one per window). */
+    openBrowser: () => setTabs((s) => T.openTab(s, "browser", "browser")),
     activate: (id: string) => setTabs((s) => T.activate(s, id)),
     cycleTab: (dir: 1 | -1) => setTabs((s) => T.cycle(s, dir)),
     closeTab,

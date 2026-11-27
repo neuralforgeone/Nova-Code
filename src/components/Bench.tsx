@@ -12,9 +12,11 @@ import type { AppState } from "../state";
 import { EditorArea } from "./EditorArea";
 import { Icon } from "./Icon";
 import { Resizer } from "./Resizer";
+import { DevServerPanel } from "./DevServerPanel";
 
 const TABS: [BottomTab, string][] = [
   ["terminal", "Terminal"],
+  ["devserver", "Dev server"],
   ["agents", "Agents"],
   ["status", "Status"],
 ];
@@ -218,6 +220,9 @@ export function BottomPanel(props: { app: AppState; onDragging: (on: boolean) =>
                 </For>
               </div>
             </Show>
+          </Match>
+          <Match when={tab() === "devserver"}>
+            <DevServerPanel app={app} />
           </Match>
           <Match when={tab() === "status"}>
             <dl class="diag">

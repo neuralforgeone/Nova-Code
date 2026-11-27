@@ -10,6 +10,7 @@ import { basename, dirname, folderName } from "../lib/paths";
 import { activeTab, type Tab } from "../lib/tabs";
 import type { AppState } from "../state";
 import { DiffView } from "./DiffView";
+import { BrowserView } from "./BrowserView";
 import { Icon } from "./Icon";
 
 export function EditorArea(props: { app: AppState }): JSX.Element {
@@ -88,6 +89,7 @@ export function EditorArea(props: { app: AppState }): JSX.Element {
   // Two open files with the same name show their folder too.
   const label = (t: Tab) => {
     const name = basename(t.path);
+    if (t.kind === "browser") return { name: "Browser", hint: "" };
     const twins = ws.tabs().tabs.filter((x) => x.kind === t.kind && x.path !== t.path && basename(x.path) === name);
     return { name, hint: t.kind === "diff" ? "changes" : twins.length ? dirname(t.path) || "./" : "" };
   };
@@ -136,6 +138,9 @@ export function EditorArea(props: { app: AppState }): JSX.Element {
         <div class="cmhost" ref={host} hidden={active()?.kind !== "file"} />
         <Switch>
           <Match when={active()?.kind === "diff" && active()}>{(t) => <DiffView app={app} path={t().path} />}</Match>
+          <Match when={active()?.kind === "browser"}>
+            <BrowserView app={app} />
+          </Match>
           <Match when={!active() && ws.project()}>
             <div class="welcome">
               <h2>{app.projectRoot() ? folderName(app.projectRoot()!) : ws.project()!.name}</h2>

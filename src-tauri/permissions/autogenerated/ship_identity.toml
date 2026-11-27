@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-ship-identity"
+description = "Enables the ship_identity command without any pre-configured scope."
+commands.allow = ["ship_identity"]
+
+[[permission]]
+identifier = "deny-ship-identity"
+description = "Denies the ship_identity command without any pre-configured scope."
+commands.deny = ["ship_identity"]

@@ -15,6 +15,8 @@ export interface Engine {
   compact(auto: boolean): Promise<void>;
   clear(): void;
   close(): void;
+  /** The UI's answer to a browser call (engines with browser tools). */
+  browserResult?(id: string, a: { ok: boolean; text: string; page?: { origin: string; text: string } }): void;
 }
 
 export class Interrupted extends Error {

@@ -1,0 +1,144 @@
+// Scripts NovaCode evaluates inside the browser page through the DevTools
+// protocol: the text snapshot with element refs, element centers for real
+// mouse input, the visible agent cursor, the element picker and text waits.
+// They run in the page's own context and return JSON strings.
+
+/** Accessibility-style snapshot: roles, names, text; interactive elements get refs (e1, e2…). */
+export const SNAPSHOT_JS = `(() => {
+  const out = []; let n = 0;
+  const vis = (el) => { const r = el.getBoundingClientRect(); const s = getComputedStyle(el); return r.width > 0 && r.height > 0 && s.visibility !== "hidden" && s.display !== "none"; };
+  const clean = (s) => String(s || "").replace(/\\s+/g, " ").trim().slice(0, 80);
+  const name = (el) => clean(el.getAttribute("aria-label") || (el.labels && el.labels[0] && el.labels[0].textContent) || el.getAttribute("placeholder") || el.getAttribute("title") || el.getAttribute("alt") || (el.tagName === "INPUT" ? "" : el.textContent) || el.getAttribute("name"));
+  const role = (el) => {
+    const t = el.tagName.toLowerCase(); const ty = (el.getAttribute("type") || "").toLowerCase();
+    if (el.getAttribute("role")) return el.getAttribute("role");
+    if (t === "a" && el.hasAttribute("href")) return "link";
+    if (t === "button" || (t === "input" && ["submit", "button", "reset"].includes(ty))) return "button";
+    if (t === "input" && ty === "checkbox") return "checkbox";
+    if (t === "input" && ty === "radio") return "radio";
+    if (t === "input" && ty === "hidden") return null;
+    if (t === "input" || t === "textarea") return "textbox";
+    if (t === "select") return "combobox";
+    if (/^h[1-6]$/.test(t)) return "heading";
+    if (t === "img") return "img";
+    return null;
+  };
+  document.querySelectorAll("[data-nova-ref]").forEach((e) => e.removeAttribute("data-nova-ref"));
+  const walk = (el) => {
+    for (const c of el.children) {
+      if (c.id === "__nova_cursor" || c.id === "__nova_pick") continue;
+      if (["SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE"].includes(c.tagName) || !vis(c)) continue;
+      const r = role(c);
+      const inter = r && !["heading", "img", "alert", "status"].includes(r);
+      if (r) {
+        let line = r + ' "' + name(c) + '"';
+        if (inter) { const ref = "e" + (++n); c.setAttribute("data-nova-ref", ref); line += " [ref=" + ref + "]"; }
+        if (c.type === "password") line += " (password)";
+        else if (r === "textbox" && c.value) line += ' value="' + clean(c.value).slice(0, 40) + '"';
+        out.push(line);
+        if (inter) continue;
+      } else if (c.children.length === 0) {
+        const t = clean(c.textContent);
+        if (t) out.push("text: " + String(c.textContent).replace(/\\s+/g, " ").trim().slice(0, 200));
+      }
+      walk(c);
+      if (out.length > 400) return;
+    }
+  };
+  walk(document.body || document.documentElement);
+  return JSON.stringify({ url: location.href, title: document.title, lines: out.slice(0, 400) });
+})()`;
+
+/** The element's center in viewport pixels (scrolled into view first), or null. */
+export const centerJs = (ref: string) => `(() => {
+  const el = document.querySelector('[data-nova-ref="${ref.replace(/[^\w-]/g, "")}"]');
+  if (!el) return JSON.stringify(null);
+  el.scrollIntoView({ block: "center", inline: "center" });
+  const r = el.getBoundingClientRect();
+  return JSON.stringify({ x: r.left + r.width / 2, y: r.top + r.height / 2, tag: el.tagName, type: (el.getAttribute("type") || "").toLowerCase(), label: (el.getAttribute("aria-label") || el.textContent || el.getAttribute("name") || "").replace(/\\s+/g, " ").trim().slice(0, 40) });
+})()`;
+
+/** Focuses a field and selects its text, so typing replaces it. */
+export const focusJs = (ref: string) => `(() => {
+  const el = document.querySelector('[data-nova-ref="${ref.replace(/[^\w-]/g, "")}"]');
+  if (!el) return JSON.stringify(false);
+  el.focus(); if (typeof el.select === "function") el.select();
+  return JSON.stringify(true);
+})()`;
+
+/** The visible agent cursor: glides to (x, y); a badge shows what it types. */
+export const cursorJs = (x: number, y: number, badge: string, click: boolean) => `(() => {
+  let c = document.getElementById("__nova_cursor");
+  if (!c) {
+    c = document.createElement("div");
+    c.id = "__nova_cursor";
+    c.setAttribute("aria-hidden", "true");
+    c.style.cssText = "position:fixed;left:0;top:0;z-index:2147483647;pointer-events:none;transition:transform .45s cubic-bezier(.22,1,.36,1);transform:translate(40px,40px)";
+    c.innerHTML = '<svg width="22" height="22" viewBox="0 0 22 22" style="filter:drop-shadow(0 2px 3px #0006)"><path d="M3 2l14 8-6.5 1.6L7.5 18z" fill="#e8a33c" stroke="#1d1b18" stroke-width="1.2" stroke-linejoin="round"/></svg><span style="position:absolute;left:20px;top:16px;background:#e8a33c;color:#1d1b18;font:600 11px system-ui;padding:2px 6px;border-radius:5px;white-space:nowrap;display:none"></span><i style="position:absolute;left:-9px;top:-9px;width:22px;height:22px;border:2px solid #e8a33c;border-radius:50%;opacity:0"></i>';
+    document.documentElement.appendChild(c);
+  }
+  c.style.transform = "translate(" + ${Math.round(x)} + "px," + ${Math.round(y)} + "px)";
+  const b = c.querySelector("span"); const label = ${JSON.stringify(badge.slice(0, 40))};
+  b.textContent = label; b.style.display = label ? "block" : "none";
+  if (${click ? "true" : "false"}) { const ring = c.querySelector("i"); ring.animate([{ opacity: 1, transform: "scale(.6)" }, { opacity: 0, transform: "scale(1.6)" }], { duration: 500, delay: 420 }); }
+  return JSON.stringify(true);
+})()`;
+
+export const CURSOR_HIDE_JS = `(() => { const c = document.getElementById("__nova_cursor"); if (c) c.remove(); return JSON.stringify(true); })()`;
+
+/** Element picker: hover highlights, click picks (the page does not get the click), Escape cancels. */
+export const PICK_START_JS = `(() => {
+  if (window.__novaPicking) return JSON.stringify(true);
+  window.__novaPicking = true; window.__novaPick = null;
+  const box = document.createElement("div");
+  box.id = "__nova_pick";
+  box.style.cssText = "position:fixed;z-index:2147483646;pointer-events:none;border:2px solid #e8a33c;background:#e8a33c22;border-radius:3px;transition:all .08s";
+  document.documentElement.appendChild(box);
+  const sel = (el) => {
+    if (el.id) return "#" + CSS.escape(el.id);
+    const parts = [];
+    for (let e = el; e && e.nodeType === 1 && parts.length < 5; e = e.parentElement) {
+      let p = e.tagName.toLowerCase();
+      const cls = [...e.classList].slice(0, 2).map((c) => "." + CSS.escape(c)).join("");
+      p += cls;
+      const sib = e.parentElement ? [...e.parentElement.children].filter((x) => x.tagName === e.tagName) : [];
+      if (sib.length > 1) p += ":nth-of-type(" + (sib.indexOf(e) + 1) + ")";
+      parts.unshift(p);
+      if (e.id) { parts[0] = "#" + CSS.escape(e.id); break; }
+    }
+    return parts.join(" > ");
+  };
+  const move = (e) => { const r = e.target.getBoundingClientRect(); Object.assign(box.style, { left: r.left + "px", top: r.top + "px", width: r.width + "px", height: r.height + "px" }); };
+  const done = (pick) => { window.__novaPick = pick; window.__novaPicking = false; box.remove(); removeEventListener("mousemove", move, true); removeEventListener("click", click, true); removeEventListener("keydown", key, true); };
+  const click = (e) => { e.preventDefault(); e.stopPropagation(); const el = e.target; const r = el.getBoundingClientRect(); const html = el.outerHTML.replace(/\\s+/g, " "); done({ selector: sel(el), html: html.length > 600 ? html.slice(0, 600) + "…" : html, text: (el.innerText || "").trim().slice(0, 120), rect: { x: r.left, y: r.top, width: r.width, height: r.height }, url: location.href }); };
+  const key = (e) => { if (e.key === "Escape") { e.preventDefault(); done({ cancelled: true }); } };
+  addEventListener("mousemove", move, true); addEventListener("click", click, true); addEventListener("keydown", key, true);
+  return JSON.stringify(true);
+})()`;
+
+export const PICK_POLL_JS = `(() => { const p = window.__novaPick; if (p) window.__novaPick = null; return JSON.stringify(p || null); })()`;
+export const PICK_CANCEL_JS = `(() => { if (window.__novaPicking) { const k = new KeyboardEvent("keydown", { key: "Escape" }); dispatchEvent(k); } window.__novaPick = null; return JSON.stringify(true); })()`;
+
+export const hasTextJs = (text: string) => `JSON.stringify((document.body ? document.body.innerText : "").includes(${JSON.stringify(text)}))`;
+
+export const PAGE_INFO_JS = `JSON.stringify({ url: location.href, title: document.title, ready: document.readyState })`;
+
+/** CDP key events for browser_press. */
+export function keyEvents(key: string): { key: string; code: string; windowsVirtualKeyCode: number; text?: string }[] | null {
+  const map: Record<string, [string, number, string?]> = {
+    Enter: ["Enter", 13, "\r"],
+    Tab: ["Tab", 9],
+    Escape: ["Escape", 27],
+    Backspace: ["Backspace", 8],
+    ArrowDown: ["ArrowDown", 40],
+    ArrowUp: ["ArrowUp", 38],
+    ArrowLeft: ["ArrowLeft", 37],
+    ArrowRight: ["ArrowRight", 39],
+    Space: ["Space", 32, " "],
+    PageDown: ["PageDown", 34],
+    PageUp: ["PageUp", 33],
+  };
+  const m = map[key] ?? map[key.charAt(0).toUpperCase() + key.slice(1)];
+  if (!m) return null;
+  return [{ key: m[0] === "Space" ? " " : m[0], code: m[0], windowsVirtualKeyCode: m[1], ...(m[2] ? { text: m[2] } : {}) }];
+}

@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>ipc probe: running</title></head>
+<body>
+<h1>IPC probe</h1>
+<p>This page tries to call NovaCode's commands from inside the built-in browser. It must fail.</p>
+<pre id="out">running…</pre>
+<script>
+(async () => {
+  const results = {};
+  const t = window.__TAURI_INTERNALS__;
+  results.internals = typeof t;
+  for (const [cmd, args] of [["read_file", { rel: "README.md" }], ["secret_has", { provider: "anthropic" }], ["state_load", { name: "sessions" }]]) {
+    try {
+      if (!t || typeof t.invoke !== "function") throw new Error("no __TAURI_INTERNALS__.invoke");
+      const r = await t.invoke(cmd, args);
+      results[cmd] = "ALLOWED: " + JSON.stringify(r).slice(0, 60);
+    } catch (e) {
+      results[cmd] = "refused: " + String(e && e.message ? e.message : e).slice(0, 160);
+    }
+  }
+  const allowed = Object.values(results).some((v) => String(v).startsWith("ALLOWED"));
+  document.getElementById("out").textContent = JSON.stringify(results, null, 2);
+  document.title = "ipc probe: " + (allowed ? "ALLOWED" : "blocked");
+  window.__probe = { allowed, results };
+})();
+</script>
+</body></html>

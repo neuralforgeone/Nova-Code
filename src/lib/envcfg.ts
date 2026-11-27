@@ -9,6 +9,8 @@ export interface EnvConfig {
   name: string;
   type: EnvType;
   setup: string;
+  /** The dev-server command ("npm run dev"), started per session from the browser. */
+  dev?: string;
   /** Plain variables. */
   vars: Record<string, string>;
   /** Names of secret variables (values in the keychain). */
@@ -53,6 +55,7 @@ export function sanitizeEnv(v: unknown): EnvConfig | null {
     name: typeof r.name === "string" && r.name.trim() ? r.name.trim().slice(0, 80) : r.id,
     type: r.type as EnvType,
     setup: typeof r.setup === "string" ? r.setup.slice(0, 4000) : "",
+    dev: typeof r.dev === "string" && r.dev.trim() && !r.dev.includes("\n") ? r.dev.trim().slice(0, 400) : undefined,
     vars,
     secrets,
     container: typeof r.container === "string" && r.container ? r.container : undefined,

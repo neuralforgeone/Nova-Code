@@ -2589,6 +2589,8 @@ dependencies = [
  "tauri-plugin-store",
  "tempfile",
  "trash",
+ "webview2-com",
+ "windows",
 ]
 
 [[package]]

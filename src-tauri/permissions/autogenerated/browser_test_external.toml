@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-browser-test-external"
+description = "Enables the browser_test_external command without any pre-configured scope."
+commands.allow = ["browser_test_external"]
+
+[[permission]]
+identifier = "deny-browser-test-external"
+description = "Denies the browser_test_external command without any pre-configured scope."
+commands.deny = ["browser_test_external"]

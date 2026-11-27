@@ -263,6 +263,13 @@ export function GitSettings(props: { app: AppState }): JSX.Element {
       </div>
       <div class="sr2">
         <div>
+          <div class="l">Fetch the base before a new session</div>
+          <div class="d">A new session's branch starts from the remote's latest base. Offline, it starts from the local one and says so.</div>
+        </div>
+        <button class="tg" role="switch" aria-checked={g().fetchBase} aria-label="fetch the base before a new session" onClick={() => set({ fetchBase: !g().fetchBase })} />
+      </div>
+      <div class="sr2">
+        <div>
           <div class="l">Open pull requests as drafts</div>
           <div class="d">Reviewers are not asked until you mark it ready on GitHub.</div>
         </div>

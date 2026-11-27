@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-ship-range-diff"
+description = "Enables the ship_range_diff command without any pre-configured scope."
+commands.allow = ["ship_range_diff"]
+
+[[permission]]
+identifier = "deny-ship-range-diff"
+description = "Denies the ship_range_diff command without any pre-configured scope."
+commands.deny = ["ship_range_diff"]

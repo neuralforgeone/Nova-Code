@@ -4,6 +4,7 @@
 // ring when done, a dash when idle. Search, rename, archive and delete.
 
 import { For, Show, createMemo, createSignal, onCleanup, onMount, type JSX } from "solid-js";
+import { changesText } from "../lib/sessions";
 import type { SessionMeta } from "../lib/sessions";
 import type { AppState } from "../state";
 
@@ -88,7 +89,7 @@ export function SessionList(props: { app: AppState }): JSX.Element {
                           <span class="strow">
                             <span class="stitle">{m.title}</span>
                             <Show when={m.changes.added || m.changes.removed}>
-                              <span class="sdelta">
+                              <span class="sdelta" title={changesText(m.changes).uncommitted ? `${changesText(m.changes).uncommitted} lines not committed yet` : "all committed"}>
                                 <span class="da">+{m.changes.added}</span> <span class="dr">−{m.changes.removed}</span>
                               </span>
                             </Show>
@@ -126,6 +127,9 @@ export function SessionList(props: { app: AppState }): JSX.Element {
                           <span class="fail">failed</span> ·{" "}
                         </Show>
                         {s.metaLine(m)}
+                        <Show when={changesText(m.changes).uncommitted}>
+                          <span class="unc"> · {changesText(m.changes).uncommitted} uncommitted</span>
+                        </Show>
                         <Show when={m.branch}>
                           <span class="sbr"> · {m.branch}</span>
                         </Show>

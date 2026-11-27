@@ -107,7 +107,8 @@ pub fn env_tools() -> Tools {
     }
 }
 
-#[derive(Serialize, Default, Debug, PartialEq)]
+#[derive(Serialize, Default, Debug, PartialEq, Eq, Clone, Copy)]
+#[serde(rename_all = "camelCase")]
 pub struct Changes {
     pub added: u32,
     pub removed: u32,
@@ -128,9 +129,46 @@ pub fn changes_of(root: &Path) -> Changes {
 
 /// +/− counts for a session's folder, for the session list.
 #[tauri::command]
-pub async fn folder_changes(path: String) -> Result<Changes, String> {
+pub async fn folder_changes(path: String, base: Option<String>) -> Result<BranchChanges, String> {
     let p = folder(&path)?;
-    blocking(move || Ok(changes_of(&p))).await
+    blocking(move || Ok(branch_changes(&p, base.as_deref().unwrap_or("")))).await
+}
+
+/// A session's whole change against its base (committed and not), and the
+/// part not committed yet. Without a base, both are the uncommitted change.
+#[derive(Serialize, Default, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct BranchChanges {
+    pub added: u32,
+    pub removed: u32,
+    pub files: u32,
+    pub uncommitted: Changes,
+}
+
+pub fn branch_changes(root: &Path, base: &str) -> BranchChanges {
+    let unc = changes_of(root);
+    let mb = if base.is_empty() { None } else { crate::ship::merge_base(root, base) };
+    let Some(mb) = mb else {
+        return BranchChanges { added: unc.added, removed: unc.removed, files: unc.files, uncommitted: unc };
+    };
+    // The merge base against the work tree: commits plus tracked edits.
+    let mut c = crate::util::git(root);
+    c.args(["diff", &mb, "--numstat", "-z", "--no-renames", "--"]);
+    let stats = git::parse_numstat(&crate::util::run(c).unwrap_or_default());
+    let mut out = BranchChanges { uncommitted: unc, ..Default::default() };
+    for (added, removed, _) in stats.values() {
+        out.added += added;
+        out.removed += removed;
+        out.files += 1;
+    }
+    // New files git does not track yet are not in that diff.
+    if let Ok(st) = git::status(root) {
+        for f in st.files.iter().filter(|f| f.x == '?') {
+            out.added += f.added;
+            out.files += 1;
+        }
+    }
+    out
 }
 
 // ── environment secrets (keychain only; never read back) ─────
@@ -344,5 +382,17 @@ mod tests {
         let c = changes_of(r);
         assert_eq!(c, Changes { added: 2, removed: 1, files: 1 });
         assert_eq!(changes_of(Path::new("/definitely/not/here")), Changes::default());
+        // Against a base: commits count too, and the uncommitted part is apart.
+        g(&["branch", "-M", "main"]);
+        g(&["switch", "-q", "-c", "nova/x"]);
+        g(&["add", "."]);
+        g(&["-c", "user.name=t", "-c", "user.email=t@t.invalid", "commit", "-qm", "c"]);
+        std::fs::write(r.join("b.txt"), "new
+").unwrap();
+        let b = branch_changes(r, "main");
+        assert_eq!((b.added, b.removed, b.files), (3, 1, 2));
+        assert_eq!(b.uncommitted, Changes { added: 1, removed: 0, files: 1 });
+        let none = branch_changes(r, "");
+        assert_eq!((none.added, none.removed), (1, 0));
     }
 }

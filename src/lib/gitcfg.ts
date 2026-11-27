@@ -17,6 +17,8 @@ export interface GitSettings {
   mergeMethod: MergeMethod;
   /** After a merge: delete the remote branch, the worktree and the local branch. */
   cleanupAfterMerge: boolean;
+  /** Fetch the base branch before a new session's worktree. */
+  fetchBase: boolean;
 }
 
 export const DEFAULT_GIT: Readonly<GitSettings> = Object.freeze({
@@ -27,6 +29,7 @@ export const DEFAULT_GIT: Readonly<GitSettings> = Object.freeze({
   draftPrs: false,
   mergeMethod: "squash",
   cleanupAfterMerge: true,
+  fetchBase: true,
 });
 
 /** Same rule as the core's `worktree::prefix_ok`. */
@@ -62,6 +65,7 @@ export function sanitizeGit(v: unknown): GitSettings {
     draftPrs: r.draftPrs === true,
     mergeMethod: (MERGE_METHODS as readonly unknown[]).includes(r.mergeMethod) ? (r.mergeMethod as MergeMethod) : DEFAULT_GIT.mergeMethod,
     cleanupAfterMerge: r.cleanupAfterMerge !== false,
+    fetchBase: r.fetchBase !== false,
   };
 }
 

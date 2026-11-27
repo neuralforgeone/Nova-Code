@@ -3,7 +3,7 @@
 // The agent itself runs in the sidecar (src/lib/chat.ts).
 
 import { For, Show, createEffect, createSignal, on, onCleanup, onMount, type JSX } from "solid-js";
-import { prLine } from "../lib/sessions";
+import { isRetired, prLine } from "../lib/sessions";
 import type { Chat as ChatStore } from "../lib/chat";
 import { ENV_TYPES } from "../lib/envcfg";
 import type { SessionMeta } from "../lib/sessions";
@@ -164,10 +164,35 @@ function ChatView(props: { app: AppState; chat: ChatStore }): JSX.Element {
           </div>
         </div>
       </div>
-      <Thread chat={chat} jump={jump} openProviders={() => app.actions.openSettings("providers")} />
+      <Thread
+        chat={chat}
+        jump={jump}
+        openProviders={() => app.actions.openSettings("providers")}
+        readShot={(f) => app.browser.shotRead(f)}
+        openShot={(u) => app.browser.setLightbox(u)}
+        decideSite={(id, d) => app.browser.decideSite(id, d)}
+      />
       <StatusLine status={chat.thread().status} tokens={chat.thread().tokens} mine={chat.thread().running} />
       <Show when={fresh() && meta()}>{(m) => <EnvBar app={app} meta={m()} />}</Show>
-      <Composer app={app} chat={chat} />
+      <Show
+        when={isRetired(meta())}
+        fallback={<Composer app={app} chat={chat} />}
+      >
+        <div class="retired" role="status">
+          <span>
+            Merged #{meta()!.pr!.number}. Its worktree was removed.
+          </span>
+          <button
+            class="btn pri"
+            onClick={async () => {
+              const s = await app.sessions.newSession();
+              if (s && meta()?.base && s.base !== meta()!.base) app.sessions.setBase(s.id, meta()!.base!);
+            }}
+          >
+            new session from {meta()?.base ?? "main"}
+          </button>
+        </div>
+      </Show>
     </div>
   );
 }

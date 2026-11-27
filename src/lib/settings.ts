@@ -3,6 +3,7 @@
 // memory in tests.
 
 import { DEFAULT_GIT, sanitizeGit, type GitSettings } from "./gitcfg";
+import { DEFAULT_BROWSER, sanitizeBrowser, type BrowserSettings } from "./browsercfg";
 import { DEFAULT_AGENT, DEFAULT_MEMORY, sanitizeAgent, type AgentSettings } from "./agentcfg";
 import { BUILTIN_ENVS, sanitizeEnvs, type EnvConfig } from "./envcfg";
 import { DEFAULT_LAYOUT, sanitizeLayout, type LayoutState } from "./layout";
@@ -10,7 +11,7 @@ import { sanitizeSessions, type Sessions } from "./restore";
 import { DEFAULT_ACCENT, DEFAULT_LOOK, sanitizeAccent, sanitizeLook, type Accent, type Look } from "./theme";
 
 export const SIDEBAR_VIEWS = ["sessions", "explorer", "changes"] as const;
-export const BOTTOM_TABS = ["terminal", "agents", "status"] as const;
+export const BOTTOM_TABS = ["terminal", "devserver", "agents", "status"] as const;
 export type SidebarView = (typeof SIDEBAR_VIEWS)[number];
 export type BottomTab = (typeof BOTTOM_TABS)[number];
 export const DIFF_LAYOUTS = ["unified", "split"] as const;
@@ -49,6 +50,8 @@ export interface Settings {
   defaultEnv: string;
   /** Settings › Git & GitHub. Never a token. */
   git: GitSettings;
+  /** Settings › Browser. */
+  browser: BrowserSettings;
 }
 
 export const DEFAULT_SETTINGS: Readonly<Settings> = Object.freeze({
@@ -65,6 +68,7 @@ export const DEFAULT_SETTINGS: Readonly<Settings> = Object.freeze({
   environments: BUILTIN_ENVS.map((e) => ({ ...e })),
   defaultEnv: "worktree",
   git: { ...DEFAULT_GIT },
+  browser: { ...DEFAULT_BROWSER, sites: {} },
 });
 
 const oneOf = <T extends string>(list: readonly T[], v: unknown, d: T): T =>
@@ -115,6 +119,7 @@ export function sanitizeSettings(raw: unknown): Settings {
     environments: sanitizeEnvs(r.environments),
     defaultEnv: typeof r.defaultEnv === "string" && sanitizeEnvs(r.environments).some((e) => e.id === r.defaultEnv) ? r.defaultEnv : "worktree",
     git: sanitizeGit(r.git),
+    browser: sanitizeBrowser(r.browser),
   };
 }
 

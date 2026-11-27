@@ -1,0 +1,8 @@
+{
+  "name": "nova-api-web",
+  "private": true,
+  "description": "The fixture's sign-in page for NovaCode's browser tests. No dependencies.",
+  "scripts": {
+    "dev": "node web/server.mjs"
+  }
+}

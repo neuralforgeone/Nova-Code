@@ -2,7 +2,7 @@
 // narration between them, thinking, approvals, questions, compaction
 // dividers, errors and notes.
 
-import { For, Match, Show, Switch, createMemo, type JSX } from "solid-js";
+import { For, Match, Show, Switch, createMemo, createResource, type JSX } from "solid-js";
 import type { Chat } from "../../lib/chat";
 import { renderMarkdown } from "../../lib/markdown";
 import { createTicker } from "../../lib/motion";
@@ -69,7 +69,64 @@ function Meta(props: { it: Extract<Item, { k: "step" }>; frame: number }): JSX.E
   );
 }
 
-export function Thread(props: { chat: Chat; jump: (p: string, line: number) => void; openProviders: () => void }): JSX.Element {
+/** A screenshot card: the thumbnail loads from app data; a click opens it full size. */
+function ShotCard(props: { file: string; caption: string; url?: string; read: (f: string) => Promise<string>; open: (dataUrl: string) => void }): JSX.Element {
+  const [src] = createResource(() => props.file, (f) => props.read(f).catch(() => ""));
+  return (
+    <figure class="shotc">
+      <button class="shotb" aria-label={`open the screenshot: ${props.caption}`} disabled={!src()} onClick={() => src() && props.open(src()!)}>
+        <Show when={src()} fallback={<span class="shotph">{src.loading ? "loading…" : "screenshot not found"}</span>}>
+          <img src={src()} alt={props.caption} />
+        </Show>
+      </button>
+      <figcaption>
+        <span class="shotcap">{props.caption}</span>
+        <Show when={props.url}>
+          <span class="shoturl">{props.url}</span>
+        </Show>
+      </figcaption>
+    </figure>
+  );
+}
+
+/** The agent asks to open a site that is not on this computer. */
+function SiteCard(props: { id: string; origin: string; decision?: "once" | "always" | "block"; decide?: (id: string, d: "once" | "always" | "block") => void }): JSX.Element {
+  const label = { once: "allowed once", always: "always allowed", block: "blocked" } as const;
+  return (
+    <div class="sitec" role="group" aria-label="site permission">
+      <div class="sitet">
+        NovaCode wants to open <b>{props.origin}</b>
+      </div>
+      <Show
+        when={props.decision}
+        fallback={
+          <div class="sitea">
+            <button class="btn pri" onClick={() => props.decide?.(props.id, "once")}>
+              allow once
+            </button>
+            <button class="btn" onClick={() => props.decide?.(props.id, "always")}>
+              always allow
+            </button>
+            <button class="btn danger" onClick={() => props.decide?.(props.id, "block")}>
+              block
+            </button>
+          </div>
+        }
+      >
+        <div class="sited">{label[props.decision!]}</div>
+      </Show>
+    </div>
+  );
+}
+
+export function Thread(props: {
+  chat: Chat;
+  jump: (p: string, line: number) => void;
+  openProviders: () => void;
+  readShot?: (f: string) => Promise<string>;
+  openShot?: (dataUrl: string) => void;
+  decideSite?: (id: string, d: "once" | "always" | "block") => void;
+}): JSX.Element {
   const chat = props.chat;
   const pos = createMemo(() => layout(chat.thread().items));
   const P = (id: string): Pos => pos().get(id) ?? { trace: false, lastStep: false, end: false };
@@ -229,6 +286,12 @@ export function Thread(props: { chat: Chat; jump: (p: string, line: number) => v
                   </Show>
                 </div>
               )}
+            </Match>
+            <Match when={it.k === "shot" && it}>
+              {(s) => <ShotCard file={s().file} caption={s().caption} url={s().url} read={props.readShot ?? (async () => "")} open={props.openShot ?? (() => {})} />}
+            </Match>
+            <Match when={it.k === "site" && it}>
+              {(s) => <SiteCard id={s().id} origin={s().origin} decision={s().decision} decide={props.decideSite} />}
             </Match>
             <Match when={it.k === "memory" && it}>
               {(m) => (

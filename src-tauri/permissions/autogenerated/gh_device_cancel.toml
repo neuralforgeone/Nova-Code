@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-gh-device-cancel"
+description = "Enables the gh_device_cancel command without any pre-configured scope."
+commands.allow = ["gh_device_cancel"]
+
+[[permission]]
+identifier = "deny-gh-device-cancel"
+description = "Denies the gh_device_cancel command without any pre-configured scope."
+commands.deny = ["gh_device_cancel"]

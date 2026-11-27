@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-ship-branch-info"
+description = "Enables the ship_branch_info command without any pre-configured scope."
+commands.allow = ["ship_branch_info"]
+
+[[permission]]
+identifier = "deny-ship-branch-info"
+description = "Denies the ship_branch_info command without any pre-configured scope."
+commands.deny = ["ship_branch_info"]

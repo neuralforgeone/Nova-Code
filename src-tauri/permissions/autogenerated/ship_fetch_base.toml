@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-ship-fetch-base"
+description = "Enables the ship_fetch_base command without any pre-configured scope."
+commands.allow = ["ship_fetch_base"]
+
+[[permission]]
+identifier = "deny-ship-fetch-base"
+description = "Denies the ship_fetch_base command without any pre-configured scope."
+commands.deny = ["ship_fetch_base"]

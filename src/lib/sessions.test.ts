@@ -6,9 +6,9 @@ import type { AgentApi } from "./agentapi";
 import { chatKey } from "./chat";
 import { BUILTIN_ENVS, describeVars, sanitizeEnvs, type EnvConfig } from "./envcfg";
 import { createProviders } from "./providers";
-import { createSessions, metaLine, restoreList, stateOf, type SessionApi, type SessionMeta } from "./sessions";
+import { changesText, createSessions, isRetired, metaLine, restoreList, stateOf, type SessionApi, type SessionMeta } from "./sessions";
 
-function harness(o: { dirty?: boolean; repo?: boolean; envs?: EnvConfig[]; files?: Record<string, string>; removeFails?: boolean } = {}) {
+function harness(o: { dirty?: boolean; repo?: boolean; envs?: EnvConfig[]; files?: Record<string, string>; removeFails?: boolean; fetch?: "ok" | "fail" | "noremote" } = {}) {
   const sent: Envelope<AgentCommand>[] = [];
   const files: Record<string, string> = { ...(o.files ?? {}) };
   let cb: (e: Envelope<AgentEvent>) => void = () => {};
@@ -39,6 +39,12 @@ function harness(o: { dirty?: boolean; repo?: boolean; envs?: EnvConfig[]; files
       calls.push(`remove ${p} force=${force}`);
     },
     deleteMergedBranch: async (_r, b, head) => void calls.push(`delete branch ${b} at ${head}`),
+    fetchBase: async (_r, remote, base) => {
+      calls.push(`fetch ${remote} ${base}`);
+      if (o.fetch === "fail") throw new Error("fatal: unable to access 'http://127.0.0.1:5999/': Could not connect");
+      if (o.fetch === "noremote") throw new Error("This repository has no remote named origin.");
+      return `${remote}/${base}`;
+    },
     folderChanges: async () => ({ added: 7, removed: 2, files: 3 }),
     isRepo: async () => o.repo ?? true,
   };
@@ -64,6 +70,7 @@ function harness(o: { dirty?: boolean; repo?: boolean; envs?: EnvConfig[]; files
       ask: async () => answers.shift() ?? "cancel",
       ui: { openModelPicker: () => {}, openApprovals: () => {}, openHelp: () => {}, openProviders: () => {} },
       now: () => 0,
+      ...(o.fetch ? { fetchBase: () => ({ enabled: true, remote: "origin", api: null }) } : {}),
     }),
   );
   return { s, sent, files, calls, answers, shown, emit: (sid: string, e: AgentEvent) => cb({ sid, ...e } as Envelope<AgentEvent>), api, agent: () => agent, setAgent: (a: AgentSettings) => (agent = a) };
@@ -80,6 +87,52 @@ async function merged(h: ReturnType<typeof harness>) {
   h.s.patch(m.id, { last: "done", note: "merged #12", pr: { number: 12, url: "", owner: "nova", repo: "nova-api", state: "merged", draft: false, headSha: "abc1234", total: 3, failing: 0, pending: 0 } });
   return h.s.meta(m.id)!;
 }
+
+describe("fetch base before a new session", () => {
+  it("cuts the worktree from the fetched remote base and compares with it", async () => {
+    const h = harness({ fetch: "ok" });
+    await h.api.attach(h.s.dispatch);
+    await h.s.load();
+    const m = (await h.s.newSession())!;
+    await h.s.chatFor(m.id).send("Add rate limiting to login");
+    expect(h.calls.slice(0, 2)).toEqual(["fetch origin main", "create nova/add-rate-limiting from origin/main"]);
+    expect(h.s.chat(m.id)!.thread().items.some((i) => i.k === "step" && i.target === "worktree nova/add-rate-limiting from origin/main")).toBe(true);
+    expect(h.s.meta(m.id)).toMatchObject({ base: "main", baseRef: "origin/main" });
+    const steps = h.s.chat(m.id)!.thread().items.filter((i) => i.k === "step");
+    expect(steps[0]).toMatchObject({ target: "fetch origin/main", state: "ok", meta: "up to date" });
+  });
+
+  it("offline: uses the local base and says so in one line", async () => {
+    const h = harness({ fetch: "fail" });
+    await h.api.attach(h.s.dispatch);
+    await h.s.load();
+    const m = (await h.s.newSession())!;
+    await h.s.chatFor(m.id).send("Add rate limiting to login");
+    expect(h.calls).toContain("create nova/add-rate-limiting from main");
+    expect(h.s.meta(m.id)).toMatchObject({ base: "main", baseRef: null, worktree: true });
+    const step = h.s.chat(m.id)!.thread().items.find((i) => i.k === "step" && i.target === "fetch origin/main");
+    expect(step).toMatchObject({ state: "fail", meta: "offline: local main" });
+  });
+
+  it("no remote: nothing to fetch, no warning", async () => {
+    const h = harness({ fetch: "noremote" });
+    await h.api.attach(h.s.dispatch);
+    await h.s.load();
+    const m = (await h.s.newSession())!;
+    await h.s.chatFor(m.id).send("Add rate limiting to login");
+    const step = h.s.chat(m.id)!.thread().items.find((i) => i.k === "step" && i.target === "fetch origin/main");
+    expect(step).toMatchObject({ state: "ok", meta: "no remote" });
+  });
+});
+
+describe("change counts", () => {
+  it("keep the branch total and the uncommitted part", () => {
+    expect(changesText({ added: 69, removed: 1, uncommitted: { added: 10, removed: 2 } })).toEqual({ added: 69, removed: 1, uncommitted: 12 });
+    expect(changesText({ added: 3, removed: 0 })).toEqual({ added: 3, removed: 0, uncommitted: 0 });
+    const r = restoreList({ sessions: [{ id: "a", project: "p", folder: "f", changes: { added: 5, removed: 1, uncommitted: { added: 2, removed: 0 } } }] });
+    expect(r[0].changes).toEqual({ added: 5, removed: 1, uncommitted: { added: 2, removed: 0 } });
+  });
+});
 
 describe("after merge (retire)", () => {
   it("moves the session to the project, removes the worktree, then the branch at the merged head", async () => {
@@ -104,6 +157,16 @@ describe("after merge (retire)", () => {
     h.answers.push("remove");
     expect(await h.s.retire(m.id, "abc1234")).toBe(true);
     expect(h.calls).toContain(`remove ${m.folder} force=true`);
+  });
+
+  it("a retired session refuses to send: its folder is gone", async () => {
+    const h = harness();
+    const m = await merged(h);
+    await h.s.retire(m.id, "abc1234");
+    expect(isRetired(h.s.meta(m.id))).toBe(true);
+    const starts = h.sent.filter((c) => c.c === "send").length;
+    await h.s.chatFor(m.id).send("one more thing");
+    expect(h.sent.filter((c) => c.c === "send").length).toBe(starts);
   });
 
   it("puts the folder back when the worktree cannot be removed", async () => {
@@ -233,7 +296,7 @@ describe("sessions", () => {
     h.emit(m.id, { t: "done", reason: "error" });
     await tick();
     expect(h.s.state(h.s.meta(m.id)!)).toBe("failed");
-    expect(h.s.meta(m.id)!.changes).toEqual({ added: 7, removed: 2 });
+    expect(h.s.meta(m.id)!.changes).toEqual({ added: 7, removed: 2, uncommitted: { added: 7, removed: 2 } });
     h.s.setArchived(m.id, true);
     expect(h.s.meta(m.id)!.archived).toBe(true);
   });

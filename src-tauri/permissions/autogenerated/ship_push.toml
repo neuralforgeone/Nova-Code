@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-ship-push"
+description = "Enables the ship_push command without any pre-configured scope."
+commands.allow = ["ship_push"]
+
+[[permission]]
+identifier = "deny-ship-push"
+description = "Denies the ship_push command without any pre-configured scope."
+commands.deny = ["ship_push"]

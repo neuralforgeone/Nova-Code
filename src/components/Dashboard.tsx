@@ -3,7 +3,7 @@
 
 import { For, Show, createMemo, onCleanup, onMount, type JSX } from "solid-js";
 import { folderName as basename } from "../lib/paths";
-import { ago, type SessionMeta } from "../lib/sessions";
+import { ago, type SessionMeta, changesText } from "../lib/sessions";
 import type { AppState } from "../state";
 
 export function Dashboard(props: { app: AppState }): JSX.Element {
@@ -55,6 +55,9 @@ export function Dashboard(props: { app: AppState }): JSX.Element {
       <span class="dd2">
         <Show when={p.m.changes.added || p.m.changes.removed}>
           <span class="da">+{p.m.changes.added}</span> <span class="dr">−{p.m.changes.removed}</span>
+          <Show when={changesText(p.m.changes).uncommitted}>
+            <span class="unc"> · {changesText(p.m.changes).uncommitted} uncommitted</span>
+          </Show>
         </Show>
       </span>
       <span class="dbtns">

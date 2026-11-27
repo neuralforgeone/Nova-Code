@@ -3,6 +3,7 @@
 // and queued follow-ups show as chips above it.
 
 import { For, Show, createMemo, createSignal, onCleanup, onMount, type JSX } from "solid-js";
+import { createResource as createThumb } from "solid-js";
 import { APPROVALS, EFFORTS, type Approvals } from "../../../sidecar/protocol.ts";
 import { windowOf } from "../../lib/agentcfg";
 import { chipText } from "../../lib/queue";
@@ -267,6 +268,19 @@ export function Composer(props: { app: AppState; chat: Chat }): JSX.Element {
               <Icon name="clip" size={12} />
               {p} <span class="k">×</span>
             </button>
+          )}
+        </For>
+        <For each={chat.extras()}>
+          {(x) => (
+            <span class="chip att xchip" title={x.text}>
+              <Show when={x.image}>
+                <ExtraThumb file={x.image!} read={(f) => props.app.browser.shotRead(f)} />
+              </Show>
+              <span class="xl">{x.label}</span>
+              <button type="button" class="k" aria-label={`remove ${x.label}`} onClick={() => chat.removeExtra(x.id)}>
+                ×
+              </button>
+            </span>
           )}
         </For>
         <For each={chat.queue()}>
@@ -604,4 +618,10 @@ export function Composer(props: { app: AppState; chat: Chat }): JSX.Element {
       </Show>
     </>
   );
+}
+
+/** A small thumbnail for a chip (a picked element or a screenshot). */
+function ExtraThumb(props: { file: string; read: (f: string) => Promise<string> }) {
+  const [src] = createThumb(() => props.file, (f) => props.read(f).catch(() => ""));
+  return <Show when={src()}>{(u) => <img class="xthumb" src={u()} alt="" />}</Show>;
 }

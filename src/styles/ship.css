@@ -113,3 +113,20 @@
 .prc .ch2 .hb{display:flex;gap:4px;min-width:0;white-space:nowrap}
 .prc .ch2 .hb .br{overflow:hidden;text-overflow:ellipsis;min-width:0}
 .prc .ch2>span:first-child{white-space:nowrap}
+
+/* One-line labels: an ellipsis and the full text in the tooltip. */
+.prc .ch2 .one,.commit .ch2 .one{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.prc .ch2{flex-wrap:nowrap}
+.readout .uncl{align-self:flex-end;padding-bottom:1px}
+.smeta .unc,.drow .unc{color:var(--dim);font-size:11px}
+/* A disabled primary button reads as disabled. */
+.btn.pri:disabled{background:transparent;border-color:var(--line2);color:var(--faint);cursor:not-allowed;filter:none}
+
+/* A finished (merged) session: the thread stays, the composer gives way. */
+.retired{display:flex;align-items:center;gap:12px;margin:0 16px 14px;padding:12px 14px;border:1px solid var(--line);border-radius:var(--r);background:var(--s1);font-family:var(--prose);font-size:13px;color:var(--mid)}
+.retired span{flex:1;min-width:0}
+/* A narrow sidebar: the uncommitted line drops under the numbers and the walkthrough button stays whole. */
+.readout{flex-wrap:wrap;row-gap:4px}
+.readout .uncl{order:5;flex-basis:100%;padding:0}
+.readout .uncl .lab{margin-top:0}
+.readout .walkb{margin-left:auto}

@@ -8,7 +8,7 @@ import { hunkPatch, parseDiff, type FileDiff } from "../../sidecar/hunks.ts";
 import { confirmAction } from "../lib/dialog";
 import type { FileStatus } from "../lib/ipc";
 import { basename, dirname } from "../lib/paths";
-import { checkState, duration, prLine } from "../lib/ship";
+import { checkState, duration, notPassingText, prLine } from "../lib/ship";
 import { shipApi, type Check } from "../lib/shipapi";
 import { toast } from "../lib/toast";
 import type { AppState } from "../state";
@@ -249,7 +249,7 @@ function PrCard(props: { app: AppState }): JSX.Element {
           {(p) => (
             <>
               <div class="ch2">
-                <span>
+                <span class="one" title={`pull request #${p().number}${p().merged ? " · merged" : p().draft ? " · draft" : ""}`}>
                   pull request #{p().number}
                   {p().merged ? " · merged" : p().draft ? " · draft" : ""}
                 </span>
@@ -293,7 +293,7 @@ function PrCard(props: { app: AppState }): JSX.Element {
               <Show when={!p().merged && p().state === "open"}>
                 <Show when={armed()}>
                   <div class="warnb" role="alert">
-                    {notPassing()} check{notPassing() === 1 ? " is" : "s are"} failing or still running. Merging now lands the change anyway.
+                    {notPassingText(ship.checks())}. Merging now lands the change anyway.
                   </div>
                 </Show>
                 <div class="ca">
@@ -302,7 +302,7 @@ function PrCard(props: { app: AppState }): JSX.Element {
                   </button>
                   <span class="sp" />
                   <button class="btn" classList={{ pri: !armed() && !notPassing(), warn: armed() }} disabled={ship.busy() === "merge"} onClick={() => void doMerge()}>
-                    {ship.busy() === "merge" ? "merging…" : armed() ? `${notPassing()} not passing · merge anyway` : `${app.settings().git.mergeMethod} and merge`}
+                    {ship.busy() === "merge" ? "merging…" : armed() ? `${notPassingText(ship.checks())} · merge anyway` : `${app.settings().git.mergeMethod} and merge`}
                   </button>
                 </div>
               </Show>
@@ -371,7 +371,19 @@ export function Changes(props: { app: AppState }): JSX.Element {
   const ws = app.ws;
   const ship = app.ship;
   const files = createMemo(() => ws.status()?.files ?? []);
-  const totals = createMemo(() => files().reduce((a, f) => ({ added: a.added + f.added, deleted: a.deleted + f.deleted }), { added: 0, deleted: 0 }));
+  const uncommitted = createMemo(() => files().reduce((a, f) => ({ added: a.added + f.added, deleted: a.deleted + f.deleted }), { added: 0, deleted: 0 }));
+  // The whole branch against its base for a worktree session; the uncommitted part apart.
+  const totals = createMemo(() => {
+    const m = app.sessions.currentMeta();
+    if (m?.worktree && (m.changes.added || m.changes.removed || !files().length)) return { added: m.changes.added, deleted: m.changes.removed };
+    return uncommitted();
+  });
+  const uncommittedLines = () => uncommitted().added + uncommitted().deleted;
+  // Counts follow git status (saves, commits, discards).
+  createEffect(on(() => ws.status(), () => {
+    const id = app.sessions.currentId();
+    if (id) void app.sessions.refreshChanges(id);
+  }, { defer: true }));
   const stagedCount = createMemo(() => files().filter((f) => f.staged !== "none").length);
   const folder = () => app.sessions.currentMeta()?.folder ?? ws.project()?.root ?? "";
   const [open, setOpen] = createSignal<Record<string, boolean>>({});
@@ -451,6 +463,11 @@ export function Changes(props: { app: AppState }): JSX.Element {
               </div>
               <div class="lab">removed</div>
             </div>
+            <Show when={app.sessions.currentMeta()?.worktree}>
+              <div class="uncl" title="lines changed since the last commit">
+                <div class="lab">{uncommittedLines() ? `${uncommittedLines()} uncommitted` : "all committed"}</div>
+              </div>
+            </Show>
             <span class="sp" />
             <div class="walkb">
               <button class="btn" disabled={ship.busy() === "walk"} onClick={() => void ship.startWalk()}>
@@ -533,9 +550,9 @@ export function Changes(props: { app: AppState }): JSX.Element {
         </div>
         <div class="commit">
           <div class="ch2 ch3">
-            <span>source control</span>
+            <span class="one">source control</span>
             <span class="br" title={ship.branch()?.branch ?? ws.branch() ?? ""}>{ship.branch()?.branch ?? ws.branch() ?? "no branch"}</span>
-            <span class="ah">{ship.branch()?.ahead ?? 0} to push</span>
+            <span class="ah" title={`${ship.branch()?.ahead ?? 0} commit(s) not pushed yet`}>{ship.branch()?.ahead ?? 0} to push</span>
           </div>
           <Show when={ship.identityMissing()}>
             <div class="idf">
@@ -564,7 +581,12 @@ export function Changes(props: { app: AppState }): JSX.Element {
             <button class="btn" disabled={!ship.branch()?.branch || ship.busy() === "push" || (ship.branch()?.ahead ?? 0) === 0} onClick={() => void ship.push()}>
               {ship.busy() === "push" ? "pushing…" : "push"}
             </button>
-            <button class="btn pri" disabled={!stagedCount() || !ship.message().trim() || ship.busy() === "commit"} onClick={() => void ship.commit()}>
+            <button
+              class="btn pri"
+              disabled={!stagedCount() || !ship.message().trim() || ship.busy() === "commit"}
+              title={!stagedCount() ? "Nothing is staged: tick a file or stage a hunk first" : !ship.message().trim() ? "Write a commit message, or generate one" : "Commit the staged changes"}
+              onClick={() => void ship.commit()}
+            >
               commit staged
             </button>
           </div>

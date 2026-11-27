@@ -19,6 +19,7 @@ function EnvForm(props: { app: AppState; env: EnvConfig; isNew: boolean; tools: 
   const [name, setName] = createSignal(e0.name);
   const [type, setType] = createSignal<EnvType>(e0.type);
   const [setup, setSetup] = createSignal(e0.setup);
+  const [dev, setDev] = createSignal(e0.dev ?? "");
   const [container, setContainer] = createSignal(e0.container ?? ".devcontainer/devcontainer.json");
   const [host, setHost] = createSignal(e0.ssh?.host ?? "");
   const [folder, setFolder] = createSignal(e0.ssh?.folder ?? "");
@@ -71,6 +72,7 @@ function EnvForm(props: { app: AppState; env: EnvConfig; isNew: boolean; tools: 
       name: n,
       type: type(),
       setup: setup().trim(),
+      dev: dev().trim() || undefined,
       vars: vars(),
       secrets: secrets(),
       container: type() === "container" ? container().trim() || undefined : undefined,
@@ -116,6 +118,11 @@ function EnvForm(props: { app: AppState; env: EnvConfig; isNew: boolean; tools: 
       </Show>
       <span>setup script</span>
       <textarea value={setup()} onInput={(e) => setSetup(e.currentTarget.value)} placeholder="cargo fetch" spellcheck={false} />
+      <span>dev server</span>
+      <div>
+        <input class="sin" value={dev()} onInput={(e) => setDev(e.currentTarget.value)} placeholder="npm run dev" spellcheck={false} aria-label="dev-server command" />
+        <div class="envnote">Started per session from the Browser tab, in the session's folder. Its output goes to the Dev server tab.</div>
+      </div>
       <span>variables</span>
       <div>
         <div class="lc">
@@ -211,7 +218,7 @@ export function Environments(props: { app: AppState }): JSX.Element {
       const d = await envApi.detect(root);
       const vars: Record<string, string> = {};
       for (const v of d.vars) if (!d.secrets.includes(v)) vars[v] = "";
-      setDraft({ id: "", name: d.name, type: d.kind === "container" ? "container" : "worktree", setup: d.setup, vars, secrets: [], container: d.target || undefined });
+      setDraft({ id: "", name: d.name, type: d.kind === "container" ? "container" : "worktree", setup: d.setup, dev: d.dev || undefined, vars, secrets: [], container: d.target || undefined });
       setEditing("new");
       toast(
         d.sources.length

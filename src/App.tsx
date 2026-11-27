@@ -186,6 +186,14 @@ export function App(props: { app: AppState }): JSX.Element {
         <FindInFiles app={app} />
       </Show>
       <Dialog />
+      <Show when={app.browser.lightbox()}>
+        {(src) => (
+          <div class="lightbox" role="dialog" aria-label="screenshot" onClick={() => app.browser.setLightbox(null)} onKeyDown={(e) => e.key === "Escape" && app.browser.setLightbox(null)} tabindex="-1" ref={(el) => queueMicrotask(() => el.focus())}>
+            <img src={src()} alt="screenshot, full size" />
+            <span class="lbh">click or Escape to close</span>
+          </div>
+        )}
+      </Show>
       <div class="toast" classList={{ on: toastState.visible() }} role="status">
         {toastState.message()}
       </div>

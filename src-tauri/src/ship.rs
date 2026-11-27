@@ -355,6 +355,33 @@ pub fn push(root: &Path, remote: &str, branch: &str, auth: Option<(&str, &str)>)
     }
 }
 
+/// Fetches `base` from `remote` into `refs/remotes/<remote>/<base>`, with the
+/// same credential rules as push. Returns the remote-tracking ref to cut from.
+pub fn fetch_base(root: &Path, remote: &str, base: &str, auth: Option<(&str, &str)>) -> Result<String, String> {
+    if base.is_empty() || base.starts_with('-') || base.contains(['\n', ' ', ':', '\\']) {
+        return Err("not a branch name".into());
+    }
+    let r = remote_repo(root, remote)?;
+    let mut c = git(root);
+    c.args(["-c", "credential.helper=", "-c", "core.askPass=", "-c", "http.lowSpeedLimit=1000", "-c", "http.lowSpeedTime=15", "fetch", "--no-tags", "--quiet", remote, &format!("+refs/heads/{base}:refs/remotes/{remote}/{base}")]);
+    network_env(&mut c);
+    let mut secrets: Vec<&str> = vec![];
+    if let Some((web, token)) = auth {
+        if r.origin.eq_ignore_ascii_case(web.trim_end_matches('/')) {
+            for (k, v) in auth_env(web, token) {
+                c.env(k, v);
+            }
+            secrets.push(token);
+        }
+    }
+    let out = c.output().map_err(|e| format!("could not run git: {e}"))?;
+    if out.status.success() {
+        Ok(format!("{remote}/{base}"))
+    } else {
+        Err(redact(String::from_utf8_lossy(&out.stderr).trim(), &secrets))
+    }
+}
+
 /// Deletes a local branch after its pull request was merged. A squash or
 /// rebase merge leaves it "unmerged" for git, so `-D` is used, but only
 /// when the branch still points at the commit the pull request merged:
@@ -443,6 +470,18 @@ pub async fn ship_push(folder: String, remote: String, branch: String, api: Opti
         None => None,
     };
     blocking(move || push(&f, &remote, &branch, auth.as_ref().map(|(w, t)| (w.as_str(), t.as_str())))).await
+}
+
+/// Fetches the base before a new session's worktree. With `api`, the GitHub
+/// token saved for it is attached for this one command.
+#[tauri::command]
+pub async fn ship_fetch_base(folder: String, remote: String, base: String, api: Option<String>) -> Result<String, String> {
+    let f = session_folder(&folder)?;
+    let auth = match api {
+        Some(a) => crate::github::push_auth(&a)?,
+        None => None,
+    };
+    blocking(move || fetch_base(&f, &remote, &base, auth.as_ref().map(|(w, t)| (w.as_str(), t.as_str())))).await
 }
 
 #[tauri::command]
@@ -609,6 +648,27 @@ mod tests {
         assert!(!cfg.contains("ghp_") && !cfg.contains("extraHeader") && !cfg.contains("Authorization"));
         assert!(push(p, "origin", "-x", None).is_err());
         assert!(push(p, "nope", "nova/push-test", None).is_err());
+    }
+
+    #[test]
+    fn fetch_base_brings_the_remote_base_up_to_date() {
+        let r = repo();
+        let p = r.path();
+        let bare = tempfile::tempdir().unwrap();
+        sh(bare.path(), &["init", "-q", "--bare"]);
+        sh(p, &["remote", "add", "origin", &bare.path().to_string_lossy()]);
+        sh(p, &["push", "-q", "origin", "main"]);
+        // Someone else moves main on the remote.
+        let other = tempfile::tempdir().unwrap();
+        sh(other.path(), &["clone", "-q", "-b", "main", &bare.path().to_string_lossy(), "."]);
+        sh(other.path(), &["-c", "user.name=o", "-c", "user.email=o@o.invalid", "commit", "-q", "--allow-empty", "-m", "remote work"]);
+        sh(other.path(), &["push", "-q", "origin", "main"]);
+        let remote_head = sh(other.path(), &["rev-parse", "HEAD"]).trim().to_string();
+        assert_eq!(fetch_base(p, "origin", "main", None).unwrap(), "origin/main");
+        assert_eq!(sh(p, &["rev-parse", "origin/main"]).trim(), remote_head);
+        assert!(fetch_base(p, "nope", "main", None).is_err());
+        assert!(fetch_base(p, "origin", "no-such-branch", None).is_err());
+        assert!(fetch_base(p, "origin", "-x", None).is_err());
     }
 
     #[test]

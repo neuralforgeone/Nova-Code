@@ -1,6 +1,8 @@
 mod agent;
+mod browser;
 mod chats;
 mod commands;
+mod devserver;
 mod envdetect;
 mod git;
 mod github;
@@ -42,6 +44,8 @@ pub fn run() {
         .manage(pty::Ptys::default())
         .manage(agent::Agent::default())
         .manage(github::DeviceFlow::default())
+        .manage(browser::Browser::default())
+        .manage(devserver::DevServers::default())
         .setup(|app| {
             // Move a corrupt settings file aside before the store plugin reads it,
             // so the UI starts on defaults instead of failing to load.
@@ -123,6 +127,21 @@ pub fn run() {
             ship::ship_remote,
             ship::ship_push,
             ship::ship_delete_branch,
+            ship::ship_fetch_base,
+            browser::browser_open,
+            browser::browser_place,
+            browser::browser_close,
+            browser::browser_events,
+            browser::browser_cdp,
+            browser::browser_screenshot,
+            browser::shot_read,
+            browser::browser_open_external,
+            browser::browser_clear_data,
+            browser::browser_test_external,
+            devserver::devserver_start,
+            devserver::devserver_stop,
+            devserver::devserver_running,
+
             github::gh_token_set,
             github::gh_token_delete,
             github::gh_status,
@@ -145,6 +164,8 @@ pub fn run() {
             if let tauri::RunEvent::Exit = event {
                 app.state::<pty::Ptys>().kill_all();
                 app.state::<agent::Agent>().kill();
+                app.state::<devserver::DevServers>().kill_all();
+                browser::on_exit(app);
             }
         });
 }

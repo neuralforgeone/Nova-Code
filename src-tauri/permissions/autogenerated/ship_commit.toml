@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-ship-commit"
+description = "Enables the ship_commit command without any pre-configured scope."
+commands.allow = ["ship_commit"]
+
+[[permission]]
+identifier = "deny-ship-commit"
+description = "Denies the ship_commit command without any pre-configured scope."
+commands.deny = ["ship_commit"]

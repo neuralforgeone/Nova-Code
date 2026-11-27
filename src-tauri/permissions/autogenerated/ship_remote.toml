@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-ship-remote"
+description = "Enables the ship_remote command without any pre-configured scope."
+commands.allow = ["ship_remote"]
+
+[[permission]]
+identifier = "deny-ship-remote"
+description = "Denies the ship_remote command without any pre-configured scope."
+commands.deny = ["ship_remote"]

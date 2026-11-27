@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-create-path"
+description = "Enables the create_path command without any pre-configured scope."
+commands.allow = ["create_path"]
+
+[[permission]]
+identifier = "deny-create-path"
+description = "Denies the create_path command without any pre-configured scope."
+commands.deny = ["create_path"]

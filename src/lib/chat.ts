@@ -20,7 +20,7 @@ export interface ChatHooks {
   /** Before the first message of a session: creates its worktree and shows the steps. False stops the send. */
   beforeSend?(text: string, chat: Chat): Promise<boolean>;
   /** Extra start options: environment, memory, project approvals. */
-  startExtras?(): Pick<StartOptions, "env" | "memory" | "allow">;
+  startExtras?(): Pick<StartOptions, "env" | "memory" | "allow" | "browser">;
   /** The user picked "always in this project". */
   onRemember?(tool: "edit" | "command", command?: string): void;
   /** The environment finished its first-start steps. */
@@ -57,6 +57,8 @@ export function createChat(d: ChatDeps) {
   const [draft, setDraftRaw] = createSignal("");
   const [files, setFiles] = createSignal<string[]>([]);
   const [attached, setAttached] = createSignal<string[]>([]);
+  /** Chips that are not files: a picked element or a screenshot from the browser. */
+  const [extras, setExtras] = createSignal<{ id: string; label: string; text: string; image?: string }[]>([]);
   const [expanded, setExpanded] = createSignal<Record<string, boolean>>({});
   let started = ""; // what the sidecar session was started with
   let saveTimer: ReturnType<typeof setTimeout> | undefined;
@@ -243,6 +245,7 @@ export function createChat(d: ChatDeps) {
       const t = await d.fileText(p);
       if (t !== null) out.push({ path: p, text: t.length > 200_000 ? t.slice(0, 200_000) + "\n…(cut at 200 kB)" : t });
     }
+    for (const x of extras()) out.push({ path: x.label, text: x.text });
     return out;
   }
 
@@ -271,6 +274,7 @@ export function createChat(d: ChatDeps) {
       batch(() => {
         setThread({ ...userSends(thread(), t, atts.map((a) => a.path), now()), interrupted: false });
         setAttached([]);
+        setExtras([]);
       });
       // Write-ahead: the message is on disk before it goes anywhere.
       await save();
@@ -470,6 +474,9 @@ export function createChat(d: ChatDeps) {
       if (!attached().includes(p)) setAttached([...attached(), p]);
     },
     detach: (p: string) => setAttached(attached().filter((x) => x !== p)),
+    extras,
+    addExtra: (x: { id: string; label: string; text: string; image?: string }) => setExtras([...extras().filter((y) => y.id !== x.id), x]),
+    removeExtra: (id: string) => setExtras(extras().filter((x) => x.id !== id)),
     editQueued: (id: string, text: string) => setQueue(editQueued(queue(), id, text)),
     removeQueued: (id: string) => setQueue(removeQueued(queue(), id)),
     toggle: (id: string, def: boolean) => setExpanded({ ...expanded(), [id]: !(expanded()[id] ?? def) }),

@@ -40,7 +40,10 @@ export interface SessionMeta {
   last: "none" | "running" | "done" | "failed" | "stopped" | "interrupted";
   /** Why, in a few words (the list's meta line). */
   note: string;
-  changes: { added: number; removed: number };
+  /** The whole branch against its base, committed and not; `uncommitted` is the part not committed yet. */
+  changes: { added: number; removed: number; uncommitted?: { added: number; removed: number } };
+  /** The ref the branch was cut from and is compared with, e.g. origin/main after a fetch. */
+  baseRef?: string | null;
   /** The session's pull request, as last read from GitHub. */
   pr?: SessionPr;
 }
@@ -90,7 +93,9 @@ export interface SessionApi {
   worktreeCreate(repo: string, branch: string, base: string): Promise<{ path: string; branch: string; base: string }>;
   worktreeDirty(path: string): Promise<boolean>;
   worktreeRemove(repo: string, path: string, force: boolean): Promise<void>;
-  folderChanges(path: string): Promise<{ added: number; removed: number; files: number }>;
+  folderChanges(path: string, base?: string | null): Promise<{ added: number; removed: number; files: number; uncommitted?: { added: number; removed: number; files: number } }>;
+  /** Fetches the base from the remote; resolves to the remote-tracking ref (origin/main). */
+  fetchBase?(repo: string, remote: string, base: string, api: string | null): Promise<string>;
   isRepo(path: string): Promise<boolean>;
   /** Deletes a merged session branch (only at the merged commit). */
   deleteMergedBranch?(repo: string, branch: string, mergedHead: string): Promise<void>;
@@ -116,6 +121,10 @@ export interface SessionsDeps {
   onRemove?: (id: string) => void;
   /** Settings › Git & GitHub: the prefix for session branches. */
   branchPrefix?: () => string;
+  /** Settings › Browser: the agent gets the browser tools. */
+  browserEnabled?: () => boolean;
+  /** Settings › Git & GitHub: fetch the base before a new session's worktree. */
+  fetchBase?: () => { enabled: boolean; remote: string; api: string | null };
   now?: () => number;
 }
 
@@ -174,6 +183,24 @@ export function untouchedChat(text: string | null): boolean {
   }
 }
 
+/** Merged, and its worktree is gone: the session is finished and takes no new messages. */
+export function isRetired(m: SessionMeta | null | undefined): boolean {
+  return !!m && m.pr?.state === "merged" && m.envType === "worktree" && !m.worktree;
+}
+
+function restoreChanges(v: unknown): SessionMeta["changes"] {
+  if (!v || typeof v !== "object") return { added: 0, removed: 0 };
+  const r = v as { added?: unknown; removed?: unknown; uncommitted?: { added?: unknown; removed?: unknown } };
+  const out: SessionMeta["changes"] = { added: Number(r.added) || 0, removed: Number(r.removed) || 0 };
+  if (r.uncommitted && typeof r.uncommitted === "object") out.uncommitted = { added: Number(r.uncommitted.added) || 0, removed: Number(r.uncommitted.removed) || 0 };
+  return out;
+}
+
+/** "+69 −1" for the branch and "12 uncommitted" (lines not committed yet), for lists and headers. */
+export function changesText(c: SessionMeta["changes"]): { added: number; removed: number; uncommitted: number } {
+  return { added: c.added, removed: c.removed, uncommitted: (c.uncommitted?.added ?? 0) + (c.uncommitted?.removed ?? 0) };
+}
+
 export function restoreList(raw: unknown): SessionMeta[] {
   const arr = raw && typeof raw === "object" && Array.isArray((raw as { sessions?: unknown }).sessions) ? (raw as { sessions: unknown[] }).sessions : [];
   const out: SessionMeta[] = [];
@@ -199,7 +226,8 @@ export function restoreList(raw: unknown): SessionMeta[] {
       noMemory: r.noMemory === true,
       last: r.last === "running" ? "interrupted" : (["none", "done", "failed", "stopped", "interrupted"] as const).includes(r.last as never) ? (r.last as SessionMeta["last"]) : "none",
       note: r.last === "running" ? "interrupted" : typeof r.note === "string" ? r.note : "",
-      changes: r.changes && typeof r.changes === "object" ? { added: Number(r.changes.added) || 0, removed: Number(r.changes.removed) || 0 } : { added: 0, removed: 0 },
+      changes: restoreChanges(r.changes),
+      baseRef: typeof r.baseRef === "string" ? r.baseRef : null,
       pr: restorePr(r.pr),
     });
   }
@@ -259,11 +287,12 @@ export function createSessions(d: SessionsDeps) {
         const m = meta(id);
         if (!m) return {};
         const e = envOf(m.envId);
-        const env: EnvSpec = { id: e.id, name: e.name, type: e.type, setup: e.setup, vars: e.vars, secrets: e.secrets, container: e.container, ssh: e.ssh, firstRun: !m.setupDone };
+        const env: EnvSpec = { id: e.id, name: e.name, type: e.type, setup: e.setup, dev: e.dev, vars: e.vars, secrets: e.secrets, container: e.container, ssh: e.ssh, firstRun: !m.setupDone };
         return {
           env,
           memory: memoryFor(d.agent().memory, m.project, m.noMemory),
           allow: d.agent().projectAllow[m.project] ?? { edits: false, commands: [] },
+          browser: d.browserEnabled?.() ?? false,
         };
       },
       onRemember: (tool, command) => {
@@ -303,8 +332,9 @@ export function createSessions(d: SessionsDeps) {
     const m = meta(id);
     if (!m) return;
     try {
-      const c = await d.sapi.folderChanges(m.folder);
-      patch(id, { changes: { added: c.added, removed: c.removed } });
+      const c = await d.sapi.folderChanges(m.folder, m.worktree ? (m.baseRef ?? m.base) : null);
+      const unc = c.uncommitted ?? c;
+      patch(id, { changes: { added: c.added, removed: c.removed, uncommitted: { added: unc.added, removed: unc.removed } } });
     } catch {
       /* not a repo */
     }
@@ -314,6 +344,11 @@ export function createSessions(d: SessionsDeps) {
   async function prepareFolder(id: string, text: string, chat: Chat): Promise<boolean> {
     const m = meta(id);
     if (!m) return false;
+    // Never run in a folder that is gone: a merged session's worktree was removed.
+    if (isRetired(m)) {
+      d.toast(`Merged #${m.pr!.number}. Start a new session to keep working`);
+      return false;
+    }
     if (m.title === "New session") {
       const title = text.replace(/\s+/g, " ").trim();
       patch(id, { title: title.length > 60 ? title.slice(0, 58) + "…" : title }, true);
@@ -326,15 +361,30 @@ export function createSessions(d: SessionsDeps) {
       return true;
     }
     const base = m.base ?? (await d.sapi.branches(m.project).then((b) => b.default ?? b.current ?? "main").catch(() => "main"));
+    // Cut from the remote's current base when it can be fetched; else from the local one, with a note.
+    let from = base;
+    const fb = d.fetchBase?.();
+    if (fb?.enabled && d.sapi.fetchBase) {
+      const fid = `fetch-${id}`;
+      chat.inject({ t: "step", id: fid, kind: "setup", target: `fetch ${fb.remote}/${base}` });
+      try {
+        from = await d.sapi.fetchBase(m.project, fb.remote, base, fb.api);
+        chat.inject({ t: "step_end", id: fid, ok: true, meta: "up to date" });
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : String(e);
+        const noRemote = /no remote named/i.test(msg);
+        chat.inject({ t: "step_end", id: fid, ok: noRemote, meta: noRemote ? "no remote" : `offline: local ${base}`, detail: { kind: "text", text: msg } });
+      }
+    }
     const wanted = await d.sapi.branchName(text, d.branchPrefix?.());
     const stepId = `wt-${id}`;
     chat.inject({ t: "status", kind: "setup", target: `worktree ${wanted}` });
-    chat.inject({ t: "step", id: stepId, kind: "setup", target: `worktree ${wanted} from ${base}` });
+    chat.inject({ t: "step", id: stepId, kind: "setup", target: `worktree ${wanted} from ${from}` });
     const t0 = performance.now();
     try {
-      const w = await d.sapi.worktreeCreate(m.project, wanted, base);
+      const w = await d.sapi.worktreeCreate(m.project, wanted, from);
       chat.inject({ t: "step_end", id: stepId, ok: true, meta: `${((performance.now() - t0) / 1000).toFixed(1)} s`, detail: { kind: "text", text: `Created ${w.path} on branch ${w.branch}, from ${w.base}. The agent's files and commands stay in this folder.` } });
-      patch(id, { folder: w.path, branch: w.branch, base: w.base, worktree: true }, true);
+      patch(id, { folder: w.path, branch: w.branch, base, baseRef: from === base ? null : from, worktree: true }, true);
       if (currentId() === id) await d.showFolder(w.path);
       return true;
     } catch (e) {

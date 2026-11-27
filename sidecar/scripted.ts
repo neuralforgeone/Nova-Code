@@ -201,6 +201,67 @@ function rateLimitStep(step: number, ctx: { max: number; lastResult: string; tes
   }
 }
 
+/** The test user from the fixture (src/users.rs tests and web/server.mjs). */
+export const FIXTURE_USER = { email: "ada@example.com", password: "correct horse" };
+
+/**
+ * "Check the login page": start the dev server, open /login, read it, sign in
+ * with the fixture's test user, check the result and post a screenshot.
+ */
+function loginCheckStep(step: number, messages: Msg[]): Turn | null {
+  const tools = messages.filter((m) => m.role === "tool") as { name: string; content: string }[];
+  const last = (name: string) => [...tools].reverse().find((m) => m.name === name)?.content ?? "";
+  const ref = (label: RegExp) => {
+    for (const line of last("browser_snapshot").split("\n")) if (label.test(line)) return /\[ref=(e\d+)\]/.exec(line)?.[1] ?? null;
+    return null;
+  };
+  // The user stopped the browser: no more browser calls this run.
+  const turnTools = tools.slice(tools.length - Math.max(0, step));
+  if (step > 0 && turnTools.some((m) => /stopped the browser/.test(m.content))) {
+    return { text: "You stopped the browser, so I left the check where it was. Tell me when to carry on, or check the page yourself in the Browser tab." };
+  }
+  switch (step) {
+    case 0:
+      return { text: "Starting the dev server to check the sign-in page in the browser.", calls: [{ name: "dev_server_start", args: {} }] };
+    case 1: {
+      const base = /https?:\/\/[^\s"<>]+/.exec(last("dev_server_start"))?.[0]?.replace(/\/+$/, "");
+      if (!base) return { text: "The dev server did not report an address, so I cannot open the page. Check the Dev server tab." };
+      return { text: "Opening the sign-in page.", calls: [{ name: "browser_navigate", args: { url: `${base}/login` } }] };
+    }
+    case 2:
+      return { text: "Reading the page to find the form.", calls: [{ name: "browser_snapshot", args: {} }] };
+    case 3: {
+      const email = ref(/textbox[^\n]*"Email"/i);
+      if (!email) return { text: "I could not find an email field on the page; the snapshot is above." };
+      return { text: "Signing in with the fixture's test user.", calls: [{ name: "browser_type", args: { ref: email, text: FIXTURE_USER.email } }] };
+    }
+    case 4: {
+      const pw = ref(/textbox[^\n]*"Password"/i);
+      if (!pw) return { text: "I could not find a password field on the page." };
+      return { text: "", calls: [{ name: "browser_type", args: { ref: pw, text: FIXTURE_USER.password, submit: true } }] };
+    }
+    case 5:
+      return { text: "Waiting for the result.", calls: [{ name: "browser_wait_for", args: { text: "Signed in", timeout_ms: 5000 } }] };
+    case 6: {
+      const ok = !/^Error/.test(last("browser_wait_for"));
+      return {
+        text: "Taking a screenshot for the record.",
+        calls: [{ name: "browser_screenshot", args: { caption: ok ? `Sign-in works: ${FIXTURE_USER.email} reaches the Signed in page.` : "Sign-in did not reach the Signed in page." } }],
+      };
+    }
+    case 7: {
+      const ok = !/^Error/.test(last("browser_wait_for"));
+      return {
+        text: ok
+          ? `Checked the sign-in page in the browser: the form at /login accepts ${FIXTURE_USER.email} and shows "Signed in". The screenshot is above.`
+          : "The sign-in page did not sign in the test user. The screenshot shows what the page showed; the Dev server tab has the server's log.",
+      };
+    }
+    default:
+      return null;
+  }
+}
+
 /**
  * The scripted fix for "use a named const for the 60 s window". `read` is the
  * file as this turn read it: when the const is already there, nothing changes.
@@ -284,7 +345,19 @@ export class ScriptedModel implements ChatModel {
     await sleep(this.pace * 12, signal);
     const step = stepOf(messages);
     let turn: Turn | null;
-    if (/magic number|named const|const for the 60|Duration::from_secs\(60\)/i.test(lastUser)) {
+    if (/\b(check|test|verify|try)\b.*\b(login|sign-?in) page/i.test(lastUser) && req.tools.some((t) => t.name === "browser_navigate")) {
+      turn = loginCheckStep(step, messages);
+    } else if (/^\s*open (https?:\/\/\S+)/i.test(lastUser) && req.tools.some((t) => t.name === "browser_navigate")) {
+      // "open <url> in the browser": open it and say what is there.
+      const target = /^\s*open (https?:\/\/\S+)/i.exec(lastUser)![1];
+      const res = [...messages].reverse().find((m) => m.role === "tool")?.content ?? "";
+      turn =
+        step === 0
+          ? { text: `Opening ${target}.`, calls: [{ name: "browser_navigate", args: { url: target } }] }
+          : step === 1 && !/^Error/.test(res)
+            ? { text: "Reading it.", calls: [{ name: "browser_snapshot", args: {} }] }
+            : { text: /^Error/.test(res) ? `I could not open ${target}: ${res.replace(/^Error:\s*/, "").split("\n")[0]}` : `${target} is open in the Browser tab.` };
+    } else if (/magic number|named const|const for the 60|Duration::from_secs\(60\)/i.test(lastUser)) {
       // A failing lint check or a review comment sent back from the pull request.
       const file = /([\w./-]+\.rs)/.exec(lastUser)?.[1] ?? "src/limiter.rs";
       const read = step >= 1 ? ([...messages].reverse().find((m) => m.role === "tool" && m.name === "read_file")?.content ?? "") : "";

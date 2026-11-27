@@ -34,6 +34,8 @@ export function makeEngine(o: StartOptions, emit: (e: AgentEvent) => void): Prom
         envFirstRun: o.env?.firstRun ?? false,
         memory: memoryFor(o),
         allow: o.allow,
+        browser: o.browser === true,
+        devCommand: o.env?.dev,
       },
       emit,
     );
@@ -149,6 +151,10 @@ export class Session {
         } catch (e) {
           this.emit({ t: "error", kind: "internal", message: (e as Error).message });
         }
+        return;
+      }
+      case "browser_result": {
+        this.engine?.browserResult?.(cmd.id, { ok: cmd.ok, text: cmd.text, page: cmd.page });
         return;
       }
       case "draft": {
