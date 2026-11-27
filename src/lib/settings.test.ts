@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { resizeColumn, toggle } from "./layout";
-import { DEFAULT_SETTINGS, memoryBackend, openSettings, sanitizeSettings, type Settings } from "./settings";
+import { DEFAULT_SETTINGS, MAX_RECENTS, memoryBackend, openSettings, pushRecent, sanitizeSettings, type Settings } from "./settings";
 
 describe("settings persistence", () => {
   it("round-trips look, accent, sizes and visibility through a backend", async () => {
@@ -10,7 +10,20 @@ describe("settings persistence", () => {
 
     let layout = resizeColumn(a.current.layout, "chat", 700, 1600);
     layout = toggle(layout, "bottom");
-    const next: Settings = { ...a.current, look: "paper", accent: "ice", layout, sidebarView: "changes", bottomTab: "status" };
+    const next: Settings = {
+      ...a.current,
+      look: "paper",
+      accent: "ice",
+      layout,
+      sidebarView: "changes",
+      bottomTab: "status",
+      recentProjects: ["C:\\code\\nova-api","/home/me/web"],
+      terminal: { scrollback: 20000, shell: "bash", fontFamily: "JetBrainsMono Nerd Font" },
+      diffLayout: "split",
+      sessions: {
+        "/home/me/web": { tabs: [{ kind: "file", path: "src/a.ts" }, { kind: "diff", path: "src/a.ts" }], active: 1, lines: { "src/a.ts": 12 } },
+      },
+    };
     a.set(next);
     await a.flush();
 
@@ -47,6 +60,26 @@ describe("settings persistence", () => {
   it("keeps valid fields and drops bad ones", () => {
     const s = sanitizeSettings({ look: "system", accent: "neon", sidebarView: "explorer", bottomTab: "nope", extra: 1 });
     expect(s).toEqual({ ...DEFAULT_SETTINGS, look: "system", sidebarView: "explorer" });
+  });
+
+  it("cleans recent projects and terminal settings", () => {
+    const many = Array.from({ length: 15 }, (_, i) => `/p/${i}`);
+    const s = sanitizeSettings({
+      recentProjects: ["/a", 3, "", "/a", ...many],
+      terminal: { scrollback: 99, shell: 7 },
+      diffLayout: "sideways",
+    });
+    expect(s.recentProjects[0]).toBe("/a");
+    expect(s.recentProjects).toHaveLength(MAX_RECENTS);
+    expect(s.terminal).toEqual({ scrollback: 500, shell: null, fontFamily: "" });
+    expect(s.diffLayout).toBe("unified");
+    expect(sanitizeSettings({ terminal: { scrollback: 1e9 } }).terminal.scrollback).toBe(100_000);
+  });
+
+  it("pushRecent moves a project to the front without duplicates", () => {
+    expect(pushRecent(["/a", "/b", "/c"], "/b")).toEqual(["/b", "/a", "/c"]);
+    expect(pushRecent(["C:\\X\\proj"], "c:\\x\\proj\\")).toEqual(["c:\\x\\proj\\"]);
+    expect(pushRecent(Array.from({ length: 10 }, (_, i) => `/${i}`), "/new")).toHaveLength(MAX_RECENTS);
   });
 
   it("reports save errors instead of throwing", async () => {

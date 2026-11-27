@@ -3,6 +3,7 @@
 
 import { For, Show, createSignal, onCleanup, onMount, type JSX } from "solid-js";
 import { displayCombo } from "../lib/keybindings";
+import { SCROLLBACK } from "../lib/settings";
 import { ACCENTS, LOOKS, type Look } from "../lib/theme";
 import type { AppState } from "../state";
 
@@ -16,7 +17,8 @@ const SW: Record<Look, [string, string, string]> = {
 
 export function SettingsPanel(props: { app: AppState }): JSX.Element {
   const app = props.app;
-  const [section, setSection] = createSignal<"appearance" | "keys">("appearance");
+  const [section, setSection] = createSignal<"appearance" | "keys" | "terminal">("appearance");
+  void app.terms.loadShells();
   const prevFocus = document.activeElement as HTMLElement | null;
   let done!: HTMLButtonElement;
 
@@ -44,6 +46,10 @@ export function SettingsPanel(props: { app: AppState }): JSX.Element {
         </button>
         <button aria-current={section() === "keys"} onClick={() => setSection("keys")}>
           Keyboard shortcuts
+        </button>
+        <div class="sgh">WORKSPACE</div>
+        <button aria-current={section() === "terminal"} onClick={() => setSection("terminal")}>
+          Terminal
         </button>
       </nav>
       <div class="setbody">
@@ -104,6 +110,65 @@ export function SettingsPanel(props: { app: AppState }): JSX.Element {
             <button class="btn" onClick={app.actions.resetSizes}>
               reset all
             </button>
+          </div>
+        </Show>
+        <Show when={section() === "terminal"}>
+          <h2>Terminal</h2>
+          <p class="sub">The shell applies to new terminals; font and scrollback change open ones too.</p>
+          <div class="sr2">
+            <div>
+              <div class="l">Shell</div>
+              <div class="d">Detected on this computer. Automatic picks PowerShell 7 when it is installed, else Windows PowerShell; zsh or bash on macOS and Linux.</div>
+            </div>
+            <select
+              class="sin"
+              aria-label="shell"
+              value={app.settings().terminal.shell ?? ""}
+              onChange={(e) => app.actions.setTerminal({ shell: e.currentTarget.value || null })}
+            >
+              <option value="">automatic{app.terms.shells()[0] ? ` (${app.terms.shells()[0].name})` : ""}</option>
+              <For each={app.terms.shells()}>{(s) => <option value={s.id}>{s.name}</option>}</For>
+            </select>
+          </div>
+          <div class="sr2">
+            <div>
+              <div class="l">Font family</div>
+              <div class="d">
+                Tried first, then Geist Mono, then installed Nerd and Powerline fonts (Caskaydia, JetBrains Mono, Meslo, FiraCode…) for prompt icons. A comma list works too. Leave empty for the default.
+              </div>
+            </div>
+            <input
+              class="sin"
+              type="text"
+              aria-label="terminal font family"
+              placeholder="Geist Mono"
+              spellcheck={false}
+              value={app.settings().terminal.fontFamily}
+              onChange={(e) => app.actions.setTerminal({ fontFamily: e.currentTarget.value.trim() })}
+            />
+          </div>
+          <div class="sr2">
+            <div>
+              <div class="l">Scrollback</div>
+              <div class="d">
+                Lines each terminal keeps above the screen, {SCROLLBACK.min.toLocaleString("en")} to {SCROLLBACK.max.toLocaleString("en")}.
+              </div>
+            </div>
+            <input
+              class="sin num"
+              type="number"
+              aria-label="scrollback lines"
+              min={SCROLLBACK.min}
+              max={SCROLLBACK.max}
+              step={500}
+              value={app.settings().terminal.scrollback}
+              onChange={(e) => {
+                const n = Math.round(Number(e.currentTarget.value));
+                const v = Number.isFinite(n) ? Math.min(SCROLLBACK.max, Math.max(SCROLLBACK.min, n)) : SCROLLBACK.default;
+                e.currentTarget.value = String(v);
+                app.actions.setTerminal({ scrollback: v });
+              }}
+            />
           </div>
         </Show>
         <Show when={section() === "keys"}>

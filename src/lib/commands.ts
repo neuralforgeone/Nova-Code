@@ -7,6 +7,11 @@ export interface Command {
   keywords?: string;
   /** For pick-one commands (looks, accents): true when this option is the current one. */
   checked?: () => boolean;
+  /**
+   * "editor": the shortcut only fires outside a terminal, so keys like ctrl w
+   * or ctrl s keep their shell meaning while a terminal has focus.
+   */
+  scope?: "editor";
   run: () => void;
 }
 

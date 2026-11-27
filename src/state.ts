@@ -1,8 +1,19 @@
 // App state: settings (persisted), plus window-derived measurements and UI flags
 // (not persisted). Components read signals from here and call the actions.
 
-import { createMemo, createSignal } from "solid-js";
+import { createEffect, createMemo, createSignal, on } from "solid-js";
+import { gotoLine } from "@codemirror/search";
+import type { EditorView } from "@codemirror/view";
+import { loadLanguage } from "./editor/languages";
+import { createEditorState } from "./editor/setup";
 import { CommandRegistry } from "./lib/commands";
+import { ask, confirmAction } from "./lib/dialog";
+import { workspaceApi } from "./lib/ipc";
+import { basename } from "./lib/paths";
+import { sameSession, snapshot, withSession } from "./lib/restore";
+import { activeTab } from "./lib/tabs";
+import { createTerminals } from "./lib/terminals";
+import { createWorkspace } from "./lib/workspace";
 import { DEFAULT_BINDINGS, KeybindingRegistry } from "./lib/keybindings";
 import {
   effectiveBottom,
@@ -16,7 +27,16 @@ import {
   type LayoutState,
   type Panel,
 } from "./lib/layout";
-import type { BottomTab, Settings, SettingsStore, SaveState, SidebarView } from "./lib/settings";
+import {
+  pushRecent,
+  type BottomTab,
+  type DiffLayout,
+  type SaveState,
+  type Settings,
+  type SettingsStore,
+  type SidebarView,
+  type TerminalSettings,
+} from "./lib/settings";
 import { ACCENTS, LOOKS, resolveLook, type Accent, type Look } from "./lib/theme";
 import { toast } from "./lib/toast";
 
@@ -36,6 +56,10 @@ export function createAppState(store: SettingsStore) {
   // Overlays.
   const [paletteOpen, setPaletteOpen] = createSignal(false);
   const [settingsOpen, setSettingsOpen] = createSignal(false);
+  const [findOpen, setFindOpen] = createSignal(false);
+  // True once startup has reopened the last project (or found none), so the
+  // first terminal starts in the project folder rather than the home folder.
+  const [started, setStarted] = createSignal(false);
 
   const look = createMemo(() => resolveLook(settings().look, osLight()));
   const layout = () => settings().layout;
@@ -49,6 +73,75 @@ export function createAppState(store: SettingsStore) {
     if (persist) store.set(next);
   }
   const setLayout = (l: LayoutState, persist = true) => update({ layout: l }, persist);
+
+  // Workspace: project, tree, git, editor documents.
+  const ws = createWorkspace({ api: workspaceApi(), makeState: createEditorState, loadLanguage, onError: toast });
+  // The editor view that shows the active file (set by EditorArea).
+  let editorView: EditorView | null = null;
+
+  const terms = createTerminals({
+    scrollback: () => settings().terminal.scrollback,
+    fontFamily: () => settings().terminal.fontFamily,
+    shell: () => settings().terminal.shell,
+    look: () => look(),
+    onError: toast,
+  });
+
+  /** Asks before dropping unsaved edits. Returns false when the user cancels. */
+  async function settleDirty(paths: string[], verb: string): Promise<boolean> {
+    if (!paths.length) return true;
+    const one = paths.length === 1;
+    const id = await ask({
+      title: one ? `Save changes to ${basename(paths[0])}?` : `Save changes to ${paths.length} files?`,
+      body: `${one ? "It has" : "They have"} unsaved edits. ${verb} without saving loses them.`,
+      cancelId: "cancel",
+      options: [
+        { id: "cancel", label: "cancel" },
+        { id: "discard", label: "don't save", danger: true },
+        { id: "save", label: one ? "save" : "save all", primary: true },
+      ],
+    });
+    if (id === "cancel") return false;
+    if (id === "save") {
+      for (const p of paths) if (!(await ws.save(p))) return false;
+    }
+    return true;
+  }
+
+  // Open tabs per project. Saving pauses while a project opens or restores, so
+  // the empty tab list of a fresh project never overwrites a saved session.
+  let saveTabs = false;
+  function saveSession() {
+    const root = ws.project()?.root;
+    if (!saveTabs || !root) return;
+    const snap = snapshot(ws.tabs(), ws.cursorLine);
+    if (sameSession(settings().sessions[root], snap)) return;
+    update({ sessions: withSession(settings().sessions, root, snap, settings().recentProjects) });
+  }
+  createEffect(on(ws.tabs, saveSession, { defer: true }));
+
+  async function openProjectPath(path: string): Promise<boolean> {
+    if (ws.project() && !(await settleDirty(ws.dirtyPaths(), "Switching projects"))) return false;
+    saveSession();
+    saveTabs = false;
+    try {
+      const info = await ws.openProject(path);
+      update({ recentProjects: pushRecent(settings().recentProjects, info.root) });
+      if (!info.watching) toast("Live updates are off for this folder; use refresh in the Explorer");
+      const saved = settings().sessions[info.root];
+      if (saved) await ws.restoreSession(saved).catch((e) => console.error("novacode: could not restore tabs", e));
+      return true;
+    } catch (e) {
+      toast(e instanceof Error ? e.message : String(e));
+      return false;
+    } finally {
+      // No save here: a restore that failed half way must not overwrite the
+      // saved session. The next tab change saves as usual.
+      saveTabs = true;
+    }
+  }
+
+  const isWindows = navigator.userAgent.includes("Windows");
 
   const actions = {
     setLook: (v: Look) => update({ look: v }),
@@ -75,6 +168,65 @@ export function createAppState(store: SettingsStore) {
       setSettingsOpen(true);
     },
     closeSettings: () => setSettingsOpen(false),
+    setTerminal: (patch: Partial<TerminalSettings>) => {
+      update({ terminal: { ...settings().terminal, ...patch } });
+      if (patch.scrollback !== undefined) terms.setScrollback(settings().terminal.scrollback);
+      if (patch.fontFamily !== undefined) terms.setFont(settings().terminal.fontFamily);
+    },
+    setDiffLayout: (v: DiffLayout) => update({ diffLayout: v }),
+    openFolder: async () => {
+      try {
+        const path = await ws.api.pickFolder();
+        if (path) await openProjectPath(path);
+      } catch (e) {
+        toast(e instanceof Error ? e.message : String(e));
+      }
+    },
+    openProjectPath,
+    forgetRecent: (path: string) => update({ recentProjects: settings().recentProjects.filter((p) => p !== path) }),
+    closeProject: async () => {
+      if (!(await settleDirty(ws.dirtyPaths(), "Closing the project"))) return;
+      saveSession();
+      saveTabs = false;
+      await ws.closeProject();
+    },
+    /** Before the window closes: offers to save unsaved files; false cancels the close. */
+    mayQuit: async () => {
+      if (!(await settleDirty(ws.dirtyPaths(), "Closing NovaCode"))) return false;
+      saveSession(); // cursor lines as they are now; the store flushes right after
+      return true;
+    },
+    closeTab: async (id: string) => {
+      const t = ws.tabs().tabs.find((x) => x.id === id);
+      if (t?.kind === "file" && t.dirty && !(await settleDirty([t.path], "Closing"))) return;
+      ws.closeTab(id);
+    },
+    saveActive: async () => {
+      const t = activeTab(ws.tabs());
+      if (t?.kind === "file" && (await ws.save(t.path))) toast(`Saved ${basename(t.path)}`);
+    },
+    deletePath: async (path: string, dir: boolean) => {
+      const loses = ws.dirtyPaths().some((p) => p === path || p.startsWith(`${path}/`));
+      const ok = await confirmAction(
+        `Delete ${basename(path)}?`,
+        `${dir ? "The folder and everything in it moves" : "The file moves"} to the ${isWindows ? "Recycle Bin" : "trash"}.${loses ? " Unsaved edits in it are lost." : ""}`,
+        "move to trash",
+        true,
+      );
+      if (ok && (await ws.deletePath(path))) toast(`Moved ${basename(path)} to the ${isWindows ? "Recycle Bin" : "trash"}`);
+    },
+    setEditorView: (v: EditorView | null) => {
+      editorView = v;
+    },
+    openFind: () => {
+      setPaletteOpen(false);
+      setFindOpen(true);
+    },
+    closeFind: () => setFindOpen(false),
+    showTerminal: () => {
+      update({ bottomTab: "terminal" });
+      setLayout(setOpen(layout(), "bottom", true));
+    },
   };
 
   // Commands and keybindings.
@@ -110,6 +262,50 @@ export function createAppState(store: SettingsStore) {
         toast(`Accent: ${a}`);
       },
     })),
+    { id: "project.open", title: "Open folder…", keywords: "project workspace", run: () => void actions.openFolder() },
+    { id: "project.close", title: "Close project", keywords: "folder workspace", run: () => void actions.closeProject() },
+    { id: "file.save", title: "Save file", scope: "editor", run: () => void actions.saveActive() },
+    {
+      id: "editor.closeTab",
+      title: "Close editor tab",
+      scope: "editor",
+      run: () => {
+        const t = ws.tabs().active;
+        if (t) void actions.closeTab(t);
+      },
+    },
+    {
+      id: "editor.gotoLine",
+      title: "Go to line…",
+      keywords: "jump number",
+      scope: "editor",
+      run: () => {
+        const t = activeTab(ws.tabs());
+        if (t?.kind === "file" && editorView) {
+          editorView.focus();
+          gotoLine(editorView);
+        } else toast("Open a file first");
+      },
+    },
+    { id: "editor.nextTab", title: "Next editor tab", scope: "editor", run: () => ws.cycleTab(1) },
+    { id: "editor.prevTab", title: "Previous editor tab", scope: "editor", run: () => ws.cycleTab(-1) },
+    {
+      id: "search.findInFiles",
+      title: "Find in files",
+      keywords: "search grep text regex",
+      run: () => (ws.project() ? actions.openFind() : toast("Open a folder first")),
+    },
+    {
+      id: "terminal.new",
+      title: "New terminal",
+      keywords: "shell console pty powershell bash",
+      run: () => {
+        actions.showTerminal();
+        queueMicrotask(() => terms.create());
+      },
+    },
+    { id: "git.refresh", title: "Refresh git status", keywords: "changes reload", run: () => void ws.refreshStatus() },
+    { id: "explorer.collapse", title: "Collapse folders in Explorer", keywords: "tree", run: ws.collapseAll },
     ...(["sessions", "explorer", "changes"] as const).map((v) => ({
       id: `sidebar.${v}`,
       title: `Show ${cap(v)}`,
@@ -147,6 +343,11 @@ export function createAppState(store: SettingsStore) {
     setMaximized,
     paletteOpen,
     settingsOpen,
+    findOpen,
+    started,
+    setStarted,
+    ws,
+    terms,
     actions,
     commands,
     keys,

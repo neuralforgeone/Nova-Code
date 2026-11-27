@@ -1,0 +1,203 @@
+//! Tauri commands for the workspace. The open project's root lives here; the
+//! UI only ever sends paths relative to it (see `util::resolve`).
+
+use serde::Serialize;
+use std::path::PathBuf;
+use std::sync::Mutex;
+use tauri::ipc::{Channel, InvokeResponseBody};
+use tauri::{AppHandle, State};
+
+use crate::util::blocking;
+use crate::{git, pty, search, tree, watch};
+
+struct Project {
+    root: PathBuf,
+    _watcher: Option<watch::ProjectWatcher>,
+}
+
+#[derive(Default)]
+pub struct Workspace {
+    project: Mutex<Option<Project>>,
+}
+
+impl Workspace {
+    fn root(&self) -> Result<PathBuf, String> {
+        self.project.lock().unwrap().as_ref().map(|p| p.root.clone()).ok_or_else(|| "no project is open".into())
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectInfo {
+    pub root: String,
+    pub name: String,
+    pub repo: bool,
+    pub branch: Option<String>,
+    /// False when live updates could not start; the UI then offers a refresh.
+    pub watching: bool,
+}
+
+#[tauri::command]
+pub async fn open_project(app: AppHandle, ws: State<'_, Workspace>, path: String) -> Result<ProjectInfo, String> {
+    let root = std::path::absolute(PathBuf::from(&path)).map_err(|e| e.to_string())?;
+    if !root.is_dir() {
+        return Err(format!("{path} is not a folder"));
+    }
+    let r = root.clone();
+    let (repo, branch, dirs) = blocking(move || {
+        let repo = git::is_repo(&r);
+        Ok((repo, if repo { git::branch(&r) } else { None }, if repo { git::git_dirs(&r) } else { None }))
+    })
+    .await?;
+    // Drop the old watcher before starting a new one.
+    *ws.project.lock().unwrap() = None;
+    let (gd, cd) = dirs.map(|(a, b)| (Some(a), Some(b))).unwrap_or((None, None));
+    let watcher = match watch::start(app, root.clone(), gd, cd) {
+        Ok(w) => Some(w),
+        Err(e) => {
+            eprintln!("novacode: {e}");
+            None
+        }
+    };
+    let watching = watcher.is_some();
+    let name = root.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| root.to_string_lossy().into_owned());
+    let info = ProjectInfo { root: root.to_string_lossy().into_owned(), name, repo, branch, watching };
+    *ws.project.lock().unwrap() = Some(Project { root, _watcher: watcher });
+    Ok(info)
+}
+
+#[tauri::command]
+pub fn close_project(ws: State<'_, Workspace>) {
+    *ws.project.lock().unwrap() = None;
+}
+
+#[tauri::command]
+pub async fn project_branch(ws: State<'_, Workspace>) -> Result<Option<String>, String> {
+    let root = ws.root()?;
+    blocking(move || Ok(git::branch(&root))).await
+}
+
+#[tauri::command]
+pub async fn list_dir(ws: State<'_, Workspace>, rel: String) -> Result<Vec<tree::Entry>, String> {
+    let root = ws.root()?;
+    blocking(move || tree::list_dir(&root, &rel)).await
+}
+
+#[tauri::command]
+pub async fn read_file(ws: State<'_, Workspace>, rel: String) -> Result<tree::FileText, String> {
+    let root = ws.root()?;
+    blocking(move || tree::read_text(&root, &rel)).await
+}
+
+#[tauri::command]
+pub async fn write_file(ws: State<'_, Workspace>, rel: String, text: String, eol: String, bom: bool) -> Result<(), String> {
+    let root = ws.root()?;
+    blocking(move || tree::write_text(&root, &rel, &text, &eol, bom)).await
+}
+
+#[tauri::command]
+pub async fn create_path(ws: State<'_, Workspace>, parent: String, name: String, dir: bool) -> Result<String, String> {
+    let root = ws.root()?;
+    blocking(move || tree::create(&root, &parent, &name, dir)).await
+}
+
+#[tauri::command]
+pub async fn rename_path(ws: State<'_, Workspace>, rel: String, new_name: String) -> Result<String, String> {
+    let root = ws.root()?;
+    blocking(move || tree::rename(&root, &rel, &new_name)).await
+}
+
+#[tauri::command]
+pub async fn delete_path(ws: State<'_, Workspace>, rel: String) -> Result<(), String> {
+    let root = ws.root()?;
+    blocking(move || tree::delete(&root, &rel)).await
+}
+
+#[tauri::command]
+pub async fn git_status(ws: State<'_, Workspace>) -> Result<git::RepoStatus, String> {
+    let root = ws.root()?;
+    blocking(move || git::status(&root)).await
+}
+
+#[tauri::command]
+pub async fn git_head_text(ws: State<'_, Workspace>, rel: String) -> Result<Option<String>, String> {
+    let root = ws.root()?;
+    blocking(move || git::head_text(&root, &rel)).await
+}
+
+#[tauri::command]
+pub async fn git_stage(ws: State<'_, Workspace>, paths: Vec<String>) -> Result<(), String> {
+    let root = ws.root()?;
+    blocking(move || git::stage(&root, &paths)).await
+}
+
+#[tauri::command]
+pub async fn git_unstage(ws: State<'_, Workspace>, paths: Vec<String>) -> Result<(), String> {
+    let root = ws.root()?;
+    blocking(move || git::unstage(&root, &paths)).await
+}
+
+#[tauri::command]
+pub async fn find_in_files(ws: State<'_, Workspace>, query: search::Query) -> Result<search::Results, String> {
+    let root = ws.root()?;
+    blocking(move || search::search(&root, &query)).await
+}
+
+#[tauri::command]
+pub fn list_shells() -> Vec<pty::Shell> {
+    pty::detect_shells()
+}
+
+#[derive(Serialize)]
+pub struct Spawned {
+    pub id: u32,
+    pub shell: pty::Shell,
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn pty_spawn(
+    ws: State<'_, Workspace>,
+    ptys: State<'_, pty::Ptys>,
+    shell: Option<String>,
+    cols: u16,
+    rows: u16,
+    on_data: Channel<InvokeResponseBody>,
+    on_exit: Channel<i64>,
+) -> Result<Spawned, String> {
+    let shells = pty::detect_shells();
+    let sh = pty::pick_shell(&shells, shell.as_deref()).ok_or("no shell found on this computer")?;
+    let cwd = ws.root().ok().or_else(|| std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).map(PathBuf::from)).unwrap_or_else(|| PathBuf::from("."));
+    let id = ptys.spawn(
+        pty::SpawnOpts { shell: &sh, cwd: &cwd, cols, rows },
+        move |bytes| {
+            let _ = on_data.send(InvokeResponseBody::Raw(bytes));
+        },
+        move |_, code| {
+            let _ = on_exit.send(code);
+        },
+    )?;
+    Ok(Spawned { id, shell: sh })
+}
+
+#[tauri::command]
+pub fn pty_write(ptys: State<'_, pty::Ptys>, id: u32, data: String) -> Result<(), String> {
+    ptys.write(id, data.as_bytes())
+}
+
+#[tauri::command]
+pub fn pty_resize(ptys: State<'_, pty::Ptys>, id: u32, cols: u16, rows: u16) -> Result<(), String> {
+    ptys.resize(id, cols, rows)
+}
+
+#[tauri::command]
+pub fn pty_kill(ptys: State<'_, pty::Ptys>, id: u32) {
+    ptys.kill(id);
+}
+
+/// Called when the UI starts: a reloaded page has lost its terminals, so any
+/// shells still running belong to nobody.
+#[tauri::command]
+pub fn pty_kill_all(ptys: State<'_, pty::Ptys>) {
+    ptys.kill_all();
+}

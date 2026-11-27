@@ -68,13 +68,18 @@ export const windowControls = {
     return w.onThemeChanged(({ payload }) => cb(payload === "light"));
   },
   /** Runs `beforeClose` (e.g. a settings flush) before the window closes, for every close path. */
-  async onCloseRequested(beforeClose: () => Promise<void>): Promise<() => void> {
+  async onCloseRequested(beforeClose: () => Promise<void>, mayClose: () => Promise<boolean> = async () => true): Promise<() => void> {
     if (!inTauri()) {
       const h = () => void beforeClose();
       addEventListener("beforeunload", h);
       return () => removeEventListener("beforeunload", h);
     }
-    return (await win()).onCloseRequested(async () => {
+    // `mayClose` can ask the user (unsaved edits); false keeps the window open.
+    return (await win()).onCloseRequested(async (e) => {
+      if (!(await mayClose())) {
+        e.preventDefault();
+        return;
+      }
       await beforeClose();
     });
   },

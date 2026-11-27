@@ -5,7 +5,7 @@ A desktop workspace where several AI agent sessions work in parallel, each in it
 - Spec: [docs/design/novacode-v10.html](docs/design/novacode-v10.html) (interactive mockup) and [docs/design/DESIGN.md](docs/design/DESIGN.md)
 - Plan: [docs/ROADMAP.md](docs/ROADMAP.md)
 
-**Status: M0 Foundations.** The empty app shell: custom title bar, the four-pane layout with toggles and drag-to-resize, four looks and three accents, bundled fonts, command palette, settings storage and keybindings. There is no editor, terminal or agent yet (M1 and M2).
+**Status: M1 Workspace.** On top of the M0 shell (title bar, resizable four-pane layout, looks, palette, settings, keybindings): open a folder (recent projects in the title-bar switcher, the last one reopens on launch), a live Explorer that respects `.gitignore`, CodeMirror editor tabs with change bars against git HEAD, diff tabs (unified or side by side), the Changes view with real staging, PTY terminals and find in files. The agent arrives in M2; commit, push and PR in M4.
 
 ## Run it
 
@@ -20,8 +20,10 @@ pnpm dev            # the UI alone in a browser at http://localhost:1420 (settin
 Tests and builds:
 
 ```sh
-pnpm test                          # vitest: layout, theme, settings, keybindings, palette filter
-cd src-tauri && cargo test         # Rust: settings-file startup guard
+pnpm test                          # vitest: layout, theme, settings, keybindings, palette, tabs, openAt, diff model
+pnpm typecheck                     # tsc
+cd src-tauri && cargo test         # Rust: settings guard, tree walking with .gitignore, git status parsing,
+                                   # watcher filter, find in files, PTY spawn smoke test
 pnpm tauri build                   # release build and installers
 ```
 
@@ -33,6 +35,16 @@ pnpm tauri build                   # release build and installers
 | ctrl b | Toggle left sidebar |
 | ctrl j | Toggle bottom panel |
 | ctrl , | Settings |
+| ctrl o | Open folder |
+| ctrl s | Save file |
+| ctrl w | Close editor tab |
+| ctrl tab / ctrl shift tab | Next / previous editor tab |
+| ctrl f | Find and replace in the file |
+| ctrl g | Go to line |
+| ctrl shift f | Find in files (alt c: match case, alt r: regex) |
+| ctrl shift e / ctrl shift g | Explorer / Changes |
+
+In the Explorer: arrow keys move and open folders, Enter opens, F2 renames, Delete moves to the trash after a confirmation. In a terminal, ctrl c copies when text is selected (otherwise it interrupts), ctrl v pastes, and editor-only keys (ctrl s, ctrl w, ctrl g, ctrl tab) go to the shell.
 
 On macOS, ⌘ works in place of ctrl. On a focused resize handle, arrow keys resize in 16 px steps, and a double-click resets that pane.
 

@@ -1,9 +1,11 @@
 // Left sidebar: New session, the Sessions / Explorer / Changes switch, and the
-// bottom links. Content is placeholder until the milestones that fill it.
+// bottom links. Explorer and Changes are live (M1); sessions fill in with M3.
 
-import { Match, Switch, type JSX } from "solid-js";
+import { Match, Show, Switch, type JSX } from "solid-js";
 import type { SidebarView } from "../lib/settings";
 import type { AppState } from "../state";
+import { Changes } from "./Changes";
+import { Explorer } from "./Explorer";
 import { Icon, type IconName } from "./Icon";
 
 const VIEWS: [SidebarView, IconName, string][] = [
@@ -44,6 +46,9 @@ export function Sidebar(props: { app: AppState }): JSX.Element {
             >
               <Icon name={ic} size={14} />
               <span>{label}</span>
+              <Show when={v === "changes" && (app.ws.status()?.files.length ?? 0) > 0}>
+                <span class="n">{app.ws.status()!.files.length}</span>
+              </Show>
             </button>
           ))}
         </div>
@@ -58,19 +63,10 @@ export function Sidebar(props: { app: AppState }): JSX.Element {
             </div>
           </Match>
           <Match when={view() === "explorer"}>
-            <div class="vhead">no project open</div>
-            <div class="empty sm">
-              <b>Explorer</b>
-              Open a project to browse its files.
-              <div class="ms">arrives in M1</div>
-            </div>
+            <Explorer app={app} />
           </Match>
           <Match when={view() === "changes"}>
-            <div class="empty sm">
-              <b>Changes</b>
-              Git status, staged files and the commit box live here.
-              <div class="ms">arrives in M1</div>
-            </div>
+            <Changes app={app} />
           </Match>
         </Switch>
       </div>

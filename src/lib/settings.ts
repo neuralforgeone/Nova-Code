@@ -3,12 +3,28 @@
 // memory in tests.
 
 import { DEFAULT_LAYOUT, sanitizeLayout, type LayoutState } from "./layout";
+import { sanitizeSessions, type Sessions } from "./restore";
 import { DEFAULT_ACCENT, DEFAULT_LOOK, sanitizeAccent, sanitizeLook, type Accent, type Look } from "./theme";
 
 export const SIDEBAR_VIEWS = ["sessions", "explorer", "changes"] as const;
 export const BOTTOM_TABS = ["terminal", "agents", "status"] as const;
 export type SidebarView = (typeof SIDEBAR_VIEWS)[number];
 export type BottomTab = (typeof BOTTOM_TABS)[number];
+export const DIFF_LAYOUTS = ["unified", "split"] as const;
+export type DiffLayout = (typeof DIFF_LAYOUTS)[number];
+
+/** How many recent projects the title-bar switcher remembers. */
+export const MAX_RECENTS = 10;
+export const SCROLLBACK = { min: 500, max: 100_000, default: 5000 } as const;
+
+export interface TerminalSettings {
+  /** Lines kept above the screen in each terminal. */
+  scrollback: number;
+  /** Shell id from the detected list ("pwsh", "bash" ...); null picks the best one found. */
+  shell: string | null;
+  /** The user's terminal font, tried before the built-in fallback chain; "" for the default. */
+  fontFamily: string;
+}
 
 export interface Settings {
   look: Look;
@@ -16,6 +32,12 @@ export interface Settings {
   layout: LayoutState;
   sidebarView: SidebarView;
   bottomTab: BottomTab;
+  /** Absolute folder paths, most recent first. The first one reopens on launch. */
+  recentProjects: string[];
+  terminal: TerminalSettings;
+  diffLayout: DiffLayout;
+  /** Open editor tabs per recent project, restored when the project opens. */
+  sessions: Sessions;
 }
 
 export const DEFAULT_SETTINGS: Readonly<Settings> = Object.freeze({
@@ -24,20 +46,56 @@ export const DEFAULT_SETTINGS: Readonly<Settings> = Object.freeze({
   layout: { ...DEFAULT_LAYOUT },
   sidebarView: "sessions",
   bottomTab: "terminal",
+  recentProjects: [],
+  terminal: { scrollback: SCROLLBACK.default, shell: null, fontFamily: "" },
+  diffLayout: "unified",
+  sessions: {},
 });
 
 const oneOf = <T extends string>(list: readonly T[], v: unknown, d: T): T =>
   (list as readonly unknown[]).includes(v) ? (v as T) : d;
 
+function sanitizeRecents(v: unknown): string[] {
+  if (!Array.isArray(v)) return [];
+  const out: string[] = [];
+  for (const p of v) {
+    if (typeof p === "string" && p.trim() && !out.includes(p)) out.push(p);
+    if (out.length >= MAX_RECENTS) break;
+  }
+  return out;
+}
+
+function sanitizeTerminal(v: unknown): TerminalSettings {
+  const r = (v && typeof v === "object" ? v : {}) as Record<string, unknown>;
+  const n = typeof r.scrollback === "number" && Number.isFinite(r.scrollback) ? Math.round(r.scrollback) : SCROLLBACK.default;
+  return {
+    scrollback: Math.min(SCROLLBACK.max, Math.max(SCROLLBACK.min, n)),
+    shell: typeof r.shell === "string" && r.shell ? r.shell : null,
+    fontFamily: typeof r.fontFamily === "string" ? r.fontFamily.trim().slice(0, 200) : "",
+  };
+}
+
+/** Puts `path` first in the recent list, without duplicates, capped at MAX_RECENTS. */
+export function pushRecent(list: readonly string[], path: string): string[] {
+  const key = (p: string) => p.replace(/[\\/]+$/, "").toLowerCase();
+  const same = (a: string) => key(a) === key(path);
+  return [path, ...list.filter((p) => !same(p))].slice(0, MAX_RECENTS);
+}
+
 /** Anything read from disk becomes a valid Settings. Unknown keys are dropped. */
 export function sanitizeSettings(raw: unknown): Settings {
   const r = (raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {}) as Record<string, unknown>;
+  const recentProjects = sanitizeRecents(r.recentProjects);
   return {
     look: sanitizeLook(r.look),
     accent: sanitizeAccent(r.accent),
     layout: sanitizeLayout(r.layout),
     sidebarView: oneOf(SIDEBAR_VIEWS, r.sidebarView, DEFAULT_SETTINGS.sidebarView),
     bottomTab: oneOf(BOTTOM_TABS, r.bottomTab, DEFAULT_SETTINGS.bottomTab),
+    recentProjects,
+    terminal: sanitizeTerminal(r.terminal),
+    diffLayout: oneOf(DIFF_LAYOUTS, r.diffLayout, DEFAULT_SETTINGS.diffLayout),
+    sessions: sanitizeSessions(r.sessions, recentProjects),
   };
 }
 

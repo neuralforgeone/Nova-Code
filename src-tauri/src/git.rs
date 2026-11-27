@@ -1,0 +1,329 @@
+//! Git through the git CLI: status with per-file line counts, HEAD contents
+//! for the editor's change bars and the diff view, and stage / unstage.
+//! Renames are reported as a delete plus an add (`--no-renames`), which keeps
+//! the parsing and the counts simple.
+
+use serde::Serialize;
+use std::collections::HashMap;
+use std::path::Path;
+
+use crate::tree::{looks_binary, MAX_TEXT_BYTES};
+use crate::util::{git, resolve, run};
+
+/// The empty tree, for diffs in a repository that has no commit yet.
+const EMPTY_TREE: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct FileStatus {
+    pub path: String,
+    /// Porcelain X (index) and Y (work tree) letters.
+    pub x: char,
+    pub y: char,
+    /// "new" (untracked or added), "M", "D" or "U" (conflict).
+    pub kind: String,
+    /// "all", "none" or "partial": how much of the change is staged.
+    pub staged: String,
+    pub added: u32,
+    pub deleted: u32,
+    pub binary: bool,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct RepoStatus {
+    pub repo: bool,
+    pub branch: Option<String>,
+    pub files: Vec<FileStatus>,
+}
+
+/// Parses `git status --porcelain=v1 -z --no-renames`.
+pub fn parse_porcelain(out: &[u8]) -> Vec<(String, char, char)> {
+    let mut v = Vec::new();
+    for rec in out.split(|&b| b == 0) {
+        if rec.len() < 4 {
+            continue;
+        }
+        let x = rec[0] as char;
+        let y = rec[1] as char;
+        let path = String::from_utf8_lossy(&rec[3..]).into_owned();
+        // A trailing slash marks an untracked folder when -uall is off; skip it.
+        if path.ends_with('/') {
+            continue;
+        }
+        v.push((path, x, y));
+    }
+    v
+}
+
+/// Parses `git diff --numstat -z --no-renames`: "added\tdeleted\tpath\0".
+/// Binary files show "-\t-". Returns path -> (added, deleted, binary).
+pub fn parse_numstat(out: &[u8]) -> HashMap<String, (u32, u32, bool)> {
+    let mut m = HashMap::new();
+    for rec in out.split(|&b| b == 0) {
+        let s = String::from_utf8_lossy(rec);
+        let mut it = s.splitn(3, '\t');
+        let (Some(a), Some(d), Some(p)) = (it.next(), it.next(), it.next()) else { continue };
+        if p.is_empty() {
+            continue;
+        }
+        let bin = a == "-" || d == "-";
+        m.insert(p.to_string(), (a.parse().unwrap_or(0), d.parse().unwrap_or(0), bin));
+    }
+    m
+}
+
+fn classify(x: char, y: char) -> (&'static str, &'static str) {
+    let conflict = x == 'U' || y == 'U' || (x == 'A' && y == 'A') || (x == 'D' && y == 'D');
+    let kind = if conflict {
+        "U"
+    } else if x == '?' || x == 'A' {
+        "new"
+    } else if x == 'D' || y == 'D' {
+        "D"
+    } else {
+        "M"
+    };
+    let staged = if x == '?' || x == ' ' || conflict {
+        "none"
+    } else if y == ' ' {
+        "all"
+    } else {
+        "partial"
+    };
+    (kind, staged)
+}
+
+/// Builds the file list from parsed porcelain and numstat output. Untracked
+/// files are not in the numstat; `count_untracked` supplies their line count.
+pub fn build_status(
+    entries: Vec<(String, char, char)>,
+    stats: &HashMap<String, (u32, u32, bool)>,
+    mut count_untracked: impl FnMut(&str) -> (u32, bool),
+) -> Vec<FileStatus> {
+    let mut files: Vec<FileStatus> = entries
+        .into_iter()
+        .filter(|(_, x, _)| *x != '!')
+        .map(|(path, x, y)| {
+            let (kind, staged) = classify(x, y);
+            let (added, deleted, binary) = match stats.get(&path) {
+                Some(&s) => s,
+                None if x == '?' => {
+                    let (n, bin) = count_untracked(&path);
+                    (n, 0, bin)
+                }
+                None => (0, 0, false),
+            };
+            FileStatus { path, x, y, kind: kind.into(), staged: staged.into(), added, deleted, binary }
+        })
+        .collect();
+    files.sort_by(|a, b| a.path.cmp(&b.path));
+    files
+}
+
+fn count_lines(root: &Path, rel: &str) -> (u32, bool) {
+    let Ok(p) = resolve(root, rel) else { return (0, false) };
+    match std::fs::read(&p) {
+        Ok(b) if looks_binary(&b) => (0, true),
+        Ok(b) if b.len() <= MAX_TEXT_BYTES => {
+            let n = b.iter().filter(|&&c| c == b'\n').count() + usize::from(!b.is_empty() && !b.ends_with(b"\n"));
+            (n as u32, false)
+        }
+        _ => (0, false),
+    }
+}
+
+pub fn is_repo(root: &Path) -> bool {
+    let mut c = git(root);
+    c.args(["rev-parse", "--is-inside-work-tree"]);
+    run(c).map(|o| o.starts_with(b"true")).unwrap_or(false)
+}
+
+fn has_head(root: &Path) -> bool {
+    let mut c = git(root);
+    c.args(["rev-parse", "--verify", "-q", "HEAD"]);
+    run(c).is_ok()
+}
+
+/// The branch name, "detached at abc1234", or None outside a repository.
+pub fn branch(root: &Path) -> Option<String> {
+    let mut c = git(root);
+    c.args(["symbolic-ref", "--short", "-q", "HEAD"]);
+    if let Ok(o) = run(c) {
+        let s = String::from_utf8_lossy(&o).trim().to_string();
+        if !s.is_empty() {
+            return Some(s);
+        }
+    }
+    let mut c = git(root);
+    c.args(["rev-parse", "--short", "HEAD"]);
+    run(c).ok().map(|o| format!("detached at {}", String::from_utf8_lossy(&o).trim()))
+}
+
+/// The real git directory (for a worktree that is `.git/worktrees/<name>` in
+/// the main repository) and the common directory that holds refs.
+pub fn git_dirs(root: &Path) -> Option<(std::path::PathBuf, std::path::PathBuf)> {
+    let mut c = git(root);
+    c.args(["rev-parse", "--absolute-git-dir", "--git-common-dir"]);
+    let o = run(c).ok()?;
+    let s = String::from_utf8_lossy(&o);
+    let mut lines = s.lines();
+    let gd = std::path::PathBuf::from(lines.next()?.trim());
+    let common = lines.next().map(|l| {
+        let p = std::path::PathBuf::from(l.trim());
+        if p.is_absolute() { p } else { root.join(p) }
+    })?;
+    Some((gd, std::fs::canonicalize(&common).unwrap_or(common)))
+}
+
+pub fn status(root: &Path) -> Result<RepoStatus, String> {
+    if !is_repo(root) {
+        return Ok(RepoStatus { repo: false, branch: None, files: vec![] });
+    }
+    let mut c = git(root);
+    c.args(["status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all"]);
+    let entries = parse_porcelain(&run(c)?);
+    let base = if has_head(root) { "HEAD" } else { EMPTY_TREE };
+    let mut c = git(root);
+    c.args(["diff", base, "--numstat", "-z", "--no-renames", "--"]);
+    let stats = parse_numstat(&run(c).unwrap_or_default());
+    let files = build_status(entries, &stats, |p| count_lines(root, p));
+    Ok(RepoStatus { repo: true, branch: branch(root), files })
+}
+
+/// The file's content at HEAD, or None when it is not in HEAD (new file, no
+/// commit yet, not a repository). The BOM is stripped like on read.
+pub fn head_text(root: &Path, rel: &str) -> Result<Option<String>, String> {
+    resolve(root, rel)?;
+    let mut c = git(root);
+    c.args(["show", &format!("HEAD:{rel}")]);
+    match run(c) {
+        Ok(bytes) => {
+            if looks_binary(&bytes) || bytes.len() > MAX_TEXT_BYTES {
+                return Ok(None);
+            }
+            let body = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(&bytes);
+            Ok(Some(String::from_utf8_lossy(body).into_owned()))
+        }
+        Err(_) => Ok(None),
+    }
+}
+
+pub fn stage(root: &Path, paths: &[String]) -> Result<(), String> {
+    for p in paths {
+        resolve(root, p)?;
+    }
+    let mut c = git(root);
+    c.arg("add").arg("-A").arg("--").args(paths);
+    run(c).map(|_| ())
+}
+
+pub fn unstage(root: &Path, paths: &[String]) -> Result<(), String> {
+    for p in paths {
+        resolve(root, p)?;
+    }
+    let mut c = git(root);
+    if has_head(root) {
+        c.args(["restore", "--staged", "--"]).args(paths);
+    } else {
+        c.args(["rm", "--cached", "-r", "-q", "--"]).args(paths);
+    }
+    run(c).map(|_| ())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_porcelain_records() {
+        let out = b" M src/main.rs\0M  Cargo.toml\0MM src/lib.rs\0?? new file.txt\0D  gone.rs\0 D lost.rs\0UU both.rs\0A  added.rs\0";
+        let e = parse_porcelain(out);
+        assert_eq!(e.len(), 8);
+        assert_eq!(e[0], ("src/main.rs".into(), ' ', 'M'));
+        assert_eq!(e[3], ("new file.txt".into(), '?', '?'));
+    }
+
+    #[test]
+    fn parses_numstat_with_binary() {
+        let m = parse_numstat(b"3\t1\tsrc/main.rs\x00-\t-\timg.png\x000\t12\tgone.rs\x00");
+        assert_eq!(m["src/main.rs"], (3, 1, false));
+        assert_eq!(m["img.png"], (0, 0, true));
+        assert_eq!(m["gone.rs"], (0, 12, false));
+    }
+
+    #[test]
+    fn classifies_stage_state() {
+        let out = b" M a\0M  b\0MM c\0?? d\0D  e\0UU f\0A  g\0AM h\0";
+        let mut stats = HashMap::new();
+        stats.insert("a".to_string(), (2, 1, false));
+        let files = build_status(parse_porcelain(out), &stats, |_| (7, false));
+        let by = |p: &str| files.iter().find(|f| f.path == p).unwrap().clone();
+        assert_eq!((by("a").kind.as_str(), by("a").staged.as_str(), by("a").added), ("M", "none", 2));
+        assert_eq!(by("b").staged, "all");
+        assert_eq!(by("c").staged, "partial");
+        assert_eq!((by("d").kind.as_str(), by("d").staged.as_str(), by("d").added), ("new", "none", 7));
+        assert_eq!((by("e").kind.as_str(), by("e").staged.as_str()), ("D", "all"));
+        assert_eq!((by("f").kind.as_str(), by("f").staged.as_str()), ("U", "none"));
+        assert_eq!((by("g").kind.as_str(), by("g").staged.as_str()), ("new", "all"));
+        assert_eq!(by("h").staged, "partial");
+        // Sorted by path.
+        assert_eq!(files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), vec!["a", "b", "c", "d", "e", "f", "g", "h"]);
+    }
+
+    fn sh(dir: &Path, args: &[&str]) {
+        let mut c = git(dir);
+        c.args(args);
+        run(c).unwrap();
+    }
+
+    #[test]
+    fn status_stage_and_unstage_in_a_real_repo() {
+        if std::process::Command::new("git").arg("--version").output().is_err() {
+            return; // no git on this machine
+        }
+        let t = tempfile::tempdir().unwrap();
+        let r = t.path();
+        sh(r, &["init", "-q", "-b", "main"]);
+        sh(r, &["config", "user.email", "t@example.com"]);
+        sh(r, &["config", "user.name", "t"]);
+        sh(r, &["config", "core.autocrlf", "false"]);
+        std::fs::write(r.join("a.txt"), "one\ntwo\n").unwrap();
+
+        // No commit yet: everything is new, counted from the file.
+        let s = status(r).unwrap();
+        assert!(s.repo);
+        assert_eq!(s.files[0].kind, "new");
+        assert_eq!(s.files[0].added, 2);
+        stage(r, &["a.txt".into()]).unwrap();
+        assert_eq!(status(r).unwrap().files[0].staged, "all");
+        unstage(r, &["a.txt".into()]).unwrap();
+        assert_eq!(status(r).unwrap().files[0].staged, "none");
+
+        stage(r, &["a.txt".into()]).unwrap();
+        sh(r, &["commit", "-q", "-m", "init"]);
+        assert!(status(r).unwrap().files.is_empty());
+        assert_eq!(branch(r).as_deref(), Some("main"));
+        assert_eq!(head_text(r, "a.txt").unwrap().as_deref(), Some("one\ntwo\n"));
+        assert_eq!(head_text(r, "missing.txt").unwrap(), None);
+
+        std::fs::write(r.join("a.txt"), "one\n2\nthree\n").unwrap();
+        let f = &status(r).unwrap().files[0];
+        assert_eq!((f.kind.as_str(), f.added, f.deleted, f.staged.as_str()), ("M", 2, 1, "none"));
+        stage(r, &["a.txt".into()]).unwrap();
+        assert_eq!(status(r).unwrap().files[0].staged, "all");
+        unstage(r, &["a.txt".into()]).unwrap();
+        assert_eq!(status(r).unwrap().files[0].staged, "none");
+
+        std::fs::remove_file(r.join("a.txt")).unwrap();
+        let f = &status(r).unwrap().files[0];
+        assert_eq!((f.kind.as_str(), f.deleted), ("D", 2));
+    }
+
+    #[test]
+    fn not_a_repo() {
+        let t = tempfile::tempdir().unwrap();
+        let s = status(t.path()).unwrap();
+        assert!(!s.repo && s.files.is_empty());
+    }
+}

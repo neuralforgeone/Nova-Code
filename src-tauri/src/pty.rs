@@ -1,0 +1,264 @@
+//! Terminals: real PTYs through `portable-pty` (ConPTY on Windows). Output
+//! goes to the UI over a Tauri channel as raw bytes; xterm.js decodes UTF-8.
+//! Each session has a reader thread (blocks on the PTY, no polling) and a
+//! waiter thread that reports the exit code and frees the session.
+
+use portable_pty::{native_pty_system, ChildKiller, CommandBuilder, MasterPty, PtySize};
+use serde::Serialize;
+use std::collections::HashMap;
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct Shell {
+    /// Stable id for settings: "pwsh", "powershell", "cmd", "gitbash", "zsh", "bash", ...
+    pub id: String,
+    pub name: String,
+    pub path: String,
+    pub args: Vec<String>,
+}
+
+fn exists(p: &Path) -> bool {
+    // symlink_metadata also sees Windows app execution aliases (WindowsApps\pwsh.exe).
+    std::fs::symlink_metadata(p).is_ok()
+}
+
+fn on_path(exe: &str) -> Option<PathBuf> {
+    let path = std::env::var_os("PATH")?;
+    std::env::split_paths(&path).map(|d| d.join(exe)).find(|p| exists(p))
+}
+
+fn shell(id: &str, name: &str, path: PathBuf, args: &[&str]) -> Shell {
+    Shell { id: id.into(), name: name.into(), path: path.to_string_lossy().into_owned(), args: args.iter().map(|s| s.to_string()).collect() }
+}
+
+/// Shells found on this machine, best first. The first one is the default.
+#[cfg(windows)]
+pub fn detect_shells() -> Vec<Shell> {
+    let mut v = Vec::new();
+    let pf = std::env::var_os("ProgramFiles").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(r"C:\Program Files"));
+    let pwsh = [pf.join(r"PowerShell\7\pwsh.exe"), pf.join(r"PowerShell\7-preview\pwsh.exe")]
+        .into_iter()
+        .find(|p| exists(p))
+        .or_else(|| on_path("pwsh.exe"));
+    if let Some(p) = pwsh {
+        v.push(shell("pwsh", "PowerShell 7", p, &["-NoLogo"]));
+    }
+    let root = std::env::var_os("SystemRoot").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
+    let ps = root.join(r"System32\WindowsPowerShell\v1.0\powershell.exe");
+    if exists(&ps) {
+        v.push(shell("powershell", "Windows PowerShell", ps, &["-NoLogo"]));
+    }
+    let cmd = std::env::var_os("ComSpec").map(PathBuf::from).unwrap_or_else(|| root.join(r"System32\cmd.exe"));
+    if exists(&cmd) {
+        v.push(shell("cmd", "Command Prompt", cmd, &[]));
+    }
+    let bash = [pf.join(r"Git\bin\bash.exe")].into_iter().find(|p| exists(p));
+    if let Some(p) = bash {
+        v.push(shell("gitbash", "Git Bash", p, &["--login", "-i"]));
+    }
+    v
+}
+
+#[cfg(not(windows))]
+pub fn detect_shells() -> Vec<Shell> {
+    let login: &[&str] = if cfg!(target_os = "macos") { &["-l"] } else { &[] };
+    let mut v: Vec<Shell> = Vec::new();
+    let mut add = |p: PathBuf| {
+        let Some(id) = p.file_name().map(|n| n.to_string_lossy().into_owned()) else { return };
+        if exists(&p) && !v.iter().any(|s| s.id == id) {
+            let name = id.clone();
+            v.push(shell(&id, &name, p, login));
+        }
+    };
+    if let Some(s) = std::env::var_os("SHELL") {
+        add(PathBuf::from(s));
+    }
+    for p in ["/bin/zsh", "/usr/bin/zsh", "/bin/bash", "/usr/bin/bash", "/usr/bin/fish", "/bin/sh"] {
+        add(PathBuf::from(p));
+    }
+    v
+}
+
+pub fn pick_shell(shells: &[Shell], id: Option<&str>) -> Option<Shell> {
+    id.and_then(|id| shells.iter().find(|s| s.id == id)).or(shells.first()).cloned()
+}
+
+struct Session {
+    master: Box<dyn MasterPty + Send>,
+    writer: Box<dyn Write + Send>,
+    killer: Box<dyn ChildKiller + Send + Sync>,
+}
+
+#[derive(Default, Clone)]
+pub struct Ptys {
+    sessions: Arc<Mutex<HashMap<u32, Session>>>,
+    next: Arc<AtomicU32>,
+}
+
+pub struct SpawnOpts<'a> {
+    pub shell: &'a Shell,
+    pub cwd: &'a Path,
+    pub cols: u16,
+    pub rows: u16,
+}
+
+impl Ptys {
+    /// Spawns a shell. `on_data` gets output bytes; `on_exit` the exit code
+    /// once the shell ends (after its last output).
+    pub fn spawn(
+        &self,
+        o: SpawnOpts,
+        on_data: impl Fn(Vec<u8>) + Send + 'static,
+        on_exit: impl FnOnce(u32, i64) + Send + 'static,
+    ) -> Result<u32, String> {
+        let pair = native_pty_system()
+            .openpty(PtySize { rows: o.rows.max(2), cols: o.cols.max(10), pixel_width: 0, pixel_height: 0 })
+            .map_err(|e| format!("could not open a terminal: {e}"))?;
+        let mut cmd = CommandBuilder::new(&o.shell.path);
+        cmd.args(&o.shell.args);
+        cmd.cwd(o.cwd);
+        cmd.env("TERM", "xterm-256color");
+        cmd.env("COLORTERM", "truecolor");
+        cmd.env("TERM_PROGRAM", "NovaCode");
+        let mut child = pair.slave.spawn_command(cmd).map_err(|e| format!("could not start {}: {e}", o.shell.name))?;
+        drop(pair.slave);
+        let killer = child.clone_killer();
+        let mut reader = pair.master.try_clone_reader().map_err(|e| e.to_string())?;
+        let writer = pair.master.take_writer().map_err(|e| e.to_string())?;
+        let id = self.next.fetch_add(1, Ordering::SeqCst) + 1;
+        self.sessions.lock().unwrap().insert(id, Session { master: pair.master, writer, killer });
+
+        let reader_done = Arc::new((Mutex::new(false), std::sync::Condvar::new()));
+        let rd = reader_done.clone();
+        std::thread::Builder::new()
+            .name(format!("pty-{id}-read"))
+            .spawn(move || {
+                let mut buf = vec![0u8; 32 * 1024];
+                loop {
+                    match reader.read(&mut buf) {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => on_data(buf[..n].to_vec()),
+                    }
+                }
+                *rd.0.lock().unwrap() = true;
+                rd.1.notify_all();
+            })
+            .map_err(|e| e.to_string())?;
+
+        let sessions = self.sessions.clone();
+        std::thread::Builder::new()
+            .name(format!("pty-{id}-wait"))
+            .spawn(move || {
+                let code = child.wait().map(|s| s.exit_code() as i64).unwrap_or(-1);
+                // Let the reader drain what the shell printed last. On Windows
+                // the read only ends once the master is dropped, so wait briefly.
+                let (lock, cv) = &*reader_done;
+                let g = lock.lock().unwrap();
+                let _ = cv.wait_timeout_while(g, std::time::Duration::from_millis(300), |done| !*done);
+                sessions.lock().unwrap().remove(&id);
+                on_exit(id, code);
+            })
+            .map_err(|e| e.to_string())?;
+        Ok(id)
+    }
+
+    pub fn write(&self, id: u32, data: &[u8]) -> Result<(), String> {
+        let mut m = self.sessions.lock().unwrap();
+        let s = m.get_mut(&id).ok_or("terminal has exited")?;
+        s.writer.write_all(data).and_then(|_| s.writer.flush()).map_err(|e| e.to_string())
+    }
+
+    pub fn resize(&self, id: u32, cols: u16, rows: u16) -> Result<(), String> {
+        let m = self.sessions.lock().unwrap();
+        let s = m.get(&id).ok_or("terminal has exited")?;
+        s.master
+            .resize(PtySize { rows: rows.max(2), cols: cols.max(10), pixel_width: 0, pixel_height: 0 })
+            .map_err(|e| e.to_string())
+    }
+
+    pub fn kill(&self, id: u32) {
+        if let Some(mut s) = self.sessions.lock().unwrap().remove(&id) {
+            let _ = s.killer.kill();
+        }
+    }
+
+    pub fn kill_all(&self) {
+        let all: Vec<Session> = self.sessions.lock().unwrap().drain().map(|(_, s)| s).collect();
+        for mut s in all {
+            let _ = s.killer.kill();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::mpsc;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn detects_at_least_one_shell() {
+        let shells = detect_shells();
+        assert!(!shells.is_empty());
+        assert_eq!(pick_shell(&shells, Some("no-such-shell")).unwrap(), shells[0]);
+    }
+
+    /// Spawns a real shell, types a command and waits for its output.
+    #[test]
+    fn pty_spawn_smoke() {
+        #[cfg(windows)]
+        let sh = {
+            let cmd = std::env::var("ComSpec").unwrap_or_else(|_| r"C:\Windows\System32\cmd.exe".into());
+            shell("cmd", "cmd", PathBuf::from(cmd), &["/Q"])
+        };
+        #[cfg(not(windows))]
+        let sh = shell("sh", "sh", PathBuf::from("/bin/sh"), &[]);
+
+        let ptys = Ptys::default();
+        let (tx, rx) = mpsc::channel::<Vec<u8>>();
+        let (etx, erx) = mpsc::channel::<i64>();
+        let dir = tempfile::tempdir().unwrap();
+        let id = ptys
+            .spawn(
+                SpawnOpts { shell: &sh, cwd: dir.path(), cols: 80, rows: 24 },
+                move |b| {
+                    let _ = tx.send(b);
+                },
+                move |_, code| {
+                    let _ = etx.send(code);
+                },
+            )
+            .unwrap();
+        ptys.resize(id, 100, 30).unwrap();
+        // The expected text only appears once the shell has run the command;
+        // the echo of the typed line itself does not contain it.
+        #[cfg(windows)]
+        let (cmd, want) = (&b"echo nova-marker-%OS%\r"[..], "nova-marker-Windows_NT");
+        #[cfg(not(windows))]
+        let (cmd, want) = (&b"echo nova-marker-$((6*7))\r"[..], "nova-marker-42");
+        ptys.write(id, cmd).unwrap();
+
+        let mut seen = String::new();
+        let deadline = Instant::now() + Duration::from_secs(15);
+        while !seen.contains(want) {
+            let left = deadline.saturating_duration_since(Instant::now());
+            assert!(!left.is_zero(), "no marker in terminal output: {seen:?}");
+            if let Ok(b) = rx.recv_timeout(left) {
+                let s = String::from_utf8_lossy(&b);
+                // ConPTY asks for the cursor position and waits for the answer
+                // (xterm.js answers in the app); answer it like a terminal would.
+                if s.contains("[6n") {
+                    ptys.write(id, b"[1;1R").unwrap();
+                }
+                seen.push_str(&s);
+            }
+        }
+        ptys.write(id, b"exit\r").unwrap();
+        let code = erx.recv_timeout(Duration::from_secs(10));
+        assert!(code.is_ok(), "shell did not exit");
+        assert!(ptys.write(id, b"x").is_err());
+    }
+}

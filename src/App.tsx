@@ -1,13 +1,16 @@
 import { Show, createEffect, createSignal, on, onCleanup, onMount, type JSX } from "solid-js";
 import { BottomPanel, Editor } from "./components/Bench";
 import { Chat } from "./components/Chat";
+import { Dialog } from "./components/Dialog";
+import { FindInFiles } from "./components/FindInFiles";
+import { languageName } from "./editor/languages";
 import { Palette } from "./components/Palette";
 import { Resizer } from "./components/Resizer";
 import { SettingsPanel } from "./components/SettingsPanel";
 import { Sidebar } from "./components/Sidebar";
 import { TitleBar } from "./components/TitleBar";
 import { LIMITS } from "./lib/layout";
-import { isMac, windowControls } from "./lib/platform";
+import { inTauri, isMac, windowControls } from "./lib/platform";
 import { applyTheme, watchOsScheme } from "./lib/theme";
 import { toastState } from "./lib/toast";
 import type { AppState } from "./state";
@@ -41,6 +44,9 @@ export function App(props: { app: AppState }): JSX.Element {
   const onKeyDown = (e: KeyboardEvent) => {
     const id = app.keys.match(e, isMac());
     if (!id) return;
+    // Editor shortcuts (save, close tab, go to line) leave the terminal its keys.
+    const inTerminal = (e.target as HTMLElement | null)?.closest?.(".xterm");
+    if (inTerminal && app.commands.get(id)?.scope === "editor") return;
     e.preventDefault();
     e.stopPropagation();
     app.commands.run(id);
@@ -73,7 +79,15 @@ export function App(props: { app: AppState }): JSX.Element {
     syncMax();
     void windowControls.onResized(syncMax).then((u) => unlisten.push(u));
     void windowControls.onOsTheme(app.setOsLight).then((u) => unlisten.push(u));
-    void windowControls.onCloseRequested(() => app.store.flush()).then((u) => unlisten.push(u));
+    void windowControls.onCloseRequested(() => app.store.flush(), app.actions.mayQuit).then((u) => unlisten.push(u));
+
+    // Live updates from the file watcher, then reopen the last project.
+    void app.ws.listen().then(async () => {
+      const last = app.settings().recentProjects[0];
+      if (last && inTauri()) await app.actions.openProjectPath(last);
+      app.setStarted(true);
+    });
+    unlisten.push(app.ws.stop);
 
     onCleanup(() => {
       gridObs.disconnect();
@@ -128,6 +142,18 @@ export function App(props: { app: AppState }): JSX.Element {
       <footer class="status">
         <span>no sessions running</span>
         <span class="fill" />
+        <Show when={app.ws.tabs().active?.startsWith("file:") && app.ws.cursor()}>
+          {(c) => (
+            <>
+              <button class="sbtn" title="go to line" onClick={() => app.commands.run("editor.gotoLine")}>
+                ln {c().line}, col {c().col}
+              </button>
+              <span>{languageName(app.ws.tabs().active!.slice(5))}</span>
+              <span>{app.ws.doc(app.ws.tabs().active!.slice(5))?.eol === "\r\n" ? "CRLF" : "LF"}</span>
+              <span>·</span>
+            </>
+          )}
+        </Show>
         <span>telemetry off</span>
         <span>·</span>
         <span classList={{ err: app.saveState() === "error" }}>
@@ -140,6 +166,10 @@ export function App(props: { app: AppState }): JSX.Element {
       <Show when={app.settingsOpen()}>
         <SettingsPanel app={app} />
       </Show>
+      <Show when={app.findOpen()}>
+        <FindInFiles app={app} />
+      </Show>
+      <Dialog />
       <div class="toast" classList={{ on: toastState.visible() }} role="status">
         {toastState.message()}
       </div>

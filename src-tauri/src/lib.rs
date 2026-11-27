@@ -1,4 +1,11 @@
+mod commands;
+mod git;
+mod pty;
+mod search;
 mod settings_guard;
+mod tree;
+mod util;
+mod watch;
 
 use tauri::Manager;
 
@@ -22,6 +29,8 @@ pub fn run() {
     }));
 
     builder
+        .manage(commands::Workspace::default())
+        .manage(pty::Ptys::default())
         .setup(|app| {
             // Move a corrupt settings file aside before the store plugin reads it,
             // so the UI starts on defaults instead of failing to load.
@@ -33,6 +42,35 @@ pub fn run() {
             Ok(())
         })
         .plugin(tauri_plugin_store::Builder::new().build())
-        .run(tauri::generate_context!())
-        .expect("error while running NovaCode");
+        .plugin(tauri_plugin_dialog::init())
+        .invoke_handler(tauri::generate_handler![
+            commands::open_project,
+            commands::close_project,
+            commands::project_branch,
+            commands::list_dir,
+            commands::read_file,
+            commands::write_file,
+            commands::create_path,
+            commands::rename_path,
+            commands::delete_path,
+            commands::git_status,
+            commands::git_head_text,
+            commands::git_stage,
+            commands::git_unstage,
+            commands::find_in_files,
+            commands::list_shells,
+            commands::pty_spawn,
+            commands::pty_write,
+            commands::pty_resize,
+            commands::pty_kill,
+            commands::pty_kill_all,
+        ])
+        .build(tauri::generate_context!())
+        .expect("error while building NovaCode")
+        .run(|app, event| {
+            // Shells die with the app, on every exit path.
+            if let tauri::RunEvent::Exit = event {
+                app.state::<pty::Ptys>().kill_all();
+            }
+        });
 }

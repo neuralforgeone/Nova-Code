@@ -78,4 +78,13 @@ export const DEFAULT_BINDINGS: [string, string][] = [
   ["ctrl+b", "view.toggleSidebar"],
   ["ctrl+j", "view.toggleBottom"],
   ["ctrl+,", "settings.open"],
+  ["ctrl+o", "project.open"],
+  ["ctrl+s", "file.save"],
+  ["ctrl+w", "editor.closeTab"],
+  ["ctrl+g", "editor.gotoLine"],
+  ["ctrl+tab", "editor.nextTab"],
+  ["ctrl+shift+tab", "editor.prevTab"],
+  ["ctrl+shift+f", "search.findInFiles"],
+  ["ctrl+shift+e", "sidebar.explorer"],
+  ["ctrl+shift+g", "sidebar.changes"],
 ];

@@ -3,11 +3,19 @@
 // window controls. Empty stretches carry data-tauri-drag-region so the window
 // drags from them; Tauri only drags from the element that has the attribute.
 
-import { Show, createSignal, onCleanup, type JSX } from "solid-js";
+import { For, Show, createSignal, onCleanup, type JSX } from "solid-js";
 import { displayCombo } from "../lib/keybindings";
+import { folderName } from "../lib/paths";
 import { windowControls } from "../lib/platform";
 import type { AppState } from "../state";
 import { Icon } from "./Icon";
+
+/** "C:\Users\me\code\nova-api" → "…\code\nova-api": enough to tell two same-named folders apart. */
+function shortPath(p: string): string {
+  const sep = p.includes("\\") ? "\\" : "/";
+  const parts = p.split(/[\\/]+/).filter(Boolean);
+  return parts.length > 3 ? `…${sep}${parts.slice(-3, -1).join(sep)}` : parts.slice(0, -1).join(sep);
+}
 
 export function TitleBar(props: { app: AppState }): JSX.Element {
   const app = props.app;
@@ -54,15 +62,62 @@ export function TitleBar(props: { app: AppState }): JSX.Element {
           aria-expanded={projOpen()}
           onClick={() => setProjOpen(!projOpen())}
         >
-          <span>no project</span>
+          <span class="pn">{app.ws.project()?.name ?? "no project"}</span>
+          <Show when={app.ws.branch()}>
+            <span class="br">{app.ws.branch()}</span>
+          </Show>
           <span aria-hidden="true">▾</span>
         </button>
         <Show when={projOpen()}>
           <div class="pop menu projpop" role="menu" aria-label="projects" style={projPos()}>
-            <div class="h">projects</div>
-            <button class="it2" role="menuitem" disabled>
-              Open folder…<span class="k">arrives in M1</span>
+            <Show when={app.settings().recentProjects.length}>
+              <div class="h">recent</div>
+              <For each={app.settings().recentProjects}>
+                {(p) => (
+                  <div class="rrow">
+                    <button
+                      class="it2"
+                      role="menuitem"
+                      title={p}
+                      aria-current={app.ws.project()?.root === p}
+                      onClick={() => {
+                        setProjOpen(false);
+                        if (app.ws.project()?.root !== p) void app.actions.openProjectPath(p);
+                      }}
+                    >
+                      <span class="rn">{folderName(p)}</span>
+                      <span class="k rp">{app.ws.project()?.root === p ? "open" : shortPath(p)}</span>
+                    </button>
+                    <button class="rx" aria-label={`remove ${folderName(p)} from recent`} title="remove from recent" onClick={() => app.actions.forgetRecent(p)}>
+                      <Icon name="close" size={12} />
+                    </button>
+                  </div>
+                )}
+              </For>
+              <hr />
+            </Show>
+            <button
+              class="it2"
+              role="menuitem"
+              onClick={() => {
+                setProjOpen(false);
+                void app.actions.openFolder();
+              }}
+            >
+              Open folder…<span class="k">{displayCombo(app.keys.comboFor("project.open") ?? "")}</span>
             </button>
+            <Show when={app.ws.project()}>
+              <button
+                class="it2"
+                role="menuitem"
+                onClick={() => {
+                  setProjOpen(false);
+                  void app.actions.closeProject();
+                }}
+              >
+                Close project
+              </button>
+            </Show>
             <button class="it2" role="menuitem" disabled>
               Clone from GitHub…<span class="k">arrives in M4</span>
             </button>
