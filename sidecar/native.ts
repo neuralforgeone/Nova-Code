@@ -1,0 +1,430 @@
+// NovaCode's own tool loop for every model the Agent SDK does not drive:
+// OpenAI-compatible endpoints, Ollama, and the scripted demo model. It runs the
+// same tools and emits the same events as the SDK path.
+
+import { Interrupted, Waiters, carryIntro, errorKind, estTokens, isNarration, newId, withAttachments, type Emit, type Engine } from "./engine.ts";
+import { Policy, type ToolClass } from "./policy.ts";
+import type { Approvals, Attachment, Decision, Effort, StatusKind, StepDetail, StepKind } from "./protocol.ts";
+import {
+  TOOL_SPECS,
+  ToolError,
+  commit,
+  diffDetail,
+  editResult,
+  globTool,
+  grepTool,
+  planEdit,
+  planWrite,
+  readTool,
+  runTool,
+  type ToolResult,
+} from "./tools.ts";
+
+export interface ToolCall {
+  id: string;
+  name: string;
+  args: Record<string, unknown>;
+}
+
+export type Msg =
+  | { role: "system"; content: string }
+  | { role: "user"; content: string }
+  | { role: "assistant"; content: string; toolCalls?: ToolCall[] }
+  | { role: "tool"; toolCallId: string; name: string; content: string };
+
+export type Chunk =
+  | { type: "text"; delta: string }
+  | { type: "thinking"; delta: string }
+  | { type: "tool_call"; call: ToolCall }
+  | { type: "usage"; input: number; output: number };
+
+export interface ModelRequest {
+  model: string;
+  messages: Msg[];
+  tools: typeof TOOL_SPECS | [];
+  effort: Effort;
+  signal: AbortSignal;
+}
+
+/** One provider's chat call. Adapters stream chunks; the loop does the rest. */
+export interface ChatModel {
+  stream(req: ModelRequest): AsyncIterable<Chunk>;
+}
+
+export interface NativeOptions {
+  model: string;
+  window: number;
+  effort: Effort;
+  approvals: Approvals;
+  root: string;
+  compactAt: number;
+  history?: Msg[];
+  /** The thread from another engine, as text (see StartOptions.carry). */
+  carry?: string;
+  /** Environment for commands (already scrubbed of secrets). */
+  env: NodeJS.ProcessEnv;
+  maxSteps?: number;
+}
+
+export const SYSTEM_PROMPT = (root: string) =>
+  [
+    "You are NovaCode, a coding agent working in the user's project folder.",
+    `The project folder is ${root}. Use paths relative to it; you cannot read or write outside it.`,
+    "Work in small steps: read before you edit, keep edits minimal, and run the project's tests after changing code.",
+    "Before each group of tool calls, write one short sentence saying what you are about to do.",
+    "Use ask_user only when a decision is genuinely the user's. Finish with a short summary of what changed.",
+  ].join("\n");
+
+const CLASS: Record<string, ToolClass> = {
+  read_file: "read",
+  grep: "read",
+  glob: "read",
+  edit_file: "edit",
+  write_file: "edit",
+  run_command: "command",
+  ask_user: "question",
+};
+
+const STEP: Record<string, { kind: StepKind; status: StatusKind }> = {
+  read_file: { kind: "read", status: "read" },
+  grep: { kind: "grep", status: "search" },
+  glob: { kind: "glob", status: "search" },
+  edit_file: { kind: "edit", status: "edit" },
+  write_file: { kind: "write", status: "write" },
+  run_command: { kind: "run", status: "run" },
+};
+
+const str = (v: unknown) => (typeof v === "string" ? v : v == null ? "" : String(v));
+
+export class NativeEngine implements Engine {
+  private history: Msg[];
+  private policy: Policy;
+  private ctl: AbortController | null = null;
+  private approvals = new Waiters<Decision>();
+  private answers = new Waiters<string | null>();
+  private lastContext = 0;
+  private o: NativeOptions;
+  private model: ChatModel;
+  private emit: Emit;
+
+  constructor(model: ChatModel, o: NativeOptions, emit: Emit) {
+    this.model = model;
+    this.o = o;
+    this.emit = emit;
+    this.policy = new Policy(o.approvals);
+    this.history = o.history?.length ? o.history : [{ role: "system", content: SYSTEM_PROMPT(o.root) }];
+    if (!o.history?.length && o.carry) {
+      this.history.push({ role: "user", content: carryIntro(o.carry) }, { role: "assistant", content: "Understood. I will continue from there." });
+      this.lastContext = estTokens(JSON.stringify(this.history));
+    }
+  }
+
+  get messages(): readonly Msg[] {
+    return this.history;
+  }
+
+  set(o: { model?: string; window?: number; effort?: Effort; approvals?: Approvals; compactAt?: number }) {
+    if (o.model) this.o.model = o.model;
+    if (o.window) this.o.window = o.window;
+    if (o.effort) this.o.effort = o.effort;
+    if (o.compactAt) this.o.compactAt = o.compactAt;
+    if (o.approvals) this.policy.mode = o.approvals;
+  }
+
+  interrupt() {
+    this.ctl?.abort();
+  }
+  approve(id: string, d: Decision) {
+    this.approvals.resolve(id, d);
+  }
+  answer(id: string, a: string | null) {
+    this.answers.resolve(id, a);
+  }
+  clear() {
+    this.history = [{ role: "system", content: SYSTEM_PROMPT(this.o.root) }];
+    this.policy.reset();
+    this.lastContext = 0;
+    this.checkpoint();
+  }
+  close() {
+    this.interrupt();
+  }
+
+  private checkpoint() {
+    this.emit({ t: "checkpoint", state: { native: this.history } });
+  }
+
+  private usage(output: number) {
+    this.emit({ t: "usage", usage: { context: this.lastContext, window: this.o.window, output } });
+  }
+
+  async send(text: string, attachments: Attachment[]) {
+    // A carried-over thread that would not leave room for the turn is compacted first.
+    if (this.o.window && this.lastContext / this.o.window >= this.o.compactAt) {
+      await this.compact(true).catch((e) => this.emit({ t: "log", level: "warn", message: `compact before the turn failed: ${e}` }));
+    }
+    const ctl = (this.ctl = new AbortController());
+    this.history.push({ role: "user", content: withAttachments(text, attachments) });
+    let output = 0;
+    let reason: "end" | "interrupted" | "error" = "end";
+    try {
+      const max = this.o.maxSteps ?? 60;
+      for (let step = 0; step < max; step++) {
+        const r = await this.callModel(ctl.signal, output);
+        output = r.output;
+        this.history.push({ role: "assistant", content: r.text, toolCalls: r.calls.length ? r.calls : undefined });
+        if (!r.calls.length) break;
+        for (const call of r.calls) {
+          const content = await this.runCall(call, ctl.signal);
+          this.history.push({ role: "tool", toolCallId: call.id, name: call.name, content });
+        }
+        this.checkpoint();
+        if (step === max - 1) this.emit({ t: "log", level: "warn", message: `stopped after ${max} steps` });
+      }
+    } catch (e) {
+      if (e instanceof Interrupted || ctl.signal.aborted) {
+        reason = "interrupted";
+        this.closeOpenCalls();
+      } else {
+        reason = "error";
+        this.emit({ t: "error", kind: errorKind(e), message: (e as Error).message ?? String(e) });
+        this.closeOpenCalls();
+      }
+    } finally {
+      this.ctl = null;
+    }
+    this.checkpoint();
+    this.usage(output);
+    if (reason === "end" && this.o.window && this.lastContext / this.o.window >= this.o.compactAt) {
+      await this.compact(true).catch((e) => this.emit({ t: "log", level: "warn", message: `auto-compact failed: ${e}` }));
+    }
+    this.emit({ t: "done", reason });
+  }
+
+  /** A turn cut short leaves tool calls without results; models reject that. */
+  private closeOpenCalls() {
+    const last = this.history[this.history.length - 1];
+    const answered = new Set(this.history.filter((m) => m.role === "tool").map((m) => (m as { toolCallId: string }).toolCallId));
+    for (let i = this.history.length - 1; i >= 0; i--) {
+      const m = this.history[i];
+      if (m.role === "assistant" && m.toolCalls) {
+        for (const c of m.toolCalls)
+          if (!answered.has(c.id)) this.history.push({ role: "tool", toolCallId: c.id, name: c.name, content: "Stopped by the user before this ran." });
+        break;
+      }
+      if (m.role === "user") break;
+    }
+    void last;
+  }
+
+  private async callModel(signal: AbortSignal, outSoFar: number) {
+    this.emit({ t: "status", kind: "think" });
+    let text = "";
+    let textId: string | null = null;
+    let thinking = "";
+    let thinkStart = 0;
+    let thinkId: string | null = null;
+    const calls: ToolCall[] = [];
+    let output = outSoFar;
+    let lastTick = 0;
+    const endThinking = () => {
+      if (thinkId) {
+        this.emit({ t: "thinking", id: thinkId, ms: Date.now() - thinkStart, summary: thinking.trim() });
+        thinkId = null;
+      }
+    };
+    for await (const ch of this.model.stream({
+      model: this.o.model,
+      messages: this.history,
+      tools: TOOL_SPECS,
+      effort: this.o.effort,
+      signal,
+    })) {
+      if (signal.aborted) throw new Interrupted();
+      if (ch.type === "thinking") {
+        if (!thinkId) {
+          thinkId = newId("th");
+          thinkStart = Date.now();
+        }
+        thinking += ch.delta;
+        output += estTokens(ch.delta);
+      } else if (ch.type === "text") {
+        endThinking();
+        if (!textId) {
+          textId = newId("tx");
+          this.emit({ t: "status", kind: "reply" });
+        }
+        text += ch.delta;
+        output += estTokens(ch.delta);
+        this.emit({ t: "text", id: textId, delta: ch.delta });
+      } else if (ch.type === "tool_call") {
+        endThinking();
+        calls.push(ch.call);
+      } else if (ch.type === "usage") {
+        this.lastContext = ch.input;
+        output = outSoFar + ch.output;
+      }
+      const now = Date.now();
+      if (now - lastTick > 250) {
+        lastTick = now;
+        this.usage(output);
+      }
+    }
+    endThinking();
+    if (signal.aborted) throw new Interrupted();
+    if (textId) this.emit({ t: "text_end", id: textId, narration: isNarration(text, calls.length > 0) });
+    if (!this.lastContext) this.lastContext = estTokens(JSON.stringify(this.history));
+    this.usage(output);
+    return { text, calls, output };
+  }
+
+  /** Runs one tool call with approvals; returns what goes back to the model. */
+  private async runCall(call: ToolCall, signal: AbortSignal): Promise<string> {
+    const a = call.args ?? {};
+    const root = this.o.root;
+    if (call.name === "ask_user") return this.ask(call, signal);
+    const meta = STEP[call.name];
+    if (!meta) return `Unknown tool ${call.name}. Use one of: ${TOOL_SPECS.map((t) => t.name).join(", ")}.`;
+    const target = call.name === "run_command" ? str(a.command) : call.name === "grep" || call.name === "glob" ? str(a.pattern) : str(a.path);
+    const id = newId("st");
+    this.emit({ t: "status", kind: meta.status, target });
+    this.emit({ t: "step", id, kind: meta.kind, target });
+    let res: ToolResult;
+    try {
+      const cls = CLASS[call.name];
+      if (call.name === "edit_file" || call.name === "write_file") {
+        const plan =
+          call.name === "edit_file"
+            ? { ...(await planEdit(root, a as never)), created: false }
+            : await planWrite(root, a as never);
+        const detail = diffDetail(plan.rel, plan.before, plan.after, plan.created);
+        if (this.policy.needsApproval(cls)) {
+          const d = await this.askApproval("edit", `NovaCode wants to ${plan.created ? "create" : "edit"} \`${plan.rel}\``, detail, signal);
+          this.emit({ t: "status", kind: meta.status, target });
+          if (d === "deny") return this.denied(id, "Denied by the user. Do not retry this change; ask what they want instead.");
+          this.policy.remember(d, cls);
+        }
+        await commit(plan);
+        res = editResult(plan.rel, detail, plan.created ? "Created" : call.name === "edit_file" ? "Edited" : "Wrote");
+      } else if (call.name === "run_command") {
+        const cmd = str(a.command);
+        if (this.policy.needsApproval(cls, cmd)) {
+          const d = await this.askApproval("command", `NovaCode wants to run \`${cmd}\``, { kind: "run", command: cmd, output: "", code: null }, signal);
+          this.emit({ t: "status", kind: "run", target });
+          if (d === "deny") return this.denied(id, "The user denied this command. Do not run it; carry on without it or ask.");
+          this.policy.remember(d, cls, cmd);
+        }
+        res = await runTool(root, { command: cmd, timeout_s: a.timeout_s as number | undefined }, signal, this.o.env);
+        if (signal.aborted) {
+          this.emit({ t: "step_end", id, ok: false, meta: "stopped", detail: res.detail });
+          throw new Interrupted();
+        }
+      } else if (call.name === "read_file") res = await readTool(root, a as never);
+      else if (call.name === "grep") res = await grepTool(root, a as never);
+      else res = await globTool(root, a as never);
+    } catch (e) {
+      if (e instanceof Interrupted) {
+        this.emit({ t: "step_end", id, ok: false, meta: "stopped" });
+        throw e;
+      }
+      const msg = e instanceof ToolError ? e.message : `failed: ${(e as Error).message ?? e}`;
+      this.emit({ t: "step_end", id, ok: false, meta: msg.length > 60 ? msg.slice(0, 58) + "…" : msg, detail: { kind: "text", text: msg } });
+      return `Error: ${msg}`;
+    }
+    this.emit({ t: "step_end", id, ok: res.ok, meta: res.meta, detail: res.detail });
+    return res.content;
+  }
+
+  private denied(stepId: string, msg: string) {
+    this.emit({ t: "step_end", id: stepId, ok: false, meta: "denied by you" });
+    return msg;
+  }
+
+  private async askApproval(tool: "edit" | "command", title: string, detail: StepDetail, signal: AbortSignal) {
+    const id = newId("ap");
+    this.emit({ t: "status", kind: "approve", target: title.replace(/^NovaCode wants to /, "").replace(/`/g, "") });
+    this.emit({ t: "approval", id, tool, title, detail });
+    try {
+      const d = await this.approvals.wait(id, signal);
+      this.emit({ t: "approval_end", id, decision: d });
+      return d;
+    } catch (e) {
+      this.emit({ t: "approval_end", id, decision: "deny" });
+      throw e;
+    }
+  }
+
+  private async ask(call: ToolCall, signal: AbortSignal): Promise<string> {
+    const a = call.args ?? {};
+    const id = newId("q");
+    const question = str(a.question) || "Which way should I go?";
+    const options = Array.isArray(a.options)
+      ? (a.options as unknown[]).slice(0, 6).map((o) =>
+          typeof o === "string" ? { label: o } : { label: str((o as Record<string, unknown>).label), description: str((o as Record<string, unknown>).description) || undefined, recommended: !!(o as Record<string, unknown>).recommended },
+        )
+      : [];
+    this.emit({ t: "status", kind: "ask", target: question });
+    this.emit({ t: "question", id, question, options });
+    let ans: string | null;
+    try {
+      ans = await this.answers.wait(id, signal);
+    } catch (e) {
+      this.emit({ t: "question_end", id, answer: null });
+      throw e;
+    }
+    this.emit({ t: "question_end", id, answer: ans });
+    this.emit({ t: "status", kind: "think" });
+    return ans === null ? "The user declined to answer. Pick the most common choice and say which one you picked." : `The user answered: ${ans}`;
+  }
+
+  /** Replaces older turns with a model-written summary. */
+  async compact(auto: boolean) {
+    const before = this.lastContext || estTokens(JSON.stringify(this.history));
+    const body = this.history.filter((m) => m.role !== "system");
+    if (body.length < 2) {
+      this.emit({ t: "compacted", before, after: before, auto });
+      return;
+    }
+    const ctl = new AbortController();
+    this.ctl = ctl;
+    this.emit({ t: "status", kind: "think", target: "compacting the conversation" });
+    const transcript = body
+      .map((m) =>
+        m.role === "tool"
+          ? `[tool ${m.name}] ${m.content.slice(0, 1500)}`
+          : m.role === "assistant"
+            ? `[assistant] ${m.content}${m.toolCalls ? " " + m.toolCalls.map((c) => `${c.name}(${JSON.stringify(c.args).slice(0, 300)})`).join(" ") : ""}`
+            : `[${m.role}] ${m.content.slice(0, 4000)}`,
+      )
+      .join("\n");
+    let summary = "";
+    try {
+      for await (const ch of this.model.stream({
+        model: this.o.model,
+        effort: this.o.effort,
+        signal: ctl.signal,
+        tools: [],
+        messages: [
+          { role: "system", content: "You summarize coding sessions so work can continue with less context." },
+          {
+            role: "user",
+            content: `Summarize this session for yourself: the task, decisions, files changed, commands run and their results, and what is left. Be concise.\n\n${transcript}`,
+          },
+        ],
+      })) {
+        if (ch.type === "text") summary += ch.delta;
+      }
+    } finally {
+      this.ctl = null;
+    }
+    this.history = [
+      { role: "system", content: SYSTEM_PROMPT(this.o.root) },
+      { role: "user", content: `Summary of the conversation so far (older turns were compacted):\n${summary.trim()}` },
+      { role: "assistant", content: "Understood. I will continue from this summary." },
+    ];
+    this.lastContext = estTokens(JSON.stringify(this.history));
+    this.emit({ t: "compacted", before, after: this.lastContext, auto });
+    this.usage(0);
+    this.checkpoint();
+  }
+}

@@ -9,6 +9,11 @@ import { createEditorState } from "./editor/setup";
 import { CommandRegistry } from "./lib/commands";
 import { ask, confirmAction } from "./lib/dialog";
 import { workspaceApi } from "./lib/ipc";
+import { agentApi } from "./lib/agentapi";
+import type { AgentSettings } from "./lib/agentcfg";
+import { createChat } from "./lib/chat";
+import { SLASH } from "./lib/slash";
+import { STATUS_REPLAY } from "./lib/replay";
 import { basename } from "./lib/paths";
 import { sameSession, snapshot, withSession } from "./lib/restore";
 import { activeTab } from "./lib/tabs";
@@ -57,6 +62,12 @@ export function createAppState(store: SettingsStore) {
   const [paletteOpen, setPaletteOpen] = createSignal(false);
   const [settingsOpen, setSettingsOpen] = createSignal(false);
   const [findOpen, setFindOpen] = createSignal(false);
+  /** Which settings section opens next (the chat's "connect a provider" link). */
+  const [settingsSection, setSettingsSection] = createSignal<string>("appearance");
+  /** The composer popover that is open, if any. */
+  const [chatMenu, setChatMenu] = createSignal<null | "model" | "agent" | "plus" | "ctx">(null);
+  /** Chat takes the whole window (the expand button in the chat header). */
+  const [chatFocus, setChatFocus] = createSignal(false);
   // True once startup has reopened the last project (or found none), so the
   // first terminal starts in the project folder rather than the home folder.
   const [started, setStarted] = createSignal(false);
@@ -78,6 +89,37 @@ export function createAppState(store: SettingsStore) {
   const ws = createWorkspace({ api: workspaceApi(), makeState: createEditorState, loadLanguage, onError: toast });
   // The editor view that shows the active file (set by EditorArea).
   let editorView: EditorView | null = null;
+
+  const chat = createChat({
+    api: agentApi(),
+    agent: () => settings().agent,
+    setAgent: (a: AgentSettings) => update({ agent: a }),
+    root: () => ws.project()?.root ?? null,
+    fileText: async (rel) => {
+      const open = ws.docText(rel);
+      if (open !== undefined) return open;
+      try {
+        return (await ws.api.readFile(rel)).text;
+      } catch {
+        return null;
+      }
+    },
+    toast,
+    ui: {
+      openModelPicker: () => setChatMenu("model"),
+      openApprovals: () => setChatMenu("agent"),
+      openProviders: () => {
+        setSettingsSection("providers");
+        setSettingsOpen(true);
+      },
+      openHelp: () =>
+        chat.note(
+          "**Commands**\n" +
+            SLASH.map((c) => `- \`${c.name}\` ${c.desc}${c.later ? ` (arrives in ${c.later})` : ""}`).join("\n") +
+            "\n\nType **@** to attach a project file. **Enter** sends, **shift enter** adds a line, **esc** stops a run.",
+        ),
+    },
+  });
 
   const terms = createTerminals({
     scrollback: () => settings().terminal.scrollback,
@@ -126,6 +168,7 @@ export function createAppState(store: SettingsStore) {
     saveTabs = false;
     try {
       const info = await ws.openProject(path);
+      void chat.openProject(info.root);
       update({ recentProjects: pushRecent(settings().recentProjects, info.root) });
       if (!info.watching) toast("Live updates are off for this folder; use refresh in the Explorer");
       const saved = settings().sessions[info.root];
@@ -163,8 +206,9 @@ export function createAppState(store: SettingsStore) {
     },
     openPalette: () => setPaletteOpen(true),
     closePalette: () => setPaletteOpen(false),
-    openSettings: () => {
+    openSettings: (section?: string) => {
       setPaletteOpen(false);
+      if (section) setSettingsSection(section);
       setSettingsOpen(true);
     },
     closeSettings: () => setSettingsOpen(false),
@@ -188,12 +232,14 @@ export function createAppState(store: SettingsStore) {
       if (!(await settleDirty(ws.dirtyPaths(), "Closing the project"))) return;
       saveSession();
       saveTabs = false;
+      await chat.openProject(null);
       await ws.closeProject();
     },
     /** Before the window closes: offers to save unsaved files; false cancels the close. */
     mayQuit: async () => {
       if (!(await settleDirty(ws.dirtyPaths(), "Closing NovaCode"))) return false;
       saveSession(); // cursor lines as they are now; the store flushes right after
+      await chat.save();
       return true;
     },
     closeTab: async (id: string) => {
@@ -304,6 +350,16 @@ export function createAppState(store: SettingsStore) {
         queueMicrotask(() => terms.create());
       },
     },
+    ...(import.meta.env.DEV
+      ? [
+          {
+            id: "dev.replayStatus",
+            title: "Developer: replay status states (subagent, browser, setup)",
+            keywords: "agent demo animation",
+            run: () => chat.replay(STATUS_REPLAY, 1600),
+          },
+        ]
+      : []),
     { id: "git.refresh", title: "Refresh git status", keywords: "changes reload", run: () => void ws.refreshStatus() },
     { id: "explorer.collapse", title: "Collapse folders in Explorer", keywords: "tree", run: ws.collapseAll },
     ...(["sessions", "explorer", "changes"] as const).map((v) => ({
@@ -344,6 +400,13 @@ export function createAppState(store: SettingsStore) {
     paletteOpen,
     settingsOpen,
     findOpen,
+    settingsSection,
+    setSettingsSection,
+    chatMenu,
+    setChatMenu,
+    chatFocus,
+    setChatFocus,
+    chat,
     started,
     setStarted,
     ws,

@@ -1,0 +1,97 @@
+// What every agent path implements, and the small helpers they share.
+
+import type { AgentEvent, Approvals, Attachment, Decision, Effort } from "./protocol.ts";
+
+export type Emit = (e: AgentEvent) => void;
+
+export interface Engine {
+  /** Runs one user turn to the end (or until interrupted). */
+  send(text: string, attachments: Attachment[]): Promise<void>;
+  interrupt(): void;
+  approve(id: string, decision: Decision): void;
+  answer(id: string, answer: string | null): void;
+  set(o: { model?: string; window?: number; effort?: Effort; approvals?: Approvals; compactAt?: number }): void;
+  /** Summarizes older turns. `auto` when the threshold triggered it. */
+  compact(auto: boolean): Promise<void>;
+  clear(): void;
+  close(): void;
+}
+
+export class Interrupted extends Error {
+  constructor() {
+    super("interrupted");
+  }
+}
+
+/** Pending approvals and questions; interrupt rejects them all. */
+export class Waiters<T> {
+  private map = new Map<string, { res: (v: T) => void; rej: (e: Error) => void }>();
+  wait(id: string, signal: AbortSignal): Promise<T> {
+    return new Promise<T>((res, rej) => {
+      if (signal.aborted) return rej(new Interrupted());
+      const onAbort = () => {
+        this.map.delete(id);
+        rej(new Interrupted());
+      };
+      signal.addEventListener("abort", onAbort, { once: true });
+      this.map.set(id, {
+        res: (v) => {
+          signal.removeEventListener("abort", onAbort);
+          res(v);
+        },
+        rej,
+      });
+    });
+  }
+  resolve(id: string, v: T): boolean {
+    const w = this.map.get(id);
+    if (!w) return false;
+    this.map.delete(id);
+    w.res(v);
+    return true;
+  }
+  get size() {
+    return this.map.size;
+  }
+}
+
+let n = 0;
+export const newId = (p: string) => `${p}${Date.now().toString(36)}${(n++).toString(36)}`;
+
+/** About 4 characters per token: good enough for a live counter. */
+export const estTokens = (s: string) => Math.ceil(s.length / 4);
+
+/** Attachments as context in front of the user's text. */
+export function withAttachments(text: string, atts: Attachment[]): string {
+  if (!atts.length) return text;
+  const blocks = atts.map((a) => `<file path="${a.path}">\n${a.text}\n</file>`).join("\n\n");
+  return `${blocks}\n\n${text}`;
+}
+
+/** The carried-over thread as the opening of a conversation. */
+export const carryIntro = (carry: string) =>
+  `This conversation started with another model. Here is what happened so far, so you can continue from it:\n\n${carry}`;
+
+/**
+ * Keeps the newest part of a carried-over thread that fits in `tokens`, for
+ * engines that cannot summarize before their first turn (SDK, Muse).
+ */
+export function fitCarry(carry: string, tokens: number): string {
+  if (estTokens(carry) <= tokens) return carry;
+  const keep = carry.slice(carry.length - tokens * 4);
+  const cut = keep.indexOf("\n");
+  return `(older turns were left out to fit the context)\n${cut >= 0 ? keep.slice(cut + 1) : keep}`;
+}
+
+/** Short lines between steps read as narration; long ones are replies. */
+export const isNarration = (text: string, followedByTool: boolean) =>
+  followedByTool && text.trim().length > 0 && text.trim().length <= 240 && !text.includes("\n\n") && !text.includes("```");
+
+/** Classifies provider errors for the error card. */
+export function errorKind(e: unknown): "auth" | "rate" | "offline" | "provider" {
+  const s = String((e as Error)?.message ?? e);
+  if (/\b401\b|\b403\b|unauthori[sz]ed|invalid.*key|api key|authentication/i.test(s)) return "auth";
+  if (/\b429\b|rate.?limit|overloaded|\b529\b/i.test(s)) return "rate";
+  if (/ECONNREFUSED|ENOTFOUND|EAI_AGAIN|fetch failed|network|ETIMEDOUT|ECONNRESET/i.test(s)) return "offline";
+  return "provider";
+}

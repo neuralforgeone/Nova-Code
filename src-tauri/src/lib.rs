@@ -1,7 +1,10 @@
+mod agent;
+mod chats;
 mod commands;
 mod git;
 mod pty;
 mod search;
+mod secrets;
 mod settings_guard;
 mod tree;
 mod util;
@@ -31,6 +34,7 @@ pub fn run() {
     builder
         .manage(commands::Workspace::default())
         .manage(pty::Ptys::default())
+        .manage(agent::Agent::default())
         .setup(|app| {
             // Move a corrupt settings file aside before the store plugin reads it,
             // so the UI starts on defaults instead of failing to load.
@@ -64,13 +68,22 @@ pub fn run() {
             commands::pty_resize,
             commands::pty_kill,
             commands::pty_kill_all,
+            commands::list_files,
+            agent::agent_attach,
+            agent::agent_send,
+            agent::secret_set,
+            agent::secret_delete,
+            agent::secret_has,
+            chats::chat_load,
+            chats::chat_save,
         ])
         .build(tauri::generate_context!())
         .expect("error while building NovaCode")
         .run(|app, event| {
-            // Shells die with the app, on every exit path.
+            // Shells and the agent die with the app, on every exit path.
             if let tauri::RunEvent::Exit = event {
                 app.state::<pty::Ptys>().kill_all();
+                app.state::<agent::Agent>().kill();
             }
         });
 }

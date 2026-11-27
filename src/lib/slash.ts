@@ -1,0 +1,101 @@
+// Slash commands and @ mentions in the composer: what the menu offers for the
+// text being typed, fuzzy file matching, and turning a message into text plus
+// the files it mentions.
+
+export interface SlashCommand {
+  name: string;
+  desc: string;
+  /** Milestone it arrives in, when it is not working yet. */
+  later?: string;
+}
+
+export const SLASH: readonly SlashCommand[] = [
+  { name: "/compact", desc: "summarize older turns to free context" },
+  { name: "/clear", desc: "start a fresh conversation" },
+  { name: "/model", desc: "pick a model" },
+  { name: "/effort", desc: "set thinking effort: low, medium, high, xhigh, max" },
+  { name: "/approvals", desc: "ask, auto edits or full auto" },
+  { name: "/stop", desc: "interrupt the current run" },
+  { name: "/help", desc: "list commands and shortcuts" },
+  { name: "/fork", desc: "copy this session and continue separately", later: "M3" },
+  { name: "/rewind", desc: "undo the last turn and its file changes", later: "M3" },
+  { name: "/review", desc: "review the current changes", later: "M4" },
+  { name: "/goal", desc: "set a finish line", later: "M6" },
+];
+
+/** The slash command being typed: the whole message is "/word" so far. */
+export function slashQuery(text: string): string | null {
+  const m = /^\/(\S*)$/.exec(text);
+  return m ? m[0] : null;
+}
+
+export function slashMatches(q: string): SlashCommand[] {
+  const lower = q.toLowerCase();
+  return SLASH.filter((c) => c.name.startsWith(lower));
+}
+
+/** A typed command with its argument: "/effort max" → { name: "/effort", arg: "max" }. */
+export function parseSlash(text: string): { name: string; arg: string } | null {
+  const m = /^(\/[a-z]+)(?:\s+(.*))?$/i.exec(text.trim());
+  if (!m) return null;
+  const name = m[1].toLowerCase();
+  if (!SLASH.some((c) => c.name === name)) return null;
+  return { name, arg: (m[2] ?? "").trim() };
+}
+
+/** The @ mention under the caret: its start offset and the query after "@". */
+export function mentionAt(text: string, caret: number): { start: number; query: string } | null {
+  const before = text.slice(0, caret);
+  const m = /(^|\s)@([\w./\\-]*)$/.exec(before);
+  if (!m) return null;
+  return { start: caret - m[2].length - 1, query: m[2].replace(/\\/g, "/") };
+}
+
+/**
+ * Fuzzy score of `query` against a path: every query character must appear
+ * in order. Matches in the file name, at word starts and in runs score higher.
+ * Returns -1 when it does not match.
+ */
+export function fuzzyScore(query: string, path: string): number {
+  if (!query) return 1;
+  const q = query.toLowerCase();
+  const p = path.toLowerCase();
+  const nameStart = p.lastIndexOf("/") + 1;
+  let score = 0;
+  let j = 0;
+  let prev = -2;
+  for (let i = 0; i < p.length && j < q.length; i++) {
+    if (p[i] !== q[j]) continue;
+    let s = 1;
+    if (i === prev + 1) s += 3;
+    if (i === 0 || "/._-".includes(p[i - 1])) s += 4;
+    if (i >= nameStart) s += 2;
+    score += s;
+    prev = i;
+    j++;
+  }
+  if (j < q.length) return -1;
+  // Shorter paths win ties; an exact file name wins outright.
+  if (p.slice(nameStart) === q) score += 50;
+  return score - path.length * 0.01;
+}
+
+export function fuzzyFiles(query: string, files: readonly string[], limit = 8): string[] {
+  const scored: [number, string][] = [];
+  for (const f of files) {
+    const s = fuzzyScore(query, f);
+    if (s >= 0) scored.push([s, f]);
+  }
+  scored.sort((a, b) => b[0] - a[0] || a[1].localeCompare(b[1]));
+  return scored.slice(0, limit).map((x) => x[1]);
+}
+
+/** Paths a message mentions with @, that exist in the project. */
+export function mentionedFiles(text: string, files: ReadonlySet<string>): string[] {
+  const out: string[] = [];
+  for (const m of text.matchAll(/(^|\s)@([\w./\\-]+)/g)) {
+    const p = m[2].replace(/\\/g, "/").replace(/[.,;:!?]+$/, "");
+    if (files.has(p) && !out.includes(p)) out.push(p);
+  }
+  return out;
+}

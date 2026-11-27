@@ -1,0 +1,378 @@
+// The Anthropic path: the Claude Agent SDK runs the agent loop and its tools;
+// NovaCode supplies approvals (canUseTool), the project-folder guard (a
+// PreToolUse hook, which also sees calls that need no approval), the key, and
+// an isolated config folder so no other login on this machine is ever used.
+
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import type { CanUseTool, HookCallback, Options, Query, SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
+import { Interrupted, Waiters, carryIntro, errorKind, fitCarry, newId, withAttachments, type Emit, type Engine } from "./engine.ts";
+import { Policy, type ToolClass } from "./policy.ts";
+import type { Approvals, Attachment, Decision, Effort, StartOptions, StepDetail } from "./protocol.ts";
+import { SdkMapper } from "./sdkmap.ts";
+import { diffDetail, projectPath, ToolError } from "./tools.ts";
+
+/** Built-in tools NovaCode allows. Nothing web-facing until the browser milestone. */
+export const SDK_TOOLSET = ["Read", "Edit", "Write", "Glob", "Grep", "Bash", ...(process.platform === "win32" ? ["PowerShell"] : []), "AskUserQuestion", "Agent", "TodoWrite"];
+
+const FILE_FIELDS: Record<string, string> = { Read: "file_path", Edit: "file_path", Write: "file_path", NotebookEdit: "notebook_path", Glob: "path", Grep: "path" };
+
+export function classOf(tool: string): ToolClass {
+  if (tool === "Edit" || tool === "Write" || tool === "NotebookEdit") return "edit";
+  if (tool === "Bash" || tool === "PowerShell") return "command";
+  if (tool === "AskUserQuestion") return "question";
+  if (tool === "Read" || tool === "Glob" || tool === "Grep" || tool === "TodoWrite" || tool === "Agent") return "read";
+  return "other";
+}
+
+/** The guard: a file tool's path must stay in the project folder. */
+export function guardPath(root: string, tool: string, input: Record<string, unknown>): string | null {
+  const f = FILE_FIELDS[tool];
+  if (!f) return null;
+  const p = input[f];
+  if (p === undefined || p === null || p === "") return null;
+  try {
+    projectPath(root, String(p));
+    return null;
+  } catch (e) {
+    return e instanceof ToolError ? e.message : String(e);
+  }
+}
+
+/** The environment for the SDK's process: nothing inherited that could log in. */
+/** Replaces the SDK engine's product name in messages shown to the user. */
+export const unbrand = (s: string) => s.replace(/Claude Code/g, "the agent engine");
+
+export function sdkEnv(base: NodeJS.ProcessEnv, key: string, configDir: string): Record<string, string> {
+  const env: Record<string, string> = {};
+  for (const [k, v] of Object.entries(base)) {
+    if (v === undefined) continue;
+    if (/^(ANTHROPIC_|CLAUDE_|AWS_|GOOGLE_|AZURE_|OPENAI_|VERTEX|BEDROCK)/i.test(k)) continue;
+    if (/(TOKEN|SECRET|API_?KEY|PASSWORD)/i.test(k)) continue;
+    env[k] = v;
+  }
+  env.ANTHROPIC_API_KEY = key;
+  env.CLAUDE_CONFIG_DIR = configDir;
+  env.CLAUDE_AGENT_SDK_CLIENT_APP = "novacode/0.1.0";
+  return env;
+}
+
+/** A queue the SDK reads user messages from (streaming input mode). */
+class Inbox implements AsyncIterable<SDKUserMessage> {
+  private items: SDKUserMessage[] = [];
+  private wake: (() => void) | null = null;
+  private closed = false;
+  push(text: string) {
+    this.items.push({ type: "user", message: { role: "user", content: text }, parent_tool_use_id: null, origin: { kind: "human" } } as SDKUserMessage);
+    this.wake?.();
+  }
+  close() {
+    this.closed = true;
+    this.wake?.();
+  }
+  async *[Symbol.asyncIterator]() {
+    while (true) {
+      while (this.items.length) yield this.items.shift()!;
+      if (this.closed) return;
+      await new Promise<void>((r) => (this.wake = r));
+      this.wake = null;
+    }
+  }
+}
+
+export class SdkEngine implements Engine {
+  private o: StartOptions;
+  private emit: Emit;
+  private policy: Policy;
+  private q: Query | null = null;
+  private inbox: Inbox | null = null;
+  private mapper: SdkMapper;
+  private session: string | null;
+  private turn: { done: () => void; ctl: AbortController } | null = null;
+  private approvals = new Waiters<Decision>();
+  private answers = new Waiters<string | null>();
+  private restart = false;
+  private context = 0;
+  private turnFailed = false;
+
+  constructor(o: StartOptions, emit: Emit) {
+    this.o = o;
+    // SDK error text names the engine it bundles; NovaCode never shows that name.
+    this.emit = (e) => emit(e.t === "error" || e.t === "log" ? { ...e, message: unbrand(e.message) } : e);
+    this.policy = new Policy(o.approvals);
+    const r = o.resume as { sdk?: string } | undefined;
+    this.session = r?.sdk ?? null;
+    if (!this.session && o.carry) this.carry = o.carry;
+    this.mapper = new SdkMapper({
+      root: o.root,
+      window: o.window,
+      readNow: (rel) => {
+        try {
+          return readFileSync(path.join(o.root, rel), "utf8").replace(/^﻿/, "").replace(/\r\n/g, "\n");
+        } catch {
+          return "";
+        }
+      },
+    });
+  }
+
+  /** Tool calls NovaCode already approved in the PreToolUse hook. */
+  private cleared = new Set<string>();
+
+  /**
+   * NovaCode's approval for an edit or a command. Runs in the PreToolUse hook,
+   * which the SDK calls for every tool call, including ones its own rules
+   * would approve (read-only shell commands, edits in acceptEdits mode), so
+   * "ask" and "auto edits" never let the SDK decide a command by itself.
+   */
+  async approveCall(tool: string, input: Record<string, unknown>, signal: AbortSignal): Promise<{ ok: boolean; reason?: string; stopped?: boolean }> {
+    const bad = guardPath(this.o.root, tool, input);
+    if (bad) return { ok: false, reason: bad };
+    const cls = classOf(tool);
+    const cmd = cls === "command" ? String(input.command ?? "") : undefined;
+    if (!this.policy.needsApproval(cls, cmd)) return { ok: true };
+    const id = newId("ap");
+    let title = `NovaCode wants to use ${tool}`;
+    let detail: StepDetail | undefined;
+    if (cls === "command") {
+      title = `NovaCode wants to run \`${cmd}\``;
+      detail = { kind: "run", command: cmd ?? "", output: "", code: null };
+    } else if (cls === "edit") {
+      const p = String(input.file_path ?? input.notebook_path ?? "");
+      const rel = projectPath(this.o.root, p).rel;
+      let before = "";
+      try {
+        before = readFileSync(path.join(this.o.root, rel), "utf8").replace(/\r\n/g, "\n");
+      } catch {
+        /* new file */
+      }
+      const after = tool === "Write" ? String(input.content ?? "") : tool === "Edit" ? before.split(String(input.old_string ?? "")).join(String(input.new_string ?? "")) : before;
+      detail = diffDetail(rel, before, after, !before && tool === "Write");
+      title = `NovaCode wants to ${!before && tool === "Write" ? "create" : "edit"} \`${rel}\``;
+    }
+    this.emit({ t: "status", kind: "approve", target: title.replace(/^NovaCode wants to /, "").replace(/`/g, "") });
+    this.emit({ t: "approval", id, tool: cls === "command" ? "command" : "edit", title, detail });
+    let d: Decision;
+    try {
+      d = await this.approvals.wait(id, signal);
+    } catch {
+      this.emit({ t: "approval_end", id, decision: "deny" });
+      return { ok: false, reason: "Stopped by the user.", stopped: true };
+    }
+    this.emit({ t: "approval_end", id, decision: d });
+    if (d === "deny") return { ok: false, reason: "The user denied this. Do not retry it; ask what they want instead." };
+    this.policy.remember(d, cls, cmd);
+    return { ok: true };
+  }
+
+  /** The SDK's prompt callback: questions, and anything the hook left to it. */
+  private canUseTool: CanUseTool = async (tool, input, opts) => {
+    const signal = this.turn?.ctl.signal ?? opts.signal;
+    const bad = guardPath(this.o.root, tool, input);
+    if (bad) return { behavior: "deny", message: bad };
+    if (classOf(tool) === "question") return this.askQuestions(input, signal);
+    if (this.cleared.delete(opts.toolUseID)) return { behavior: "allow", updatedInput: input };
+    const r = await this.approveCall(tool, input, signal);
+    return r.ok ? { behavior: "allow", updatedInput: input } : { behavior: "deny", message: r.reason ?? "denied", interrupt: r.stopped };
+  };
+
+  private async askQuestions(input: Record<string, unknown>, signal: AbortSignal) {
+    const qs = Array.isArray(input.questions) ? (input.questions as { question: string; options?: { label: string; description?: string }[] }[]) : [];
+    const answers: Record<string, string> = {};
+    for (const q of qs) {
+      const id = newId("q");
+      this.emit({ t: "status", kind: "ask", target: q.question });
+      this.emit({ t: "question", id, question: q.question, options: (q.options ?? []).map((o, i) => ({ label: o.label, description: o.description, recommended: i === 0 && /recommend/i.test(o.description ?? o.label) })) });
+      let a: string | null;
+      try {
+        a = await this.answers.wait(id, signal);
+      } catch {
+        this.emit({ t: "question_end", id, answer: null });
+        return { behavior: "deny" as const, message: "Stopped by the user.", interrupt: true };
+      }
+      this.emit({ t: "question_end", id, answer: a });
+      answers[q.question] = a ?? "The user declined to answer; pick the most common choice and say so.";
+    }
+    this.emit({ t: "status", kind: "think" });
+    return { behavior: "allow" as const, updatedInput: { ...input, answers } };
+  }
+
+  /** PreToolUse: runs for every tool call. Folder guard, then NovaCode's approvals. */
+  preToolUse: HookCallback = async (input, _id, opts) => {
+    if (input.hook_event_name !== "PreToolUse") return {};
+    const ti = (input.tool_input ?? {}) as Record<string, unknown>;
+    const deny = (reason: string) => ({ hookSpecificOutput: { hookEventName: "PreToolUse" as const, permissionDecision: "deny" as const, permissionDecisionReason: reason } });
+    const bad = guardPath(this.o.root, input.tool_name, ti);
+    if (bad) return deny(bad);
+    const cls = classOf(input.tool_name);
+    if (cls === "edit") {
+      const p = String(ti.file_path ?? ti.notebook_path ?? "");
+      if (p) this.mapper.noteBefore(input.tool_use_id, p);
+    }
+    if (cls !== "edit" && cls !== "command") return {}; // reads and questions follow the normal flow
+    const r = await this.approveCall(input.tool_name, ti, this.turn?.ctl.signal ?? opts.signal);
+    if (!r.ok) return deny(r.reason ?? "denied");
+    this.cleared.add(input.tool_use_id);
+    return { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "allow", permissionDecisionReason: "approved in NovaCode" } };
+  };
+
+  private async open() {
+    const key = this.o.provider.key;
+    if (!key) throw new Error("No API key is stored for Anthropic. Add one in Settings › Providers.");
+    const { query } = await import("@anthropic-ai/claude-agent-sdk");
+    const configDir = path.join(process.env.NOVA_DATA_DIR ?? path.join(this.o.root, ".novacode"), "claude");
+    this.inbox = new Inbox();
+    const options: Options = {
+      model: this.o.model,
+      effort: this.o.effort,
+      cwd: this.o.root,
+      permissionMode: "default",
+      tools: SDK_TOOLSET,
+      settingSources: [],
+      settings: { autoCompactEnabled: false },
+      env: sdkEnv(process.env, key, configDir),
+      includePartialMessages: true,
+      canUseTool: this.canUseTool,
+      // No timeout worth hitting: the hook waits for the user's approval.
+      hooks: { PreToolUse: [{ hooks: [this.preToolUse], timeout: 86_400 }] },
+      systemPrompt: {
+        type: "preset",
+        preset: "claude_code",
+        append:
+          "You are running inside NovaCode, a desktop coding workspace, and you call yourself NovaCode. Before each group of tool calls, write one short sentence saying what you are about to do.",
+      },
+      stderr: (s) => this.emit({ t: "log", level: "warn", message: s.trim().slice(0, 500) }),
+      ...(this.session ? { resume: this.session } : {}),
+    };
+    this.q = query({ prompt: this.inbox, options });
+    void this.pump(this.q);
+  }
+
+  private async pump(q: Query) {
+    try {
+      for await (const m of q as AsyncIterable<SDKMessage>) {
+        for (const e of this.mapper.map(m)) {
+          if (e.t === "usage") this.context = e.usage.context;
+          if (e.t === "error") {
+            // A stopped turn ends in a non-success result; that is not an error.
+            if (this.turn?.ctl.signal.aborted) continue;
+            this.turnFailed = true;
+          }
+          this.emit(e);
+        }
+        if (this.mapper.sessionId) this.session = this.mapper.sessionId;
+        if (m.type === "result") this.turn?.done();
+      }
+    } catch (e) {
+      if (!this.turn?.ctl.signal.aborted) this.emit({ t: "error", kind: errorKind(e), message: (e as Error).message ?? String(e) });
+    } finally {
+      if (this.q === q) {
+        this.q = null;
+        this.inbox = null;
+      }
+      this.turn?.done();
+    }
+  }
+
+  private async runTurn(text: string) {
+    if (this.restart && this.q) {
+      this.inbox?.close();
+      this.q.close?.();
+      this.q = null;
+      this.restart = false;
+    }
+    if (!this.q) await this.open();
+    const ctl = new AbortController();
+    const finished = new Promise<void>((done) => (this.turn = { done, ctl }));
+    this.emit({ t: "status", kind: "think" });
+    this.inbox!.push(text);
+    await finished;
+    this.turn = null;
+    return ctl.signal.aborted;
+  }
+
+  /** The other engine's thread, sent with the first message (then dropped). */
+  private carry: string | null = null;
+
+  /** Prefixes the carried-over thread to the first message, trimmed to fit. */
+  private withCarry(text: string): string {
+    if (!this.carry) return text;
+    const budget = Math.floor((this.o.window || 200_000) * this.o.compactAt * 0.5);
+    const out = `${carryIntro(fitCarry(this.carry, budget))}\n\n---\n\n${text}`;
+    this.carry = null;
+    return out;
+  }
+
+  async send(text: string, atts: Attachment[]) {
+    let reason: "end" | "interrupted" | "error" = "end";
+    this.turnFailed = false;
+    try {
+      if (await this.runTurn(this.withCarry(withAttachments(text, atts)))) reason = "interrupted";
+      else if (this.turnFailed) reason = "error";
+      await this.refreshUsage();
+    } catch (e) {
+      reason = "error";
+      this.emit({ t: "error", kind: errorKind(e), message: (e as Error).message ?? String(e) });
+    }
+    if (reason === "end" && this.o.window && this.context / this.o.window >= this.o.compactAt) await this.compact(true).catch(() => {});
+    this.emit({ t: "done", reason });
+  }
+
+  private async refreshUsage() {
+    try {
+      const u = (await this.q?.getContextUsage()) as unknown as { total_tokens?: number; raw_max_tokens?: number } | undefined;
+      if (u?.total_tokens) {
+        this.context = u.total_tokens;
+        if (u.raw_max_tokens) this.o.window = u.raw_max_tokens;
+        this.emit({ t: "usage", usage: { context: this.context, window: this.o.window, output: 0 } });
+      }
+    } catch {
+      /* older CLI: the per-message usage already went out */
+    }
+  }
+
+  async compact(auto: boolean) {
+    void auto; // the SDK reports manual vs auto in its compact_boundary
+    if (!this.q && !this.session) return;
+    await this.runTurn("/compact");
+    await this.refreshUsage();
+  }
+
+  interrupt() {
+    this.turn?.ctl.abort();
+    void this.q?.interrupt().catch(() => {});
+  }
+  approve(id: string, d: Decision) {
+    this.approvals.resolve(id, d);
+  }
+  answer(id: string, a: string | null) {
+    this.answers.resolve(id, a);
+  }
+  set(o: { model?: string; window?: number; effort?: Effort; approvals?: Approvals; compactAt?: number }) {
+    if (o.approvals) this.policy.mode = o.approvals;
+    if (o.compactAt) this.o.compactAt = o.compactAt;
+    if (o.window) this.o.window = o.window;
+    if (o.model && o.model !== this.o.model) {
+      this.o.model = o.model;
+      void this.q?.setModel(o.model).catch(() => (this.restart = true));
+    }
+    if (o.effort && o.effort !== this.o.effort) {
+      this.o.effort = o.effort;
+      this.restart = true; // effort is fixed per process; resume picks the thread up
+    }
+  }
+  clear() {
+    this.close();
+    this.session = null;
+    this.policy.reset();
+    this.emit({ t: "checkpoint", state: { sdk: null } });
+  }
+  close() {
+    this.interrupt();
+    this.inbox?.close();
+    this.q?.close?.();
+    this.q = null;
+  }
+}
+
+export { Interrupted };

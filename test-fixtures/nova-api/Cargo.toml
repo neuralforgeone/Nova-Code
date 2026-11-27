@@ -1,0 +1,8 @@
+[package]
+name = "nova-api"
+version = "0.1.0"
+edition = "2021"
+description = "A tiny sign-in service: the NovaCode agent test fixture"
+publish = false
+
+[dependencies]

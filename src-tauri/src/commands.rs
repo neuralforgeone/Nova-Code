@@ -201,3 +201,9 @@ pub fn pty_kill(ptys: State<'_, pty::Ptys>, id: u32) {
 pub fn pty_kill_all(ptys: State<'_, pty::Ptys>) {
     ptys.kill_all();
 }
+
+#[tauri::command]
+pub async fn list_files(ws: State<'_, Workspace>) -> Result<Vec<String>, String> {
+    let root = ws.root()?;
+    blocking(move || Ok(search::list_files(&root, 50_000))).await
+}

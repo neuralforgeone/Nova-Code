@@ -83,7 +83,7 @@ export function Sidebar(props: { app: AppState }): JSX.Element {
           <Icon name="plug" size={15} />
           <span>Plugins</span>
         </button>
-        <button onClick={app.actions.openSettings}>
+        <button onClick={() => app.actions.openSettings()}>
           <Icon name="gear" size={15} />
           <span>Settings</span>
         </button>

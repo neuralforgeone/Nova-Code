@@ -1,0 +1,364 @@
+// Muse adapter. Muse's local engine speaks MSP: newline-delimited JSON-RPC 2.0
+// over the stdio of `muse serve`, which NovaCode spawns itself (there is no
+// port to attach to). Muse runs its own built-in tools, so this adapter maps
+// Muse's items onto NovaCode's events instead of running NovaCode's tool set.
+//
+// The contract comes from reading the Muse desktop app's client; Muse ships no
+// published MSP schema. What is not known yet is listed in docs/AGENT.md.
+
+import { spawn, type ChildProcess } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { existsSync, readdirSync } from "node:fs";
+import path from "node:path";
+import { Waiters, carryIntro, fitCarry, newId, withAttachments, type Emit, type Engine } from "./engine.ts";
+import { Policy } from "./policy.ts";
+import type { Approvals, Attachment, Decision, Effort, ModelInfo, StartOptions, StepKind } from "./protocol.ts";
+import { killTree } from "./tools.ts";
+
+/** UUID v7 (MSP requires v7 command ids). */
+export function uuidv7(now = Date.now()): string {
+  const b = randomBytes(16);
+  b.writeUIntBE(now, 0, 6);
+  b[6] = (b[6] & 0x0f) | 0x70;
+  b[8] = (b[8] & 0x3f) | 0x80;
+  const h = b.toString("hex");
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+}
+
+/** The newest installed Muse engine binary, or null. */
+export function findMuse(env = process.env): string | null {
+  const local = env.LOCALAPPDATA ? path.join(env.LOCALAPPDATA, "Programs", "muse") : null;
+  if (local && existsSync(local)) {
+    const bins = readdirSync(local)
+      .filter((f) => /^muse-bin-.*\.exe$/i.test(f))
+      .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+    if (bins.length) return path.join(local, bins[bins.length - 1]);
+  }
+  for (const dir of (env.PATH ?? env.Path ?? "").split(path.delimiter)) {
+    for (const n of process.platform === "win32" ? ["muse.exe"] : ["muse"]) {
+      const p = path.join(dir, n);
+      if (dir && existsSync(p)) return p;
+    }
+  }
+  return null;
+}
+
+type Handler = (method: string, params: Record<string, unknown>, id?: number | string) => void;
+
+/** A JSON-RPC 2.0 client over a child's stdio. */
+export class MspClient {
+  private child: ChildProcess;
+  private seq = 0;
+  private pending = new Map<number, { res: (v: unknown) => void; rej: (e: Error) => void }>();
+  private buf = "";
+  onMessage: Handler = () => {};
+  onExit: (code: number | null) => void = () => {};
+
+  constructor(exe: string, args: string[], cwd: string) {
+    this.child = spawn(exe, args, { cwd, stdio: ["pipe", "pipe", "pipe"], windowsHide: true, env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GCM_INTERACTIVE: "never" } });
+    this.child.stdout!.on("data", (d: Buffer) => this.feed(d.toString("utf8")));
+    this.child.stderr!.on("data", () => {});
+    this.child.on("exit", (c) => {
+      for (const p of this.pending.values()) p.rej(new Error("the Muse engine exited"));
+      this.pending.clear();
+      this.onExit(c);
+    });
+    this.child.on("error", (e) => {
+      for (const p of this.pending.values()) p.rej(e);
+      this.pending.clear();
+    });
+  }
+
+  private feed(s: string) {
+    this.buf += s;
+    let i;
+    while ((i = this.buf.indexOf("\n")) >= 0) {
+      const line = this.buf.slice(0, i).trim();
+      this.buf = this.buf.slice(i + 1);
+      if (!line) continue;
+      let m: { id?: number | string; method?: string; params?: Record<string, unknown>; result?: unknown; error?: { code: number; message: string } };
+      try {
+        m = JSON.parse(line);
+      } catch {
+        continue;
+      }
+      if (m.method) this.onMessage(m.method, m.params ?? {}, m.id);
+      else if (typeof m.id === "number" && this.pending.has(m.id)) {
+        const p = this.pending.get(m.id)!;
+        this.pending.delete(m.id);
+        if (m.error) p.rej(Object.assign(new Error(m.error.message), { code: m.error.code }));
+        else p.res(m.result);
+      }
+    }
+  }
+
+  private write(o: unknown) {
+    this.child.stdin!.write(JSON.stringify(o) + "\n");
+  }
+
+  request<T = unknown>(method: string, params: Record<string, unknown>, timeoutMs = 60_000): Promise<T> {
+    const id = ++this.seq;
+    return new Promise<T>((res, rej) => {
+      const t = setTimeout(() => {
+        this.pending.delete(id);
+        rej(new Error(`Muse did not answer ${method}`));
+      }, timeoutMs);
+      this.pending.set(id, { res: (v) => (clearTimeout(t), res(v as T)), rej: (e) => (clearTimeout(t), rej(e)) });
+      this.write({ jsonrpc: "2.0", id, method, params });
+    });
+  }
+  notify(method: string, params: Record<string, unknown> = {}) {
+    this.write({ jsonrpc: "2.0", method, params });
+  }
+  reply(id: number | string, result: unknown) {
+    this.write({ jsonrpc: "2.0", id, result });
+  }
+
+  async initialize() {
+    await this.request("initialize", { clientInfo: { name: "novacode", title: "NovaCode", version: "0.1.0" }, capabilities: { userInputDialogs: true } }, 20_000);
+    this.notify("initialized");
+  }
+
+  kill() {
+    if (this.child.pid) killTree(this.child.pid);
+  }
+}
+
+export async function listMuseModels(): Promise<ModelInfo[]> {
+  const exe = findMuse();
+  if (!exe) throw new Error("Muse is not installed on this computer.");
+  const c = new MspClient(exe, ["serve", "--no-session-log", "--disable-request-user-input"], process.cwd());
+  try {
+    await c.initialize();
+    const r = await c.request<{ models?: { modelId: string; displayLabel?: string; contextLimit?: number }[] }>("model/list", {}, 20_000);
+    return (r.models ?? []).map((m) => ({ id: m.modelId, name: m.displayLabel ?? m.modelId, window: m.contextLimit }));
+  } finally {
+    c.kill();
+  }
+}
+
+const TOOL_KIND = (tool: string): { kind: StepKind; status: "read" | "search" | "edit" | "write" | "run" } => {
+  const t = tool.toLowerCase();
+  if (/read|view|open|cat/.test(t)) return { kind: "read", status: "read" };
+  if (/grep|search|find|glob|list/.test(t)) return { kind: "grep", status: "search" };
+  if (/write|create/.test(t)) return { kind: "write", status: "write" };
+  if (/edit|patch|apply|replace/.test(t)) return { kind: "edit", status: "edit" };
+  return { kind: "run", status: "run" };
+};
+
+const APPROVAL_MODE: Record<Approvals, string> = { ask: "promptUnmatched", "auto edits": "promptUnmatched", "full auto": "allowAll" };
+
+export class MuseEngine implements Engine {
+  private o: StartOptions;
+  private emit: Emit;
+  private c: MspClient | null = null;
+  private sessionId: string | null;
+  private turnId: string | null = null;
+  private turnDone: (() => void) | null = null;
+  private ctl: AbortController | null = null;
+  private approvals = new Waiters<Decision>();
+  private answers = new Waiters<string | null>();
+  private policy: Policy;
+  private texts = new Map<string, string>();
+
+  constructor(o: StartOptions, emit: Emit) {
+    this.o = o;
+    this.emit = emit;
+    this.policy = new Policy(o.approvals);
+    this.sessionId = (o.resume as { muse?: string } | undefined)?.muse ?? null;
+    if (!this.sessionId && o.carry) this.carry = o.carry;
+  }
+
+  private async ensure() {
+    if (this.c) return this.c;
+    const exe = findMuse();
+    if (!exe) throw new Error("Muse is not installed on this computer.");
+    const c = new MspClient(exe, ["serve", "--preset", "native-basic"], this.o.root);
+    c.onMessage = (m, p, id) => this.onMessage(m, p, id);
+    c.onExit = () => {
+      this.c = null;
+      this.turnDone?.();
+    };
+    await c.initialize();
+    const base = { permissionProfile: ":ask-me", config: { mcpServers: {} }, modelId: this.o.model };
+    let r: { session?: { sessionId: string } } | undefined;
+    if (this.sessionId) {
+      r = await c.request<typeof r>("session/resume", { commandId: uuidv7(), sessionId: this.sessionId, excludeItems: true, ...base }).catch(() => undefined);
+    }
+    if (!r?.session) r = await c.request<typeof r>("session/start", { commandId: uuidv7(), workspaceRoot: this.o.root, approvalMode: APPROVAL_MODE[this.policy.mode], ...base });
+    this.sessionId = r!.session!.sessionId;
+    this.emit({ t: "checkpoint", state: { muse: this.sessionId } });
+    this.c = c;
+    return c;
+  }
+
+  private onMessage(method: string, p: Record<string, unknown>, id?: number | string) {
+    const item = (p.item ?? {}) as { itemId?: string; kind?: string; text?: string; tool?: string; args?: unknown; visibleOutput?: string; statusLine?: string; failureReason?: string };
+    if (method === "item/started" || method === "item/updated" || method === "item/completed") {
+      const iid = item.itemId ?? "";
+      const done = method === "item/completed";
+      if (item.kind === "toolCall" || item.kind === "userShell") {
+        const tk = TOOL_KIND(item.tool ?? "");
+        const target = item.statusLine ?? (typeof item.args === "object" ? JSON.stringify(item.args).slice(0, 120) : String(item.args ?? item.tool ?? ""));
+        if (method === "item/started") {
+          this.emit({ t: "status", kind: tk.status, target });
+          this.emit({ t: "step", id: iid, kind: tk.kind, target });
+        }
+        if (done)
+          this.emit({
+            t: "step_end",
+            id: iid,
+            ok: !item.failureReason,
+            meta: item.failureReason ? "failed" : "done",
+            detail: tk.kind === "run" ? { kind: "run", command: target, output: item.visibleOutput ?? "", code: item.failureReason ? 1 : 0 } : { kind: "text", text: item.visibleOutput ?? item.failureReason ?? "" },
+          });
+      } else if (item.kind === "subagent") {
+        if (method === "item/started") {
+          this.emit({ t: "status", kind: "agent", target: item.statusLine ?? "subagent" });
+          this.emit({ t: "step", id: iid, kind: "agent", target: item.statusLine ?? "subagent" });
+        }
+        if (done) this.emit({ t: "step_end", id: iid, ok: !item.failureReason, meta: "done", detail: { kind: "text", text: item.text ?? "" } });
+      } else if (item.kind === "agentMessage" && done) {
+        this.emit({ t: "text_end", id: iid, narration: false });
+      } else if (item.kind === "reasoning" && done) {
+        this.emit({ t: "thinking", id: iid, ms: 0, summary: item.text ?? "" });
+      }
+      return;
+    }
+    if (method === "item/delta") {
+      const iid = String(p.itemId ?? "");
+      const delta = String(p.delta ?? "");
+      if (!p.field || p.field === "text") {
+        if (!this.texts.has(iid)) this.emit({ t: "status", kind: "reply" });
+        this.texts.set(iid, (this.texts.get(iid) ?? "") + delta);
+        this.emit({ t: "text", id: iid, delta });
+      }
+      return;
+    }
+    if (method === "turn/completed") {
+      if (p.error) this.emit({ t: "error", kind: "provider", message: String((p.error as { message?: string }).message ?? p.error) });
+      this.turnDone?.();
+      return;
+    }
+    if (method === "approval/request" && id !== undefined) {
+      this.c?.reply(id, {});
+      void this.decide(p);
+      return;
+    }
+    if (method === "userInput/request" && id !== undefined) {
+      this.c?.reply(id, {});
+      void this.userInput(p);
+    }
+  }
+
+  /** Muse asks; NovaCode's policy and approval card decide. */
+  private async decide(p: Record<string, unknown>) {
+    const choices = (Array.isArray(p.choices) ? p.choices : []) as { choiceId?: string; id?: string; label?: string }[];
+    const idOf = (c: { choiceId?: string; id?: string }) => c.choiceId ?? c.id ?? "";
+    const allow = choices.find((c) => /allow|approve|yes|once/i.test(idOf(c) + " " + (c.label ?? ""))) ?? choices[0];
+    const deny = choices.find((c) => /deny|reject|no|decline/i.test(idOf(c) + " " + (c.label ?? ""))) ?? choices[choices.length - 1];
+    const title = String(p.title ?? p.summary ?? p.description ?? "NovaCode wants to run a step");
+    let d: Decision = "once";
+    if (this.policy.needsApproval("command", title)) {
+      const id = newId("ap");
+      this.emit({ t: "status", kind: "approve", target: title });
+      this.emit({ t: "approval", id, tool: "command", title });
+      d = await this.approvals.wait(id, this.ctl?.signal ?? new AbortController().signal).catch(() => "deny" as Decision);
+      this.emit({ t: "approval_end", id, decision: d });
+      this.policy.remember(d, "command", title);
+    }
+    await this.c
+      ?.request("approval/decide", { sessionId: this.sessionId, approvalId: p.approvalId, requirementId: p.requirementId, choiceId: idOf((d === "deny" ? deny : allow) ?? {}) })
+      .catch((e) => this.emit({ t: "log", level: "warn", message: `Muse approval: ${e}` }));
+  }
+
+  private async userInput(p: Record<string, unknown>) {
+    const id = newId("q");
+    const question = String(p.prompt ?? p.question ?? p.title ?? "Muse has a question");
+    const options = (Array.isArray(p.options) ? p.options : []).map((o: unknown) => ({ label: typeof o === "string" ? o : String((o as { label?: string }).label ?? "") }));
+    this.emit({ t: "status", kind: "ask", target: question });
+    this.emit({ t: "question", id, question, options });
+    const a = await this.answers.wait(id, this.ctl?.signal ?? new AbortController().signal).catch(() => null);
+    this.emit({ t: "question_end", id, answer: a });
+    if (a === null) await this.c?.request("userInput/cancel", { sessionId: this.sessionId, requestId: p.requestId }).catch(() => {});
+    else await this.c?.request("userInput/answer", { sessionId: this.sessionId, requestId: p.requestId, answer: a }).catch(() => {});
+  }
+
+  /** The other engine's thread, sent with the first message (then dropped). */
+  private carry: string | null = null;
+
+  /** Prefixes the carried-over thread to the first message, trimmed to fit. */
+  private withCarry(text: string): string {
+    if (!this.carry) return text;
+    const budget = Math.floor((this.o.window || 200_000) * this.o.compactAt * 0.5);
+    const out = `${carryIntro(fitCarry(this.carry, budget))}\n\n---\n\n${text}`;
+    this.carry = null;
+    return out;
+  }
+
+  async send(text: string, atts: Attachment[]) {
+    this.ctl = new AbortController();
+    let reason: "end" | "interrupted" | "error" = "end";
+    try {
+      const c = await this.ensure();
+      this.emit({ t: "status", kind: "think" });
+      const finished = new Promise<void>((r) => (this.turnDone = r));
+      const commandId = uuidv7();
+      this.turnId = commandId;
+      const ack = await c.request<{ turnId?: string }>("turn/start", {
+        commandId,
+        sessionId: this.sessionId,
+        input: [{ type: "text", text: this.withCarry(withAttachments(text, atts)) }],
+        ifBusy: "queue",
+        reasoningEffort: this.o.effort,
+      });
+      if (ack?.turnId) this.turnId = ack.turnId;
+      await finished;
+      if (this.ctl.signal.aborted) reason = "interrupted";
+    } catch (e) {
+      reason = "error";
+      this.emit({ t: "error", kind: "provider", message: (e as Error).message });
+    }
+    this.turnDone = null;
+    this.emit({ t: "done", reason });
+  }
+
+  interrupt() {
+    this.ctl?.abort();
+    const c = this.c;
+    if (!c || !this.turnId) return;
+    void c.request("turn/interrupt", { commandId: uuidv7(), sessionId: this.sessionId, turnId: this.turnId }, 5000).catch(() => {
+      c.kill();
+    });
+  }
+  approve(id: string, d: Decision) {
+    this.approvals.resolve(id, d);
+  }
+  answer(id: string, a: string | null) {
+    this.answers.resolve(id, a);
+  }
+  set(o: { model?: string; effort?: Effort; approvals?: Approvals; compactAt?: number }) {
+    if (o.effort) this.o.effort = o.effort;
+    if (o.approvals) {
+      this.policy.mode = o.approvals;
+      void this.c?.request("session/setApprovalMode", { sessionId: this.sessionId, mode: APPROVAL_MODE[o.approvals] }).catch(() => {});
+    }
+    if (o.model) {
+      this.o.model = o.model;
+      void this.c?.request("session/setModel", { sessionId: this.sessionId, model: { modelId: o.model } }).catch(() => {});
+    }
+  }
+  async compact() {
+    this.emit({ t: "log", level: "warn", message: "Muse manages its own context; /compact is not available for Muse sessions yet." });
+  }
+  clear() {
+    this.close();
+    this.sessionId = null;
+    this.emit({ t: "checkpoint", state: { muse: null } });
+  }
+  close() {
+    this.interrupt();
+    this.c?.kill();
+    this.c = null;
+  }
+}

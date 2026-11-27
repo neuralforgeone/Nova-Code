@@ -1,0 +1,279 @@
+// The scripted demo model. It stands in for a real model so the whole pipeline
+// can be checked without an API key: it answers with realistic text and tool
+// calls, and the native loop runs those tools for real (real reads, real
+// edits, a real `cargo test`). Its script fits the `nova-api` fixture in
+// test-fixtures/ and the task "add rate limiting to login".
+
+import { estTokens } from "./engine.ts";
+import type { ChatModel, Chunk, ModelRequest, Msg, ToolCall } from "./native.ts";
+
+const sleep = (ms: number, signal: AbortSignal) =>
+  new Promise<void>((res) => {
+    if (ms <= 0 || signal.aborted) return res();
+    const t = setTimeout(res, ms);
+    signal.addEventListener("abort", () => (clearTimeout(t), res()), { once: true });
+  });
+
+const LIMITER = (max: number) => `//! Fixed-window rate limiting for sign-in attempts, per client IP.
+
+use std::collections::HashMap;
+use std::net::IpAddr;
+use std::time::{Duration, Instant};
+
+/// Allows \`max\` attempts per \`window\` for each client IP.
+pub struct Limiter {
+    max: u32,
+    window: Duration,
+    hits: HashMap<IpAddr, (Instant, u32)>,
+}
+
+impl Limiter {
+    pub fn new(max: u32, window: Duration) -> Self {
+        Limiter { max, window, hits: HashMap::new() }
+    }
+
+    /// The limit sign-in uses: ${max} attempts per minute.
+    pub fn for_login() -> Self {
+        Limiter::new(${max}, Duration::from_secs(60))
+    }
+
+    /// Counts an attempt. Returns how long to wait when \`ip\` is over the limit.
+    pub fn check(&mut self, ip: IpAddr) -> Result<(), Duration> {
+        self.check_at(ip, Instant::now())
+    }
+
+    pub fn check_at(&mut self, ip: IpAddr, now: Instant) -> Result<(), Duration> {
+        let entry = self.hits.entry(ip).or_insert((now, 0));
+        if now.duration_since(entry.0) >= self.window {
+            *entry = (now, 0);
+        }
+        if entry.1 >= self.max {
+            return Err(self.window - now.duration_since(entry.0));
+        }
+        entry.1 += 1;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::Ipv4Addr;
+
+    #[test]
+    fn the_window_resets() {
+        let ip = IpAddr::V4(Ipv4Addr::LOCALHOST);
+        let mut l = Limiter::new(2, Duration::from_secs(60));
+        let t0 = Instant::now();
+        assert!(l.check_at(ip, t0).is_ok());
+        assert!(l.check_at(ip, t0).is_ok());
+        assert!(l.check_at(ip, t0).is_err());
+        assert!(l.check_at(ip, t0 + Duration::from_secs(61)).is_ok());
+    }
+}
+`;
+
+const LOGIN_TEST_ADD = (max: number) => `
+
+#[test]
+fn attempt_after_the_limit_is_too_many() {
+    let mut app = app();
+    for _ in 0..${max} {
+        let r = login(&mut app, ip(7), &form("ada@example.com", "wrong"));
+        assert_eq!(r.status(), 401);
+    }
+    let r = login(&mut app, ip(7), &form("ada@example.com", "correct horse"));
+    assert_eq!(r.status(), 429);
+    assert!(matches!(r, Response::TooMany { retry_after_secs } if retry_after_secs > 0));
+}
+
+#[test]
+fn other_ips_are_not_limited() {
+    let mut app = app();
+    for _ in 0..${max} {
+        login(&mut app, ip(8), &form("ada@example.com", "wrong"));
+    }
+    let r = login(&mut app, ip(9), &form("ada@example.com", "correct horse"));
+    assert_eq!(r.status(), 200);
+}
+`;
+
+interface Turn {
+  thinking?: string;
+  text: string;
+  calls?: Omit<ToolCall, "id">[];
+}
+
+/** The rate-limit script, step by step. `ctx` comes from earlier tool results. */
+function rateLimitStep(step: number, ctx: { max: number; lastResult: string; testFile: string }): Turn | null {
+  const { max } = ctx;
+  switch (step) {
+    case 0:
+      return {
+        thinking:
+          "Read the login handler and the route table, ask how strict the limit should be, add a small limiter module, wire it into login, add tests, then run cargo test.",
+        text: "Reading the login handler first.",
+        calls: [{ name: "read_file", args: { path: "src/login.rs" } }],
+      };
+    case 1:
+      return { text: "Checking where login is called from.", calls: [{ name: "grep", args: { pattern: "fn login|login\\(", glob: "*.rs" } }] };
+    case 2:
+      return {
+        text: "",
+        calls: [
+          {
+            name: "ask_user",
+            args: {
+              question: "How many sign-in attempts should one IP get per minute?",
+              options: [
+                { label: "5 per minute", description: "common default for sign-in", recommended: true },
+                { label: "10 per minute", description: "gentler on shared office IPs" },
+              ],
+            },
+          },
+        ],
+      };
+    case 3:
+      return { text: `Adding a small limiter module: ${max} attempts per minute per IP.`, calls: [{ name: "write_file", args: { path: "src/limiter.rs", content: LIMITER(max) } }] };
+    case 4:
+      return {
+        text: "Now wiring it into the app state.",
+        calls: [
+          {
+            name: "edit_file",
+            args: {
+              path: "src/lib.rs",
+              old_string: "pub mod login;\npub mod routes;\npub mod users;\n\nuse users::Users;\n\n/// Shared state for every request.\npub struct App {\n    pub users: Users,\n}\n\nimpl App {\n    pub fn new(users: Users) -> Self {\n        App { users }\n    }\n}",
+              new_string:
+                "pub mod limiter;\npub mod login;\npub mod routes;\npub mod users;\n\nuse limiter::Limiter;\nuse users::Users;\n\n/// Shared state for every request.\npub struct App {\n    pub users: Users,\n    /// Sign-in attempts per client IP.\n    pub limiter: Limiter,\n}\n\nimpl App {\n    pub fn new(users: Users) -> Self {\n        App { users, limiter: Limiter::for_login() }\n    }\n}",
+            },
+          },
+        ],
+      };
+    case 5:
+      return {
+        text: "And into the login route, so a limited IP gets 429 with the wait time.",
+        calls: [
+          {
+            name: "edit_file",
+            args: {
+              path: "src/login.rs",
+              old_string:
+                "    /// 401: wrong email or password.\n    Unauthorized,\n}\n\nimpl Response {\n    pub fn status(&self) -> u16 {\n        match self {\n            Response::Ok { .. } => 200,\n            Response::Unauthorized => 401,\n        }\n    }\n}\n\n/// POST /login: signs a user in with email and password.\n///\n/// `_ip` is the client address; nothing uses it yet.\npub fn login(app: &mut App, _ip: IpAddr, form: &LoginForm) -> Response {\n    match",
+              new_string:
+                "    /// 401: wrong email or password.\n    Unauthorized,\n    /// 429: too many attempts from this IP; retry after the given seconds.\n    TooMany { retry_after_secs: u64 },\n}\n\nimpl Response {\n    pub fn status(&self) -> u16 {\n        match self {\n            Response::Ok { .. } => 200,\n            Response::Unauthorized => 401,\n            Response::TooMany { .. } => 429,\n        }\n    }\n}\n\n/// POST /login: signs a user in with email and password.\n///\n/// Each client IP gets a fixed number of attempts per minute (see\n/// `Limiter`); over the limit it gets `TooMany` with the wait time.\npub fn login(app: &mut App, ip: IpAddr, form: &LoginForm) -> Response {\n    if let Err(wait) = app.limiter.check(ip) {\n        return Response::TooMany { retry_after_secs: wait.as_secs().max(1) };\n    }\n    match",
+            },
+          },
+        ],
+      };
+    case 6:
+      return { text: "Reading the existing tests before adding to them.", calls: [{ name: "read_file", args: { path: "tests/login_test.rs" } }] };
+    case 7:
+      return {
+        text: "Adding tests for the limit.",
+        calls: [
+          {
+            name: "edit_file",
+            args: {
+              path: "tests/login_test.rs",
+              old_string: ctx.testFile.trimEnd().split("\n").slice(-6).join("\n"),
+              new_string: ctx.testFile.trimEnd().split("\n").slice(-6).join("\n") + LOGIN_TEST_ADD(max).replace(/\n$/, ""),
+            },
+          },
+        ],
+      };
+    case 8:
+      return { text: "Running the test suite.", calls: [{ name: "run_command", args: { command: "cargo test" } }] };
+    case 9: {
+      const r = ctx.lastResult;
+      if (/denied/i.test(r))
+        return { text: "I skipped the test run. The limiter is in `src/limiter.rs` and wired into `login`; run `cargo test` when you are ready." };
+      const m = r.match(/(\d+) passed; (\d+) failed/g) ?? [];
+      const passed = m.reduce((s, x) => s + +x.split(" ")[0], 0);
+      if (/exit code: 0/.test(r))
+        return {
+          text: `Added rate limiting to login. Each IP gets ${max} attempts per minute; the next one gets \`429\` with \`retry_after_secs\`.\n\n- \`src/limiter.rs\`: a fixed-window \`Limiter\` per IP, with a unit test for the window reset.\n- \`src/lib.rs\`: the limiter lives in \`App\`.\n- \`src/login.rs\`: \`login\` checks it first and returns the new \`TooMany\` response.\n- \`tests/login_test.rs\`: two tests for the limit and for other IPs.\n\nAll ${passed} tests pass.`,
+        };
+      return { text: `The tests did not pass. The output is in the step above; tell me if I should look into it.` };
+    }
+    default:
+      return null;
+  }
+}
+
+/** Index of the assistant message being produced in the current user turn. */
+function stepOf(messages: Msg[]): number {
+  let n = 0;
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i];
+    if (m.role === "user") break;
+    if (m.role === "assistant") n++;
+  }
+  return n;
+}
+
+export interface ScriptedOptions {
+  /** Milliseconds per streamed word; 0 in tests. */
+  pace?: number;
+}
+
+export class ScriptedModel implements ChatModel {
+  private pace: number;
+  private seq = 0;
+  constructor(o: ScriptedOptions = {}) {
+    this.pace = o.pace ?? 35;
+  }
+
+  async *stream(req: ModelRequest): AsyncIterable<Chunk> {
+    const { messages, signal } = req;
+    const lastUser = [...messages].reverse().find((m) => m.role === "user")?.content ?? "";
+    const input = 9000 + estTokens(JSON.stringify(messages));
+    let out = 0;
+    const words = async function* (s: string, kind: "text" | "thinking", pace: number) {
+      for (const w of s.split(/(?<=\s)/)) {
+        await sleep(pace, signal);
+        if (signal.aborted) return;
+        out += estTokens(w);
+        yield { type: kind, delta: w } as Chunk;
+      }
+    };
+
+    // Compaction requests carry no tools.
+    if (!req.tools.length) {
+      yield* words("The user asked for rate limiting on login. Done so far: see the files and test results in the summary above.", "text", this.pace / 4);
+      yield { type: "usage", input, output: out };
+      return;
+    }
+
+    await sleep(this.pace * 12, signal);
+    const step = stepOf(messages);
+    let turn: Turn | null;
+    if (/rate.?limit/i.test(lastUser)) {
+      const answer = messages.find((m) => m.role === "tool" && m.name === "ask_user")?.content ?? "";
+      const max = /\b10\b/.test(answer) ? 10 : 5;
+      const lastResult = [...messages].reverse().find((m) => m.role === "tool")?.content ?? "";
+      const readTest = [...messages].reverse().find((m) => m.role === "tool" && m.name === "read_file" && m.content.includes("fn form("));
+      const testFile = readTest ? readTest.content.split("\n").map((l) => l.replace(/^\s*\d+\t/, "")).join("\n") : "";
+      turn = rateLimitStep(step, { max, lastResult, testFile });
+      // A denied edit ends the script politely.
+      if (/^Denied by the user/.test(lastResult) && step > 0) turn = { text: "Understood, I left that change out. Tell me how you would like the limit to work instead." };
+    } else if (step === 0) {
+      turn = { text: "Looking at the project first.", calls: [{ name: "glob", args: { pattern: "**/*" } }] };
+    } else {
+      turn = {
+        text: "This is the scripted demo model, so it only knows one task. Ask it to **add rate limiting to login** in the `nova-api` fixture to see the full flow, or connect a real provider in Settings › Providers.",
+      };
+    }
+    if (!turn) turn = { text: "Done." };
+    if (turn.thinking) yield* words(turn.thinking, "thinking", this.pace / 3);
+    if (turn.text) yield* words(turn.text, "text", this.pace);
+    for (const c of turn.calls ?? []) {
+      await sleep(this.pace * 4, signal);
+      out += estTokens(JSON.stringify(c.args));
+      yield { type: "tool_call", call: { ...c, id: `call_${++this.seq}` } };
+    }
+    yield { type: "usage", input, output: out };
+  }
+}
+
+export const SCRIPTED_MODELS = [{ id: "scripted-demo", name: "Scripted demo", window: 200_000 }];

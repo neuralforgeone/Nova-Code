@@ -184,3 +184,40 @@ mod tests {
         assert_eq!(String::from_utf16(&u[s as usize..e as usize]).unwrap(), "wörld");
     }
 }
+
+/// Every project file, for @ mentions: the same ignore rules as find in
+/// files, relative forward-slash paths, sorted, at most `limit`.
+pub fn list_files(root: &Path, limit: usize) -> Vec<String> {
+    let walker = ignore::WalkBuilder::new(root)
+        .hidden(false)
+        .require_git(false)
+        .follow_links(false)
+        .filter_entry(|e| e.file_name() != ".git")
+        .build();
+    let mut out: Vec<String> = walker
+        .filter_map(Result::ok)
+        .filter(|e| e.file_type().is_some_and(|t| t.is_file()))
+        .filter_map(|e| crate::util::to_rel(root, e.path()))
+        .take(limit)
+        .collect();
+    out.sort();
+    out
+}
+
+#[cfg(test)]
+mod list_tests {
+    use super::*;
+
+    #[test]
+    fn lists_files_with_ignore_rules() {
+        let t = tempfile::tempdir().unwrap();
+        let r = t.path();
+        std::fs::create_dir_all(r.join("src")).unwrap();
+        std::fs::create_dir_all(r.join("target")).unwrap();
+        std::fs::write(r.join(".gitignore"), "target/\n").unwrap();
+        std::fs::write(r.join("src/login.rs"), "").unwrap();
+        std::fs::write(r.join("target/x"), "").unwrap();
+        assert_eq!(list_files(r, 100), vec![".gitignore", "src/login.rs"]);
+        assert_eq!(list_files(r, 1).len(), 1);
+    }
+}

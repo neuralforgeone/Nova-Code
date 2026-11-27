@@ -190,16 +190,39 @@ export function BottomPanel(props: { app: AppState; onDragging: (on: boolean) =>
         </Show>
         <Switch>
           <Match when={tab() === "agents"}>
-            <div class="empty sm">
-              <b>No agents running</b>
-              Subagents and parallel runs show up here as a tree.
-              <div class="ms">arrives in M2</div>
-            </div>
+            <Show
+              when={app.chat.thread().items.some((i) => i.k === "step" && i.kind === "agent")}
+              fallback={
+                <div class="empty sm">
+                  <b>No subagents yet</b>
+                  When the agent hands work to a subagent, it shows up here. Parallel runs arrive in M6.
+                </div>
+              }
+            >
+              <div class="atree">
+                <div class="an">
+                  <div class="ah">
+                    <b>{app.chat.current()?.model.name ?? "agent"}</b>
+                    <span class="m">main agent · {app.chat.thread().running ? "working" : "idle"}</span>
+                  </div>
+                </div>
+                <For each={app.chat.thread().items.filter((i) => i.k === "step" && i.kind === "agent") as { id: string; target: string; state: string; meta: string }[]}>
+                  {(s) => (
+                    <div class="an child">
+                      <div class="ah">
+                        <b>{s.target}</b>
+                        <span class="m">subagent · {s.state === "run" ? "working" : s.state === "ok" ? "done" : s.meta}</span>
+                      </div>
+                    </div>
+                  )}
+                </For>
+              </div>
+            </Show>
           </Match>
           <Match when={tab() === "status"}>
             <dl class="diag">
               <dt>version</dt>
-              <dd>0.1.0 (M1)</dd>
+              <dd>0.1.0 (M2)</dd>
               <dt>shell</dt>
               <dd>{inTauri() ? "Tauri 2" : "browser preview"}</dd>
               <dt>project</dt>

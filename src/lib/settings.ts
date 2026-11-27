@@ -2,6 +2,7 @@
 // is a backend: the Tauri store in the app, localStorage in a plain browser, and
 // memory in tests.
 
+import { DEFAULT_AGENT, sanitizeAgent, type AgentSettings } from "./agentcfg";
 import { DEFAULT_LAYOUT, sanitizeLayout, type LayoutState } from "./layout";
 import { sanitizeSessions, type Sessions } from "./restore";
 import { DEFAULT_ACCENT, DEFAULT_LOOK, sanitizeAccent, sanitizeLook, type Accent, type Look } from "./theme";
@@ -38,6 +39,8 @@ export interface Settings {
   diffLayout: DiffLayout;
   /** Open editor tabs per recent project, restored when the project opens. */
   sessions: Sessions;
+  /** Providers, model, effort, approvals, compaction. Never a key. */
+  agent: AgentSettings;
 }
 
 export const DEFAULT_SETTINGS: Readonly<Settings> = Object.freeze({
@@ -50,6 +53,7 @@ export const DEFAULT_SETTINGS: Readonly<Settings> = Object.freeze({
   terminal: { scrollback: SCROLLBACK.default, shell: null, fontFamily: "" },
   diffLayout: "unified",
   sessions: {},
+  agent: { ...DEFAULT_AGENT, providers: [] },
 });
 
 const oneOf = <T extends string>(list: readonly T[], v: unknown, d: T): T =>
@@ -96,6 +100,7 @@ export function sanitizeSettings(raw: unknown): Settings {
     terminal: sanitizeTerminal(r.terminal),
     diffLayout: oneOf(DIFF_LAYOUTS, r.diffLayout, DEFAULT_SETTINGS.diffLayout),
     sessions: sanitizeSessions(r.sessions, recentProjects),
+    agent: sanitizeAgent(r.agent),
   };
 }
 

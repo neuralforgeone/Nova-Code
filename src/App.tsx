@@ -88,6 +88,7 @@ export function App(props: { app: AppState }): JSX.Element {
       app.setStarted(true);
     });
     unlisten.push(app.ws.stop);
+    void app.chat.listen().catch((e) => console.error("novacode: agent channel", e));
 
     onCleanup(() => {
       gridObs.disconnect();
@@ -103,10 +104,11 @@ export function App(props: { app: AppState }): JSX.Element {
       <TitleBar app={app} />
       <main
         class="grid"
+        classList={{ focus: app.chatFocus() && l().chatOpen }}
         ref={grid}
         style={{ "--c1": `${app.columns().sidebar}px`, "--c3": `${app.columns().chat}px` }}
       >
-        <aside class="col sessions" classList={{ gone: !l().sidebarOpen }} inert={!l().sidebarOpen} aria-label="sidebar">
+        <aside class="col sessions" classList={{ gone: !l().sidebarOpen || (app.chatFocus() && l().chatOpen) }} inert={!l().sidebarOpen || (app.chatFocus() && l().chatOpen)} aria-label="sidebar">
           <Sidebar app={app} />
           <Resizer
             edge="r"
@@ -120,12 +122,12 @@ export function App(props: { app: AppState }): JSX.Element {
             onDragging={setDragging}
           />
         </aside>
-        <section class="col bench" ref={bench} style={{ "--bh": `${app.bottom()}px` }} aria-label="editor">
+        <section class="col bench" classList={{ gone: app.chatFocus() && l().chatOpen }} ref={bench} style={{ "--bh": `${app.bottom()}px` }} aria-label="editor">
           <Editor app={app} />
           <BottomPanel app={app} onDragging={setDragging} />
         </section>
         <section class="col convo" classList={{ gone: !l().chatOpen }} inert={!l().chatOpen} aria-label="chat">
-          <Chat />
+          <Chat app={app} />
           <Resizer
             edge="l"
             label="resize the chat"
@@ -140,7 +142,7 @@ export function App(props: { app: AppState }): JSX.Element {
         </section>
       </main>
       <footer class="status">
-        <span>no sessions running</span>
+        <span classList={{ wk: app.chat.thread().running }}>{app.chat.thread().running ? "agent working" : "no sessions running"}</span>
         <span class="fill" />
         <Show when={app.ws.tabs().active?.startsWith("file:") && app.ws.cursor()}>
           {(c) => (

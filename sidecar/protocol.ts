@@ -1,0 +1,155 @@
+// The one event protocol between the agent sidecar and the UI.
+//
+// Both agent paths emit these events: the Claude Agent SDK path (Anthropic
+// models) and NovaCode's own tool loop (OpenAI-compatible, Ollama, Muse, the
+// scripted demo model). The Rust core forwards them unchanged, as one JSON
+// object per line, and routes them by `sid` (the chat session id).
+//
+// Secrets never appear here: API keys travel only inside `start` and
+// `listModels` commands, which the Rust core fills in from the OS keychain on
+// the way to the sidecar.
+
+/** What the status line shows. `ask`, `approve` and `pick` wait on the user. */
+export type StatusKind =
+  | "think"
+  | "read"
+  | "search"
+  | "write"
+  | "edit"
+  | "run"
+  | "skill"
+  | "agent"
+  | "agentread"
+  | "browse"
+  | "setup"
+  | "reply"
+  | "ask"
+  | "approve"
+  | "pick";
+
+export type Approvals = "ask" | "auto edits" | "full auto";
+export const APPROVALS: readonly Approvals[] = ["ask", "auto edits", "full auto"];
+
+export type Effort = "low" | "medium" | "high" | "xhigh" | "max";
+export const EFFORTS: readonly Effort[] = ["low", "medium", "high", "xhigh", "max"];
+
+/** Tool step kinds as the chat draws them. */
+export type StepKind = "read" | "grep" | "glob" | "edit" | "write" | "run" | "skill" | "agent" | "browse" | "setup";
+
+/** One unified-diff line: sign, old line number, new line number, text. */
+export type DiffLine = ["+" | "-" | " " | "@", number | null, number | null, string];
+
+export interface Match {
+  path: string;
+  line: number;
+  text: string;
+}
+
+/** What a finished step carries, so its row can expand. */
+export type StepDetail =
+  | { kind: "read"; path: string; start: number; lines: string[]; total: number }
+  | { kind: "grep"; pattern: string; matches: Match[]; truncated: boolean }
+  | { kind: "glob"; pattern: string; paths: string[]; truncated: boolean }
+  | { kind: "diff"; path: string; lines: DiffLine[]; added: number; removed: number; created: boolean }
+  | { kind: "run"; command: string; output: string; code: number | null }
+  | { kind: "text"; text: string };
+
+export interface QuestionOption {
+  label: string;
+  description?: string;
+  recommended?: boolean;
+}
+
+export interface Usage {
+  /** Tokens in the prompt of the latest model call (what fills the context). */
+  context: number;
+  /** The model's context window in tokens. */
+  window: number;
+  /** Output tokens of this turn so far. */
+  output: number;
+}
+
+export type AgentEvent =
+  | { t: "ready"; version: string }
+  | { t: "status"; kind: StatusKind; target?: string }
+  /** Assistant text. `id` names one text block; deltas append to it. */
+  | { t: "text"; id: string; delta: string }
+  /** The text block ended. `narration` marks a short line between steps. */
+  | { t: "text_end"; id: string; narration: boolean }
+  | { t: "thinking"; id: string; ms: number; summary: string }
+  | { t: "step"; id: string; kind: StepKind; target: string; parent?: string }
+  | { t: "step_end"; id: string; ok: boolean; meta: string; detail?: StepDetail }
+  | { t: "approval"; id: string; tool: "edit" | "command"; title: string; detail?: StepDetail }
+  | { t: "approval_end"; id: string; decision: Decision }
+  | { t: "question"; id: string; question: string; options: QuestionOption[] }
+  | { t: "question_end"; id: string; answer: string | null }
+  | { t: "usage"; usage: Usage }
+  | { t: "compacted"; before: number; after: number; auto: boolean }
+  /** Opaque resume state (native history or an SDK session id) for the chat file. */
+  | { t: "checkpoint"; state: unknown }
+  | { t: "done"; reason: "end" | "interrupted" | "error" }
+  | { t: "error"; kind: "auth" | "rate" | "offline" | "provider" | "internal"; message: string }
+  | { t: "models"; provider: string; models: ModelInfo[]; error?: string }
+  | { t: "log"; level: "info" | "warn"; message: string };
+
+export type Decision = "once" | "always" | "deny";
+
+export interface ModelInfo {
+  id: string;
+  name: string;
+  /** Context window in tokens, when the provider says. */
+  window?: number;
+}
+
+/** Which adapter a provider uses. */
+export type ProviderKind = "anthropic" | "openai" | "ollama" | "muse" | "scripted";
+
+export interface ProviderRef {
+  id: string;
+  kind: ProviderKind;
+  baseUrl?: string;
+  /** Filled in by the Rust core from the keychain; never set by the UI. */
+  key?: string;
+}
+
+export interface Attachment {
+  path: string;
+  text: string;
+}
+
+export interface StartOptions {
+  provider: ProviderRef;
+  model: string;
+  window: number;
+  effort: Effort;
+  approvals: Approvals;
+  /** Absolute project folder. File tools never leave it. */
+  root: string;
+  /** Auto-compact when the context passes this share (0.5–0.98). */
+  compactAt: number;
+  /** Resume state from an earlier `checkpoint`. */
+  resume?: unknown;
+  /**
+   * The thread so far as plain text, when the chat moves to an engine that
+   * cannot resume the earlier one's state (another provider). The engine
+   * starts from it, compacting first when it would not fit.
+   */
+  carry?: string;
+}
+
+export type AgentCommand =
+  | ({ c: "start" } & StartOptions)
+  | { c: "send"; text: string; attachments: Attachment[] }
+  | { c: "interrupt" }
+  | { c: "approve"; id: string; decision: Decision }
+  | { c: "answer"; id: string; answer: string | null }
+  | { c: "set"; model?: string; window?: number; effort?: Effort; approvals?: Approvals; compactAt?: number }
+  | { c: "compact" }
+  | { c: "clear" }
+  | { c: "close" }
+  | { c: "listModels"; provider: ProviderRef };
+
+/** A line on the wire: every event and command names its chat session. */
+export type Envelope<T> = T & { sid: string };
+
+export const isWaiting = (k: StatusKind) => k === "ask" || k === "approve" || k === "pick";

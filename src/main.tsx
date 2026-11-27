@@ -8,6 +8,7 @@ import "./styles/tokens.css";
 import "./styles/app.css";
 import "@xterm/xterm/css/xterm.css";
 import "./styles/workspace.css";
+import "./styles/chat.css";
 
 // Settings load before the first render, so the saved look and panel sizes are
 // on screen from the first frame (no flash of defaults, no slide into place).

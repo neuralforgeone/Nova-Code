@@ -1,9 +1,12 @@
 // Settings stub (ctrl ,): Appearance and Keyboard shortcuts only. The full
 // 15-section settings page from the mockup comes in later milestones.
 
-import { For, Show, createSignal, onCleanup, onMount, type JSX } from "solid-js";
+import { For, Show, onCleanup, onMount, type JSX } from "solid-js";
 import { displayCombo } from "../lib/keybindings";
 import { SCROLLBACK } from "../lib/settings";
+import { APPROVALS, EFFORTS } from "../../sidecar/protocol.ts";
+import { COMPACT } from "../lib/agentcfg";
+import { Providers } from "./Providers";
 import { ACCENTS, LOOKS, type Look } from "../lib/theme";
 import type { AppState } from "../state";
 
@@ -17,7 +20,8 @@ const SW: Record<Look, [string, string, string]> = {
 
 export function SettingsPanel(props: { app: AppState }): JSX.Element {
   const app = props.app;
-  const [section, setSection] = createSignal<"appearance" | "keys" | "terminal">("appearance");
+  const section = app.settingsSection;
+  const setSection = app.setSettingsSection;
   void app.terms.loadShells();
   const prevFocus = document.activeElement as HTMLElement | null;
   let done!: HTMLButtonElement;
@@ -46,6 +50,13 @@ export function SettingsPanel(props: { app: AppState }): JSX.Element {
         </button>
         <button aria-current={section() === "keys"} onClick={() => setSection("keys")}>
           Keyboard shortcuts
+        </button>
+        <div class="sgh">AI</div>
+        <button aria-current={section() === "providers"} onClick={() => setSection("providers")}>
+          Providers
+        </button>
+        <button aria-current={section() === "agent"} onClick={() => setSection("agent")}>
+          Agent
         </button>
         <div class="sgh">WORKSPACE</div>
         <button aria-current={section() === "terminal"} onClick={() => setSection("terminal")}>
@@ -110,6 +121,61 @@ export function SettingsPanel(props: { app: AppState }): JSX.Element {
             <button class="btn" onClick={app.actions.resetSizes}>
               reset all
             </button>
+          </div>
+        </Show>
+        <Show when={section() === "providers"}>
+          <Providers app={app} />
+        </Show>
+        <Show when={section() === "agent"}>
+          <h2>Agent</h2>
+          <p class="sub">Applies to the open chat right away and to new ones.</p>
+          <div class="sr2">
+            <div>
+              <div class="l">Approvals</div>
+              <div class="d">Ask approves every edit and command; auto edits lets edits apply and asks for commands; full auto asks nothing.</div>
+            </div>
+            <div class="seg" role="group" aria-label="approvals">
+              <For each={[...APPROVALS]}>
+                {(m) => (
+                  <button aria-pressed={app.settings().agent.approvals === m} onClick={() => app.chat.setApprovals(m)}>
+                    {m}
+                  </button>
+                )}
+              </For>
+            </div>
+          </div>
+          <div class="sr2">
+            <div>
+              <div class="l">Effort</div>
+              <div class="d">How much the model thinks before it acts. NovaCode defaults to high.</div>
+            </div>
+            <div class="seg" role="group" aria-label="effort">
+              <For each={[...EFFORTS]}>
+                {(e) => (
+                  <button aria-pressed={app.settings().agent.effort === e} onClick={() => app.chat.setEffort(e)}>
+                    {e}
+                  </button>
+                )}
+              </For>
+            </div>
+          </div>
+          <div class="sr2">
+            <div>
+              <div class="l">Auto-compact at</div>
+              <div class="d">When the context passes this share of the model's window, older turns are summarized after the run ends. A divider marks it in the chat. /compact does it now.</div>
+            </div>
+            <div class="rng">
+              <input
+                type="range"
+                aria-label="auto-compact threshold"
+                min={COMPACT.min * 100}
+                max={COMPACT.max * 100}
+                step={1}
+                value={Math.round(app.settings().agent.compactAt * 100)}
+                onChange={(e) => app.chat.setCompactAt(Number(e.currentTarget.value) / 100)}
+              />
+              <span>{Math.round(app.settings().agent.compactAt * 100)}%</span>
+            </div>
           </div>
         </Show>
         <Show when={section() === "terminal"}>

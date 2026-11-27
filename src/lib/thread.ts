@@ -1,0 +1,188 @@
+// The chat thread as data: a pure reducer from agent events to the items the
+// chat draws, plus the status line state. Persisted per project (see chat.ts).
+
+import type { AgentEvent, Decision, QuestionOption, StatusKind, StepDetail, StepKind, Usage } from "../../sidecar/protocol.ts";
+
+export type Item =
+  | { k: "user"; id: string; text: string; atts: string[] }
+  | { k: "text"; id: string; text: string; narration: boolean; open: boolean }
+  | { k: "think"; id: string; ms: number; summary: string }
+  | { k: "step"; id: string; kind: StepKind; target: string; state: "run" | "ok" | "fail"; meta: string; detail?: StepDetail }
+  | { k: "approval"; id: string; tool: "edit" | "command"; title: string; detail?: StepDetail }
+  | { k: "question"; id: string; question: string; options: QuestionOption[]; answer?: string | null; done: boolean }
+  | { k: "divider"; id: string; before: number; after: number; auto: boolean }
+  | { k: "error"; id: string; kind: string; message: string }
+  | { k: "note"; id: string; text: string };
+
+export interface Status {
+  kind: StatusKind;
+  target: string;
+  /** When this run started (performance.now() clock); kept across state changes. */
+  since: number;
+}
+
+export interface ThreadState {
+  items: Item[];
+  running: boolean;
+  status: Status | null;
+  usage: Usage | null;
+  /** Output tokens of the current run, for the status line. */
+  tokens: number;
+  /** Opaque resume state from the sidecar. */
+  resume: unknown;
+}
+
+export const emptyThread = (): ThreadState => ({ items: [], running: false, status: null, usage: null, tokens: 0, resume: undefined });
+
+let seq = 0;
+const uid = (p: string) => `${p}-${Date.now().toString(36)}-${(seq++).toString(36)}`;
+
+const replace = (items: Item[], id: string, f: (i: Item) => Item | null): Item[] => {
+  const out: Item[] = [];
+  for (const it of items) {
+    if (it.id !== id) out.push(it);
+    else {
+      const n = f(it);
+      if (n) out.push(n);
+    }
+  }
+  return out;
+};
+
+/** The user sends a message: it shows at once and the run starts. */
+export function userSends(s: ThreadState, text: string, atts: string[], now: number): ThreadState {
+  return { ...s, items: [...s.items, { k: "user", id: uid("u"), text, atts }], running: true, status: { kind: "think", target: "", since: now }, tokens: 0 };
+}
+
+export function addNote(s: ThreadState, text: string): ThreadState {
+  return { ...s, items: [...s.items, { k: "note", id: uid("n"), text }] };
+}
+
+/** Applies one agent event. `now` is performance.now(), for the status timer. */
+export function reduce(s: ThreadState, e: AgentEvent, now: number): ThreadState {
+  switch (e.t) {
+    case "status": {
+      const since = s.status?.since ?? now;
+      return { ...s, status: { kind: e.kind, target: e.target ?? "", since } };
+    }
+    case "text": {
+      const last = s.items[s.items.length - 1];
+      if (last?.k === "text" && last.id === e.id) return { ...s, items: [...s.items.slice(0, -1), { ...last, text: last.text + e.delta }] };
+      const found = s.items.find((i) => i.id === e.id);
+      if (found) return { ...s, items: replace(s.items, e.id, (i) => (i.k === "text" ? { ...i, text: i.text + e.delta } : i)) };
+      return { ...s, items: [...s.items, { k: "text", id: e.id, text: e.delta, narration: false, open: true }] };
+    }
+    case "text_end":
+      return {
+        ...s,
+        items: replace(s.items, e.id, (i) => (i.k === "text" ? (i.text.trim() ? { ...i, narration: e.narration, open: false } : null) : i)),
+      };
+    case "thinking":
+      if (!e.summary && e.ms < 500) return s;
+      return { ...s, items: [...s.items, { k: "think", id: e.id, ms: e.ms, summary: e.summary }] };
+    case "step":
+      if (s.items.some((i) => i.id === e.id)) return s;
+      return { ...s, items: [...s.items, { k: "step", id: e.id, kind: e.kind, target: e.target, state: "run", meta: "" }] };
+    case "step_end":
+      return {
+        ...s,
+        items: replace(s.items, e.id, (i) => (i.k === "step" ? { ...i, state: e.ok ? "ok" : "fail", meta: e.meta, detail: e.detail ?? i.detail } : i)),
+      };
+    case "approval":
+      return { ...s, items: [...s.items, { k: "approval", id: e.id, tool: e.tool, title: e.title, detail: e.detail }] };
+    case "approval_end":
+      return { ...s, items: replace(s.items, e.id, () => null) };
+    case "question":
+      return { ...s, items: [...s.items, { k: "question", id: e.id, question: e.question, options: e.options, done: false }] };
+    case "question_end":
+      return { ...s, items: replace(s.items, e.id, (i) => (i.k === "question" ? { ...i, answer: e.answer, done: true } : i)) };
+    case "usage": {
+      // A zero context means "not measured yet": keep the last real one.
+      const usage = e.usage.context ? e.usage : s.usage ? { ...s.usage, output: e.usage.output } : e.usage.window ? e.usage : s.usage;
+      return { ...s, usage, tokens: Math.max(s.tokens, e.usage.output) };
+    }
+    case "compacted":
+      return {
+        ...s,
+        items: [...s.items, { k: "divider", id: uid("c"), before: e.before, after: e.after, auto: e.auto }],
+        usage: s.usage ? { ...s.usage, context: e.after } : s.usage,
+      };
+    case "checkpoint":
+      return { ...s, resume: e.state };
+    case "error":
+      return { ...s, items: [...s.items, { k: "error", id: uid("e"), kind: e.kind, message: e.message }] };
+    case "done": {
+      let items = s.items
+        // Anything still open ends here.
+        .map((i): Item => (i.k === "step" && i.state === "run" ? { ...i, state: "fail", meta: e.reason === "interrupted" ? "stopped" : "not finished" } : i))
+        .map((i): Item => (i.k === "text" && i.open ? { ...i, open: false } : i))
+        .filter((i) => i.k !== "approval")
+        .map((i): Item => (i.k === "question" && !i.done ? { ...i, done: true, answer: null } : i));
+      if (e.reason === "interrupted") items = [...items, { k: "note", id: uid("n"), text: "Stopped. Finished steps are kept; nothing after the last finished step was changed." }];
+      return { ...s, items, running: false, status: null, tokens: 0 };
+    }
+    default:
+      return s;
+  }
+}
+
+/** What goes into the chat file: settled items only. */
+export function persistable(s: ThreadState) {
+  return {
+    items: s.items.filter((i) => i.k !== "approval").map((i) => (i.k === "text" ? { ...i, open: false } : i.k === "step" && i.state === "run" ? { ...i, state: "fail" as const, meta: "not finished" } : i)),
+    usage: s.usage,
+    resume: s.resume,
+  };
+}
+
+export function restore(raw: unknown): ThreadState {
+  const t = emptyThread();
+  if (!raw || typeof raw !== "object") return t;
+  const r = raw as { items?: unknown; usage?: unknown; resume?: unknown };
+  const items = Array.isArray(r.items) ? (r.items.filter((i) => i && typeof i === "object" && typeof (i as Item).id === "string" && typeof (i as Item).k === "string") as Item[]) : [];
+  const u = r.usage as Usage | null;
+  return { ...t, items, usage: u && typeof u.context === "number" && typeof u.window === "number" ? u : null, resume: r.resume };
+}
+
+/** Context used, 0–100. */
+export const contextPct = (u: Usage | null) => (u && u.window ? Math.min(100, Math.round((u.context / u.window) * 100)) : 0);
+
+/** The title for the chat header: the first user message, shortened. */
+export function titleOf(items: Item[]): string {
+  const u = items.find((i) => i.k === "user") as { text: string } | undefined;
+  if (!u) return "New session";
+  const t = u.text.replace(/\s+/g, " ").trim();
+  return t.length > 60 ? t.slice(0, 58) + "…" : t;
+}
+
+export type { Decision };
+
+/** Which engine a resume state belongs to (see each engine's `checkpoint`). */
+export const resumeKey = (kind: string) => (kind === "anthropic" ? "sdk" : kind === "muse" ? "muse" : "native");
+
+/** True when `resume` holds state the engine for `kind` can pick up. */
+export function canResume(resume: unknown, kind: string): boolean {
+  if (!resume || typeof resume !== "object") return false;
+  const v = (resume as Record<string, unknown>)[resumeKey(kind)];
+  return Array.isArray(v) ? v.length > 0 : !!v;
+}
+
+const clip = (s: string, n: number) => (s.length > n ? s.slice(0, n) + " …" : s);
+
+/**
+ * The thread as plain text for another engine: what the user said, what the
+ * agent answered, and one short line per tool step. Tool output stays out;
+ * the new model can read files again.
+ */
+export function carryOver(items: Item[]): string {
+  const out: string[] = [];
+  for (const it of items) {
+    if (it.k === "user") out.push(`User: ${clip(it.text, 4000)}${it.atts.length ? ` (attached: ${it.atts.join(", ")})` : ""}`);
+    else if (it.k === "text" && it.text.trim()) out.push(`${it.narration ? "NovaCode (step)" : "NovaCode"}: ${clip(it.text.trim(), 3000)}`);
+    else if (it.k === "step") out.push(`  [${it.kind} ${clip(it.target, 160)}${it.meta ? `: ${it.meta}` : ""}${it.state === "fail" ? " (failed)" : ""}]`);
+    else if (it.k === "question") out.push(`  [asked "${clip(it.question, 300)}" → ${it.answer ?? "no answer"}]`);
+    else if (it.k === "divider") out.push("  [older turns were compacted here]");
+    else if (it.k === "error") out.push(`  [error: ${clip(it.message, 300)}]`);
+  }
+  return out.join("\n");
+}

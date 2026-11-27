@@ -1,0 +1,430 @@
+// NovaCode's own tools for the native loop: read, edit, write, grep, glob, a
+// shell command and the ask-user question. Every path is checked against the
+// project folder; nothing can read or write outside it.
+
+import { spawn, execFile } from "node:child_process";
+import { existsSync, realpathSync } from "node:fs";
+import { mkdir, readFile, readdir, stat, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { splitLines, unified } from "./diff.ts";
+import type { Match, StepDetail } from "./protocol.ts";
+
+export class ToolError extends Error {}
+
+/** Forward-slash path relative to `root`, or a ToolError if it leaves the root. */
+export function projectPath(root: string, p: string): { rel: string; abs: string } {
+  if (typeof p !== "string" || !p.trim()) throw new ToolError("path is empty");
+  const rootAbs = path.resolve(root);
+  const abs = path.resolve(rootAbs, p.trim());
+  const rel = path.relative(rootAbs, abs);
+  if (rel.startsWith("..") || path.isAbsolute(rel)) throw new ToolError(`${p} is outside the project folder`);
+  // A symlink inside the project must not lead outside it either.
+  let probe = abs;
+  while (!existsSync(probe) && probe !== rootAbs) probe = path.dirname(probe);
+  try {
+    const real = realpathSync(probe);
+    const realRoot = realpathSync(rootAbs);
+    const r2 = path.relative(realRoot, real);
+    if (r2.startsWith("..") || path.isAbsolute(r2)) throw new ToolError(`${p} is outside the project folder`);
+  } catch (e) {
+    if (e instanceof ToolError) throw e;
+  }
+  return { rel: rel.split(path.sep).join("/"), abs };
+}
+
+const SKIP_DIRS = new Set([".git", "node_modules", "target", "dist", ".vite", ".next", "build", "__pycache__", ".venv"]);
+const MAX_FILE = 2 * 1024 * 1024;
+
+/** Project files, relative and forward-slash. Uses git's view when it can. */
+export async function listFiles(root: string, limit = 20_000): Promise<string[]> {
+  const viaGit = await new Promise<string[] | null>((res) => {
+    execFile(
+      "git",
+      ["-c", "core.quotepath=off", "--no-optional-locks", "ls-files", "-co", "--exclude-standard", "-z"],
+      { cwd: root, maxBuffer: 64 * 1024 * 1024, windowsHide: true },
+      (err, out) => res(err ? null : out.split("\0").filter(Boolean)),
+    );
+  });
+  if (viaGit) return viaGit.filter((f) => existsSync(path.join(root, f))).slice(0, limit);
+  const out: string[] = [];
+  async function walk(dir: string) {
+    if (out.length >= limit) return;
+    let ents;
+    try {
+      ents = await readdir(path.join(root, dir), { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const e of ents) {
+      const rel = dir ? `${dir}/${e.name}` : e.name;
+      if (e.isDirectory()) {
+        if (!SKIP_DIRS.has(e.name)) await walk(rel);
+      } else if (e.isFile()) out.push(rel);
+      if (out.length >= limit) return;
+    }
+  }
+  await walk("");
+  return out;
+}
+
+/** Glob to RegExp: `**`, `*`, `?`, `{a,b}` and character classes. */
+export function globToRegExp(glob: string): RegExp {
+  let re = "";
+  let i = 0;
+  let depth = 0;
+  const g = glob.replace(/\\/g, "/").replace(/^\.\//, "");
+  while (i < g.length) {
+    const c = g[i];
+    if (c === "*") {
+      if (g[i + 1] === "*") {
+        const slash = g[i + 2] === "/";
+        re += slash ? "(?:.*/)?" : ".*";
+        i += slash ? 3 : 2;
+        continue;
+      }
+      re += "[^/]*";
+    } else if (c === "?") re += "[^/]";
+    else if (c === "{") {
+      re += "(?:";
+      depth++;
+    } else if (c === "}" && depth) {
+      re += ")";
+      depth--;
+    } else if (c === "," && depth) re += "|";
+    else if (c === "[") {
+      const end = g.indexOf("]", i);
+      if (end > i) {
+        re += g.slice(i, end + 1).replace(/^\[!/, "[^");
+        i = end + 1;
+        continue;
+      }
+      re += "\\[";
+    } else re += c.replace(/[.+^$()|\\]/g, "\\$&");
+    i++;
+  }
+  // A pattern without a slash matches at any depth, like most tools do.
+  return new RegExp(g.includes("/") ? `^${re}$` : `^(?:.*/)?${re}$`);
+}
+
+async function readText(abs: string): Promise<string> {
+  const s = await stat(abs).catch(() => null);
+  if (!s) throw new ToolError("file not found");
+  if (s.isDirectory()) throw new ToolError("that is a folder, not a file");
+  if (s.size > MAX_FILE) throw new ToolError("file is larger than 2 MB");
+  const buf = await readFile(abs);
+  if (buf.subarray(0, 8000).includes(0)) throw new ToolError("binary file");
+  return buf.toString("utf8").replace(/^\uFEFF/, "");
+}
+
+export interface ToolResult {
+  /** What goes back to the model. */
+  content: string;
+  ok: boolean;
+  /** Short text on the right of the step row. */
+  meta: string;
+  detail?: StepDetail;
+}
+
+export async function readTool(root: string, a: { path: string; offset?: number; limit?: number }): Promise<ToolResult> {
+  const { rel, abs } = projectPath(root, a.path);
+  const lines = splitLines(await readText(abs));
+  const start = Math.max(1, Math.floor(a.offset ?? 1));
+  const count = Math.min(2000, Math.max(1, Math.floor(a.limit ?? 2000)));
+  const slice = lines.slice(start - 1, start - 1 + count);
+  const numbered = slice.map((l, i) => `${String(start + i).padStart(5)}\t${l}`).join("\n");
+  return {
+    content: slice.length ? numbered : "(empty file)",
+    ok: true,
+    meta: `${slice.length} line${slice.length === 1 ? "" : "s"}`,
+    detail: { kind: "read", path: rel, start, lines: slice, total: lines.length },
+  };
+}
+
+/** Builds the new text of an edit without writing, so approvals can show the diff. */
+export async function planEdit(
+  root: string,
+  a: { path: string; old_string: string; new_string: string; replace_all?: boolean },
+): Promise<{ rel: string; abs: string; before: string; after: string; eol: string; bom: boolean }> {
+  const { rel, abs } = projectPath(root, a.path);
+  const raw = await readFile(abs, "utf8").catch(() => {
+    throw new ToolError("file not found; use write_file to create it");
+  });
+  const bom = raw.startsWith("\uFEFF");
+  const eol = raw.includes("\r\n") ? "\r\n" : "\n";
+  const before = raw.replace(/^\uFEFF/, "").replace(/\r\n/g, "\n");
+  const oldS = String(a.old_string ?? "").replace(/\r\n/g, "\n");
+  const newS = String(a.new_string ?? "").replace(/\r\n/g, "\n");
+  if (!oldS) throw new ToolError("old_string is empty");
+  const count = before.split(oldS).length - 1;
+  if (count === 0) throw new ToolError("old_string was not found in the file");
+  if (count > 1 && !a.replace_all) throw new ToolError(`old_string appears ${count} times; add context or set replace_all`);
+  const after = a.replace_all ? before.split(oldS).join(newS) : before.replace(oldS, () => newS);
+  return { rel, abs, before, after, eol, bom };
+}
+
+export async function planWrite(root: string, a: { path: string; content: string }) {
+  const { rel, abs } = projectPath(root, a.path);
+  const existing = await readFile(abs, "utf8").catch(() => null);
+  const eol = existing?.includes("\r\n") ? "\r\n" : "\n";
+  const before = existing === null ? "" : existing.replace(/^\uFEFF/, "").replace(/\r\n/g, "\n");
+  const after = String(a.content ?? "").replace(/\r\n/g, "\n");
+  return { rel, abs, before, after, eol, bom: existing?.startsWith("\uFEFF") ?? false, created: existing === null };
+}
+
+export function diffDetail(rel: string, before: string, after: string, created: boolean): StepDetail {
+  const d = unified(before, after);
+  return { kind: "diff", path: rel, lines: d.lines, added: d.added, removed: d.removed, created };
+}
+
+/** Writes planned text back with the file's own line endings and BOM. */
+export async function commit(p: { abs: string; after: string; eol: string; bom: boolean }) {
+  await mkdir(path.dirname(p.abs), { recursive: true });
+  const body = p.eol === "\r\n" ? p.after.replace(/\n/g, "\r\n") : p.after;
+  await writeFile(p.abs, (p.bom ? "\uFEFF" : "") + body, "utf8");
+}
+
+const diffMeta = (d: StepDetail) =>
+  d.kind === "diff" ? [d.added ? `+${d.added}` : "", d.removed ? `−${d.removed}` : ""].filter(Boolean).join(" ") || "no change" : "";
+
+export function editResult(rel: string, d: StepDetail, verb: string): ToolResult {
+  return { content: `${verb} ${rel}`, ok: true, meta: diffMeta(d), detail: d };
+}
+
+export async function grepTool(root: string, a: { pattern: string; path?: string; glob?: string; ignore_case?: boolean }): Promise<ToolResult> {
+  let re: RegExp;
+  try {
+    re = new RegExp(String(a.pattern), a.ignore_case ? "i" : "");
+  } catch (e) {
+    throw new ToolError(`bad regular expression: ${(e as Error).message}`);
+  }
+  const base = a.path ? projectPath(root, a.path).rel : "";
+  const only = a.glob ? globToRegExp(a.glob) : null;
+  const files = (await listFiles(root)).filter((f) => (!base || f === base || f.startsWith(`${base}/`)) && (!only || only.test(f)));
+  const matches: Match[] = [];
+  const LIMIT = 200;
+  let truncated = false;
+  for (const f of files) {
+    let text: string;
+    try {
+      text = await readText(path.join(root, f));
+    } catch {
+      continue;
+    }
+    const lines = splitLines(text);
+    for (let i = 0; i < lines.length; i++) {
+      if (re.test(lines[i])) {
+        if (matches.length >= LIMIT) {
+          truncated = true;
+          break;
+        }
+        matches.push({ path: f, line: i + 1, text: lines[i].slice(0, 300) });
+      }
+    }
+    if (truncated) break;
+  }
+  return {
+    content: matches.length ? matches.map((m) => `${m.path}:${m.line}: ${m.text}`).join("\n") + (truncated ? "\n(more matches not shown)" : "") : "no matches",
+    ok: true,
+    meta: `${matches.length}${truncated ? "+" : ""} match${matches.length === 1 ? "" : "es"}`,
+    detail: { kind: "grep", pattern: String(a.pattern), matches, truncated },
+  };
+}
+
+export async function globTool(root: string, a: { pattern: string }): Promise<ToolResult> {
+  const re = globToRegExp(String(a.pattern));
+  const all = (await listFiles(root)).filter((f) => re.test(f));
+  const paths = all.slice(0, 500);
+  return {
+    content: paths.length ? paths.join("\n") : "no files match",
+    ok: true,
+    meta: `${all.length} file${all.length === 1 ? "" : "s"}`,
+    detail: { kind: "glob", pattern: String(a.pattern), paths, truncated: all.length > paths.length },
+  };
+}
+
+/** The shell the command tool uses: PowerShell on Windows, sh elsewhere. */
+export function shellFor(platform = process.platform): { exe: string; args: (cmd: string) => string[] } {
+  if (platform === "win32") {
+    const pf = process.env.ProgramFiles ?? "C:\\Program Files";
+    const pwsh = path.join(pf, "PowerShell", "7", "pwsh.exe");
+    const exe = existsSync(pwsh) ? pwsh : "powershell.exe";
+    return { exe, args: (cmd) => ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", cmd] };
+  }
+  return { exe: "/bin/sh", args: (cmd) => ["-c", cmd] };
+}
+
+/** Kills a process and all its children (a cargo build spawns many). */
+export function killTree(pid: number) {
+  if (process.platform === "win32") {
+    execFile("taskkill", ["/pid", String(pid), "/T", "/F"], { windowsHide: true }, () => {});
+  } else {
+    try {
+      process.kill(-pid, "SIGKILL");
+    } catch {
+      try {
+        process.kill(pid, "SIGKILL");
+      } catch {
+        /* already gone */
+      }
+    }
+  }
+}
+
+const OUT_CAP = 60_000;
+
+export function runTool(
+  root: string,
+  a: { command: string; timeout_s?: number },
+  signal: AbortSignal,
+  env: NodeJS.ProcessEnv,
+  onOutput?: (chunk: string) => void,
+): Promise<ToolResult> {
+  const command = String(a.command ?? "").trim();
+  if (!command) return Promise.reject(new ToolError("command is empty"));
+  const sh = shellFor();
+  const timeout = Math.min(1800, Math.max(5, a.timeout_s ?? 600)) * 1000;
+  return new Promise((resolve) => {
+    let out = "";
+    let capped = false;
+    const child = spawn(sh.exe, sh.args(command), {
+      cwd: root,
+      env: { ...env, CARGO_TERM_COLOR: "never", NO_COLOR: "1", TERM: "dumb" },
+      windowsHide: true,
+      detached: process.platform !== "win32",
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    const add = (b: Buffer) => {
+      const s = b.toString("utf8");
+      onOutput?.(s);
+      if (out.length < OUT_CAP) out += s;
+      else capped = true;
+    };
+    child.stdout.on("data", add);
+    child.stderr.on("data", add);
+    let killedBy: "stop" | "timeout" | null = null;
+    const stop = () => {
+      killedBy = "stop";
+      if (child.pid) killTree(child.pid);
+    };
+    signal.addEventListener("abort", stop, { once: true });
+    const timer = setTimeout(() => {
+      killedBy = "timeout";
+      if (child.pid) killTree(child.pid);
+    }, timeout);
+    const finish = (code: number | null, err?: Error) => {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", stop);
+      const text = (err ? `could not start: ${err.message}\n` : "") + out.replace(/\x1b\[[0-9;]*[A-Za-z]/g, "").trimEnd() + (capped ? "\n(output cut at 60 kB)" : "");
+      const note = killedBy === "stop" ? "stopped" : killedBy === "timeout" ? "timed out" : code === 0 ? summarizeRun(text) : `exit ${code}`;
+      resolve({
+        content: `exit code: ${code ?? "none"}${killedBy ? ` (${note})` : ""}\n${text}`,
+        ok: code === 0 && !killedBy,
+        meta: note,
+        detail: { kind: "run", command, output: text, code },
+      });
+    };
+    child.on("error", (e) => finish(null, e));
+    child.on("close", (code) => finish(code));
+  });
+}
+
+/** "26 passed" from test output, else "done". */
+export function summarizeRun(out: string): string {
+  let passed = 0;
+  let failed = 0;
+  let any = false;
+  for (const m of out.matchAll(/test result: \w+\. (\d+) passed; (\d+) failed/g)) {
+    any = true;
+    passed += +m[1];
+    failed += +m[2];
+  }
+  if (any) return failed ? `${failed} failed` : `${passed} passed`;
+  const js = out.match(/Tests\s+(?:(\d+) failed \| )?(\d+) passed/);
+  if (js) return js[1] ? `${js[1]} failed` : `${js[2]} passed`;
+  return "done";
+}
+
+/** Tool definitions in JSON Schema, shared by every native adapter. */
+export const TOOL_SPECS = [
+  {
+    name: "read_file",
+    description: "Read a text file in the project. Returns numbered lines. Paths are relative to the project folder.",
+    parameters: {
+      type: "object",
+      properties: {
+        path: { type: "string", description: "File path relative to the project folder" },
+        offset: { type: "integer", description: "First line to read, 1-based" },
+        limit: { type: "integer", description: "Number of lines to read" },
+      },
+      required: ["path"],
+    },
+  },
+  {
+    name: "edit_file",
+    description: "Replace an exact string in a file. old_string must match once unless replace_all is true. Read the file first.",
+    parameters: {
+      type: "object",
+      properties: {
+        path: { type: "string" },
+        old_string: { type: "string" },
+        new_string: { type: "string" },
+        replace_all: { type: "boolean" },
+      },
+      required: ["path", "old_string", "new_string"],
+    },
+  },
+  {
+    name: "write_file",
+    description: "Create a file or replace its whole content.",
+    parameters: { type: "object", properties: { path: { type: "string" }, content: { type: "string" } }, required: ["path", "content"] },
+  },
+  {
+    name: "grep",
+    description: "Search file contents with a regular expression. Returns path:line: text.",
+    parameters: {
+      type: "object",
+      properties: {
+        pattern: { type: "string" },
+        path: { type: "string", description: "Folder or file to search, relative" },
+        glob: { type: "string", description: "Only files matching this glob, e.g. *.rs" },
+        ignore_case: { type: "boolean" },
+      },
+      required: ["pattern"],
+    },
+  },
+  {
+    name: "glob",
+    description: "List project files matching a glob such as src/**/*.rs.",
+    parameters: { type: "object", properties: { pattern: { type: "string" } }, required: ["pattern"] },
+  },
+  {
+    name: "run_command",
+    description: "Run a shell command in the project folder (PowerShell on Windows, sh elsewhere) and return its output.",
+    parameters: {
+      type: "object",
+      properties: { command: { type: "string" }, timeout_s: { type: "integer" } },
+      required: ["command"],
+    },
+  },
+  {
+    name: "ask_user",
+    description: "Ask the user a question when a choice is theirs to make. Give 2-4 short options; mark the one you recommend.",
+    parameters: {
+      type: "object",
+      properties: {
+        question: { type: "string" },
+        options: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: { label: { type: "string" }, description: { type: "string" }, recommended: { type: "boolean" } },
+            required: ["label"],
+          },
+        },
+      },
+      required: ["question", "options"],
+    },
+  },
+] as const;
+
+export type ToolName = (typeof TOOL_SPECS)[number]["name"];
