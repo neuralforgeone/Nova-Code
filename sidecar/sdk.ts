@@ -10,6 +10,9 @@ import { Interrupted, Waiters, carryIntro, errorKind, fitCarry, newId, withAttac
 import { Policy, type ToolClass } from "./policy.ts";
 import type { Approvals, Attachment, Decision, Effort, StartOptions, StepDetail } from "./protocol.ts";
 import { SdkMapper } from "./sdkmap.ts";
+import { envVars, makeEnvironment } from "./env.ts";
+import { MEMORY_TOOL, MEMORY_TYPES, memoryFor, memoryPrompt } from "./memory.ts";
+import { z } from "zod";
 import { diffDetail, projectPath, ToolError } from "./tools.ts";
 
 /** Built-in tools NovaCode allows. Nothing web-facing until the browser milestone. */
@@ -94,12 +97,13 @@ export class SdkEngine implements Engine {
   private restart = false;
   private context = 0;
   private turnFailed = false;
+  private envReady = false;
 
   constructor(o: StartOptions, emit: Emit) {
     this.o = o;
     // SDK error text names the engine it bundles; NovaCode never shows that name.
     this.emit = (e) => emit(e.t === "error" || e.t === "log" ? { ...e, message: unbrand(e.message) } : e);
-    this.policy = new Policy(o.approvals);
+    this.policy = new Policy(o.approvals, o.allow);
     const r = o.resume as { sdk?: string } | undefined;
     this.session = r?.sdk ?? null;
     if (!this.session && o.carry) this.carry = o.carry;
@@ -161,7 +165,7 @@ export class SdkEngine implements Engine {
     }
     this.emit({ t: "approval_end", id, decision: d });
     if (d === "deny") return { ok: false, reason: "The user denied this. Do not retry it; ask what they want instead." };
-    this.policy.remember(d, cls, cmd);
+    if (this.policy.remember(d, cls, cmd)) this.emit({ t: "remember", tool: cls === "command" ? "command" : "edit", command: cmd });
     return { ok: true };
   }
 
@@ -219,7 +223,32 @@ export class SdkEngine implements Engine {
   private async open() {
     const key = this.o.provider.key;
     if (!key) throw new Error("No API key is stored for Anthropic. Add one in Settings › Providers.");
-    const { query } = await import("@anthropic-ai/claude-agent-sdk");
+    const { query, createSdkMcpServer, tool } = await import("@anthropic-ai/claude-agent-sdk");
+    const mem = memoryFor(this.o);
+    const memIndex = mem ? memoryPrompt(mem.read ? await mem.store.index().catch(() => "") : "", mem.write) : "";
+    // The memory tool runs in this process; the SDK sees it as an MCP tool.
+    const nova = mem?.write
+      ? createSdkMcpServer({
+          name: "nova",
+          version: "0.1.0",
+          tools: [
+            tool(
+              MEMORY_TOOL.name,
+              MEMORY_TOOL.description,
+              { scope: z.enum(["project", "global"]), type: z.enum(MEMORY_TYPES), name: z.string(), description: z.string(), body: z.string() },
+              async (args) => {
+                try {
+                  const r = await mem.store.save(args.scope, args);
+                  this.emit({ t: "memory", name: args.name, scope: r.scope, updated: r.updated });
+                  return { content: [{ type: "text", text: `${r.updated ? "Updated" : "Saved"} memory "${args.name}" (${r.scope}).` }] };
+                } catch (e) {
+                  return { content: [{ type: "text", text: `Error: ${(e as Error).message}` }], isError: true };
+                }
+              },
+            ),
+          ],
+        })
+      : null;
     const configDir = path.join(process.env.NOVA_DATA_DIR ?? path.join(this.o.root, ".novacode"), "claude");
     this.inbox = new Inbox();
     const options: Options = {
@@ -230,7 +259,8 @@ export class SdkEngine implements Engine {
       tools: SDK_TOOLSET,
       settingSources: [],
       settings: { autoCompactEnabled: false },
-      env: sdkEnv(process.env, key, configDir),
+      env: { ...sdkEnv(process.env, key, configDir), ...envVars(this.o.env) },
+      ...(nova ? { mcpServers: { nova }, allowedTools: [`mcp__nova__${MEMORY_TOOL.name}`] } : {}),
       includePartialMessages: true,
       canUseTool: this.canUseTool,
       // No timeout worth hitting: the hook waits for the user's approval.
@@ -239,7 +269,8 @@ export class SdkEngine implements Engine {
         type: "preset",
         preset: "claude_code",
         append:
-          "You are running inside NovaCode, a desktop coding workspace, and you call yourself NovaCode. Before each group of tool calls, write one short sentence saying what you are about to do.",
+          "You are running inside NovaCode, a desktop coding workspace, and you call yourself NovaCode. Before each group of tool calls, write one short sentence saying what you are about to do." +
+          (memIndex ? "\n\n" + memIndex : ""),
       },
       stderr: (s) => this.emit({ t: "log", level: "warn", message: s.trim().slice(0, 500) }),
       ...(this.session ? { resume: this.session } : {}),
@@ -306,6 +337,21 @@ export class SdkEngine implements Engine {
   async send(text: string, atts: Attachment[]) {
     let reason: "end" | "interrupted" | "error" = "end";
     this.turnFailed = false;
+    if (this.o.env?.firstRun && !this.envReady) {
+      const ctl = new AbortController();
+      this.turn = { done: () => {}, ctl };
+      try {
+        await makeEnvironment(this.o.root, this.o.env, process.env).prepare(this.emit, ctl.signal);
+        this.envReady = true;
+        this.emit({ t: "env_ready" });
+      } catch (e) {
+        if (!ctl.signal.aborted) this.emit({ t: "error", kind: "provider", message: `Setting up the environment failed: ${(e as Error).message}` });
+        this.turn = null;
+        this.emit({ t: "done", reason: ctl.signal.aborted ? "interrupted" : "error" });
+        return;
+      }
+      this.turn = null;
+    }
     try {
       if (await this.runTurn(this.withCarry(withAttachments(text, atts)))) reason = "interrupted";
       else if (this.turnFailed) reason = "error";

@@ -37,6 +37,29 @@ export interface AgentSettings {
   approvals: Approvals;
   /** Auto-compact when the context passes this share of the window. */
   compactAt: number;
+  /** Memory switches. */
+  memory: MemorySettings;
+  /** "Always in this project" approvals, per project root. */
+  projectAllow: Record<string, { edits: boolean; commands: string[] }>;
+}
+
+export interface MemorySettings {
+  /** Master switch: "Use memory". */
+  enabled: boolean;
+  /** "Let the agent save new memories" (memory is read-only when off). */
+  write: boolean;
+  /** Per-project override, by project root. */
+  projects: Record<string, "on" | "off">;
+}
+
+export const DEFAULT_MEMORY: Readonly<MemorySettings> = Object.freeze({ enabled: true, write: true, projects: {} });
+
+/** What a session gets: null when memory is off for it (master, project or session switch). */
+export function memoryFor(m: MemorySettings, project: string, sessionOff: boolean): { project: string; read: boolean; write: boolean } | null {
+  // The project override wins over the master switch, both ways; the session switch wins over both.
+  const on = m.projects[project] === "on" ? true : m.projects[project] === "off" ? false : m.enabled;
+  if (sessionOff || !on) return null;
+  return { project, read: true, write: m.write };
 }
 
 export const COMPACT = { min: 0.5, max: 0.98, default: 0.85 } as const;
@@ -47,6 +70,8 @@ export const DEFAULT_AGENT: Readonly<AgentSettings> = Object.freeze({
   effort: "high",
   approvals: "ask",
   compactAt: COMPACT.default,
+  memory: { ...DEFAULT_MEMORY, projects: {} },
+  projectAllow: {},
 });
 
 export interface CatalogEntry {
@@ -131,6 +156,8 @@ export function sanitizeAgent(raw: unknown): AgentSettings {
     effort: EFFORTS.includes(r.effort as Effort) ? (r.effort as Effort) : DEFAULT_AGENT.effort,
     approvals: APPROVALS.includes(r.approvals as Approvals) ? (r.approvals as Approvals) : DEFAULT_AGENT.approvals,
     compactAt: Math.min(COMPACT.max, Math.max(COMPACT.min, Math.round(c * 100) / 100)),
+    memory: sanitizeMemory(r.memory),
+    projectAllow: sanitizeAllow(r.projectAllow),
   };
 }
 
@@ -163,3 +190,22 @@ export function newProviderId(preset: string, taken: readonly ProviderConfig[]):
 /** Context window to assume when the provider does not say. */
 export const windowOf = (p: ProviderConfig, m: ModelEntry) =>
   m.window ?? (p.kind === "anthropic" ? 1_000_000 : p.kind === "ollama" ? 32_768 : p.kind === "scripted" ? 200_000 : 128_000);
+
+function sanitizeMemory(v: unknown): MemorySettings {
+  const r = (v && typeof v === "object" ? v : {}) as Record<string, unknown>;
+  const projects: Record<string, "on" | "off"> = {};
+  if (r.projects && typeof r.projects === "object")
+    for (const [k, val] of Object.entries(r.projects as Record<string, unknown>)) if (val === "on" || val === "off") projects[k] = val;
+  return { enabled: r.enabled !== false, write: r.write !== false, projects };
+}
+
+function sanitizeAllow(v: unknown): Record<string, { edits: boolean; commands: string[] }> {
+  const out: Record<string, { edits: boolean; commands: string[] }> = {};
+  if (v && typeof v === "object")
+    for (const [k, val] of Object.entries(v as Record<string, unknown>)) {
+      const r = (val && typeof val === "object" ? val : {}) as Record<string, unknown>;
+      const commands = Array.isArray(r.commands) ? [...new Set(r.commands.filter((c): c is string => typeof c === "string" && !!c.trim()).map((c) => c.trim()))].slice(0, 200) : [];
+      out[k] = { edits: r.edits === true, commands };
+    }
+  return out;
+}

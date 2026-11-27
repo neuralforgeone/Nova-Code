@@ -1,0 +1,108 @@
+// The mini chat window is its own webview, so it shares nothing in memory
+// with the main window. The main window sends it a snapshot of the sessions
+// (throttled), and it sends back what the user does (send, approve, answer).
+
+import { createEffect, createRoot, on } from "solid-js";
+import type { Decision, StatusKind } from "../../sidecar/protocol.ts";
+import type { Sessions } from "./sessions";
+
+export interface MiniSession {
+  id: string;
+  title: string;
+  project: string;
+  state: string;
+  meta: string;
+  /** `ms` is how long the run has been going, so the mini window's clock agrees. */
+  status: { kind: StatusKind; target: string; ms: number } | null;
+  tokens: number;
+  running: boolean;
+  last: string;
+  approval: { id: string; title: string } | null;
+  question: { id: string; question: string; options: string[] } | null;
+}
+
+export interface MiniSnapshot {
+  sessions: MiniSession[];
+  current: string | null;
+}
+
+export type MiniCmd =
+  | { type: "hello" }
+  | { type: "send"; sid: string; text: string }
+  | { type: "approve"; sid: string; id: string; decision: Decision }
+  | { type: "answer"; sid: string; id: string; answer: string | null }
+  | { type: "stop"; sid: string };
+
+export const MINI_STATE = "nova://mini-state";
+export const MINI_CMD = "nova://mini-cmd";
+
+/** What the mini window shows, from the live sessions. */
+export function snapshot(s: Sessions): MiniSnapshot {
+  const now = performance.now();
+  const sessions = s
+    .list()
+    .filter((m) => !m.archived)
+    .sort((a, b) => b.updatedAt - a.updatedAt)
+    .slice(0, 30)
+    .map((m): MiniSession => {
+      const c = s.chat(m.id);
+      const t = c?.thread();
+      const items = t?.items ?? [];
+      const lastText = [...items].reverse().find((i) => i.k === "text" && !i.narration) as { text: string } | undefined;
+      const ap = items.find((i) => i.k === "approval") as { id: string; title: string } | undefined;
+      const q = items.find((i) => i.k === "question" && !i.done) as { id: string; question: string; options: { label: string }[] } | undefined;
+      return {
+        id: m.id,
+        title: m.title,
+        project: m.project,
+        state: s.state(m),
+        meta: s.metaLine(m),
+        status: t?.status ? { kind: t.status.kind, target: t.status.target, ms: Math.max(0, now - t.status.since) } : null,
+        tokens: t?.tokens ?? 0,
+        running: !!t?.running,
+        last: lastText?.text.slice(0, 1200) ?? "",
+        approval: ap ? { id: ap.id, title: ap.title } : null,
+        question: q ? { id: q.id, question: q.question, options: q.options.map((o) => o.label) } : null,
+      };
+    });
+  return { sessions, current: s.currentId() };
+}
+
+/** Main window: keeps the mini window up to date and carries out what it asks. */
+export async function startMiniSync(s: Sessions): Promise<() => void> {
+  const { emit, listen } = await import("@tauri-apps/api/event");
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let last = "";
+  const push = () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      const snap = snapshot(s);
+      const key = JSON.stringify({ ...snap, sessions: snap.sessions.map((x) => ({ ...x, status: x.status && { ...x.status, ms: 0 } })) });
+      if (key === last) return;
+      last = key;
+      void emit(MINI_STATE, snap);
+    }, 200);
+  };
+  const dispose = createRoot((d) => {
+    createEffect(on(() => snapshot(s), push));
+    return d;
+  });
+  const un = await listen<MiniCmd>(MINI_CMD, (e) => {
+    const c = e.payload;
+    if (c.type === "hello") {
+      last = "";
+      void emit(MINI_STATE, snapshot(s));
+      return;
+    }
+    const chat = s.chat(c.sid) ?? s.chatFor(c.sid);
+    if (c.type === "send") void chat.send(c.text);
+    if (c.type === "approve") chat.approve(c.id, c.decision);
+    if (c.type === "answer") chat.answer(c.id, c.answer);
+    if (c.type === "stop") void chat.interrupt();
+  });
+  return () => {
+    dispose();
+    un();
+    clearTimeout(timer);
+  };
+}

@@ -55,3 +55,49 @@ export const browserAgentApi: AgentApi = {
 };
 
 export const agentApi = (): AgentApi => (inTauri() ? tauriAgentApi : browserAgentApi);
+
+import type { SessionApi } from "./sessions";
+
+/** Rust commands for sessions and environments (src-tauri/src/sessions.rs). */
+export const tauriSessionApi: SessionApi = {
+  stateLoad: (name) => invoke("state_load", { name }),
+  stateSave: (name, data) => invoke("state_save", { name, data }),
+  branchName: (text) => invoke("branch_name", { text }),
+  branches: (repo) => invoke("git_branches", { repo }),
+  worktreeCreate: (repo, branch, base) => invoke("worktree_create", { repo, branch, base }),
+  worktreeDirty: (path) => invoke("worktree_dirty", { path }),
+  worktreeRemove: (repo, path, force) => invoke("worktree_remove", { repo, path, force }),
+  folderChanges: (path) => invoke("folder_changes", { path }),
+  isRepo: (path) => invoke("is_repo", { path }),
+};
+
+const mem = new Map<string, string>();
+/** Browser preview: state lives in memory; nothing touches git. */
+export const browserSessionApi: SessionApi = {
+  stateLoad: async (name) => mem.get(name) ?? null,
+  stateSave: async (name, data) => void mem.set(name, data),
+  branchName: async (text) => `nova/${text.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").split("-").slice(0, 5).join("-") || "session"}`,
+  branches: async () => ({ branches: [], current: null, default: null }),
+  worktreeCreate: notInApp,
+  worktreeDirty: async () => false,
+  worktreeRemove: async () => {},
+  folderChanges: async () => ({ added: 0, removed: 0, files: 0 }),
+  isRepo: async () => false,
+};
+
+export const sessionApi = (): SessionApi => (inTauri() ? tauriSessionApi : browserSessionApi);
+
+/** Other Rust calls the M3 settings pages use. */
+export const envApi = {
+  detect: (root: string) =>
+    invoke<{ name: string; kind: string; setup: string; dev: string; vars: string[]; secrets: string[]; sources: string[]; target: string }>("env_detect", { root }),
+  tools: () => invoke<{ git: boolean; docker: boolean; devcontainer: boolean; ssh: boolean }>("env_tools"),
+  secretSet: (env: string, name: string, value: string) => invoke<void>("env_secret_set", { env, name, value }),
+  secretDelete: (env: string, name: string) => invoke<void>("env_secret_delete", { env, name }),
+  secretHas: (env: string, names: string[]) => invoke<Record<string, boolean>>("env_secret_has", { env, names }),
+  memoryList: (project: string | null) => invoke<{ file: string; text: string }[]>("memory_list", { project }),
+  memoryWrite: (project: string | null, file: string, text: string) => invoke<void>("memory_write", { project, file, text }),
+  memoryDelete: (project: string | null, file: string) => invoke<void>("memory_delete", { project, file }),
+  miniOpen: () => invoke<void>("mini_open"),
+  miniClose: () => invoke<void>("mini_close"),
+};

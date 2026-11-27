@@ -10,6 +10,7 @@ import { fuzzyFiles, mentionAt, slashMatches, slashQuery } from "../../lib/slash
 import { contextPct } from "../../lib/thread";
 import { toast } from "../../lib/toast";
 import type { AppState } from "../../state";
+import type { Chat } from "../../lib/chat";
 import { Icon } from "../Icon";
 import { fmtTokens } from "./StatusLine";
 
@@ -44,12 +45,17 @@ interface MenuItem {
   later?: string;
 }
 
-export function Composer(props: { app: AppState }): JSX.Element {
+export function Composer(props: { app: AppState; chat: Chat }): JSX.Element {
   const app = props.app;
-  const chat = app.chat;
+  const chat = props.chat;
   const menu = app.chatMenu;
   const setMenu = app.setChatMenu;
-  const [text, setText] = createSignal("");
+  // The draft is saved with the session, so it survives a restart.
+  const [text, setTextRaw] = createSignal(chat.draft());
+  const setText = (t: string) => {
+    setTextRaw(t);
+    chat.setDraft(t);
+  };
   const [caret, setCaret] = createSignal(0);
   const [sel, setSel] = createSignal(0);
   const [err, setErr] = createSignal("");
@@ -203,6 +209,29 @@ export function Composer(props: { app: AppState }): JSX.Element {
       .filter((g) => g.ms.length);
   });
 
+  /** Attaches a folder: its file list goes to the agent as context. */
+  async function attachFolder() {
+    setMenu(null);
+    const root = app.ws.project()?.root;
+    if (!root) return toast("Open a folder first");
+    try {
+      const { open } = await import("@tauri-apps/plugin-dialog");
+      const r = await open({ directory: true, multiple: false, defaultPath: root, title: "Attach a folder from the project" });
+      if (typeof r !== "string") return;
+      const norm = (x: string) => x.split(String.fromCharCode(92)).join("/").replace(/\/+$/, "");
+      const a = norm(r);
+      const b = norm(root);
+      if (a.toLowerCase() !== b.toLowerCase() && !a.toLowerCase().startsWith(b.toLowerCase() + "/")) return toast("Pick a folder inside the project");
+      const rel = a.length > b.length ? a.slice(b.length + 1) : "";
+      const inside = chat.files().filter((f) => !rel || f.startsWith(rel + "/"));
+      if (!inside.length) return toast("That folder has no files the agent can see");
+      for (const f of inside.slice(0, 20)) chat.attach(f);
+      if (inside.length > 20) toast(`Attached the first 20 of ${inside.length} files; type @ for others`);
+    } catch (e) {
+      toast(e instanceof Error ? e.message : String(e));
+    }
+  }
+
   async function attachFile() {
     setMenu(null);
     const root = app.ws.project()?.root;
@@ -224,7 +253,7 @@ export function Composer(props: { app: AppState }): JSX.Element {
   const PLUS: { k: string; label: string; hint: string; later?: string }[] = [
     { k: "file", label: "Attach a file…", hint: "or type @" },
     { k: "image", label: "Attach an image", hint: "", later: "M5" },
-    { k: "folder", label: "Attach a folder", hint: "", later: "M3" },
+    { k: "folder", label: "Attach a folder…", hint: "its files, up to 20" },
     { k: "runs", label: "Run on several models…", hint: "", later: "M6" },
     { k: "goal", label: "Set a goal…", hint: "", later: "M6" },
   ];
@@ -318,7 +347,11 @@ export function Composer(props: { app: AppState }): JSX.Element {
         </label>
         <textarea
           id="q"
-          ref={ta}
+          ref={(el) => {
+            ta = el;
+            el.value = chat.draft();
+            requestAnimationFrame(autosize);
+          }}
           rows="1"
           placeholder={running() ? "Queue a follow-up, or esc to stop" : "Ask NovaCode to build, fix, or explain something"}
           onInput={(e) => {
@@ -399,12 +432,25 @@ export function Composer(props: { app: AppState }): JSX.Element {
         <div class="pop menu" ref={position("plus")} role="menu" aria-label="attach and more">
           <For each={PLUS}>
             {(it) => (
-              <button class="it2" role="menuitem" disabled={!!it.later} onClick={() => it.k === "file" && void attachFile()}>
+              <button class="it2" role="menuitem" disabled={!!it.later} onClick={() => (it.k === "file" ? void attachFile() : it.k === "folder" ? void attachFolder() : undefined)}>
                 {it.label}
                 <span class="k">{it.later ? `arrives in ${it.later}` : it.hint}</span>
               </button>
             )}
           </For>
+          <hr />
+          <button
+            class="it2"
+            role="menuitemcheckbox"
+            aria-checked={!!app.sessions.meta(chat.sid)?.noMemory}
+            onClick={() => {
+              app.sessions.toggleNoMemory(chat.sid);
+              setMenu(null);
+            }}
+          >
+            No memory in this session
+            <span class="k">{app.sessions.meta(chat.sid)?.noMemory ? "on: memory is not read or saved" : "off"}</span>
+          </button>
           <hr />
           <div class="h">type / for commands, @ for files</div>
         </div>

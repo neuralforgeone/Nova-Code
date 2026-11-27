@@ -6,6 +6,8 @@ import { displayCombo } from "../lib/keybindings";
 import { SCROLLBACK } from "../lib/settings";
 import { APPROVALS, EFFORTS } from "../../sidecar/protocol.ts";
 import { COMPACT } from "../lib/agentcfg";
+import { Environments } from "./Environments";
+import { MemorySettings } from "./MemorySettings";
 import { Providers } from "./Providers";
 import { ACCENTS, LOOKS, type Look } from "../lib/theme";
 import type { AppState } from "../state";
@@ -58,7 +60,13 @@ export function SettingsPanel(props: { app: AppState }): JSX.Element {
         <button aria-current={section() === "agent"} onClick={() => setSection("agent")}>
           Agent
         </button>
+        <button aria-current={section() === "memory"} onClick={() => setSection("memory")}>
+          Memory
+        </button>
         <div class="sgh">WORKSPACE</div>
+        <button aria-current={section() === "envs"} onClick={() => setSection("envs")}>
+          Environments
+        </button>
         <button aria-current={section() === "terminal"} onClick={() => setSection("terminal")}>
           Terminal
         </button>
@@ -123,6 +131,12 @@ export function SettingsPanel(props: { app: AppState }): JSX.Element {
             </button>
           </div>
         </Show>
+        <Show when={section() === "envs"}>
+          <Environments app={app} />
+        </Show>
+        <Show when={section() === "memory"}>
+          <MemorySettings app={app} />
+        </Show>
         <Show when={section() === "providers"}>
           <Providers app={app} />
         </Show>
@@ -137,7 +151,7 @@ export function SettingsPanel(props: { app: AppState }): JSX.Element {
             <div class="seg" role="group" aria-label="approvals">
               <For each={[...APPROVALS]}>
                 {(m) => (
-                  <button aria-pressed={app.settings().agent.approvals === m} onClick={() => app.chat.setApprovals(m)}>
+                  <button aria-pressed={app.settings().agent.approvals === m} onClick={() => app.actions.setApprovals(m)}>
                     {m}
                   </button>
                 )}
@@ -152,7 +166,7 @@ export function SettingsPanel(props: { app: AppState }): JSX.Element {
             <div class="seg" role="group" aria-label="effort">
               <For each={[...EFFORTS]}>
                 {(e) => (
-                  <button aria-pressed={app.settings().agent.effort === e} onClick={() => app.chat.setEffort(e)}>
+                  <button aria-pressed={app.settings().agent.effort === e} onClick={() => app.actions.setEffort(e)}>
                     {e}
                   </button>
                 )}
@@ -172,7 +186,7 @@ export function SettingsPanel(props: { app: AppState }): JSX.Element {
                 max={COMPACT.max * 100}
                 step={1}
                 value={Math.round(app.settings().agent.compactAt * 100)}
-                onChange={(e) => app.chat.setCompactAt(Number(e.currentTarget.value) / 100)}
+                onChange={(e) => app.actions.setCompactAt(Number(e.currentTarget.value) / 100)}
               />
               <span>{Math.round(app.settings().agent.compactAt * 100)}%</span>
             </div>

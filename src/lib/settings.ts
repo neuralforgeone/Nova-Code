@@ -2,7 +2,8 @@
 // is a backend: the Tauri store in the app, localStorage in a plain browser, and
 // memory in tests.
 
-import { DEFAULT_AGENT, sanitizeAgent, type AgentSettings } from "./agentcfg";
+import { DEFAULT_AGENT, DEFAULT_MEMORY, sanitizeAgent, type AgentSettings } from "./agentcfg";
+import { BUILTIN_ENVS, sanitizeEnvs, type EnvConfig } from "./envcfg";
 import { DEFAULT_LAYOUT, sanitizeLayout, type LayoutState } from "./layout";
 import { sanitizeSessions, type Sessions } from "./restore";
 import { DEFAULT_ACCENT, DEFAULT_LOOK, sanitizeAccent, sanitizeLook, type Accent, type Look } from "./theme";
@@ -41,6 +42,10 @@ export interface Settings {
   sessions: Sessions;
   /** Providers, model, effort, approvals, compaction. Never a key. */
   agent: AgentSettings;
+  /** Settings › Environments. Secret values are never here, only their names. */
+  environments: EnvConfig[];
+  /** The environment new sessions use. */
+  defaultEnv: string;
 }
 
 export const DEFAULT_SETTINGS: Readonly<Settings> = Object.freeze({
@@ -53,7 +58,9 @@ export const DEFAULT_SETTINGS: Readonly<Settings> = Object.freeze({
   terminal: { scrollback: SCROLLBACK.default, shell: null, fontFamily: "" },
   diffLayout: "unified",
   sessions: {},
-  agent: { ...DEFAULT_AGENT, providers: [] },
+  agent: { ...DEFAULT_AGENT, providers: [], memory: { ...DEFAULT_MEMORY, projects: {} }, projectAllow: {} },
+  environments: BUILTIN_ENVS.map((e) => ({ ...e })),
+  defaultEnv: "worktree",
 });
 
 const oneOf = <T extends string>(list: readonly T[], v: unknown, d: T): T =>
@@ -101,6 +108,8 @@ export function sanitizeSettings(raw: unknown): Settings {
     diffLayout: oneOf(DIFF_LAYOUTS, r.diffLayout, DEFAULT_SETTINGS.diffLayout),
     sessions: sanitizeSessions(r.sessions, recentProjects),
     agent: sanitizeAgent(r.agent),
+    environments: sanitizeEnvs(r.environments),
+    defaultEnv: typeof r.defaultEnv === "string" && sanitizeEnvs(r.environments).some((e) => e.id === r.defaultEnv) ? r.defaultEnv : "worktree",
   };
 }
 

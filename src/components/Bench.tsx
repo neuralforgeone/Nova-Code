@@ -191,7 +191,7 @@ export function BottomPanel(props: { app: AppState; onDragging: (on: boolean) =>
         <Switch>
           <Match when={tab() === "agents"}>
             <Show
-              when={app.chat.thread().items.some((i) => i.k === "step" && i.kind === "agent")}
+              when={(app.chat()?.thread().items ?? []).some((i) => i.k === "step" && i.kind === "agent")}
               fallback={
                 <div class="empty sm">
                   <b>No subagents yet</b>
@@ -202,11 +202,11 @@ export function BottomPanel(props: { app: AppState; onDragging: (on: boolean) =>
               <div class="atree">
                 <div class="an">
                   <div class="ah">
-                    <b>{app.chat.current()?.model.name ?? "agent"}</b>
-                    <span class="m">main agent · {app.chat.thread().running ? "working" : "idle"}</span>
+                    <b>{app.chat()?.current()?.model.name ?? "agent"}</b>
+                    <span class="m">main agent · {app.chat()?.thread().running ? "working" : "idle"}</span>
                   </div>
                 </div>
-                <For each={app.chat.thread().items.filter((i) => i.k === "step" && i.kind === "agent") as { id: string; target: string; state: string; meta: string }[]}>
+                <For each={(app.chat()?.thread().items ?? []).filter((i) => i.k === "step" && i.kind === "agent") as { id: string; target: string; state: string; meta: string }[]}>
                   {(s) => (
                     <div class="an child">
                       <div class="ah">

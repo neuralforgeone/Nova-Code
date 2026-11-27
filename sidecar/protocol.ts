@@ -90,9 +90,55 @@ export type AgentEvent =
   | { t: "done"; reason: "end" | "interrupted" | "error" }
   | { t: "error"; kind: "auth" | "rate" | "offline" | "provider" | "internal"; message: string }
   | { t: "models"; provider: string; models: ModelInfo[]; error?: string }
-  | { t: "log"; level: "info" | "warn"; message: string };
+  | { t: "log"; level: "info" | "warn"; message: string }
+  /** The user picked "always in this project": the UI stores it per project. */
+  | { t: "remember"; tool: "edit" | "command"; command?: string }
+  /** The environment's first-start steps finished; they do not run again. */
+  | { t: "env_ready" }
+  /** The agent (or /remember) saved a memory. */
+  | { t: "memory"; name: string; scope: "global" | "project"; updated: boolean };
 
-export type Decision = "once" | "always" | "deny";
+/** once · always for this session · always in this project · deny */
+export type Decision = "once" | "always" | "project" | "deny";
+
+export type EnvType = "local" | "worktree" | "container" | "ssh";
+
+/** Where a session runs and how it gets ready (Settings › Environments). */
+export interface EnvSpec {
+  id: string;
+  name: string;
+  type: EnvType;
+  /** Setup script, run once when the session first starts. */
+  setup?: string;
+  /** Plain variables for commands and terminals. */
+  vars: Record<string, string>;
+  /** Names of secret variables; their values live in the OS keychain. */
+  secrets: string[];
+  /** Filled in by the Rust core from the keychain; never set by the UI. */
+  secretValues?: Record<string, string>;
+  /** Dev container: the devcontainer.json path, relative to the session folder. */
+  container?: string;
+  /** SSH host (from the user's ssh config) and the folder on it. */
+  ssh?: { host: string; folder: string };
+  /** True until the setup steps have run once for this session. */
+  firstRun: boolean;
+}
+
+/** Memory for this session; null when off (master switch, project or session). */
+export interface MemoryOpts {
+  /** The project's repo root: names the project memory folder. */
+  project: string;
+  /** Load the memory index at the start. */
+  read: boolean;
+  /** Let the agent save new memories. */
+  write: boolean;
+}
+
+/** Approvals the user gave "always in this project". */
+export interface ProjectAllow {
+  edits: boolean;
+  commands: string[];
+}
 
 export interface ModelInfo {
   id: string;
@@ -135,6 +181,9 @@ export interface StartOptions {
    * starts from it, compacting first when it would not fit.
    */
   carry?: string;
+  env?: EnvSpec;
+  memory?: MemoryOpts | null;
+  allow?: ProjectAllow;
 }
 
 export type AgentCommand =
@@ -147,7 +196,9 @@ export type AgentCommand =
   | { c: "compact" }
   | { c: "clear" }
   | { c: "close" }
-  | { c: "listModels"; provider: ProviderRef };
+  | { c: "listModels"; provider: ProviderRef }
+  /** "Remember this" from the chat: saves a memory without a model turn. */
+  | { c: "remember"; text: string };
 
 /** A line on the wire: every event and command names its chat session. */
 export type Envelope<T> = T & { sid: string };

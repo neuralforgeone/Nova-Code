@@ -4,6 +4,7 @@ import type { AgentCommand, AgentEvent, Envelope } from "../../sidecar/protocol.
 import { DEFAULT_AGENT, newProviderId, resolveModel, sanitizeAgent, type AgentSettings } from "./agentcfg";
 import type { AgentApi } from "./agentapi";
 import { createChat } from "./chat";
+import { createProviders } from "./providers";
 import { renderMarkdown } from "./markdown";
 import { chipText, editQueued, enqueue, removeQueued, takeNext } from "./queue";
 import { sanitizeSettings } from "./settings";
@@ -184,46 +185,55 @@ function fakeApi() {
   return { api, sent, secrets, saved, emit: (e: AgentEvent, sid: string) => cb({ sid, ...e } as Envelope<AgentEvent>) };
 }
 
-describe("chat store", () => {
-  const setup = () => {
-    const f = fakeApi();
-    let agent: AgentSettings = { ...DEFAULT_AGENT, providers: [] };
-    const toasts: string[] = [];
-    const chat = createRoot(() =>
-      createChat({
-        api: f.api,
-        agent: () => agent,
-        setAgent: (a) => (agent = a),
-        root: () => "C:/work/nova-api",
-        fileText: async (p) => (p === "src/login.rs" ? "fn login() {}" : null),
-        toast: (t) => toasts.push(t),
-        ui: { openModelPicker: () => toasts.push("picker"), openApprovals: () => {}, openHelp: () => {}, openProviders: () => toasts.push("providers") },
-        now: () => 0,
-      }),
-    );
-    return { f, chat, toasts, agent: () => agent };
+/** A chat and the providers store over one fake API, events routed as the session store does. */
+function makeChat(o: { fileText?: (p: string) => Promise<string | null> } = {}) {
+  const f = fakeApi();
+  let agent: AgentSettings = { ...DEFAULT_AGENT, providers: [] };
+  const toasts: string[] = [];
+  const { chat, providers } = createRoot(() => {
+    const providers = createProviders({ api: f.api, agent: () => agent, setAgent: (a) => (agent = a) });
+    const chat = createChat({
+      api: f.api,
+      sid: "s-test",
+      agent: () => agent,
+      setAgent: (a) => (agent = a),
+      root: () => "C:/work/nova-api",
+      fileText: o.fileText ?? (async () => null),
+      toast: (t) => toasts.push(t),
+      ui: { openModelPicker: () => toasts.push("picker"), openApprovals: () => {}, openHelp: () => {}, openProviders: () => toasts.push("providers") },
+      now: () => 0,
+    });
+    return { chat, providers };
+  });
+  const listen = async () => {
+    await f.api.attach((e) => {
+      if (!providers.onEvent(e)) chat.onEvent(e);
+    });
+    await chat.load();
   };
+  return { f, chat, providers, toasts, agent: () => agent, listen };
+}
 
+describe("chat store", () => {
   it("adds a provider: key to the keychain, models loaded, nothing secret in settings", async () => {
-    const { f, chat, agent } = setup();
-    await chat.listen();
-    expect(await chat.addProvider("anthropic", { key: "sk-ant-sentinel" })).toBeNull();
+    const { f, providers, agent, listen } = makeChat();
+    await listen();
+    expect(await providers.addProvider("anthropic", { key: "sk-ant-sentinel" })).toBeNull();
     expect(f.secrets.get("anthropic")).toBe("sk-ant-sentinel");
     expect(JSON.stringify(agent())).not.toContain("sentinel");
     expect(agent().providers[0]).toMatchObject({ id: "anthropic", hasKey: true, models: [{ id: "claude-opus-5-5", on: true }] });
     expect(f.sent.find((c) => c.c === "listModels")).toEqual({ sid: "settings", c: "listModels", provider: { id: "anthropic", kind: "anthropic", baseUrl: undefined } });
-    expect(await chat.addProvider("openai", {})).toBe("Paste a key first.");
+    expect(await providers.addProvider("openai", {})).toBe("Paste a key first.");
   });
 
   it("starts the session with effort high and Opus, sends @ files as context, and queues follow-ups", async () => {
-    const { f, chat } = setup();
-    await chat.listen();
-    await chat.openProject("C:/work/nova-api");
+    const { f, chat, providers, listen } = makeChat({ fileText: async (p) => (p === "src/login.rs" ? "fn login() {}" : null) });
+    await listen();
     await chat.refreshFiles();
-    await chat.addProvider("anthropic", { key: "k-123456789" });
+    await providers.addProvider("anthropic", { key: "k-123456789" });
     expect(await chat.send("look at @src/login.rs")).toBe(true);
     const start = f.sent.find((c) => c.c === "start") as Extract<AgentCommand, { c: "start" }>;
-    expect(start).toMatchObject({ model: "claude-opus-5-5", effort: "high", approvals: "ask", root: "C:/work/nova-api", compactAt: 0.85, provider: { id: "anthropic", kind: "anthropic" } });
+    expect(start).toMatchObject({ sid: "s-test", model: "claude-opus-5-5", effort: "high", approvals: "ask", root: "C:/work/nova-api", compactAt: 0.85, provider: { id: "anthropic", kind: "anthropic" } });
     expect(JSON.stringify(start)).not.toContain("k-123456789");
     expect(f.sent.find((c) => c.c === "send")).toMatchObject({ text: "look at @src/login.rs", attachments: [{ path: "src/login.rs", text: "fn login() {}" }] });
     expect(chat.thread().running).toBe(true);
@@ -238,60 +248,41 @@ describe("chat store", () => {
   });
 
   it("routes slash commands and ignores other sessions' events", async () => {
-    const { f, chat, toasts } = setup();
-    await chat.listen();
-    await chat.openProject("C:/work/nova-api");
+    const { f, chat, toasts, listen } = makeChat();
+    await listen();
     await chat.send("/model");
     expect(toasts).toContain("picker");
     await chat.send("/effort xhigh");
     await chat.send("/rewind");
-    expect(toasts).toContain("/rewind arrives in M3");
+    expect(toasts).toContain("/rewind arrives in M4");
     f.emit({ t: "text", id: "x", delta: "not mine" }, "other-session");
     expect(chat.thread().items).toEqual([]);
     expect(f.sent.some((c) => c.c === "send")).toBe(false);
   });
 
   it("interrupt and approvals go to the sidecar", async () => {
-    const { f, chat } = setup();
-    await chat.listen();
-    await chat.openProject("C:/work/nova-api");
-    await chat.addProvider("anthropic", { key: "k-123456789" });
+    const { f, chat, providers, listen } = makeChat();
+    await listen();
+    await providers.addProvider("anthropic", { key: "k-123456789" });
     await chat.send("go");
     chat.approve("ap1", "always");
     chat.answer("q1", null);
+    chat.approve("ap2", "project");
     await chat.interrupt();
-    expect(f.sent.slice(-3)).toEqual([
+    expect(f.sent.slice(-4)).toEqual([
       { sid: chat.sid, c: "approve", id: "ap1", decision: "always" },
       { sid: chat.sid, c: "answer", id: "q1", answer: null },
+      { sid: chat.sid, c: "approve", id: "ap2", decision: "project" },
       { sid: chat.sid, c: "interrupt" },
     ]);
   });
 });
 
 describe("chat store: stops, errors and restarts", () => {
-  const make = () => {
-    const f = fakeApi();
-    let agent: AgentSettings = { ...DEFAULT_AGENT, providers: [] };
-    const chat = createRoot(() =>
-      createChat({
-        api: f.api,
-        agent: () => agent,
-        setAgent: (a) => (agent = a),
-        root: () => "C:/work/nova-api",
-        fileText: async () => null,
-        toast: () => {},
-        ui: { openModelPicker: () => {}, openApprovals: () => {}, openHelp: () => {}, openProviders: () => {} },
-        now: () => 0,
-      }),
-    );
-    return { f, chat };
-  };
-
   it("keeps queued follow-ups after a stop instead of sending them", async () => {
-    const { f, chat } = make();
-    await chat.listen();
-    await chat.openProject("C:/work/nova-api");
-    await chat.addProvider("anthropic", { key: "k-123456789" });
+    const { f, chat, providers, listen } = makeChat();
+    await listen();
+    await providers.addProvider("anthropic", { key: "k-123456789" });
     await chat.send("go");
     await chat.send("then this");
     f.emit({ t: "done", reason: "interrupted" }, chat.sid);
@@ -301,10 +292,9 @@ describe("chat store: stops, errors and restarts", () => {
   });
 
   it("starts the session again after the sidecar died while idle", async () => {
-    const { f, chat } = make();
-    await chat.listen();
-    await chat.openProject("C:/work/nova-api");
-    await chat.addProvider("anthropic", { key: "k-123456789" });
+    const { f, chat, providers, listen } = makeChat();
+    await listen();
+    await providers.addProvider("anthropic", { key: "k-123456789" });
     await chat.send("first");
     f.emit({ t: "done", reason: "end" }, chat.sid);
     // The process ends while nothing runs.

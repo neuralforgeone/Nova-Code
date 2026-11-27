@@ -1,0 +1,530 @@
+// Sessions: many agent sessions per project, each with its own thread,
+// environment, folder (a git worktree by default), branch, terminal and
+// agent run. Switching sessions never stops the others.
+//
+// The session list is a small state file written atomically on every change;
+// each session's thread lives in its own chat file (see chat.ts).
+
+import { batch, createMemo, createSignal } from "solid-js";
+import type { AgentEvent, Envelope, EnvSpec } from "../../sidecar/protocol.ts";
+import { memoryFor, type AgentSettings } from "./agentcfg";
+import type { AgentApi } from "./agentapi";
+import { chatKey, createChat, type Chat, type ChatDeps } from "./chat";
+import type { EnvConfig } from "./envcfg";
+import type { Providers } from "./providers";
+import { titleOf } from "./thread";
+
+export type SessionState = "working" | "waiting" | "failed" | "done" | "idle" | "draft";
+
+export interface SessionMeta {
+  id: string;
+  /** The project (repo root) the session belongs to. */
+  project: string;
+  title: string;
+  createdAt: number;
+  updatedAt: number;
+  envId: string;
+  envType: EnvSpec["type"];
+  envName: string;
+  /** The folder the agent works in: a worktree, or the project itself. */
+  folder: string;
+  branch: string | null;
+  base: string | null;
+  /** NovaCode made the folder as a git worktree (and removes it with the session). */
+  worktree: boolean;
+  setupDone: boolean;
+  archived: boolean;
+  /** The + menu's "no memory" switch: neither reads nor writes memory. */
+  noMemory: boolean;
+  /** How the last run ended; "running" is written before a run starts (write-ahead). */
+  last: "none" | "running" | "done" | "failed" | "stopped" | "interrupted";
+  /** Why, in a few words (the list's meta line). */
+  note: string;
+  changes: { added: number; removed: number };
+}
+
+/** The Rust commands sessions use (src-tauri/src/sessions.rs). */
+export interface SessionApi {
+  stateLoad(name: string): Promise<string | null>;
+  stateSave(name: string, data: string): Promise<void>;
+  branchName(text: string): Promise<string>;
+  branches(repo: string): Promise<{ branches: string[]; current: string | null; default: string | null }>;
+  worktreeCreate(repo: string, branch: string, base: string): Promise<{ path: string; branch: string; base: string }>;
+  worktreeDirty(path: string): Promise<boolean>;
+  worktreeRemove(repo: string, path: string, force: boolean): Promise<void>;
+  folderChanges(path: string): Promise<{ added: number; removed: number; files: number }>;
+  isRepo(path: string): Promise<boolean>;
+}
+
+export interface SessionsDeps {
+  api: AgentApi;
+  sapi: SessionApi;
+  providers: Providers;
+  agent: () => AgentSettings;
+  setAgent: (a: AgentSettings) => void;
+  environments: () => EnvConfig[];
+  defaultEnv: () => string;
+  /** The open project (repo root). */
+  project: () => string | null;
+  /** Shows a folder in the Explorer, editor and Changes (the current session's). */
+  showFolder: (folder: string) => Promise<void>;
+  fileText: ChatDeps["fileText"];
+  toast: (s: string) => void;
+  ask: (title: string, body: string, options: { id: string; label: string; primary?: boolean; danger?: boolean }[]) => Promise<string>;
+  ui: ChatDeps["ui"];
+  /** A session is being deleted: its terminals end. */
+  onRemove?: (id: string) => void;
+  now?: () => number;
+}
+
+const newId = () => `s${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+const STATE = "sessions";
+
+/** Status of a session for the list: live chat first, then how its last run ended. */
+export function stateOf(meta: SessionMeta, chat: Chat | undefined): SessionState {
+  const t = chat?.thread();
+  if (t?.running) return t.status && (t.status.kind === "ask" || t.status.kind === "approve" || t.status.kind === "pick") ? "waiting" : "working";
+  if (meta.last === "failed") return "failed";
+  if (meta.last === "done") return "done";
+  if (meta.last === "none" && !(t?.items.length ?? 0)) return "draft";
+  return "idle";
+}
+
+/** The meta line under a session's title: why it is in that state. */
+export function metaLine(meta: SessionMeta, chat: Chat | undefined, now = Date.now()): string {
+  const t = chat?.thread();
+  if (t?.running) {
+    const s = t.status;
+    if (!s) return "starting";
+    if (s.kind === "ask") return "question for you";
+    if (s.kind === "approve") return "needs approval";
+    const verb = { think: "thinking", read: "reading", search: "searching", write: "writing", edit: "editing", run: "running", skill: "loading a skill", agent: "subagent", agentread: "reading subagent output", browse: "browser", setup: "setting up", reply: "writing the reply", pick: "pick a run" }[s.kind];
+    return s.target ? `${verb} ${s.target.split("/").pop()}` : verb;
+  }
+  if (meta.last === "interrupted") return "interrupted · continue";
+  if (meta.last === "none") return t?.items.length ? "idle" : "draft";
+  return `${meta.note || meta.last} · ${ago(meta.updatedAt, now)}`;
+}
+
+export function ago(t: number, now = Date.now()): string {
+  const s = Math.max(0, Math.round((now - t) / 1000));
+  if (s < 60) return "just now";
+  if (s < 3600) return `${Math.round(s / 60)} min ago`;
+  if (s < 86400) return `${Math.round(s / 3600)} h ago`;
+  return `${Math.round(s / 86400)} d ago`;
+}
+
+/** Sanitizes the stored list; runs that were going when the app died become interrupted. */
+export function restoreList(raw: unknown): SessionMeta[] {
+  const arr = raw && typeof raw === "object" && Array.isArray((raw as { sessions?: unknown }).sessions) ? (raw as { sessions: unknown[] }).sessions : [];
+  const out: SessionMeta[] = [];
+  for (const x of arr) {
+    if (!x || typeof x !== "object") continue;
+    const r = x as Partial<SessionMeta>;
+    if (typeof r.id !== "string" || typeof r.project !== "string" || typeof r.folder !== "string") continue;
+    out.push({
+      id: r.id,
+      project: r.project,
+      title: typeof r.title === "string" ? r.title : "New session",
+      createdAt: Number(r.createdAt) || Date.now(),
+      updatedAt: Number(r.updatedAt) || Date.now(),
+      envId: typeof r.envId === "string" ? r.envId : "local",
+      envType: (["local", "worktree", "container", "ssh"] as const).includes(r.envType as never) ? (r.envType as SessionMeta["envType"]) : "local",
+      envName: typeof r.envName === "string" ? r.envName : "This folder",
+      folder: r.folder,
+      branch: typeof r.branch === "string" ? r.branch : null,
+      base: typeof r.base === "string" ? r.base : null,
+      worktree: r.worktree === true,
+      setupDone: r.setupDone === true,
+      archived: r.archived === true,
+      noMemory: r.noMemory === true,
+      last: r.last === "running" ? "interrupted" : (["none", "done", "failed", "stopped", "interrupted"] as const).includes(r.last as never) ? (r.last as SessionMeta["last"]) : "none",
+      note: r.last === "running" ? "interrupted" : typeof r.note === "string" ? r.note : "",
+      changes: r.changes && typeof r.changes === "object" ? { added: Number(r.changes.added) || 0, removed: Number(r.changes.removed) || 0 } : { added: 0, removed: 0 },
+    });
+  }
+  return out;
+}
+
+export function createSessions(d: SessionsDeps) {
+  const [list, setList] = createSignal<SessionMeta[]>([]);
+  const [currentId, setCurrentId] = createSignal<string | null>(null);
+  const [chatsVersion, setChatsVersion] = createSignal(0);
+  const chats = new Map<string, Chat>();
+  let saveTimer: ReturnType<typeof setTimeout> | undefined;
+
+  const meta = (id: string) => list().find((s) => s.id === id);
+  const patch = (id: string, p: Partial<SessionMeta>, immediate = false) => {
+    setList((l) => l.map((s) => (s.id === id ? { ...s, ...p } : s)));
+    if (immediate) void save();
+    else scheduleSave();
+  };
+
+  function scheduleSave() {
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(() => void save(), 250);
+  }
+  async function save() {
+    clearTimeout(saveTimer);
+    await d.sapi.stateSave(STATE, JSON.stringify({ v: 1, sessions: list() })).catch((e) => console.error("novacode: could not save sessions", e));
+  }
+
+  const envOf = (id: string): EnvConfig => d.environments().find((e) => e.id === id) ?? d.environments()[0];
+
+  function chatFor(id: string): Chat {
+    let c = chats.get(id);
+    if (c) return c;
+    c = createChat({
+      api: d.api,
+      sid: id,
+      agent: d.agent,
+      setAgent: d.setAgent,
+      root: () => meta(id)?.folder ?? null,
+      fileText: d.fileText,
+      toast: d.toast,
+      ui: d.ui,
+      now: d.now,
+      hooks: hooksFor(id),
+    });
+    chats.set(id, c);
+    setChatsVersion((v) => v + 1);
+    void c.load();
+    return c;
+  }
+
+  function hooksFor(id: string): ChatDeps["hooks"] {
+    return {
+      beforeSend: (text, chat) => prepareFolder(id, text, chat),
+      startExtras: () => {
+        const m = meta(id);
+        if (!m) return {};
+        const e = envOf(m.envId);
+        const env: EnvSpec = { id: e.id, name: e.name, type: e.type, setup: e.setup, vars: e.vars, secrets: e.secrets, container: e.container, ssh: e.ssh, firstRun: !m.setupDone };
+        return {
+          env,
+          memory: memoryFor(d.agent().memory, m.project, m.noMemory),
+          allow: d.agent().projectAllow[m.project] ?? { edits: false, commands: [] },
+        };
+      },
+      onRemember: (tool, command) => {
+        const m = meta(id);
+        if (!m) return;
+        const a = d.agent();
+        const cur = a.projectAllow[m.project] ?? { edits: false, commands: [] };
+        const next = tool === "edit" ? { ...cur, edits: true } : { ...cur, commands: command && !cur.commands.includes(command) ? [...cur.commands, command] : cur.commands };
+        d.setAgent({ ...a, projectAllow: { ...a.projectAllow, [m.project]: next } });
+      },
+      onEnvReady: () => patch(id, { setupDone: true }, true),
+      onActivity: (e) => activity(id, e),
+    };
+  }
+
+  /** Keeps the list's state, meta line and change counts current. */
+  function activity(id: string, e: AgentEvent | null) {
+    const m = meta(id);
+    const c = chats.get(id);
+    if (!m || !c) return;
+    if (e === null) {
+      // A message just went out: written before the run starts, so a crash shows it interrupted.
+      const title = m.title === "New session" ? titleOf(c.thread().items) : m.title;
+      patch(id, { last: "running", note: "", title, updatedAt: Date.now() }, true);
+      return;
+    }
+    if (e.t === "done") {
+      const last = e.reason === "end" ? "done" : e.reason === "interrupted" ? "stopped" : "failed";
+      const err = [...c.thread().items].reverse().find((i) => i.k === "error") as { message: string } | undefined;
+      patch(id, { last, note: last === "done" ? "finished" : last === "stopped" ? "stopped" : (err?.message ?? "failed").slice(0, 60), updatedAt: Date.now() }, true);
+      void refreshChanges(id);
+    } else if (e.t === "step_end" && e.detail?.kind === "diff") void refreshChanges(id);
+  }
+
+  async function refreshChanges(id: string) {
+    const m = meta(id);
+    if (!m) return;
+    try {
+      const c = await d.sapi.folderChanges(m.folder);
+      patch(id, { changes: { added: c.added, removed: c.removed } });
+    } catch {
+      /* not a repo */
+    }
+  }
+
+  /** First message: names the branch and creates the worktree, showing the steps in the trace. */
+  async function prepareFolder(id: string, text: string, chat: Chat): Promise<boolean> {
+    const m = meta(id);
+    if (!m) return false;
+    if (m.title === "New session") {
+      const title = text.replace(/\s+/g, " ").trim();
+      patch(id, { title: title.length > 60 ? title.slice(0, 58) + "…" : title }, true);
+    }
+    if (m.envType === "local" || m.envType === "ssh" || m.worktree) return true;
+    if (!(await d.sapi.isRepo(m.project))) {
+      chat.inject({ t: "status", kind: "setup", target: "this folder" });
+      chat.inject({ t: "step", id: `wt-${id}`, kind: "setup", target: "this folder (not a git repository, so no worktree)" });
+      chat.inject({ t: "step_end", id: `wt-${id}`, ok: true, meta: "no isolation" });
+      return true;
+    }
+    const base = m.base ?? (await d.sapi.branches(m.project).then((b) => b.default ?? b.current ?? "main").catch(() => "main"));
+    const wanted = await d.sapi.branchName(text);
+    const stepId = `wt-${id}`;
+    chat.inject({ t: "status", kind: "setup", target: `worktree ${wanted}` });
+    chat.inject({ t: "step", id: stepId, kind: "setup", target: `worktree ${wanted} from ${base}` });
+    const t0 = performance.now();
+    try {
+      const w = await d.sapi.worktreeCreate(m.project, wanted, base);
+      chat.inject({ t: "step_end", id: stepId, ok: true, meta: `${((performance.now() - t0) / 1000).toFixed(1)} s`, detail: { kind: "text", text: `Created ${w.path} on branch ${w.branch}, from ${w.base}. The agent's files and commands stay in this folder.` } });
+      patch(id, { folder: w.path, branch: w.branch, base: w.base, worktree: true }, true);
+      if (currentId() === id) await d.showFolder(w.path);
+      return true;
+    } catch (e) {
+      chat.inject({ t: "step_end", id: stepId, ok: false, meta: "failed", detail: { kind: "text", text: String(e instanceof Error ? e.message : e) } });
+      chat.inject({ t: "error", kind: "internal", message: `Could not create the worktree: ${e instanceof Error ? e.message : e}` });
+      return false;
+    }
+  }
+
+  /** Loads the list and the open project's sessions. */
+  async function load() {
+    let raw: unknown = null;
+    try {
+      const s = await d.sapi.stateLoad(STATE);
+      raw = s ? JSON.parse(s) : null;
+    } catch (e) {
+      console.error("novacode: could not read sessions", e);
+    }
+    const l = restoreList(raw);
+    setList(l);
+    // Bring interrupted sessions' chats in, so their threads show what happened.
+    for (const s of l) if (s.last === "interrupted") chatFor(s.id);
+    // Record the interruption, so the next start does not report it again.
+    if (JSON.stringify(raw ?? {}).includes('"last":"running"')) await save();
+  }
+
+  function create(project: string, envId = d.defaultEnv()): SessionMeta {
+    const e = envOf(envId);
+    const s: SessionMeta = {
+      id: newId(),
+      project,
+      title: "New session",
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+      envId: e.id,
+      envType: e.type,
+      envName: e.name,
+      folder: project,
+      branch: null,
+      base: null,
+      worktree: false,
+      setupDone: false,
+      archived: false,
+      noMemory: false,
+      last: "none",
+      note: "",
+      changes: { added: 0, removed: 0 },
+    };
+    setList((l) => [s, ...l]);
+    void save();
+    return s;
+  }
+
+  /** A new session in the open project (ctrl n). */
+  async function newSession(): Promise<SessionMeta | null> {
+    const p = d.project();
+    if (!p) {
+      d.toast("Open a folder first");
+      return null;
+    }
+    const s = create(p);
+    await open(s.id);
+    return s;
+  }
+
+  async function open(id: string) {
+    const m = meta(id);
+    if (!m) return;
+    chatFor(id);
+    setCurrentId(id);
+    if (m.folder) await d.showFolder(m.folder).catch(() => {});
+    void refreshChanges(id);
+  }
+
+  /** The open project's sessions; the most recent one opens, or a first one is made. */
+  async function openProject(project: string) {
+    const mine = list().filter((s) => s.project === project && !s.archived);
+    if (mine.length) {
+      const pick = mine.find((s) => s.id === currentId()) ?? [...mine].sort((a, b) => b.updatedAt - a.updatedAt)[0];
+      await open(pick.id);
+      return;
+    }
+    // A project with no sessions yet: the chat from before sessions (which ran
+    // in the project folder) becomes the first one; otherwise a fresh session.
+    const old = await d.api.chatLoad(project).catch(() => null);
+    const hadChat = !!old && old.includes('"items":[{');
+    const s = create(project, hadChat ? "local" : d.defaultEnv());
+    if (old && hadChat) {
+      try {
+        const j = JSON.parse(old);
+        if (Array.isArray(j.items) && j.items.length) {
+          await d.api.chatSave(chatKey(s.id), JSON.stringify({ ...j, sid: s.id }));
+          patch(s.id, { title: titleOf(j.items), last: "done", note: "from before sessions" }, true);
+        }
+      } catch {
+        /* unreadable: start empty */
+      }
+    }
+    await open(s.id);
+  }
+
+  function rename(id: string, title: string) {
+    const t = title.trim();
+    if (t) patch(id, { title: t.slice(0, 80) }, true);
+  }
+
+  function setArchived(id: string, archived: boolean) {
+    if (archived && chats.get(id)?.thread().running) {
+      d.toast("Stop the run first");
+      return;
+    }
+    patch(id, { archived }, true);
+    if (archived && currentId() === id) void openNext(id);
+  }
+
+  async function openNext(gone: string) {
+    const m = meta(gone);
+    const next = list().find((s) => s.id !== gone && !s.archived && s.project === (m?.project ?? d.project()));
+    if (next) await open(next.id);
+    else setCurrentId(null);
+  }
+
+  /** Deletes a session; its worktree goes too (asks first when it has uncommitted changes). */
+  async function remove(id: string): Promise<boolean> {
+    const m = meta(id);
+    if (!m) return false;
+    const c = chats.get(id);
+    if (c?.thread().running) {
+      d.toast("Stop the run first");
+      return false;
+    }
+    let force = false;
+    if (m.worktree) {
+      const dirty = await d.sapi.worktreeDirty(m.folder).catch(() => false);
+      const choice = await d.ask(
+        `Delete "${m.title}"?`,
+        dirty
+          ? `Its worktree has uncommitted changes on ${m.branch}. Deleting removes the folder and those changes. Commits on the branch are kept unless it is fully merged.`
+          : `Its worktree (${m.branch}) is removed. The thread is deleted.`,
+        [
+          { id: "cancel", label: "cancel" },
+          { id: "delete", label: dirty ? "delete with changes" : "delete", danger: true, primary: !dirty },
+        ],
+      );
+      if (choice !== "delete") return false;
+      force = dirty;
+    } else {
+      const choice = await d.ask(`Delete "${m.title}"?`, "The thread is deleted. Files in the folder stay as they are.", [
+        { id: "cancel", label: "cancel" },
+        { id: "delete", label: "delete", danger: true, primary: true },
+      ]);
+      if (choice !== "delete") return false;
+    }
+    // Let go of the folder first: the engine, its shells and the workspace.
+    await d.api.send({ sid: id, c: "close" }).catch(() => {});
+    d.onRemove?.(id);
+    if (currentId() === id) {
+      await openNext(id);
+      if (!currentId()) await d.showFolder(m.project).catch(() => {});
+    }
+    if (m.worktree) {
+      try {
+        await d.sapi.worktreeRemove(m.project, m.folder, force);
+      } catch (e) {
+        d.toast(`Could not remove the worktree: ${e instanceof Error ? e.message : e}`);
+        return false;
+      }
+    }
+    await d.api.chatSave(chatKey(id), "{}").catch(() => {});
+    chats.delete(id);
+    const wasCurrent = !currentId();
+    batch(() => {
+      setList((l) => l.filter((s) => s.id !== id));
+      setChatsVersion((v) => v + 1);
+    });
+    await save();
+    if (wasCurrent && !currentId() && d.project()) await newSession();
+    return true;
+  }
+
+  /** Before the first message only: where the session runs and its base branch. */
+  function setEnv(id: string, envId: string) {
+    const m = meta(id);
+    if (!m || m.worktree || chats.get(id)?.thread().items.length) return;
+    const e = envOf(envId);
+    patch(id, { envId: e.id, envType: e.type, envName: e.name, setupDone: false }, true);
+    chats.get(id)?.restart();
+  }
+  function setBase(id: string, base: string) {
+    patch(id, { base }, true);
+  }
+  function toggleNoMemory(id: string) {
+    const m = meta(id);
+    if (!m) return;
+    patch(id, { noMemory: !m.noMemory }, true);
+    chats.get(id)?.restart();
+    d.toast(m.noMemory ? "Memory is on for this session" : "No memory in this session: it neither reads nor saves memories");
+  }
+
+  /** Routes sidecar events to providers and to the session they belong to. */
+  function dispatch(e: Envelope<AgentEvent>) {
+    if (d.providers.onEvent(e)) return;
+    if (e.sid === "*") for (const c of chats.values()) c.onEvent(e);
+    else chats.get(e.sid)?.onEvent(e);
+  }
+
+  /** Restarts every session's engine that uses a provider (key changed). */
+  function restartAll() {
+    for (const c of chats.values()) c.restart();
+  }
+
+  const current = createMemo(() => {
+    chatsVersion();
+    const id = currentId();
+    return id ? (chats.get(id) ?? null) : null;
+  });
+  const currentMeta = createMemo(() => (currentId() ? (meta(currentId()!) ?? null) : null));
+
+  return {
+    list,
+    currentId,
+    current,
+    currentMeta,
+    meta,
+    chat: (id: string) => {
+      chatsVersion();
+      return chats.get(id);
+    },
+    chatFor,
+    load,
+    save,
+    newSession,
+    open,
+    openProject,
+    rename,
+    setArchived,
+    remove,
+    setEnv,
+    setBase,
+    toggleNoMemory,
+    refreshChanges,
+    dispatch,
+    restartAll,
+    state: (m: SessionMeta) => stateOf(m, chats.get(m.id)),
+    metaLine: (m: SessionMeta) => metaLine(m, chats.get(m.id)),
+    /** All chats that are running right now (dashboard, status bar). */
+    running: () => {
+      chatsVersion();
+      return list().filter((s) => chats.get(s.id)?.thread().running);
+    },
+  };
+}
+
+export type Sessions = ReturnType<typeof createSessions>;

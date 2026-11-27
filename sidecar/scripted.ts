@@ -257,6 +257,12 @@ export class ScriptedModel implements ChatModel {
       turn = rateLimitStep(step, { max, lastResult, testFile });
       // A denied edit ends the script politely.
       if (/^Denied by the user/.test(lastResult) && step > 0) turn = { text: "Understood, I left that change out. Tell me how you would like the limit to work instead." };
+    } else if (/^\s*remember\b/i.test(lastUser) && req.tools.some((t) => t.name === "memory_save")) {
+      const fact = lastUser.replace(/^\s*remember( that)?\s*/i, "").trim() || lastUser;
+      turn =
+        step === 0
+          ? { text: "Saving that for future sessions.", calls: [{ name: "memory_save", args: { scope: "project", type: "feedback", name: fact.split(" ").slice(0, 6).join(" "), description: fact, body: fact } }] }
+          : { text: "Saved. I will keep that in mind in future sessions of this project." };
     } else if (step === 0) {
       turn = { text: "Looking at the project first.", calls: [{ name: "glob", args: { pattern: "**/*" } }] };
     } else {

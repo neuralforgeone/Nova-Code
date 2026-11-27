@@ -87,4 +87,6 @@ export const DEFAULT_BINDINGS: [string, string][] = [
   ["ctrl+shift+f", "search.findInFiles"],
   ["ctrl+shift+e", "sidebar.explorer"],
   ["ctrl+shift+g", "sidebar.changes"],
+  ["ctrl+n", "session.new"],
+  ["ctrl+shift+m", "mini.open"],
 ];

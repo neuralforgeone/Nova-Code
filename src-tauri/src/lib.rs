@@ -1,14 +1,17 @@
 mod agent;
 mod chats;
 mod commands;
+mod envdetect;
 mod git;
 mod pty;
 mod search;
 mod secrets;
+mod sessions;
 mod settings_guard;
 mod tree;
 mod util;
 mod watch;
+mod worktree;
 
 use tauri::Manager;
 
@@ -45,6 +48,15 @@ pub fn run() {
             }
             Ok(())
         })
+        // The mini chat window goes with the main window, so nothing keeps the
+        // process (and its agent and shells) alive after the app is closed.
+        .on_window_event(|window, event| {
+            if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
+                if let Some(m) = window.app_handle().get_webview_window("mini") {
+                    let _ = m.close();
+                }
+            }
+        })
         .plugin(tauri_plugin_store::Builder::new().build())
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
@@ -76,6 +88,25 @@ pub fn run() {
             agent::secret_has,
             chats::chat_load,
             chats::chat_save,
+            sessions::git_branches,
+            sessions::is_repo,
+            sessions::branch_name,
+            sessions::worktree_create,
+            sessions::worktree_dirty,
+            sessions::worktree_remove,
+            sessions::env_detect,
+            sessions::env_tools,
+            sessions::folder_changes,
+            sessions::env_secret_set,
+            sessions::env_secret_delete,
+            sessions::env_secret_has,
+            sessions::state_load,
+            sessions::state_save,
+            sessions::memory_list,
+            sessions::memory_write,
+            sessions::memory_delete,
+            sessions::mini_open,
+            sessions::mini_close,
         ])
         .build(tauri::generate_context!())
         .expect("error while building NovaCode")

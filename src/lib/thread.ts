@@ -12,7 +12,8 @@ export type Item =
   | { k: "question"; id: string; question: string; options: QuestionOption[]; answer?: string | null; done: boolean }
   | { k: "divider"; id: string; before: number; after: number; auto: boolean }
   | { k: "error"; id: string; kind: string; message: string }
-  | { k: "note"; id: string; text: string };
+  | { k: "note"; id: string; text: string }
+  | { k: "memory"; id: string; name: string; scope: "global" | "project"; updated: boolean };
 
 export interface Status {
   kind: StatusKind;
@@ -30,6 +31,8 @@ export interface ThreadState {
   tokens: number;
   /** Opaque resume state from the sidecar. */
   resume: unknown;
+  /** The app closed while this run was going; the thread offers "continue". */
+  interrupted?: boolean;
 }
 
 export const emptyThread = (): ThreadState => ({ items: [], running: false, status: null, usage: null, tokens: 0, resume: undefined });
@@ -107,6 +110,8 @@ export function reduce(s: ThreadState, e: AgentEvent, now: number): ThreadState 
         items: [...s.items, { k: "divider", id: uid("c"), before: e.before, after: e.after, auto: e.auto }],
         usage: s.usage ? { ...s.usage, context: e.after } : s.usage,
       };
+    case "memory":
+      return { ...s, items: [...s.items, { k: "memory", id: uid("m"), name: e.name, scope: e.scope, updated: e.updated }] };
     case "checkpoint":
       return { ...s, resume: e.state };
     case "error":
@@ -132,6 +137,10 @@ export function persistable(s: ThreadState) {
     items: s.items.filter((i) => i.k !== "approval").map((i) => (i.k === "text" ? { ...i, open: false } : i.k === "step" && i.state === "run" ? { ...i, state: "fail" as const, meta: "not finished" } : i)),
     usage: s.usage,
     resume: s.resume,
+    /** True while a run was going: a restart shows it as interrupted. */
+    wasRunning: s.running,
+    /** Still waiting for "continue" after an earlier restart. */
+    interrupted: !!s.interrupted,
   };
 }
 
@@ -141,7 +150,17 @@ export function restore(raw: unknown): ThreadState {
   const r = raw as { items?: unknown; usage?: unknown; resume?: unknown };
   const items = Array.isArray(r.items) ? (r.items.filter((i) => i && typeof i === "object" && typeof (i as Item).id === "string" && typeof (i as Item).k === "string") as Item[]) : [];
   const u = r.usage as Usage | null;
-  return { ...t, items, usage: u && typeof u.context === "number" && typeof u.window === "number" ? u : null, resume: r.resume };
+  const usage = u && typeof u.context === "number" && typeof u.window === "number" ? u : null;
+  if ((r as { wasRunning?: unknown }).wasRunning === true) {
+    return {
+      ...t,
+      items: [...items, { k: "note", id: uid("n"), text: "NovaCode closed while this run was going. Everything up to the last saved step is kept; nothing after it ran." }],
+      usage,
+      resume: r.resume,
+      interrupted: true,
+    };
+  }
+  return { ...t, items, usage, resume: r.resume, interrupted: (r as { interrupted?: unknown }).interrupted === true };
 }
 
 /** Context used, 0–100. */

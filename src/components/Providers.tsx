@@ -45,7 +45,7 @@ function KeyField(props: { onInput: (v: string) => void; onEnter: () => void }):
 
 /** The form for a provider that is not connected yet (or a key being replaced). */
 function ConnectForm(props: { app: AppState; entry: CatalogEntry; replacing?: ProviderConfig; onDone: () => void }): JSX.Element {
-  const chat = props.app.chat;
+  const chat = props.app.providers;
   const [key, setKey] = createSignal("");
   const [url, setUrl] = createSignal(props.entry.baseUrl ?? "");
   const [name, setName] = createSignal("");
@@ -113,7 +113,7 @@ function ConnectForm(props: { app: AppState; entry: CatalogEntry; replacing?: Pr
 }
 
 function ProviderCard(props: { app: AppState; p: ProviderConfig }): JSX.Element {
-  const chat = props.app.chat;
+  const chat = props.app.providers;
   const [filter, setFilter] = createSignal("");
   const [rekey, setRekey] = createSignal(false);
   const [armed, setArmed] = createSignal(false);

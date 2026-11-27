@@ -103,6 +103,8 @@ pub struct SpawnOpts<'a> {
     pub cwd: &'a Path,
     pub cols: u16,
     pub rows: u16,
+    /// Extra environment: the session environment's variables and secrets.
+    pub env: Vec<(String, String)>,
 }
 
 impl Ptys {
@@ -123,6 +125,9 @@ impl Ptys {
         cmd.env("TERM", "xterm-256color");
         cmd.env("COLORTERM", "truecolor");
         cmd.env("TERM_PROGRAM", "NovaCode");
+        for (k, v) in &o.env {
+            cmd.env(k, v);
+        }
         let mut child = pair.slave.spawn_command(cmd).map_err(|e| format!("could not start {}: {e}", o.shell.name))?;
         drop(pair.slave);
         let killer = child.clone_killer();
@@ -223,7 +228,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let id = ptys
             .spawn(
-                SpawnOpts { shell: &sh, cwd: dir.path(), cols: 80, rows: 24 },
+                SpawnOpts { shell: &sh, cwd: dir.path(), cols: 80, rows: 24, env: vec![] },
                 move |b| {
                     let _ = tx.send(b);
                 },

@@ -162,14 +162,21 @@ pub async fn pty_spawn(
     shell: Option<String>,
     cols: u16,
     rows: u16,
+    cwd: Option<String>,
+    vars: Option<std::collections::HashMap<String, String>>,
+    env_id: Option<String>,
+    secrets: Option<Vec<String>>,
     on_data: Channel<InvokeResponseBody>,
     on_exit: Channel<i64>,
 ) -> Result<Spawned, String> {
     let shells = pty::detect_shells();
     let sh = pty::pick_shell(&shells, shell.as_deref()).ok_or("no shell found on this computer")?;
-    let cwd = ws.root().ok().or_else(|| std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).map(PathBuf::from)).unwrap_or_else(|| PathBuf::from("."));
+    // A session's terminal starts in that session's folder (its worktree).
+    let asked = cwd.map(PathBuf::from).filter(|p| p.is_absolute() && p.is_dir());
+    let cwd = asked.or_else(|| ws.root().ok()).or_else(|| std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).map(PathBuf::from)).unwrap_or_else(|| PathBuf::from("."));
+    let env = crate::sessions::env_with_secrets(&crate::secrets::Keychain, env_id.as_deref(), &vars.unwrap_or_default(), &secrets.unwrap_or_default())?;
     let id = ptys.spawn(
-        pty::SpawnOpts { shell: &sh, cwd: &cwd, cols, rows },
+        pty::SpawnOpts { shell: &sh, cwd: &cwd, cols, rows, env },
         move |bytes| {
             let _ = on_data.send(InvokeResponseBody::Raw(bytes));
         },

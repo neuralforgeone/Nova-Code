@@ -138,8 +138,10 @@ export function EditorArea(props: { app: AppState }): JSX.Element {
           <Match when={active()?.kind === "diff" && active()}>{(t) => <DiffView app={app} path={t().path} />}</Match>
           <Match when={!active() && ws.project()}>
             <div class="welcome">
-              <h2>{ws.project()!.name}</h2>
-              <p>Pick a file in the Explorer, or jump straight to text with find in files.</p>
+              <h2>{app.projectRoot() ? folderName(app.projectRoot()!) : ws.project()!.name}</h2>
+              <p>
+                {app.sessions.currentMeta()?.worktree ? `This session works in its own worktree on ${app.sessions.currentMeta()!.branch}. ` : ""}Pick a file in the Explorer, or jump straight to text with find in files.
+              </p>
               <div class="keys">
                 {row("sidebar.explorer", "Show Explorer")}
                 {row("search.findInFiles", "Find in files")}

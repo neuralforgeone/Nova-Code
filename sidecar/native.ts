@@ -4,7 +4,9 @@
 
 import { Interrupted, Waiters, carryIntro, errorKind, estTokens, isNarration, newId, withAttachments, type Emit, type Engine } from "./engine.ts";
 import { Policy, type ToolClass } from "./policy.ts";
-import type { Approvals, Attachment, Decision, Effort, StatusKind, StepDetail, StepKind } from "./protocol.ts";
+import { makeEnvironment, type Environment } from "./env.ts";
+import { MEMORY_TOOL, memoryPrompt, type MemoryStore } from "./memory.ts";
+import type { Approvals, Attachment, Decision, Effort, ProjectAllow, StatusKind, StepDetail, StepKind } from "./protocol.ts";
 import {
   TOOL_SPECS,
   ToolError,
@@ -19,6 +21,13 @@ import {
   runTool,
   type ToolResult,
 } from "./tools.ts";
+
+/** A tool definition in JSON Schema, as every native adapter sends it. */
+export interface ToolSpec {
+  readonly name: string;
+  readonly description: string;
+  readonly parameters: unknown;
+}
 
 export interface ToolCall {
   id: string;
@@ -41,7 +50,7 @@ export type Chunk =
 export interface ModelRequest {
   model: string;
   messages: Msg[];
-  tools: typeof TOOL_SPECS | [];
+  tools: readonly ToolSpec[];
   effort: Effort;
   signal: AbortSignal;
 }
@@ -64,6 +73,14 @@ export interface NativeOptions {
   /** Environment for commands (already scrubbed of secrets). */
   env: NodeJS.ProcessEnv;
   maxSteps?: number;
+  /** Where commands and file tools run (worktree, container, SSH). Local when absent. */
+  environment?: Environment;
+  /** Memory store and switches; absent when memory is off for this session. */
+  memory?: { store: MemoryStore; read: boolean; write: boolean };
+  /** "Always in this project" answers. */
+  allow?: ProjectAllow;
+  /** Run the environment's setup steps before the first turn. */
+  envFirstRun?: boolean;
 }
 
 export const SYSTEM_PROMPT = (root: string) =>
@@ -111,11 +128,52 @@ export class NativeEngine implements Engine {
     this.model = model;
     this.o = o;
     this.emit = emit;
-    this.policy = new Policy(o.approvals);
-    this.history = o.history?.length ? o.history : [{ role: "system", content: SYSTEM_PROMPT(o.root) }];
+    this.policy = new Policy(o.approvals, o.allow);
+    this.history = o.history?.length ? [...o.history] : [{ role: "system", content: SYSTEM_PROMPT(o.root) }];
+    // A resumed history gets a fresh system message: the memory index (and the
+    // switches) are this start's, never the ones saved with an older run.
+    if (this.history[0]?.role === "system") this.history[0] = { role: "system", content: SYSTEM_PROMPT(o.root) };
     if (!o.history?.length && o.carry) {
       this.history.push({ role: "user", content: carryIntro(o.carry) }, { role: "assistant", content: "Understood. I will continue from there." });
       this.lastContext = estTokens(JSON.stringify(this.history));
+    }
+  }
+
+  private get environment(): Environment {
+    return this.o.environment ?? (this._local ??= makeEnvironment(this.o.root, undefined, this.o.env));
+  }
+  private _local?: Environment;
+  private get fs() {
+    return this.environment.fs;
+  }
+
+  private toolList(): readonly ToolSpec[] {
+    return this.o.memory?.write ? [...TOOL_SPECS, MEMORY_TOOL] : TOOL_SPECS;
+  }
+
+  /** Loads the memory index into the system prompt, once per engine. */
+  private async loadMemory() {
+    const m = this.o.memory;
+    if (!m || this.memoryLoaded) return;
+    this.memoryLoaded = true;
+    const sys = this.history[0];
+    if (sys?.role !== "system" || sys.content.includes("## Memory")) return;
+    const idx = m.read ? await m.store.index().catch(() => "") : "";
+    sys.content += "\n\n" + memoryPrompt(idx, m.write);
+  }
+  private memoryLoaded = false;
+
+  private async saveMemory(call: ToolCall): Promise<string> {
+    const m = this.o.memory;
+    if (!m?.write) return "Memory is read-only in this session.";
+    const a = call.args ?? {};
+    try {
+      const scope = a.scope === "global" ? "global" : "project";
+      const r = await m.store.save(scope, { name: str(a.name), description: str(a.description), type: str(a.type), body: str(a.body) });
+      this.emit({ t: "memory", name: str(a.name), scope: r.scope, updated: r.updated });
+      return `${r.updated ? "Updated" : "Saved"} memory "${str(a.name)}" (${r.scope}).`;
+    } catch (e) {
+      return `Error: ${(e as Error).message}`;
     }
   }
 
@@ -158,7 +216,26 @@ export class NativeEngine implements Engine {
     this.emit({ t: "usage", usage: { context: this.lastContext, window: this.o.window, output } });
   }
 
+  /** True once the environment's first-start steps have run. */
+  private ready = false;
+
   async send(text: string, attachments: Attachment[]) {
+    await this.loadMemory();
+    if (!this.ready && this.o.environment && this.o.envFirstRun) {
+      const ctl = (this.ctl = new AbortController());
+      try {
+        await this.o.environment.prepare(this.emit, ctl.signal);
+        this.ready = true;
+        this.emit({ t: "env_ready" });
+      } catch (e) {
+        this.ctl = null;
+        if (!ctl.signal.aborted) this.emit({ t: "error", kind: "provider", message: `Setting up the environment failed: ${(e as Error).message}` });
+        this.emit({ t: "done", reason: ctl.signal.aborted ? "interrupted" : "error" });
+        return;
+      }
+      this.ctl = null;
+    }
+    this.ready = true;
     // A carried-over thread that would not leave room for the turn is compacted first.
     if (this.o.window && this.lastContext / this.o.window >= this.o.compactAt) {
       await this.compact(true).catch((e) => this.emit({ t: "log", level: "warn", message: `compact before the turn failed: ${e}` }));
@@ -236,7 +313,7 @@ export class NativeEngine implements Engine {
     for await (const ch of this.model.stream({
       model: this.o.model,
       messages: this.history,
-      tools: TOOL_SPECS,
+      tools: this.toolList(),
       effort: this.o.effort,
       signal,
     })) {
@@ -283,6 +360,7 @@ export class NativeEngine implements Engine {
     const a = call.args ?? {};
     const root = this.o.root;
     if (call.name === "ask_user") return this.ask(call, signal);
+    if (call.name === MEMORY_TOOL.name) return this.saveMemory(call);
     const meta = STEP[call.name];
     if (!meta) return `Unknown tool ${call.name}. Use one of: ${TOOL_SPECS.map((t) => t.name).join(", ")}.`;
     const target = call.name === "run_command" ? str(a.command) : call.name === "grep" || call.name === "glob" ? str(a.pattern) : str(a.path);
@@ -295,16 +373,16 @@ export class NativeEngine implements Engine {
       if (call.name === "edit_file" || call.name === "write_file") {
         const plan =
           call.name === "edit_file"
-            ? { ...(await planEdit(root, a as never)), created: false }
-            : await planWrite(root, a as never);
+            ? { ...(await planEdit(root, a as never, this.fs)), created: false }
+            : await planWrite(root, a as never, this.fs);
         const detail = diffDetail(plan.rel, plan.before, plan.after, plan.created);
         if (this.policy.needsApproval(cls)) {
           const d = await this.askApproval("edit", `NovaCode wants to ${plan.created ? "create" : "edit"} \`${plan.rel}\``, detail, signal);
           this.emit({ t: "status", kind: meta.status, target });
           if (d === "deny") return this.denied(id, "Denied by the user. Do not retry this change; ask what they want instead.");
-          this.policy.remember(d, cls);
+          if (this.policy.remember(d, cls)) this.emit({ t: "remember", tool: "edit" });
         }
-        await commit(plan);
+        await commit(plan, this.fs);
         res = editResult(plan.rel, detail, plan.created ? "Created" : call.name === "edit_file" ? "Edited" : "Wrote");
       } else if (call.name === "run_command") {
         const cmd = str(a.command);
@@ -312,16 +390,16 @@ export class NativeEngine implements Engine {
           const d = await this.askApproval("command", `NovaCode wants to run \`${cmd}\``, { kind: "run", command: cmd, output: "", code: null }, signal);
           this.emit({ t: "status", kind: "run", target });
           if (d === "deny") return this.denied(id, "The user denied this command. Do not run it; carry on without it or ask.");
-          this.policy.remember(d, cls, cmd);
+          if (this.policy.remember(d, cls, cmd)) this.emit({ t: "remember", tool: "command", command: cmd });
         }
-        res = await runTool(root, { command: cmd, timeout_s: a.timeout_s as number | undefined }, signal, this.o.env);
+        res = await runTool(root, { command: cmd, timeout_s: a.timeout_s as number | undefined }, signal, this.environment.env, undefined, this.environment.spec);
         if (signal.aborted) {
           this.emit({ t: "step_end", id, ok: false, meta: "stopped", detail: res.detail });
           throw new Interrupted();
         }
-      } else if (call.name === "read_file") res = await readTool(root, a as never);
-      else if (call.name === "grep") res = await grepTool(root, a as never);
-      else res = await globTool(root, a as never);
+      } else if (call.name === "read_file") res = await readTool(root, a as never, this.fs);
+      else if (call.name === "grep") res = await grepTool(root, a as never, this.fs);
+      else res = await globTool(root, a as never, this.fs);
     } catch (e) {
       if (e instanceof Interrupted) {
         this.emit({ t: "step_end", id, ok: false, meta: "stopped" });

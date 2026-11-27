@@ -289,6 +289,9 @@ export function ApprovalCard(props: { title: string; tool: "edit" | "command"; d
         <button class="btn" onClick={() => props.onDecide("always")} title={props.tool === "command" ? "this exact command runs without asking until the chat is cleared" : "edits apply without asking until the chat is cleared"}>
           always for this session
         </button>
+        <button class="btn" onClick={() => props.onDecide("project")} title={props.tool === "command" ? "this exact command runs without asking in this project, in every session" : "edits apply without asking in this project, in every session"}>
+          always in this project
+        </button>
         <button class="btn" onClick={() => props.onDecide("deny")}>
           deny
         </button>

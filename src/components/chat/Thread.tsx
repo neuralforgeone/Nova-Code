@@ -40,6 +40,7 @@ export function layout(items: Item[]): Map<string, Pos> {
 }
 
 const SPIN = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏";
+const ENV_FAIL = "Setting up the environment failed:";
 const ERR_TITLE: Record<string, string> = {
   auth: "The provider rejected the key",
   rate: "Rate limited",
@@ -203,8 +204,8 @@ export function Thread(props: { chat: Chat; jump: (p: string, line: number) => v
             <Match when={it.k === "error" && it}>
               {(e) => (
                 <div class="errc" role="alert">
-                  <b>{ERR_TITLE[e().kind] ?? ERR_TITLE.internal}</b>
-                  <p>{e().message}</p>
+                  <b>{e().message.startsWith(ENV_FAIL) ? "Setting up the environment failed" : (ERR_TITLE[e().kind] ?? ERR_TITLE.internal)}</b>
+                  <p>{e().message.startsWith(ENV_FAIL) ? e().message.slice(ENV_FAIL.length).trim() : e().message}</p>
                   <Show when={e().kind === "auth"}>
                     <div class="acts">
                       <button class="btn" onClick={props.openProviders}>
@@ -216,7 +217,27 @@ export function Thread(props: { chat: Chat; jump: (p: string, line: number) => v
               )}
             </Match>
             <Match when={it.k === "note" && it}>
-              {(n) => <div class="note md" innerHTML={renderMarkdown(n().text)} />}
+              {(n) => (
+                <div class="note">
+                  <div class="md" innerHTML={renderMarkdown(n().text)} />
+                  <Show when={chat.thread().interrupted && chat.thread().items.at(-1) === n()}>
+                    <div class="acts">
+                      <button class="btn pri" onClick={() => void chat.continueRun()}>
+                        continue
+                      </button>
+                    </div>
+                  </Show>
+                </div>
+              )}
+            </Match>
+            <Match when={it.k === "memory" && it}>
+              {(m) => (
+                <div class="memchip" role="status">
+                  <span class="chip mem">
+                    ◇ memory {m().updated ? "updated" : "saved"} · {m().name} <span class="k">{m().scope}</span>
+                  </span>
+                </div>
+              )}
             </Match>
           </Switch>
         )}

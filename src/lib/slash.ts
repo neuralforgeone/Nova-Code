@@ -15,10 +15,11 @@ export const SLASH: readonly SlashCommand[] = [
   { name: "/model", desc: "pick a model" },
   { name: "/effort", desc: "set thinking effort: low, medium, high, xhigh, max" },
   { name: "/approvals", desc: "ask, auto edits or full auto" },
+  { name: "/remember", desc: "save a memory: /remember we deploy on Fridays" },
   { name: "/stop", desc: "interrupt the current run" },
   { name: "/help", desc: "list commands and shortcuts" },
-  { name: "/fork", desc: "copy this session and continue separately", later: "M3" },
-  { name: "/rewind", desc: "undo the last turn and its file changes", later: "M3" },
+  { name: "/fork", desc: "copy this session and continue separately", later: "M4" },
+  { name: "/rewind", desc: "undo the last turn and its file changes", later: "M4" },
   { name: "/review", desc: "review the current changes", later: "M4" },
   { name: "/goal", desc: "set a finish line", later: "M6" },
 ];

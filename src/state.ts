@@ -9,9 +9,12 @@ import { createEditorState } from "./editor/setup";
 import { CommandRegistry } from "./lib/commands";
 import { ask, confirmAction } from "./lib/dialog";
 import { workspaceApi } from "./lib/ipc";
-import { agentApi } from "./lib/agentapi";
-import type { AgentSettings } from "./lib/agentcfg";
-import { createChat } from "./lib/chat";
+import { agentApi, sessionApi } from "./lib/agentapi";
+import type { AgentSettings, MemorySettings } from "./lib/agentcfg";
+import type { EnvConfig } from "./lib/envcfg";
+import type { Approvals, Effort } from "../sidecar/protocol.ts";
+import { createProviders } from "./lib/providers";
+import { createSessions } from "./lib/sessions";
 import { SLASH } from "./lib/slash";
 import { STATUS_REPLAY } from "./lib/replay";
 import { basename } from "./lib/paths";
@@ -68,6 +71,8 @@ export function createAppState(store: SettingsStore) {
   const [chatMenu, setChatMenu] = createSignal<null | "model" | "agent" | "plus" | "ctx">(null);
   /** Chat takes the whole window (the expand button in the chat header). */
   const [chatFocus, setChatFocus] = createSignal(false);
+  /** The dashboard overlay. */
+  const [dashOpen, setDashOpen] = createSignal(false);
   // True once startup has reopened the last project (or found none), so the
   // first terminal starts in the project folder rather than the home folder.
   const [started, setStarted] = createSignal(false);
@@ -90,11 +95,45 @@ export function createAppState(store: SettingsStore) {
   // The editor view that shows the active file (set by EditorArea).
   let editorView: EditorView | null = null;
 
-  const chat = createChat({
-    api: agentApi(),
+  // The open project (repo root). The workspace shows the current session's
+  // folder, which is a worktree of it for worktree sessions.
+  const [projectRoot, setProjectRoot] = createSignal<string | null>(null);
+  const dirKey = (p: string) => p.replace(/[\\/]+$/, "").replace(/\\/g, "/").toLowerCase();
+  const sameDir = (a: string, b: string) => dirKey(a) === dirKey(b);
+
+  const aapi = agentApi();
+  const setAgent = (a: AgentSettings) => update({ agent: a });
+  const providers = createProviders({ api: aapi, agent: () => settings().agent, setAgent, onChanged: () => sessions.restartAll() });
+
+  /** Shows a session's folder in the Explorer, editor and Changes. */
+  async function showFolder(folder: string) {
+    const cur = ws.project()?.root;
+    if (cur && sameDir(cur, folder)) return;
+    if (ws.project() && !(await settleDirty(ws.dirtyPaths(), "Switching sessions"))) return;
+    saveSession();
+    saveTabs = false;
+    try {
+      await ws.openProject(folder);
+      const saved = settings().sessions[folder];
+      if (saved) await ws.restoreSession(saved).catch(() => {});
+    } finally {
+      saveTabs = true;
+    }
+  }
+
+  const sessions = createSessions({
+    api: aapi,
+    sapi: sessionApi(),
+    providers,
     agent: () => settings().agent,
-    setAgent: (a: AgentSettings) => update({ agent: a }),
-    root: () => ws.project()?.root ?? null,
+    setAgent,
+    environments: () => settings().environments,
+    defaultEnv: () => settings().defaultEnv,
+    project: () => projectRoot(),
+    showFolder,
+    toast,
+    ask: (title, body, options) => ask({ title, body, cancelId: "cancel", options }),
+    onRemove: (id) => terms.dropGroup(id),
     fileText: async (rel) => {
       const open = ws.docText(rel);
       if (open !== undefined) return open;
@@ -104,7 +143,6 @@ export function createAppState(store: SettingsStore) {
         return null;
       }
     },
-    toast,
     ui: {
       openModelPicker: () => setChatMenu("model"),
       openApprovals: () => setChatMenu("agent"),
@@ -113,13 +151,17 @@ export function createAppState(store: SettingsStore) {
         setSettingsOpen(true);
       },
       openHelp: () =>
-        chat.note(
+        chat()?.note(
           "**Commands**\n" +
             SLASH.map((c) => `- \`${c.name}\` ${c.desc}${c.later ? ` (arrives in ${c.later})` : ""}`).join("\n") +
             "\n\nType **@** to attach a project file. **Enter** sends, **shift enter** adds a line, **esc** stops a run.",
         ),
     },
   });
+
+  /** The current session's chat (the chat column shows it). */
+  const chat = () => sessions.current();
+  const sessionsLoaded = sessions.load();
 
   const terms = createTerminals({
     scrollback: () => settings().terminal.scrollback,
@@ -128,6 +170,29 @@ export function createAppState(store: SettingsStore) {
     look: () => look(),
     onError: toast,
   });
+
+  const termFolders = new Map<string, string>();
+  // Terminals follow the current session: its own tabs, started in its folder
+  // with its environment's variables (secrets are added by the Rust core).
+  createEffect(
+    on(
+      () => {
+        const m = sessions.currentMeta();
+        return m ? `${m.id}|${m.folder}|${m.envId}` : "";
+      },
+      () => {
+        const m = sessions.currentMeta();
+        if (!m) return;
+        const e = settings().environments.find((x) => x.id === m.envId);
+        // The session moved into its new worktree: its old shells were in the project folder.
+        const moved = termFolders.get(m.id) !== undefined && termFolders.get(m.id) !== m.folder;
+        termFolders.set(m.id, m.folder);
+        if (moved) terms.dropGroup(m.id);
+        terms.setGroup(m.id, { cwd: m.folder, vars: e?.vars, envId: e?.id, secrets: e?.secrets });
+        if (layout().bottomOpen && settings().bottomTab === "terminal" && !terms.tabs().length) queueMicrotask(() => terms.create());
+      },
+    ),
+  );
 
   /** Asks before dropping unsaved edits. Returns false when the user cancels. */
   async function settleDirty(paths: string[], verb: string): Promise<boolean> {
@@ -167,12 +232,15 @@ export function createAppState(store: SettingsStore) {
     saveSession();
     saveTabs = false;
     try {
+      await sessionsLoaded;
       const info = await ws.openProject(path);
-      void chat.openProject(info.root);
+      setProjectRoot(info.root);
       update({ recentProjects: pushRecent(settings().recentProjects, info.root) });
       if (!info.watching) toast("Live updates are off for this folder; use refresh in the Explorer");
       const saved = settings().sessions[info.root];
       if (saved) await ws.restoreSession(saved).catch((e) => console.error("novacode: could not restore tabs", e));
+      saveTabs = true;
+      await sessions.openProject(info.root);
       return true;
     } catch (e) {
       toast(e instanceof Error ? e.message : String(e));
@@ -218,6 +286,25 @@ export function createAppState(store: SettingsStore) {
       if (patch.fontFamily !== undefined) terms.setFont(settings().terminal.fontFamily);
     },
     setDiffLayout: (v: DiffLayout) => update({ diffLayout: v }),
+    setEnvironments: (envs: EnvConfig[]) => update({ environments: envs }),
+    setDefaultEnv: (id: string) => update({ defaultEnv: id }),
+    setMemory: (m: MemorySettings) => {
+      update({ agent: { ...settings().agent, memory: m } });
+      sessions.restartAll();
+    },
+    /** Global agent settings; every session's running engine gets them too. */
+    setApprovals: (v: Approvals) => {
+      update({ agent: { ...settings().agent, approvals: v } });
+      for (const m of sessions.list()) sessions.chat(m.id)?.setApprovals(v);
+    },
+    setEffort: (v: Effort) => {
+      update({ agent: { ...settings().agent, effort: v } });
+      for (const m of sessions.list()) sessions.chat(m.id)?.setEffort(v);
+    },
+    setCompactAt: (v: number) => {
+      update({ agent: { ...settings().agent, compactAt: v } });
+      for (const m of sessions.list()) sessions.chat(m.id)?.setCompactAt(v);
+    },
     openFolder: async () => {
       try {
         const path = await ws.api.pickFolder();
@@ -232,14 +319,14 @@ export function createAppState(store: SettingsStore) {
       if (!(await settleDirty(ws.dirtyPaths(), "Closing the project"))) return;
       saveSession();
       saveTabs = false;
-      await chat.openProject(null);
+      setProjectRoot(null);
       await ws.closeProject();
     },
     /** Before the window closes: offers to save unsaved files; false cancels the close. */
     mayQuit: async () => {
       if (!(await settleDirty(ws.dirtyPaths(), "Closing NovaCode"))) return false;
       saveSession(); // cursor lines as they are now; the store flushes right after
-      await chat.save();
+      await Promise.all([sessions.save(), ...sessions.list().map((m) => sessions.chat(m.id)?.save())]);
       return true;
     },
     closeTab: async (id: string) => {
@@ -356,10 +443,13 @@ export function createAppState(store: SettingsStore) {
             id: "dev.replayStatus",
             title: "Developer: replay status states (subagent, browser, setup)",
             keywords: "agent demo animation",
-            run: () => chat.replay(STATUS_REPLAY, 1600),
+            run: () => chat()?.replay(STATUS_REPLAY, 1600),
           },
         ]
       : []),
+    { id: "session.new", title: "New session", keywords: "chat agent worktree", run: () => void sessions.newSession() },
+    { id: "dashboard.open", title: "Open dashboard", keywords: "sessions overview waiting", run: () => setDashOpen(true) },
+    { id: "mini.open", title: "Open mini chat", keywords: "pop out window always on top", run: () => void import("./lib/agentapi").then((m) => m.envApi.miniOpen()) },
     { id: "git.refresh", title: "Refresh git status", keywords: "changes reload", run: () => void ws.refreshStatus() },
     { id: "explorer.collapse", title: "Collapse folders in Explorer", keywords: "tree", run: ws.collapseAll },
     ...(["sessions", "explorer", "changes"] as const).map((v) => ({
@@ -407,6 +497,22 @@ export function createAppState(store: SettingsStore) {
     chatFocus,
     setChatFocus,
     chat,
+    dashOpen,
+    setDashOpen,
+    /** Opens the always-on-top mini chat window. */
+    openMini: async () => {
+      try {
+        const { envApi } = await import("./lib/agentapi");
+        await envApi.miniOpen();
+      } catch (e) {
+        toast(e instanceof Error ? e.message : String(e));
+      }
+    },
+    providers,
+    sessions,
+    projectRoot,
+    /** Starts receiving agent events for every session. */
+    listenAgent: () => aapi.attach(sessions.dispatch),
     started,
     setStarted,
     ws,

@@ -106,15 +106,51 @@ export function globToRegExp(glob: string): RegExp {
   return new RegExp(g.includes("/") ? `^${re}$` : `^(?:.*/)?${re}$`);
 }
 
-async function readText(abs: string): Promise<string> {
-  const s = await stat(abs).catch(() => null);
-  if (!s) throw new ToolError("file not found");
-  if (s.isDirectory()) throw new ToolError("that is a folder, not a file");
-  if (s.size > MAX_FILE) throw new ToolError("file is larger than 2 MB");
-  const buf = await readFile(abs);
-  if (buf.subarray(0, 8000).includes(0)) throw new ToolError("binary file");
-  return buf.toString("utf8").replace(/^\uFEFF/, "");
+/**
+ * Where the file tools read and write. Local folders use the file system;
+ * an SSH environment uses commands on the remote host (see env.ts).
+ */
+export interface Fs {
+  /** Raw text (BOM and line endings as stored). Throws ToolError when missing or binary. */
+  read(rel: string): Promise<string>;
+  /** Raw text, or null when the file does not exist. */
+  tryRead(rel: string): Promise<string | null>;
+  write(rel: string, raw: string): Promise<void>;
+  /** Project files, relative and forward-slash. */
+  list(): Promise<string[]>;
 }
+
+export function localFs(root: string): Fs {
+  const read = async (rel: string) => {
+    const abs = path.join(root, rel);
+    const s = await stat(abs).catch(() => null);
+    if (!s) throw new ToolError("file not found");
+    if (s.isDirectory()) throw new ToolError("that is a folder, not a file");
+    if (s.size > MAX_FILE) throw new ToolError("file is larger than 2 MB");
+    const buf = await readFile(abs);
+    if (buf.subarray(0, 8000).includes(0)) throw new ToolError("binary file");
+    return buf.toString("utf8");
+  };
+  return {
+    read,
+    tryRead: async (rel) => {
+      try {
+        return await read(rel);
+      } catch (e) {
+        if (e instanceof ToolError && e.message === "file not found") return null;
+        throw e;
+      }
+    },
+    write: async (rel, raw) => {
+      const abs = path.join(root, rel);
+      await mkdir(path.dirname(abs), { recursive: true });
+      await writeFile(abs, raw, "utf8");
+    },
+    list: () => listFiles(root),
+  };
+}
+
+const stripBom = (s: string) => s.replace(/^\uFEFF/, "");
 
 export interface ToolResult {
   /** What goes back to the model. */
@@ -125,9 +161,9 @@ export interface ToolResult {
   detail?: StepDetail;
 }
 
-export async function readTool(root: string, a: { path: string; offset?: number; limit?: number }): Promise<ToolResult> {
-  const { rel, abs } = projectPath(root, a.path);
-  const lines = splitLines(await readText(abs));
+export async function readTool(root: string, a: { path: string; offset?: number; limit?: number }, fs: Fs = localFs(root)): Promise<ToolResult> {
+  const { rel } = projectPath(root, a.path);
+  const lines = splitLines(stripBom(await fs.read(rel)));
   const start = Math.max(1, Math.floor(a.offset ?? 1));
   const count = Math.min(2000, Math.max(1, Math.floor(a.limit ?? 2000)));
   const slice = lines.slice(start - 1, start - 1 + count);
@@ -144,11 +180,11 @@ export async function readTool(root: string, a: { path: string; offset?: number;
 export async function planEdit(
   root: string,
   a: { path: string; old_string: string; new_string: string; replace_all?: boolean },
+  fs: Fs = localFs(root),
 ): Promise<{ rel: string; abs: string; before: string; after: string; eol: string; bom: boolean }> {
   const { rel, abs } = projectPath(root, a.path);
-  const raw = await readFile(abs, "utf8").catch(() => {
-    throw new ToolError("file not found; use write_file to create it");
-  });
+  const raw = await fs.tryRead(rel);
+  if (raw === null) throw new ToolError("file not found; use write_file to create it");
   const bom = raw.startsWith("\uFEFF");
   const eol = raw.includes("\r\n") ? "\r\n" : "\n";
   const before = raw.replace(/^\uFEFF/, "").replace(/\r\n/g, "\n");
@@ -162,9 +198,9 @@ export async function planEdit(
   return { rel, abs, before, after, eol, bom };
 }
 
-export async function planWrite(root: string, a: { path: string; content: string }) {
+export async function planWrite(root: string, a: { path: string; content: string }, fs: Fs = localFs(root)) {
   const { rel, abs } = projectPath(root, a.path);
-  const existing = await readFile(abs, "utf8").catch(() => null);
+  const existing = await fs.tryRead(rel).catch(() => null);
   const eol = existing?.includes("\r\n") ? "\r\n" : "\n";
   const before = existing === null ? "" : existing.replace(/^\uFEFF/, "").replace(/\r\n/g, "\n");
   const after = String(a.content ?? "").replace(/\r\n/g, "\n");
@@ -177,11 +213,15 @@ export function diffDetail(rel: string, before: string, after: string, created: 
 }
 
 /** Writes planned text back with the file's own line endings and BOM. */
-export async function commit(p: { abs: string; after: string; eol: string; bom: boolean }) {
+export async function commit(p: { rel: string; abs: string; after: string; eol: string; bom: boolean }, fs?: Fs) {
+  if (fs) return fs.write(p.rel, rawOf(p));
   await mkdir(path.dirname(p.abs), { recursive: true });
-  const body = p.eol === "\r\n" ? p.after.replace(/\n/g, "\r\n") : p.after;
-  await writeFile(p.abs, (p.bom ? "\uFEFF" : "") + body, "utf8");
+  await writeFile(p.abs, rawOf(p), "utf8");
 }
+
+/** The planned text with the file's own line endings and BOM. */
+export const rawOf = (p: { after: string; eol: string; bom: boolean }) =>
+  (p.bom ? "\uFEFF" : "") + (p.eol === "\r\n" ? p.after.replace(/\n/g, "\r\n") : p.after);
 
 const diffMeta = (d: StepDetail) =>
   d.kind === "diff" ? [d.added ? `+${d.added}` : "", d.removed ? `−${d.removed}` : ""].filter(Boolean).join(" ") || "no change" : "";
@@ -190,7 +230,7 @@ export function editResult(rel: string, d: StepDetail, verb: string): ToolResult
   return { content: `${verb} ${rel}`, ok: true, meta: diffMeta(d), detail: d };
 }
 
-export async function grepTool(root: string, a: { pattern: string; path?: string; glob?: string; ignore_case?: boolean }): Promise<ToolResult> {
+export async function grepTool(root: string, a: { pattern: string; path?: string; glob?: string; ignore_case?: boolean }, fs: Fs = localFs(root)): Promise<ToolResult> {
   let re: RegExp;
   try {
     re = new RegExp(String(a.pattern), a.ignore_case ? "i" : "");
@@ -199,14 +239,14 @@ export async function grepTool(root: string, a: { pattern: string; path?: string
   }
   const base = a.path ? projectPath(root, a.path).rel : "";
   const only = a.glob ? globToRegExp(a.glob) : null;
-  const files = (await listFiles(root)).filter((f) => (!base || f === base || f.startsWith(`${base}/`)) && (!only || only.test(f)));
+  const files = (await fs.list()).filter((f) => (!base || f === base || f.startsWith(`${base}/`)) && (!only || only.test(f)));
   const matches: Match[] = [];
   const LIMIT = 200;
   let truncated = false;
   for (const f of files) {
     let text: string;
     try {
-      text = await readText(path.join(root, f));
+      text = stripBom(await fs.read(f));
     } catch {
       continue;
     }
@@ -230,9 +270,9 @@ export async function grepTool(root: string, a: { pattern: string; path?: string
   };
 }
 
-export async function globTool(root: string, a: { pattern: string }): Promise<ToolResult> {
+export async function globTool(root: string, a: { pattern: string }, fs: Fs = localFs(root)): Promise<ToolResult> {
   const re = globToRegExp(String(a.pattern));
-  const all = (await listFiles(root)).filter((f) => re.test(f));
+  const all = (await fs.list()).filter((f) => re.test(f));
   const paths = all.slice(0, 500);
   return {
     content: paths.length ? paths.join("\n") : "no files match",
@@ -278,29 +318,33 @@ export function runTool(
   signal: AbortSignal,
   env: NodeJS.ProcessEnv,
   onOutput?: (chunk: string) => void,
+  /** How to start the command; the local shell when absent (see env.ts for containers and SSH). */
+  spec?: (cmd: string) => { exe: string; args: string[]; input?: string },
 ): Promise<ToolResult> {
   const command = String(a.command ?? "").trim();
   if (!command) return Promise.reject(new ToolError("command is empty"));
   const sh = shellFor();
+  const how = spec ? spec(command) : { exe: sh.exe, args: sh.args(command) };
   const timeout = Math.min(1800, Math.max(5, a.timeout_s ?? 600)) * 1000;
   return new Promise((resolve) => {
     let out = "";
     let capped = false;
-    const child = spawn(sh.exe, sh.args(command), {
+    const child = spawn(how.exe, how.args, {
       cwd: root,
       env: { ...env, CARGO_TERM_COLOR: "never", NO_COLOR: "1", TERM: "dumb" },
       windowsHide: true,
       detached: process.platform !== "win32",
-      stdio: ["ignore", "pipe", "pipe"],
+      stdio: [how.input !== undefined ? "pipe" : "ignore", "pipe", "pipe"],
     });
+    if (how.input !== undefined) child.stdin?.end(how.input);
     const add = (b: Buffer) => {
       const s = b.toString("utf8");
       onOutput?.(s);
       if (out.length < OUT_CAP) out += s;
       else capped = true;
     };
-    child.stdout.on("data", add);
-    child.stderr.on("data", add);
+    child.stdout?.on("data", add);
+    child.stderr?.on("data", add);
     let killedBy: "stop" | "timeout" | null = null;
     const stop = () => {
       killedBy = "stop";

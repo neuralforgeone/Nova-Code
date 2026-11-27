@@ -1,8 +1,11 @@
-// Right column: the chat header band, the thread, the live status line and the
-// composer. The agent itself runs in the sidecar (src/lib/chat.ts).
+// Right column: the chat header band, the thread, the live status line, the
+// environment bar (new sessions) and the composer, for the current session.
+// The agent itself runs in the sidecar (src/lib/chat.ts).
 
-import { Show, createEffect, on, onCleanup, onMount, type JSX } from "solid-js";
-import { titleOf } from "../lib/thread";
+import { For, Show, createEffect, createSignal, on, onCleanup, onMount, type JSX } from "solid-js";
+import type { Chat as ChatStore } from "../lib/chat";
+import { ENV_TYPES } from "../lib/envcfg";
+import type { SessionMeta } from "../lib/sessions";
 import type { AppState } from "../state";
 import { Composer } from "./chat/Composer";
 import { StatusLine } from "./chat/StatusLine";
@@ -11,7 +14,35 @@ import { Icon } from "./Icon";
 
 export function Chat(props: { app: AppState }): JSX.Element {
   const app = props.app;
-  const chat = app.chat;
+  return (
+    <Show
+      when={app.chat()}
+      keyed
+      fallback={
+        <div class="chatcol">
+          <div class="empty">
+            <b>{app.projectRoot() ? "No session" : "No project open"}</b>
+            {app.projectRoot() ? "Start a session with New session (ctrl n)." : "Open a folder to start a session."}
+            <Show when={app.projectRoot()}>
+              <div style={{ "margin-top": "10px" }}>
+                <button class="btn pri" onClick={() => void app.sessions.newSession()}>
+                  new session
+                </button>
+              </div>
+            </Show>
+          </div>
+        </div>
+      }
+    >
+      {(chat) => <ChatView app={app} chat={chat} />}
+    </Show>
+  );
+}
+
+function ChatView(props: { app: AppState; chat: ChatStore }): JSX.Element {
+  const app = props.app;
+  const chat = props.chat;
+  const meta = () => app.sessions.meta(chat.sid);
   let host!: HTMLDivElement;
   const thread = () => host?.querySelector(".thread") as HTMLElement | null;
 
@@ -39,7 +70,7 @@ export function Chat(props: { app: AppState }): JSX.Element {
   // esc stops a run, unless something else on screen wants the key.
   const onKey = (e: KeyboardEvent) => {
     if (e.key !== "Escape" || e.defaultPrevented || !chat.thread().running) return;
-    if (app.paletteOpen() || app.settingsOpen() || app.findOpen() || app.chatMenu()) return;
+    if (app.paletteOpen() || app.settingsOpen() || app.findOpen() || app.chatMenu() || app.dashOpen()) return;
     if ((e.target as HTMLElement)?.closest?.(".xterm, .cm-editor, [role=dialog]")) return;
     e.preventDefault();
     void chat.interrupt();
@@ -47,15 +78,20 @@ export function Chat(props: { app: AppState }): JSX.Element {
   onMount(() => {
     document.addEventListener("keydown", onKey);
     thread()?.addEventListener("scroll", onScroll, { passive: true });
+    requestAnimationFrame(() => {
+      const t = thread();
+      if (t) t.scrollTop = t.scrollHeight;
+    });
   });
   onCleanup(() => document.removeEventListener("keydown", onKey));
 
   const cur = () => chat.current();
+  const fresh = () => !chat.thread().items.some((i) => i.k === "user");
   return (
     <div class="chatcol" ref={host}>
       <div class="sky">
         <div class="chath">
-          <button class="ib" disabled aria-label="pop out as mini chat" title="pop out as mini chat (arrives in M3)">
+          <button class="ib" aria-label="pop out as mini chat" title="pop out as mini chat" onClick={() => void app.openMini()}>
             <Icon name="popout" />
           </button>
           <button
@@ -69,8 +105,9 @@ export function Chat(props: { app: AppState }): JSX.Element {
           </button>
         </div>
         <div class="skytext">
-          <h1>{titleOf(chat.thread().items)}</h1>
-          <div class="meta">
+          <h1>{meta()?.title ?? "New session"}</h1>
+          {/* One row that truncates: model, effort, approvals, environment, branch. */}
+          <div class="meta one">
             <Show
               when={cur()}
               fallback={
@@ -96,17 +133,131 @@ export function Chat(props: { app: AppState }): JSX.Element {
                 </>
               )}
             </Show>
-            <Show when={app.ws.branch()}>
-              <span>
-                branch <b>{app.ws.branch()}</b>
-              </span>
+            <Show when={meta()}>
+              {(m) => (
+                <span>
+                  {ENV_TYPES[m().envType][0].toLowerCase()} <b>{m().envName === ENV_TYPES[m().envType][0] ? "" : m().envName}</b>
+                </span>
+              )}
+            </Show>
+            <Show when={meta()?.branch ?? app.ws.branch()}>
+              {(b) => (
+                <span>
+                  branch <b>{b()}</b>
+                </span>
+              )}
             </Show>
           </div>
         </div>
       </div>
       <Thread chat={chat} jump={jump} openProviders={() => app.actions.openSettings("providers")} />
       <StatusLine status={chat.thread().status} tokens={chat.thread().tokens} mine={chat.thread().running} />
-      <Composer app={app} />
+      <Show when={fresh() && meta()}>{(m) => <EnvBar app={app} meta={m()} />}</Show>
+      <Composer app={app} chat={chat} />
     </div>
+  );
+}
+
+/** "run in [environment ▾] from [base branch ▾]" above a new session's composer. */
+function EnvBar(props: { app: AppState; meta: SessionMeta }): JSX.Element {
+  const app = props.app;
+  const [menu, setMenu] = createSignal<null | "env" | "base">(null);
+  const [branches, setBranches] = createSignal<{ branches: string[]; current: string | null; default: string | null } | null>(null);
+  let envBtn!: HTMLButtonElement;
+  let baseBtn!: HTMLButtonElement;
+  const m = () => props.meta;
+  const local = () => m().envType === "local" || m().envType === "ssh";
+  const base = () => m().base ?? branches()?.default ?? branches()?.current ?? "main";
+  onMount(() => {
+    void import("../lib/agentapi").then(({ sessionApi }) =>
+      sessionApi()
+        .branches(m().project)
+        .then(setBranches)
+        .catch(() => setBranches({ branches: [], current: null, default: null })),
+    );
+  });
+  const place = (pop: HTMLElement, anchor: HTMLElement) => {
+    const r = anchor.getBoundingClientRect();
+    pop.style.left = `${Math.max(8, Math.min(innerWidth - 340, r.left))}px`;
+    pop.style.bottom = `${innerHeight - r.top + 6}px`;
+  };
+  const close = (e: MouseEvent) => {
+    if (!(e.target as HTMLElement).closest?.(".envpop,.envbar")) setMenu(null);
+  };
+  onMount(() => document.addEventListener("mousedown", close, true));
+  onCleanup(() => document.removeEventListener("mousedown", close, true));
+  return (
+    <>
+      <div class="envbar" role="group" aria-label="environment for this session">
+        <span class="k">run in</span>
+        <button type="button" class="csel" ref={envBtn} aria-haspopup="true" aria-expanded={menu() === "env"} onClick={() => setMenu(menu() === "env" ? null : "env")}>
+          <span>{m().envName}</span>
+          <Icon name="chev" size={12} />
+        </button>
+        <Show when={!local()}>
+          <span class="k">from</span>
+          <button type="button" class="csel" ref={baseBtn} aria-haspopup="true" aria-expanded={menu() === "base"} onClick={() => setMenu(menu() === "base" ? null : "base")}>
+            <span>{base()}</span>
+            <Icon name="chev" size={12} />
+          </button>
+        </Show>
+        <span class="k envbr">{local() ? (m().envType === "ssh" ? "runs on the SSH host" : "works on your current branch") : "branch named from your first message"}</span>
+      </div>
+      <Show when={menu() === "env"}>
+        <div class="pop menu envpop" ref={(el) => requestAnimationFrame(() => place(el, envBtn))} role="menu" aria-label="environment">
+          <div class="h">run this session in</div>
+          <For each={app.settings().environments}>
+            {(e) => (
+              <button
+                class="it2"
+                role="menuitemradio"
+                aria-checked={e.id === m().envId}
+                onClick={() => {
+                  app.sessions.setEnv(m().id, e.id);
+                  setMenu(null);
+                }}
+              >
+                <span>
+                  {e.name}
+                  <span class="envtype">{ENV_TYPES[e.type][0]}</span>
+                </span>
+                <span class="k">{ENV_TYPES[e.type][1]}</span>
+              </button>
+            )}
+          </For>
+          <hr />
+          <button
+            class="it2"
+            onClick={() => {
+              setMenu(null);
+              app.actions.openSettings("envs");
+            }}
+          >
+            Manage environments…
+          </button>
+        </div>
+      </Show>
+      <Show when={menu() === "base"}>
+        <div class="pop menu envpop" ref={(el) => requestAnimationFrame(() => place(el, baseBtn))} role="menu" aria-label="base branch">
+          <div class="h">start from</div>
+          <For each={branches()?.branches ?? []} fallback={<div class="h">No branches found.</div>}>
+            {(b) => (
+              <button
+                class="it2"
+                role="menuitemradio"
+                aria-checked={b === base()}
+                onClick={() => {
+                  app.sessions.setBase(m().id, b);
+                  setMenu(null);
+                }}
+              >
+                {b}
+                <span class="k">{b === branches()?.default ? "default branch" : b === branches()?.current ? "the project's current branch" : ""}</span>
+              </button>
+            )}
+          </For>
+        </div>
+      </Show>
+    </>
   );
 }

@@ -3,6 +3,8 @@
 
 import { OllamaModel, OpenAIModel, listModels } from "./adapters.ts";
 import { errorKind, type Engine } from "./engine.ts";
+import { makeEnvironment } from "./env.ts";
+import { fromRemember, memoryFor } from "./memory.ts";
 import { listMuseModels, MuseEngine } from "./muse.ts";
 import { NativeEngine } from "./native.ts";
 import type { AgentCommand, AgentEvent, StartOptions } from "./protocol.ts";
@@ -11,7 +13,7 @@ import { SCRIPTED_MODELS, ScriptedModel } from "./scripted.ts";
 export type Out = (sid: string, e: AgentEvent) => void;
 
 /** Commands run with the sidecar's own environment, which the core already cleaned. */
-const commandEnv = (): NodeJS.ProcessEnv => {
+export const commandEnv = (): NodeJS.ProcessEnv => {
   const env = { ...process.env };
   delete env.NOVA_DATA_DIR;
   delete env.NOVA_DEV;
@@ -19,8 +21,21 @@ const commandEnv = (): NodeJS.ProcessEnv => {
 };
 
 export function makeEngine(o: StartOptions, emit: (e: AgentEvent) => void): Promise<Engine> | Engine {
+  const remote = o.env?.type === "container" || o.env?.type === "ssh";
   const native = (model: ConstructorParameters<typeof NativeEngine>[0]) =>
-    new NativeEngine(model, { ...o, env: commandEnv(), history: (o.resume as { native?: never[] } | undefined)?.native }, emit);
+    new NativeEngine(
+      model,
+      {
+        ...o,
+        env: commandEnv(),
+        history: (o.resume as { native?: never[] } | undefined)?.native,
+        environment: makeEnvironment(o.env?.type === "ssh" ? (o.env.ssh?.folder ?? o.root) : o.root, o.env, commandEnv()),
+        envFirstRun: o.env?.firstRun ?? false,
+        memory: memoryFor(o),
+        allow: o.allow,
+      },
+      emit,
+    );
   switch (o.provider.kind) {
     case "scripted":
       return native(new ScriptedModel({ pace: Number(process.env.NOVA_SCRIPT_PACE ?? 35) }));
@@ -30,12 +45,17 @@ export function makeEngine(o: StartOptions, emit: (e: AgentEvent) => void): Prom
     case "ollama":
       return native(new OllamaModel(o.provider.baseUrl ?? "http://localhost:11434", o.window));
     case "muse":
+      if (remote) throw new Error(REMOTE_ONLY_NATIVE);
       return new MuseEngine(o, emit);
     case "anthropic":
+      if (remote) throw new Error(REMOTE_ONLY_NATIVE);
       // Loaded only when used: the SDK is large.
       return import("./sdk.ts").then((m) => new m.SdkEngine(o, emit));
   }
 }
+
+export const REMOTE_ONLY_NATIVE =
+  "Dev container and SSH sessions run on NovaCode's own agent loop in this build (OpenAI-compatible, Ollama, LM Studio). Pick one of those models, or run this session in a worktree.";
 
 export class Session {
   private sid: string;
@@ -44,6 +64,8 @@ export class Session {
   private busy: Promise<void> | null = null;
   /** Settles when the latest `start` has its engine (commands after it wait). */
   private ready: Promise<void> = Promise.resolve();
+  /** Options of the latest start (memory switches for /remember). */
+  private opts: StartOptions | null = null;
 
   constructor(sid: string, out: Out) {
     this.sid = sid;
@@ -59,6 +81,7 @@ export class Session {
         this.engine = null;
         const { c: _c, ...o } = cmd;
         void _c;
+        this.opts = o;
         this.ready = (async () => {
           try {
             this.engine = await makeEngine(o, this.emit);
@@ -112,6 +135,21 @@ export class Session {
         return this.engine?.clear();
       case "close":
         return this.close();
+      case "remember": {
+        await this.ready;
+        const m = this.opts ? memoryFor(this.opts) : undefined;
+        if (!m?.write) {
+          this.emit({ t: "error", kind: "internal", message: "Memory is off or read-only for this session, so nothing was saved." });
+          return;
+        }
+        try {
+          const r = await m.store.save(this.opts?.memory?.project ? "project" : "global", fromRemember(cmd.text));
+          this.emit({ t: "memory", name: fromRemember(cmd.text).name, scope: r.scope, updated: r.updated });
+        } catch (e) {
+          this.emit({ t: "error", kind: "internal", message: (e as Error).message });
+        }
+        return;
+      }
       case "listModels": {
         const p = cmd.provider;
         try {

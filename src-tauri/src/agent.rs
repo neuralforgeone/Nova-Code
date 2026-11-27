@@ -18,20 +18,21 @@ use std::sync::{Arc, Mutex};
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, State};
 
-use crate::secrets::{Keychain, SecretStore};
+use crate::secrets::{account, env_account, Keychain, SecretStore};
 use crate::util::quiet_command;
 
 /// Commands the sidecar understands; anything else is refused here.
-const COMMANDS: &[&str] = &["start", "send", "interrupt", "approve", "answer", "set", "compact", "clear", "close", "listModels"];
+const COMMANDS: &[&str] = &["start", "send", "interrupt", "approve", "answer", "set", "compact", "clear", "close", "listModels", "remember"];
 
 /// Provider kinds that take an API key.
 fn needs_key(kind: &str) -> bool {
     matches!(kind, "anthropic" | "openai")
 }
 
-/// Checks a UI command, drops any key the UI put in it, and fills in the
-/// provider's key from `secrets`. Returns the line to write and the key used.
-pub fn prepare(mut cmd: Value, secrets: &dyn SecretStore) -> Result<(String, Option<String>), String> {
+/// Checks a UI command, drops any key or secret value the UI put in it, and
+/// fills in the provider's key and the environment's secret variables from
+/// `secrets`. Returns the line to write and every secret it added.
+pub fn prepare(mut cmd: Value, secrets: &dyn SecretStore) -> Result<(String, Vec<String>), String> {
     let obj = cmd.as_object_mut().ok_or("command is not an object")?;
     match obj.get("sid") {
         Some(Value::String(s)) if !s.is_empty() && s.len() <= 128 => {}
@@ -41,21 +42,37 @@ pub fn prepare(mut cmd: Value, secrets: &dyn SecretStore) -> Result<(String, Opt
     if !COMMANDS.contains(&c.as_str()) {
         return Err(format!("unknown agent command {c:?}"));
     }
-    let mut used = None;
+    let mut used: Vec<String> = Vec::new();
     if let Some(p) = obj.get_mut("provider").and_then(Value::as_object_mut) {
         p.remove("key");
         if c == "start" || c == "listModels" {
             let id = p.get("id").and_then(Value::as_str).unwrap_or_default().to_string();
             let kind = p.get("kind").and_then(Value::as_str).unwrap_or_default().to_string();
             if needs_key(&kind) {
-                if let Some(k) = secrets.get(&id)? {
+                if let Some(k) = secrets.get(&account(&id)?)? {
                     p.insert("key".into(), Value::String(k.clone()));
-                    used = Some(k);
+                    used.push(k);
                 } else if kind == "anthropic" {
                     // No key, no Anthropic turn: never fall back to any other login.
                     return Err("No API key is stored for this provider. Add one in Settings › Providers.".into());
                 }
             }
+        }
+    }
+    // Environment secrets: the UI names them, the core fills in the values.
+    if let Some(env) = obj.get_mut("env").and_then(Value::as_object_mut) {
+        env.remove("secretValues");
+        if c == "start" {
+            let id = env.get("id").and_then(Value::as_str).unwrap_or_default().to_string();
+            let names: Vec<String> = env.get("secrets").and_then(Value::as_array).map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect()).unwrap_or_default();
+            let mut vals = serde_json::Map::new();
+            for n in names {
+                if let Some(v) = secrets.get(&env_account(&id, &n)?)? {
+                    vals.insert(n, Value::String(v.clone()));
+                    used.push(v);
+                }
+            }
+            env.insert("secretValues".into(), Value::Object(vals));
         }
     }
     Ok((serde_json::to_string(&cmd).map_err(|e| e.to_string())?, used))
@@ -170,11 +187,13 @@ impl Agent {
 
     /// Writes one command, starting (or restarting) the sidecar when needed.
     pub fn send(&self, app: &AppHandle, cmd: Value) -> Result<(), String> {
-        let (line, key) = prepare(cmd, &Keychain)?;
-        if let Some(k) = key {
+        let (line, used) = prepare(cmd, &Keychain)?;
+        {
             let mut ks = self.keys.lock().unwrap();
-            if !ks.contains(&k) {
-                ks.push(k);
+            for k in used {
+                if !ks.contains(&k) {
+                    ks.push(k);
+                }
             }
         }
         let mut guard = self.proc.lock().unwrap();
@@ -226,17 +245,17 @@ pub async fn agent_send(app: AppHandle, cmd: Value) -> Result<(), String> {
 
 #[tauri::command]
 pub async fn secret_set(provider: String, key: String) -> Result<(), String> {
-    crate::util::blocking(move || Keychain.set(&provider, &key)).await
+    crate::util::blocking(move || Keychain.set(&account(&provider)?, &key)).await
 }
 
 #[tauri::command]
 pub async fn secret_delete(provider: String) -> Result<(), String> {
-    crate::util::blocking(move || Keychain.delete(&provider)).await
+    crate::util::blocking(move || Keychain.delete(&account(&provider)?)).await
 }
 
 #[tauri::command]
 pub async fn secret_has(provider: String) -> Result<bool, String> {
-    crate::util::blocking(move || Ok(Keychain.get(&provider)?.is_some())).await
+    crate::util::blocking(move || Ok(Keychain.get(&account(&provider)?)?.is_some())).await
 }
 
 #[cfg(test)]
@@ -246,7 +265,8 @@ mod tests {
 
     fn store() -> MemoryStore {
         let s = MemoryStore::default();
-        s.set("anthropic", "sk-ant-sentinel-0123456789").unwrap();
+        s.set(&account("anthropic").unwrap(), "sk-ant-sentinel-0123456789").unwrap();
+        s.set(&env_account("pg", "API_TOKEN").unwrap(), "tok-sentinel-987654321").unwrap();
         s
     }
 
@@ -256,7 +276,7 @@ mod tests {
         let (line, used) = prepare(cmd, &store()).unwrap();
         let v: Value = serde_json::from_str(&line).unwrap();
         assert_eq!(v["provider"]["key"], "sk-ant-sentinel-0123456789");
-        assert_eq!(used.as_deref(), Some("sk-ant-sentinel-0123456789"));
+        assert_eq!(used, vec!["sk-ant-sentinel-0123456789".to_string()]);
         assert!(!line.contains("from-the-ui"));
     }
 
@@ -264,7 +284,7 @@ mod tests {
     fn other_commands_never_carry_a_key() {
         let cmd = json!({"sid": "a", "c": "send", "text": "hi", "provider": {"id": "anthropic", "kind": "anthropic", "key": "x"}});
         let (line, used) = prepare(cmd, &store()).unwrap();
-        assert!(used.is_none());
+        assert!(used.is_empty());
         assert!(!line.contains("\"key\""));
     }
 
@@ -275,7 +295,33 @@ mod tests {
         // Local providers need none.
         let cmd = json!({"sid": "a", "c": "start", "provider": {"id": "ollama", "kind": "ollama"}});
         let (line, used) = prepare(cmd, &MemoryStore::default()).unwrap();
-        assert!(used.is_none() && !line.contains("\"key\""));
+        assert!(used.is_empty() && !line.contains("\"key\""));
+    }
+
+    #[test]
+    fn environment_secrets_come_from_the_keychain() {
+        let cmd = json!({"sid": "a", "c": "start", "provider": {"id": "ollama", "kind": "ollama"},
+            "env": {"id": "pg", "secrets": ["API_TOKEN", "MISSING"], "secretValues": {"API_TOKEN": "from-the-ui"}}});
+        let (line, used) = prepare(cmd, &store()).unwrap();
+        let v: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(v["env"]["secretValues"], json!({"API_TOKEN": "tok-sentinel-987654321"}));
+        assert_eq!(used, vec!["tok-sentinel-987654321".to_string()]);
+        assert!(!line.contains("from-the-ui"));
+        // Only start carries values.
+        let cmd = json!({"sid": "a", "c": "send", "env": {"id": "pg", "secrets": ["API_TOKEN"], "secretValues": {"X": "y"}}});
+        let (line, used) = prepare(cmd, &store()).unwrap();
+        assert!(used.is_empty() && !line.contains("secretValues"));
+        // Names are checked.
+        let bad = json!({"sid": "a", "c": "start", "env": {"id": "pg", "secrets": ["A-B"]}});
+        assert!(prepare(bad, &store()).is_err());
+    }
+
+    #[test]
+    fn every_sidecar_command_is_allowed() {
+        for c in ["start", "send", "interrupt", "approve", "answer", "set", "compact", "clear", "close", "listModels", "remember"] {
+            let cmd = json!({"sid": "a", "c": c, "provider": {"id": "ollama", "kind": "ollama"}});
+            assert!(prepare(cmd, &store()).is_ok(), "{c}");
+        }
     }
 
     #[test]

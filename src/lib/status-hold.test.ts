@@ -25,6 +25,7 @@ describe("status line hold", () => {
     const chat = createRoot(() =>
       createChat({
         api,
+        sid: "s-test",
         agent: () => agent,
         setAgent: (a) => (agent = a),
         root: () => "C:/p",
@@ -34,7 +35,7 @@ describe("status line hold", () => {
       }),
     );
     await chat.listen();
-    await chat.openProject("C:/p");
+    await chat.load();
     await chat.send("go");
     const emit = (e: AgentEvent) => cb({ sid: chat.sid, ...e } as Envelope<AgentEvent>);
     emit({ t: "status", kind: "read", target: "src/login.rs" });

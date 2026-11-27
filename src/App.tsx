@@ -1,6 +1,7 @@
 import { Show, createEffect, createSignal, on, onCleanup, onMount, type JSX } from "solid-js";
 import { BottomPanel, Editor } from "./components/Bench";
 import { Chat } from "./components/Chat";
+import { Dashboard } from "./components/Dashboard";
 import { Dialog } from "./components/Dialog";
 import { FindInFiles } from "./components/FindInFiles";
 import { languageName } from "./editor/languages";
@@ -88,7 +89,8 @@ export function App(props: { app: AppState }): JSX.Element {
       app.setStarted(true);
     });
     unlisten.push(app.ws.stop);
-    void app.chat.listen().catch((e) => console.error("novacode: agent channel", e));
+    void app.listenAgent().catch((e) => console.error("novacode: agent channel", e));
+    if (inTauri()) void import("./lib/mini").then((m) => m.startMiniSync(app.sessions)).then((stop) => unlisten.push(stop));
 
     onCleanup(() => {
       gridObs.disconnect();
@@ -142,7 +144,16 @@ export function App(props: { app: AppState }): JSX.Element {
         </section>
       </main>
       <footer class="status">
-        <span classList={{ wk: app.chat.thread().running }}>{app.chat.thread().running ? "agent working" : "no sessions running"}</span>
+        <span classList={{ wk: app.sessions.list().some((m) => app.sessions.state(m) === "working") }}>
+          {app.sessions.list().filter((m) => app.sessions.state(m) === "working").length
+            ? `${app.sessions.list().filter((m) => app.sessions.state(m) === "working").length} working`
+            : app.sessions.running().length
+              ? ""
+              : "no sessions running"}
+        </span>
+        <Show when={app.sessions.list().filter((m) => app.sessions.state(m) === "waiting").length}>
+          {(n) => <span class="wk">{n()} waiting on you</span>}
+        </Show>
         <span class="fill" />
         <Show when={app.ws.tabs().active?.startsWith("file:") && app.ws.cursor()}>
           {(c) => (
@@ -167,6 +178,9 @@ export function App(props: { app: AppState }): JSX.Element {
       </Show>
       <Show when={app.settingsOpen()}>
         <SettingsPanel app={app} />
+      </Show>
+      <Show when={app.dashOpen()}>
+        <Dashboard app={app} />
       </Show>
       <Show when={app.findOpen()}>
         <FindInFiles app={app} />

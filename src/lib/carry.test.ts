@@ -50,6 +50,7 @@ describe("provider switch keeps the context", () => {
     const chat = createRoot(() =>
       createChat({
         api,
+        sid: "s-test",
         agent: () => agent,
         setAgent: (a) => (agent = a),
         root: () => "C:/work/nova-api",
@@ -60,7 +61,7 @@ describe("provider switch keeps the context", () => {
       }),
     );
     await chat.listen();
-    await chat.openProject("C:/work/nova-api");
+    await chat.load();
     const lastStart = () => sent.filter((c) => c.c === "start").at(-1) as Extract<AgentCommand, { c: "start" }>;
 
     await chat.send("add rate limiting");

@@ -1,0 +1,96 @@
+// Memory file format and secret detection, without Node APIs, so the UI
+// (Settings › Memory) and the sidecar share one implementation.
+
+export const MEMORY_TYPES = ["user", "feedback", "project", "reference"] as const;
+export type MemoryType = (typeof MEMORY_TYPES)[number];
+export type Scope = "global" | "project";
+
+export interface Memory {
+  file: string;
+  name: string;
+  description: string;
+  type: MemoryType;
+  body: string;
+  scope: Scope;
+}
+
+/** FNV-1a 64, the same as the Rust core's `chats::fnv`. */
+export function fnv64(s: string): string {
+  let h = 0xcbf29ce484222325n;
+  for (const b of new TextEncoder().encode(s)) {
+    h ^= BigInt(b);
+    h = (h * 0x100000001b3n) & 0xffffffffffffffffn;
+  }
+  return h.toString(16).padStart(16, "0");
+}
+
+/** The project key: forward slashes, no trailing slash, lower case on Windows and macOS. */
+/** The running platform, in Node or a webview. */
+const platformNow = (): string => {
+  const p = (globalThis as { process?: { platform?: string } }).process?.platform;
+  if (p) return p;
+  const ua = (globalThis as { navigator?: { userAgent?: string } }).navigator?.userAgent ?? "";
+  return ua.includes("Windows") ? "win32" : ua.includes("Mac") ? "darwin" : "linux";
+};
+
+export function projectKey(root: string, platform = platformNow()): string {
+  let k = root.replace(/[\\/]+$/, "").replace(/\\/g, "/");
+  if (platform === "win32" || platform === "darwin") k = k.toLowerCase();
+  return k;
+}
+
+// ── secrets never go in ──────────────────────────────────────
+
+const SECRET_PATTERNS: [RegExp, string][] = [
+  [/\bsk-(?:ant-|proj-)?[A-Za-z0-9_-]{16,}/, "an API key"],
+  [/\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}|\bgithub_pat_[A-Za-z0-9_]{20,}/, "a GitHub token"],
+  [/\bxox[abpors]-[A-Za-z0-9-]{10,}/, "a Slack token"],
+  [/\bAKIA[0-9A-Z]{16}\b/, "an AWS access key"],
+  [/\bAIza[0-9A-Za-z_-]{35}\b/, "a Google API key"],
+  [/-----BEGIN (?:[A-Z ]+ )?PRIVATE KEY-----/, "a private key"],
+  [/\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/, "a JSON web token"],
+  [/\b(?:password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|client[_-]?secret|auth)\b\s*(?:is|=|:)\s*["']?[^\s"']{6,}/i, "a password or token"],
+  [/\b[a-z][a-z0-9+.-]*:\/\/[^\s:@/]+:[^\s@/]{3,}@/i, "a URL with a password"],
+];
+
+/** Why `text` looks like it holds a secret, or null. */
+export function findSecret(text: string): string | null {
+  for (const [re, what] of SECRET_PATTERNS) if (re.test(text)) return what;
+  // Long random-looking strings: letters and digits mixed, 32+ characters.
+  for (const m of text.matchAll(/[A-Za-z0-9+/_=-]{32,}/g)) {
+    const t = m[0];
+    if (/[a-z]/.test(t) && /[A-Z]/.test(t) && /\d/.test(t) && !/^[a-z-]+$/.test(t)) return "a long token";
+  }
+  return null;
+}
+
+// ── files ────────────────────────────────────────────────────
+
+export function slugName(name: string): string {
+  const s = name
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 60)
+    .replace(/-+$/, "");
+  return s || "memory";
+}
+
+const clean = (s: string) => s.replace(/\r\n/g, "\n").replace(/^\s+|\s+$/g, "");
+export const oneLine = (s: string) => clean(s).replace(/\s+/g, " ");
+
+export function format(m: Pick<Memory, "name" | "description" | "type" | "body">): string {
+  return `---\nname: ${oneLine(m.name)}\ndescription: ${oneLine(m.description)}\ntype: ${m.type}\n---\n\n${clean(m.body)}\n`;
+}
+
+export function parse(file: string, text: string, scope: Scope): Memory | null {
+  const m = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/.exec(text);
+  if (!m) return null;
+  const fm: Record<string, string> = {};
+  for (const line of m[1].split(/\r?\n/)) {
+    const i = line.indexOf(":");
+    if (i > 0) fm[line.slice(0, i).trim()] = line.slice(i + 1).trim();
+  }
+  const type = (MEMORY_TYPES as readonly string[]).includes(fm.type) ? (fm.type as MemoryType) : "project";
+  return { file, name: fm.name || file.replace(/\.md$/, ""), description: fm.description ?? "", type, body: clean(m[2]), scope };
+}

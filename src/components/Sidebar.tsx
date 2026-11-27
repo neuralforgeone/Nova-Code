@@ -1,5 +1,5 @@
 // Left sidebar: New session, the Sessions / Explorer / Changes switch, and the
-// bottom links. Explorer and Changes are live (M1); sessions fill in with M3.
+// bottom links. Explorer and Changes show the current session's folder.
 
 import { Match, Show, Switch, type JSX } from "solid-js";
 import type { SidebarView } from "../lib/settings";
@@ -7,6 +7,7 @@ import type { AppState } from "../state";
 import { Changes } from "./Changes";
 import { Explorer } from "./Explorer";
 import { Icon, type IconName } from "./Icon";
+import { SessionList } from "./SessionList";
 
 const VIEWS: [SidebarView, IconName, string][] = [
   ["sessions", "sessions", "Sessions"],
@@ -30,7 +31,7 @@ export function Sidebar(props: { app: AppState }): JSX.Element {
   return (
     <>
       <div class="sidetop">
-        <button class="newbtn" disabled title="sessions arrive in M3">
+        <button class="newbtn" disabled={!app.projectRoot()} title={app.projectRoot() ? "new session (ctrl n)" : "open a folder first"} onClick={() => void app.sessions.newSession().then(() => app.actions.setSidebarView("sessions"))}>
           <Icon name="plus" />
           <span class="tx">New session</span>
           <kbd>ctrl n</kbd>
@@ -56,11 +57,7 @@ export function Sidebar(props: { app: AppState }): JSX.Element {
       <div class="sview" role="tabpanel" aria-label={view()}>
         <Switch>
           <Match when={view() === "sessions"}>
-            <div class="empty sm">
-              <b>No sessions yet</b>
-              Each agent session gets its own thread, worktree and terminal here.
-              <div class="ms">arrives in M3</div>
-            </div>
+            <SessionList app={app} />
           </Match>
           <Match when={view() === "explorer"}>
             <Explorer app={app} />
@@ -71,7 +68,7 @@ export function Sidebar(props: { app: AppState }): JSX.Element {
         </Switch>
       </div>
       <nav class="sidebot" aria-label="more">
-        <button disabled title="arrives in M3">
+        <button onClick={() => app.setDashOpen(true)} title="everything that needs you, across projects">
           <Icon name="dash" size={15} />
           <span>Dashboard</span>
         </button>

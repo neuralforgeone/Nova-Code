@@ -1,0 +1,306 @@
+import { createRoot } from "solid-js";
+import { describe, expect, it } from "vitest";
+import type { AgentCommand, AgentEvent, Envelope } from "../../sidecar/protocol.ts";
+import { DEFAULT_AGENT, memoryFor, sanitizeAgent, type AgentSettings } from "./agentcfg";
+import type { AgentApi } from "./agentapi";
+import { chatKey } from "./chat";
+import { BUILTIN_ENVS, describeVars, sanitizeEnvs, type EnvConfig } from "./envcfg";
+import { createProviders } from "./providers";
+import { createSessions, metaLine, restoreList, stateOf, type SessionApi, type SessionMeta } from "./sessions";
+
+function harness(o: { dirty?: boolean; repo?: boolean; envs?: EnvConfig[]; files?: Record<string, string> } = {}) {
+  const sent: Envelope<AgentCommand>[] = [];
+  const files: Record<string, string> = { ...(o.files ?? {}) };
+  let cb: (e: Envelope<AgentEvent>) => void = () => {};
+  const api: AgentApi = {
+    attach: async (f) => void (cb = f),
+    send: async (c) => void sent.push(c),
+    secretSet: async () => {},
+    secretDelete: async () => {},
+    secretHas: async () => false,
+    chatLoad: async (k) => files[k] ?? null,
+    chatSave: async (k, d) => void (files[k] = d),
+    listFiles: async () => [],
+  };
+  const calls: string[] = [];
+  let n = 0;
+  const sapi: SessionApi = {
+    stateLoad: async (name) => files[`state:${name}`] ?? null,
+    stateSave: async (name, data) => void (files[`state:${name}`] = data),
+    branchName: async (t) => `nova/${t.toLowerCase().split(" ").slice(0, 3).join("-")}`,
+    branches: async () => ({ branches: ["main", "develop"], current: "develop", default: "main" }),
+    worktreeCreate: async (repo, branch, base) => {
+      calls.push(`create ${branch} from ${base}`);
+      return { path: `${repo}-wt-${++n}`, branch: n > 1 ? `${branch}-${n}` : branch, base };
+    },
+    worktreeDirty: async () => o.dirty ?? false,
+    worktreeRemove: async (_r, p, force) => void calls.push(`remove ${p} force=${force}`),
+    folderChanges: async () => ({ added: 7, removed: 2, files: 3 }),
+    isRepo: async () => o.repo ?? true,
+  };
+  let agent: AgentSettings = {
+    ...DEFAULT_AGENT,
+    providers: [{ id: "scripted", preset: "scripted", kind: "scripted", name: "Scripted demo", hasKey: false, models: [{ id: "scripted-demo", name: "Scripted demo", on: true }] }],
+  };
+  const answers: string[] = [];
+  const shown: string[] = [];
+  const s = createRoot(() =>
+    createSessions({
+      api,
+      sapi,
+      providers: createProviders({ api, agent: () => agent, setAgent: (a) => (agent = a) }),
+      agent: () => agent,
+      setAgent: (a) => (agent = a),
+      environments: () => o.envs ?? sanitizeEnvs([]),
+      defaultEnv: () => "worktree",
+      project: () => "C:/w/nova",
+      showFolder: async (f) => void shown.push(f),
+      fileText: async () => null,
+      toast: () => {},
+      ask: async () => answers.shift() ?? "cancel",
+      ui: { openModelPicker: () => {}, openApprovals: () => {}, openHelp: () => {}, openProviders: () => {} },
+      now: () => 0,
+    }),
+  );
+  return { s, sent, files, calls, answers, shown, emit: (sid: string, e: AgentEvent) => cb({ sid, ...e } as Envelope<AgentEvent>), api, agent: () => agent, setAgent: (a: AgentSettings) => (agent = a) };
+}
+
+const tick = (ms = 0) => new Promise((r) => setTimeout(r, ms));
+
+describe("sessions", () => {
+  it("first message names the branch, creates the worktree from the chosen base, and the agent starts there", async () => {
+    const h = harness();
+    await h.api.attach(h.s.dispatch);
+    await h.s.load();
+    const m = (await h.s.newSession())!;
+    expect(m.envId).toBe("worktree");
+    h.s.setBase(m.id, "develop");
+    await h.s.chatFor(m.id).send("Add rate limiting to login");
+    expect(h.calls).toEqual(["create nova/add-rate-limiting from develop"]);
+    const after = h.s.meta(m.id)!;
+    expect(after).toMatchObject({ folder: "C:/w/nova-wt-1", branch: "nova/add-rate-limiting", worktree: true, title: "Add rate limiting to login", last: "running" });
+    const start = h.sent.find((c) => c.c === "start") as Extract<AgentCommand, { c: "start" }>;
+    expect(start.root).toBe("C:/w/nova-wt-1");
+    expect(start.env).toMatchObject({ id: "worktree", type: "worktree", firstRun: true });
+    expect(start.memory).toEqual({ project: "C:/w/nova", read: true, write: true });
+    // The setup step shows in the thread before the agent's own events.
+    const items = h.s.chat(m.id)!.thread().items;
+    expect(items.map((i) => i.k)).toEqual(["user", "step"]);
+    expect(items[1]).toMatchObject({ kind: "setup", state: "ok", target: "worktree nova/add-rate-limiting from develop" });
+    expect(h.shown).toContain("C:/w/nova-wt-1");
+  });
+
+  it("parallel sessions each get their own folder, branch and sidecar session", async () => {
+    const h = harness();
+    await h.api.attach(h.s.dispatch);
+    await h.s.load();
+    const ids: string[] = [];
+    for (let i = 0; i < 3; i++) ids.push((await h.s.newSession())!.id);
+    await Promise.all(ids.map((id) => h.s.chatFor(id).send("Add rate limiting to login")));
+    const metas = ids.map((id) => h.s.meta(id)!);
+    expect(new Set(metas.map((m) => m.folder)).size).toBe(3);
+    expect(new Set(metas.map((m) => m.branch)).size).toBe(3);
+    const starts = h.sent.filter((c) => c.c === "start") as Envelope<Extract<AgentCommand, { c: "start" }>>[];
+    expect(new Set(starts.map((c) => c.sid))).toEqual(new Set(ids));
+    expect(new Set(starts.map((c) => c.root)).size).toBe(3);
+    // Events go only to their own session.
+    h.emit(ids[1], { t: "text", id: "x", delta: "only for the second" });
+    expect(h.s.chat(ids[0])!.thread().items.some((i) => i.k === "text")).toBe(false);
+    expect(h.s.chat(ids[1])!.thread().items.some((i) => i.k === "text")).toBe(true);
+    expect(h.s.running().length).toBe(3);
+  });
+
+  it("this folder and SSH sessions make no worktree; a plain folder says so", async () => {
+    const h = harness({ repo: false });
+    await h.api.attach(h.s.dispatch);
+    await h.s.load();
+    const m = (await h.s.newSession())!;
+    await h.s.chatFor(m.id).send("hello");
+    expect(h.calls).toEqual([]);
+    expect(h.s.chat(m.id)!.thread().items[1]).toMatchObject({ kind: "setup", target: expect.stringContaining("not a git repository") });
+    const l = (await h.s.newSession())!;
+    h.s.setEnv(l.id, "local");
+    await h.s.chatFor(l.id).send("hello");
+    expect(h.s.meta(l.id)!.folder).toBe("C:/w/nova");
+    expect(h.s.chat(l.id)!.thread().items.map((i) => i.k)).toEqual(["user"]);
+  });
+
+  it("delete asks first, and asks louder for a dirty worktree; cancel keeps everything", async () => {
+    const h = harness({ dirty: true });
+    await h.api.attach(h.s.dispatch);
+    await h.s.load();
+    const m = (await h.s.newSession())!;
+    await h.s.chatFor(m.id).send("make a change");
+    h.emit(m.id, { t: "done", reason: "end" });
+    h.answers.push("cancel");
+    expect(await h.s.remove(m.id)).toBe(false);
+    expect(h.calls.some((c) => c.startsWith("remove"))).toBe(false);
+    h.answers.push("delete");
+    expect(await h.s.remove(m.id)).toBe(true);
+    expect(h.calls.at(-1)).toBe("remove C:/w/nova-wt-1 force=true");
+    expect(h.s.meta(m.id)).toBeUndefined();
+    expect(h.sent.some((c) => c.c === "close" && c.sid === m.id)).toBe(true);
+  });
+
+  it("rename, archive, change counts and the meta line", async () => {
+    const h = harness();
+    await h.api.attach(h.s.dispatch);
+    await h.s.load();
+    const m = (await h.s.newSession())!;
+    h.s.rename(m.id, "  Rate limit  ");
+    expect(h.s.meta(m.id)!.title).toBe("Rate limit");
+    expect(h.s.state(h.s.meta(m.id)!)).toBe("draft");
+    await h.s.chatFor(m.id).send("go");
+    h.emit(m.id, { t: "status", kind: "approve", target: "run cargo test" });
+    expect(h.s.state(h.s.meta(m.id)!)).toBe("waiting");
+    expect(h.s.metaLine(h.s.meta(m.id)!)).toBe("needs approval");
+    h.emit(m.id, { t: "error", kind: "provider", message: "boom" });
+    h.emit(m.id, { t: "done", reason: "error" });
+    await tick();
+    expect(h.s.state(h.s.meta(m.id)!)).toBe("failed");
+    expect(h.s.meta(m.id)!.changes).toEqual({ added: 7, removed: 2 });
+    h.s.setArchived(m.id, true);
+    expect(h.s.meta(m.id)!.archived).toBe(true);
+  });
+
+  it("'always in this project' is stored per project and sent to new sessions", async () => {
+    const h = harness();
+    await h.api.attach(h.s.dispatch);
+    await h.s.load();
+    const a = (await h.s.newSession())!;
+    await h.s.chatFor(a.id).send("go");
+    h.emit(a.id, { t: "remember", tool: "command", command: "cargo test" });
+    expect(h.agent().projectAllow["C:/w/nova"]).toEqual({ edits: false, commands: ["cargo test"] });
+    const b = (await h.s.newSession())!;
+    await h.s.chatFor(b.id).send("go");
+    const start = h.sent.filter((c) => c.c === "start").at(-1) as Extract<AgentCommand, { c: "start" }>;
+    expect(start.allow).toEqual({ edits: false, commands: ["cargo test"] });
+  });
+
+  it("memory switches: master, project override, per-session off", async () => {
+    const h = harness();
+    await h.api.attach(h.s.dispatch);
+    await h.s.load();
+    const m = (await h.s.newSession())!;
+    h.s.toggleNoMemory(m.id);
+    await h.s.chatFor(m.id).send("go");
+    expect((h.sent.find((c) => c.c === "start") as Extract<AgentCommand, { c: "start" }>).memory).toBeNull();
+    const mem = DEFAULT_AGENT.memory;
+    expect(memoryFor(mem, "/p", false)).toEqual({ project: "/p", read: true, write: true });
+    expect(memoryFor({ ...mem, write: false }, "/p", false)).toEqual({ project: "/p", read: true, write: false });
+    expect(memoryFor({ ...mem, enabled: false }, "/p", false)).toBeNull();
+    expect(memoryFor({ ...mem, projects: { "/p": "off" } }, "/p", false)).toBeNull();
+    expect(memoryFor(mem, "/p", true)).toBeNull();
+    expect(sanitizeAgent({ memory: { enabled: false, write: "x", projects: { "/p": "off", "/q": "maybe" } } }).memory).toEqual({ enabled: false, write: true, projects: { "/p": "off" } });
+  });
+});
+
+describe("crash and restart recovery", () => {
+  it("a run that was going comes back interrupted with continue; drafts and queue survive", async () => {
+    const h = harness();
+    await h.api.attach(h.s.dispatch);
+    await h.s.load();
+    const m = (await h.s.newSession())!;
+    const c = h.s.chatFor(m.id);
+    await c.send("Add rate limiting to login");
+    h.emit(m.id, { t: "text", id: "t1", delta: "Reading the login handler" });
+    c.setDraft("half-typed follow-up");
+    await c.send("and then add tests"); // queued while running
+    await c.save();
+    // Write-ahead: the user's message was on disk before the agent got it.
+    expect(h.files[chatKey(m.id)]).toContain("Add rate limiting to login");
+    expect(JSON.parse(h.files["state:sessions"]).sessions[0].last).toBe("running");
+
+    // The app dies here. A new app instance reads the same files.
+    const h2 = harness({ files: h.files });
+    await h2.api.attach(h2.s.dispatch);
+    await h2.s.load();
+    const m2 = h2.s.meta(m.id)!;
+    expect(m2.last).toBe("interrupted");
+    expect(metaLine(m2, undefined)).toBe("interrupted · continue");
+    const c2 = h2.s.chatFor(m.id);
+    await c2.load();
+    expect(c2.thread().interrupted).toBe(true);
+    expect(c2.thread().running).toBe(false);
+    expect(c2.thread().items.find((i) => i.k === "text")).toMatchObject({ text: "Reading the login handler" });
+    expect(c2.thread().items.at(-1)).toMatchObject({ k: "note" });
+    expect(c2.draft()).toBe("half-typed follow-up");
+    expect(c2.queue().map((q) => q.text)).toEqual(["and then add tests"]);
+    // The list file now says interrupted, so a second restart does not repeat it.
+    expect(JSON.parse(h2.files["state:sessions"]).sessions[0].last).toBe("interrupted");
+
+    await c2.continueRun();
+    const send = h2.sent.filter((x) => x.c === "send").at(-1) as { text: string };
+    expect(send.text).toMatch(/^Continue where you left off/);
+    expect(c2.thread().interrupted).toBe(false);
+  });
+
+  it("restoreList drops bad entries and keeps good ones", () => {
+    const l = restoreList({ sessions: [{ id: "a", project: "/p", folder: "/p", last: "running" }, { nope: 1 }, "x", { id: "b", project: "/p", folder: "/w", envType: "weird", last: "done" }] });
+    expect(l.map((x) => [x.id, x.last, x.envType])).toEqual([
+      ["a", "interrupted", "local"],
+      ["b", "done", "local"],
+    ]);
+    expect(restoreList(null)).toEqual([]);
+  });
+
+  it("stateOf follows the live chat first", () => {
+    const meta = { last: "done", note: "finished", updatedAt: 0 } as SessionMeta;
+    expect(stateOf(meta, undefined)).toBe("done");
+    expect(stateOf({ ...meta, last: "none" }, undefined)).toBe("draft");
+    expect(stateOf({ ...meta, last: "stopped" }, undefined)).toBe("idle");
+  });
+});
+
+describe("environment settings", () => {
+  it("always has the two built-ins; secrets never sit in plain variables", () => {
+    const e = sanitizeEnvs([{ id: "pg", name: "Rust + Postgres", type: "container", setup: "cargo fetch", vars: { RUST_LOG: "info", API_TOKEN: "leaked", "bad name": "x" }, secrets: ["API_TOKEN", "1BAD"], container: ".devcontainer/devcontainer.json" }, { id: "x", type: "cloud" }, { id: "s", name: "devbox", type: "ssh", ssh: { host: "evil host", folder: "/x" } }]);
+    expect(e.map((x) => x.id)).toEqual(["local", "worktree", "pg", "s"]);
+    expect(e[2].vars).toEqual({ RUST_LOG: "info" });
+    expect(e[2].secrets).toEqual(["API_TOKEN"]);
+    expect(e[3].ssh).toBeUndefined();
+    expect(describeVars(e[2])).toEqual(["RUST_LOG=info", "API_TOKEN=•••• (keychain)"]);
+    expect(BUILTIN_ENVS.map((x) => x.id)).toEqual(["local", "worktree"]);
+  });
+});
+
+describe("recovery details", () => {
+  it("a streaming reply is saved while it streams, without waiting for a pause", async () => {
+    const h = harness();
+    await h.api.attach(h.s.dispatch);
+    await h.s.load();
+    const m = (await h.s.newSession())!;
+    await h.s.chatFor(m.id).send("go");
+    const t0 = Date.now();
+    let i = 0;
+    while (Date.now() - t0 < 2200) {
+      h.emit(m.id, { t: "text", id: "t", delta: `word${i++} ` });
+      await tick(100);
+    }
+    // Deltas never paused for 1.2 s, yet the file already holds part of the reply.
+    expect(h.files[chatKey(m.id)]).toContain("word3 ");
+  }, 10_000);
+
+  it("the interrupted mark survives a second restart until the user continues", async () => {
+    const h = harness();
+    await h.api.attach(h.s.dispatch);
+    await h.s.load();
+    const m = (await h.s.newSession())!;
+    await h.s.chatFor(m.id).send("go");
+    for (let restart = 0; restart < 2; restart++) {
+      const h2 = harness({ files: h.files });
+      await h2.s.load();
+      const c = h2.s.chatFor(m.id);
+      await c.load();
+      expect(c.thread().interrupted).toBe(true);
+      Object.assign(h.files, h2.files);
+    }
+  });
+
+  it("the project override wins over the master switch", () => {
+    const mem = { enabled: false, write: true, projects: { "/p": "on" as const } };
+    expect(memoryFor(mem, "/p", false)).toEqual({ project: "/p", read: true, write: true });
+    expect(memoryFor(mem, "/q", false)).toBeNull();
+    expect(memoryFor(mem, "/p", true)).toBeNull();
+  });
+});

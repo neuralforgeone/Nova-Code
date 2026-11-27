@@ -1,0 +1,216 @@
+//! One git worktree per session. Worktrees live in the app data folder, never
+//! inside the user's repo: `<data>/worktrees/<repo>-<hash>/<branch-slug>`.
+//! The branch is named from the session's first message (`nova/<slug>`) and
+//! cut from the base branch the user picked.
+
+use serde::Serialize;
+use std::path::{Path, PathBuf};
+
+use crate::util::{git, run};
+
+/// A branch-safe slug from a message: lowercase words joined by dashes,
+/// at most five words and 40 characters.
+pub fn slug(text: &str) -> String {
+    let mut words: Vec<String> = Vec::new();
+    let mut cur = String::new();
+    for c in text.chars() {
+        if c.is_ascii_alphanumeric() {
+            cur.push(c.to_ascii_lowercase());
+        } else if !cur.is_empty() {
+            words.push(std::mem::take(&mut cur));
+        }
+    }
+    if !cur.is_empty() {
+        words.push(cur);
+    }
+    let mut out = String::new();
+    for w in words.into_iter().take(5) {
+        if out.len() + w.len() + 1 > 40 {
+            break;
+        }
+        if !out.is_empty() {
+            out.push('-');
+        }
+        out.push_str(&w);
+    }
+    if out.is_empty() {
+        "session".into()
+    } else {
+        out
+    }
+}
+
+/// Picks `name`, or `name-2`, `name-3`… when a branch of that name exists.
+pub fn unique_branch(existing: &[String], name: &str) -> String {
+    if !existing.iter().any(|b| b == name) {
+        return name.to_string();
+    }
+    (2..).map(|i| format!("{name}-{i}")).find(|n| !existing.iter().any(|b| b == n)).unwrap()
+}
+
+pub fn local_branches(repo: &Path) -> Result<Vec<String>, String> {
+    let mut c = git(repo);
+    c.args(["for-each-ref", "--format=%(refname:short)", "refs/heads"]);
+    let out = run(c)?;
+    Ok(String::from_utf8_lossy(&out).lines().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect())
+}
+
+#[derive(Serialize, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Branches {
+    pub branches: Vec<String>,
+    pub current: Option<String>,
+    /// The repo's default branch (origin/HEAD, else main or master), when known.
+    pub default: Option<String>,
+}
+
+pub fn branches(repo: &Path) -> Result<Branches, String> {
+    let branches = local_branches(repo)?;
+    let current = crate::git::branch(repo);
+    let mut c = git(repo);
+    c.args(["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"]);
+    let origin = run(c).ok().map(|o| String::from_utf8_lossy(&o).trim().trim_start_matches("origin/").to_string()).filter(|s| !s.is_empty());
+    let default = origin
+        .filter(|d| branches.contains(d))
+        .or_else(|| ["main", "master"].iter().map(|s| s.to_string()).find(|d| branches.contains(d)))
+        .or_else(|| current.clone());
+    Ok(Branches { branches, current, default })
+}
+
+/// `<data>/worktrees/<repo-name>-<hash>`: one folder per repo.
+pub fn repo_dir(data: &Path, repo: &Path) -> PathBuf {
+    let name: String = repo.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "repo".into()).chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_').collect();
+    let key = repo.to_string_lossy().replace('\\', "/").to_lowercase();
+    data.join("worktrees").join(format!("{}-{:08x}", if name.is_empty() { "repo".into() } else { name }, crate::chats::fnv(&key) as u32))
+}
+
+#[derive(Serialize, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct Created {
+    pub path: String,
+    pub branch: String,
+    pub base: String,
+}
+
+/// Creates a worktree on a new branch `wanted` (made unique) from `base`.
+pub fn create(data: &Path, repo: &Path, wanted: &str, base: &str) -> Result<Created, String> {
+    if !crate::git::is_repo(repo) {
+        return Err("this folder is not a git repository, so it cannot have worktrees".into());
+    }
+    if base.is_empty() || base.starts_with('-') || wanted.starts_with('-') {
+        return Err("bad branch name".into());
+    }
+    let existing = local_branches(repo)?;
+    let branch = unique_branch(&existing, wanted);
+    let dir = repo_dir(data, repo);
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let leaf = branch.replace('/', "-");
+    let mut path = dir.join(&leaf);
+    let mut n = 2;
+    while path.exists() {
+        path = dir.join(format!("{leaf}-{n}"));
+        n += 1;
+    }
+    let mut c = git(repo);
+    c.arg("worktree").arg("add").arg("-b").arg(&branch).arg(&path).arg(base);
+    run(c)?;
+    Ok(Created { path: path.to_string_lossy().into_owned(), branch, base: base.to_string() })
+}
+
+/// Uncommitted changes (tracked or untracked) in a worktree.
+pub fn dirty(path: &Path) -> Result<bool, String> {
+    let mut c = git(path);
+    c.args(["status", "--porcelain"]);
+    Ok(!run(c)?.is_empty())
+}
+
+/// Removes a worktree; `force` drops uncommitted changes. The branch is
+/// deleted only when it is fully merged (`git branch -d`), so no commit is lost.
+pub fn remove(repo: &Path, path: &Path, force: bool) -> Result<(), String> {
+    let branch = crate::git::branch(path);
+    let mut c = git(repo);
+    c.arg("worktree").arg("remove");
+    if force {
+        c.arg("--force");
+    }
+    c.arg(path);
+    run(c)?;
+    if let Some(b) = branch {
+        let mut d = git(repo);
+        d.args(["branch", "-d", &b]);
+        let _ = run(d);
+    }
+    let mut p = git(repo);
+    p.args(["worktree", "prune"]);
+    let _ = run(p);
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    fn repo() -> tempfile::TempDir {
+        let t = tempfile::tempdir().unwrap();
+        let r = t.path();
+        let g = |args: &[&str]| {
+            let mut c = git(r);
+            c.args(args);
+            run(c).unwrap();
+        };
+        g(&["init", "-q", "-b", "main"]);
+        fs::write(r.join("a.txt"), "a\n").unwrap();
+        g(&["add", "."]);
+        g(&["-c", "user.name=t", "-c", "user.email=t@t.invalid", "commit", "-qm", "init"]);
+        t
+    }
+
+    #[test]
+    fn slugs_and_unique_names() {
+        assert_eq!(slug("Add rate limiting to login, please!"), "add-rate-limiting-to-login");
+        assert_eq!(slug("   ???  "), "session");
+        assert_eq!(slug("Fix the ÜBER bug"), "fix-the-ber-bug");
+        assert!(slug(&"word ".repeat(30)).len() <= 40);
+        let ex = vec!["nova/x".to_string(), "nova/x-2".to_string()];
+        assert_eq!(unique_branch(&ex, "nova/x"), "nova/x-3");
+        assert_eq!(unique_branch(&ex, "nova/y"), "nova/y");
+    }
+
+    #[test]
+    fn creates_lists_and_removes_worktrees() {
+        let r = repo();
+        let data = tempfile::tempdir().unwrap();
+        let b = branches(r.path()).unwrap();
+        assert_eq!(b.default.as_deref(), Some("main"));
+        let w = create(data.path(), r.path(), "nova/add-thing", "main").unwrap();
+        assert_eq!(w.branch, "nova/add-thing");
+        let p = PathBuf::from(&w.path);
+        assert!(p.join("a.txt").is_file());
+        assert!(p.starts_with(data.path()));
+        assert_eq!(crate::git::branch(&p).as_deref(), Some("nova/add-thing"));
+        // A second session with the same first message gets its own branch and folder.
+        let w2 = create(data.path(), r.path(), "nova/add-thing", "main").unwrap();
+        assert_eq!(w2.branch, "nova/add-thing-2");
+        assert_ne!(w2.path, w.path);
+
+        assert!(!dirty(&p).unwrap());
+        fs::write(p.join("new.txt"), "x").unwrap();
+        assert!(dirty(&p).unwrap());
+        // Without force, git refuses to drop the uncommitted file.
+        assert!(remove(r.path(), &p, false).is_err());
+        remove(r.path(), &p, true).unwrap();
+        assert!(!p.exists());
+        // The unmerged-but-empty branch was merged (same commit), so it is gone too.
+        assert!(!local_branches(r.path()).unwrap().contains(&"nova/add-thing".to_string()));
+    }
+
+    #[test]
+    fn refuses_plain_folders_and_bad_names() {
+        let t = tempfile::tempdir().unwrap();
+        let data = tempfile::tempdir().unwrap();
+        assert!(create(data.path(), t.path(), "nova/x", "main").is_err());
+        let r = repo();
+        assert!(create(data.path(), r.path(), "nova/x", "--upload-pack=evil").is_err());
+    }
+}

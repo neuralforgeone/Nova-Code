@@ -8,6 +8,7 @@ import { displayCombo } from "../lib/keybindings";
 import { folderName } from "../lib/paths";
 import { windowControls } from "../lib/platform";
 import type { AppState } from "../state";
+import { folderName as basename } from "../lib/paths";
 import { Icon } from "./Icon";
 
 /** "C:\Users\me\code\nova-api" → "…\code\nova-api": enough to tell two same-named folders apart. */
@@ -62,7 +63,7 @@ export function TitleBar(props: { app: AppState }): JSX.Element {
           aria-expanded={projOpen()}
           onClick={() => setProjOpen(!projOpen())}
         >
-          <span class="pn">{app.ws.project()?.name ?? "no project"}</span>
+          <span class="pn">{app.projectRoot() ? basename(app.projectRoot()!) : "no project"}</span>
           <Show when={app.ws.branch()}>
             <span class="br">{app.ws.branch()}</span>
           </Show>
@@ -79,14 +80,14 @@ export function TitleBar(props: { app: AppState }): JSX.Element {
                       class="it2"
                       role="menuitem"
                       title={p}
-                      aria-current={app.ws.project()?.root === p}
+                      aria-current={app.projectRoot() === p}
                       onClick={() => {
                         setProjOpen(false);
-                        if (app.ws.project()?.root !== p) void app.actions.openProjectPath(p);
+                        if (app.projectRoot() !== p) void app.actions.openProjectPath(p);
                       }}
                     >
                       <span class="rn">{folderName(p)}</span>
-                      <span class="k rp">{app.ws.project()?.root === p ? "open" : shortPath(p)}</span>
+                      <span class="k rp">{app.projectRoot() === p ? "open" : shortPath(p)}</span>
                     </button>
                     <button class="rx" aria-label={`remove ${folderName(p)} from recent`} title="remove from recent" onClick={() => app.actions.forgetRecent(p)}>
                       <Icon name="close" size={12} />

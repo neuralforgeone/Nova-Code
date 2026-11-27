@@ -20,6 +20,16 @@ export interface TermTab {
   key: number;
   title: string;
   exited: boolean;
+  /** The session the terminal belongs to; only that session shows it. */
+  group: string;
+}
+
+/** Where a group's terminals start: the session folder and its environment. */
+export interface TermContext {
+  cwd?: string;
+  vars?: Record<string, string>;
+  envId?: string;
+  secrets?: string[];
 }
 
 interface Instance {
@@ -79,8 +89,13 @@ export interface TerminalOptions {
 export type Terminals = ReturnType<typeof createTerminals>;
 
 export function createTerminals(opts: TerminalOptions) {
-  const [tabs, setTabs] = createSignal<TermTab[]>([]);
-  const [active, setActive] = createSignal<number | null>(null);
+  const [allTabs, setTabs] = createSignal<TermTab[]>([]);
+  const [group, setGroupSig] = createSignal("default");
+  const [activeBy, setActiveBy] = createSignal<Record<string, number | null>>({});
+  const contexts = new Map<string, TermContext>();
+  const tabs = () => allTabs().filter((t) => t.group === group());
+  const active = () => activeBy()[group()] ?? null;
+  const setActive = (k: number | null, g = group()) => setActiveBy((a) => ({ ...a, [g]: k }));
   const [shells, setShells] = createSignal<ShellInfo[]>([]);
   const instances = new Map<number, Instance>();
   let host: HTMLElement | null = null;
@@ -136,10 +151,15 @@ export function createTerminals(opts: TerminalOptions) {
       inst.term.write(`\r\n\x1b[2m[process exited with code ${code}] press enter to start a new shell\x1b[0m\r\n`);
     };
     try {
+      const ctx = contexts.get(inst.tab.group) ?? {};
       const r = await invoke<{ id: number; shell: ShellInfo }>("pty_spawn", {
         shell: shellId,
         cols: inst.term.cols,
         rows: inst.term.rows,
+        cwd: ctx.cwd ?? null,
+        vars: ctx.vars ?? null,
+        envId: ctx.envId ?? null,
+        secrets: ctx.secrets ?? null,
         onData,
         onExit,
       });
@@ -175,7 +195,7 @@ export function createTerminals(opts: TerminalOptions) {
     const el = document.createElement("div");
     el.className = "xt";
     host.appendChild(el);
-    const tab: TermTab = { key, title: "terminal", exited: false };
+    const tab: TermTab = { key, title: "terminal", exited: false, group: group() };
     const inst: Instance = { tab, term, fit, el, ptyId: null };
     instances.set(key, inst);
     setTabs((ts) => [...ts, tab]);
@@ -200,7 +220,7 @@ export function createTerminals(opts: TerminalOptions) {
     });
     term.onData((data) => {
       if (inst.ptyId === null) {
-        if (inst.tab && tabs().find((t) => t.key === key)?.exited && data === "\r") {
+        if (inst.tab && allTabs().find((t) => t.key === key)?.exited && data === "\r") {
           term.write("\r\n");
           void spawn(inst, shellId);
         }
@@ -216,6 +236,8 @@ export function createTerminals(opts: TerminalOptions) {
   }
 
   function select(key: number) {
+    const inst0 = instances.get(key);
+    if (inst0 && inst0.tab.group !== group()) return;
     setActive(key);
     for (const [k, i] of instances) i.el.hidden = k !== key;
     queueFit();
@@ -229,15 +251,32 @@ export function createTerminals(opts: TerminalOptions) {
     inst.term.dispose();
     inst.el.remove();
     instances.delete(key);
-    const list = tabs();
+    const g = inst.tab.group;
+    const list = allTabs().filter((t) => t.group === g);
     const i = list.findIndex((t) => t.key === key);
     const rest = list.filter((t) => t.key !== key);
-    setTabs(rest);
-    if (active() === key) {
+    setTabs((ts) => ts.filter((t) => t.key !== key));
+    if (activeBy()[g] === key) {
       const next = rest[i] ?? rest[i - 1];
-      if (next) select(next.key);
-      else setActive(null);
+      if (next && g === group()) select(next.key);
+      else setActive(next ? next.key : null, g);
     }
+  }
+
+  /** Shows one session's terminals; new ones start in its folder with its environment. */
+  function setGroup(g: string, ctx: TermContext) {
+    contexts.set(g, ctx);
+    if (g === group()) return;
+    setGroupSig(g);
+    const k = activeBy()[g] ?? null;
+    for (const [key, i] of instances) i.el.hidden = key !== k;
+    if (k !== null) queueFit();
+  }
+
+  /** Ends every terminal of a session (the session was deleted). */
+  function dropGroup(g: string) {
+    for (const t of allTabs().filter((x) => x.group === g)) close(t.key);
+    contexts.delete(g);
   }
 
   /** The panel's terminal area mounts and unmounts its host element. */
@@ -270,6 +309,9 @@ export function createTerminals(opts: TerminalOptions) {
   return {
     setFont,
     tabs,
+    group,
+    setGroup,
+    dropGroup,
     active,
     shells,
     loadShells,
