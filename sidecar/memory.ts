@@ -104,7 +104,7 @@ export class MemoryStore {
 /** A memory from "remember this" in the chat: name from its first words. */
 export function fromRemember(text: string): { name: string; description: string; type: MemoryType; body: string } {
   const t = oneLine(text);
-  const words = t.split(" ").slice(0, 8).join(" ");
+  const words = t.split(" ").slice(0, 6).join(" ");
   return { name: words.length > 60 ? words.slice(0, 60) : words, description: t.length > 140 ? t.slice(0, 138) + "…" : t, type: "user", body: t };
 }
 

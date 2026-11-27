@@ -10,6 +10,18 @@ use crate::util::{git, run};
 
 /// A branch-safe slug from a message: lowercase words joined by dashes,
 /// at most five words and 40 characters.
+/// A branch prefix from settings: empty, or letters, digits, `-`, `_`, `.` and `/`,
+/// with no `..`, no leading `/` or `-`, and ending in `/` or `-`.
+pub fn prefix_ok(p: &str) -> bool {
+    p.is_empty()
+        || (p.len() <= 40
+            && p.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '/'))
+            && !p.contains("..")
+            && !p.contains("//")
+            && !p.starts_with(['/', '-', '.'])
+            && (p.ends_with('/') || p.ends_with('-')))
+}
+
 pub fn slug(text: &str) -> String {
     let mut words: Vec<String> = Vec::new();
     let mut cur = String::new();
@@ -126,6 +138,34 @@ pub fn dirty(path: &Path) -> Result<bool, String> {
 
 /// Removes a worktree; `force` drops uncommitted changes. The branch is
 /// deleted only when it is fully merged (`git branch -d`), so no commit is lost.
+/// True when `path` is no longer one of the repo's worktrees and its folder is
+/// gone or could be removed (it is empty, or only held a moment longer).
+fn leftover_cleared(repo: &Path, path: &Path) -> bool {
+    let listed = {
+        let mut c = git(repo);
+        c.args(["worktree", "list", "--porcelain"]);
+        run(c).map(|o| {
+            let want = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+            String::from_utf8_lossy(&o).lines().filter_map(|l| l.strip_prefix("worktree ")).any(|w| std::fs::canonicalize(w).map(|p| p == want).unwrap_or(false))
+        })
+        .unwrap_or(true)
+    };
+    if listed {
+        return false;
+    }
+    for wait in [0u64, 300, 800, 1500] {
+        std::thread::sleep(std::time::Duration::from_millis(wait));
+        if !path.exists() {
+            return true;
+        }
+        let empty = std::fs::read_dir(path).map(|mut d| d.next().is_none()).unwrap_or(false);
+        if empty && std::fs::remove_dir(path).is_ok() {
+            return true;
+        }
+    }
+    false
+}
+
 pub fn remove(repo: &Path, path: &Path, force: bool) -> Result<(), String> {
     let branch = crate::git::branch(path);
     let mut c = git(repo);
@@ -134,7 +174,14 @@ pub fn remove(repo: &Path, path: &Path, force: bool) -> Result<(), String> {
         c.arg("--force");
     }
     c.arg(path);
-    run(c)?;
+    if let Err(e) = run(c) {
+        // On Windows a shell that is still exiting can hold the folder for a
+        // moment: git has dropped the worktree, but the empty folder stays.
+        // Retry the folder itself; an empty leftover is NovaCode's to clear.
+        if !leftover_cleared(repo, path) {
+            return Err(e);
+        }
+    }
     if let Some(b) = branch {
         let mut d = git(repo);
         d.args(["branch", "-d", &b]);
@@ -175,6 +222,36 @@ mod tests {
         let ex = vec!["nova/x".to_string(), "nova/x-2".to_string()];
         assert_eq!(unique_branch(&ex, "nova/x"), "nova/x-3");
         assert_eq!(unique_branch(&ex, "nova/y"), "nova/y");
+    }
+
+    #[test]
+    fn an_empty_leftover_folder_is_cleared() {
+        let r = repo();
+        let data = tempfile::tempdir().unwrap();
+        let w = create(data.path(), r.path(), "nova/left", "main").unwrap();
+        let p = PathBuf::from(&w.path);
+        // git dropped the worktree, but the folder stayed behind (a shell held it).
+        let mut c = git(r.path());
+        c.args(["worktree", "remove", "--force"]).arg(&p);
+        run(c).unwrap();
+        std::fs::create_dir_all(&p).unwrap();
+        remove(r.path(), &p, false).unwrap();
+        assert!(!p.exists());
+        // A folder with files that git does not know is not touched.
+        std::fs::create_dir_all(&p).unwrap();
+        std::fs::write(p.join("keep.txt"), "x").unwrap();
+        assert!(remove(r.path(), &p, false).is_err());
+        assert!(p.join("keep.txt").exists());
+    }
+
+    #[test]
+    fn branch_prefixes_are_checked() {
+        for ok in ["nova/", "", "ai-", "team/nova/"] {
+            assert!(prefix_ok(ok), "{ok}");
+        }
+        for bad in ["nova", "/x/", "../", "a b/", "-x/", "x//", ".x/", "nova~/"] {
+            assert!(!prefix_ok(bad), "{bad}");
+        }
     }
 
     #[test]

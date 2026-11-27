@@ -39,10 +39,14 @@ pub async fn git_branches(repo: String) -> Result<worktree::Branches, String> {
     blocking(move || worktree::branches(&r)).await
 }
 
-/// The branch a session's first message names: `nova/<slug>`.
+/// The branch a session's first message names: `<prefix><slug>`, `nova/` by default.
 #[tauri::command]
-pub fn branch_name(text: String) -> String {
-    format!("nova/{}", worktree::slug(&text))
+pub fn branch_name(text: String, prefix: Option<String>) -> Result<String, String> {
+    let p = prefix.unwrap_or_else(|| "nova/".into());
+    if !worktree::prefix_ok(&p) {
+        return Err(format!("{p:?} is not a usable branch prefix"));
+    }
+    Ok(format!("{p}{}", worktree::slug(&text)))
 }
 
 #[tauri::command]

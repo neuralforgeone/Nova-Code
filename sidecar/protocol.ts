@@ -90,6 +90,8 @@ export type AgentEvent =
   | { t: "done"; reason: "end" | "interrupted" | "error" }
   | { t: "error"; kind: "auth" | "rate" | "offline" | "provider" | "internal"; message: string }
   | { t: "models"; provider: string; models: ModelInfo[]; error?: string }
+  /** The answer to a `draft` command: text, or why there is none. */
+  | { t: "draft"; id: string; text?: string; error?: string }
   | { t: "log"; level: "info" | "warn"; message: string }
   /** The user picked "always in this project": the UI stores it per project. */
   | { t: "remember"; tool: "edit" | "command"; command?: string }
@@ -198,7 +200,9 @@ export type AgentCommand =
   | { c: "close" }
   | { c: "listModels"; provider: ProviderRef }
   /** "Remember this" from the chat: saves a memory without a model turn. */
-  | { c: "remember"; text: string };
+  | { c: "remember"; text: string }
+  /** A commit message, pull request or walkthrough: one model call, outside the thread. */
+  | { c: "draft"; id: string; provider: ProviderRef; model: string; kind: "commit" | "pr" | "walkthrough"; input: { diff: string; commits?: string[]; thread?: string; branch?: string; base?: string } };
 
 /** A line on the wire: every event and command names its chat session. */
 export type Envelope<T> = T & { sid: string };

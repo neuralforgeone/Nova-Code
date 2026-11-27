@@ -18,9 +18,9 @@ export const SLASH: readonly SlashCommand[] = [
   { name: "/remember", desc: "save a memory: /remember we deploy on Fridays" },
   { name: "/stop", desc: "interrupt the current run" },
   { name: "/help", desc: "list commands and shortcuts" },
-  { name: "/fork", desc: "copy this session and continue separately", later: "M4" },
-  { name: "/rewind", desc: "undo the last turn and its file changes", later: "M4" },
-  { name: "/review", desc: "review the current changes", later: "M4" },
+  { name: "/fork", desc: "copy this session and continue separately", later: "a later milestone" },
+  { name: "/rewind", desc: "undo the last turn and its file changes", later: "a later milestone" },
+  { name: "/review", desc: "walk through the changes, step by step" },
   { name: "/goal", desc: "set a finish line", later: "M6" },
 ];
 

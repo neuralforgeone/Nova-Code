@@ -39,6 +39,8 @@ interface Doc {
 export interface Reveal {
   path: string;
   line: number;
+  /** Last line of a range to flash (a walkthrough step). */
+  end?: number;
   seq: number;
 }
 
@@ -169,7 +171,7 @@ export function createWorkspace(deps: WorkspaceDeps) {
     const d = docs.get(r.path);
     if (!d) return;
     setReveal(null);
-    dispatchTo(r.path, revealLine(d.state, r.line));
+    dispatchTo(r.path, revealLine(d.state, r.line, r.end));
     view?.focus();
   }
 
@@ -177,14 +179,14 @@ export function createWorkspace(deps: WorkspaceDeps) {
    * Opens `path` in the editor, scrolls to `line` (1-based) and flashes it.
    * Chat cards, find results and diff lines call this.
    */
-  async function openAt(path: string, line = 1): Promise<boolean> {
+  async function openAt(path: string, line = 1, end?: number): Promise<boolean> {
     try {
       await openFile(path);
     } catch (e) {
       fail(e);
       return false;
     }
-    setReveal({ path, line, seq: ++revealSeq });
+    setReveal({ path, line, end, seq: ++revealSeq });
     applyReveal();
     return true;
   }

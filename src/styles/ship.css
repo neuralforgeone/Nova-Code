@@ -1,0 +1,115 @@
+/* Review and ship: hunks, discard, the pull request card with checks and
+   comments, the merge warning, the walkthrough card and Settings › Git & GitHub. */
+
+.chscroll{flex:1;min-height:0;overflow:auto;display:flex;flex-direction:column}
+.readout .sp{flex:1}
+.readout .walkb{align-self:center}
+.readout .walkb .btn{white-space:nowrap}
+
+.frow.frow2{grid-template-columns:16px 14px minmax(0,1fr) auto auto 18px}
+.frow .car{color:var(--dim);font-size:10px;width:14px;text-align:center}
+.frow .car:hover{color:var(--fg)}
+.frow .xd{opacity:0;width:18px;height:18px;font-size:13px;color:var(--dim);transition:opacity .15s}
+.frow:hover .xd,.frow .xd:focus-visible{opacity:1}
+.frow .xd:hover{color:var(--del)}
+
+.hunks{margin:2px 0 6px 30px;display:flex;flex-direction:column;gap:6px}
+.hnote{color:var(--dim);font-family:var(--prose);font-size:12px;line-height:1.5;margin:4px 0}
+.hk{border:1px solid var(--line);border-radius:var(--r2);background:var(--s1);overflow:hidden}
+.hk.staged{border-color:var(--accbg)}
+.hk .hh{display:flex;align-items:center;gap:8px;padding:3px 8px;border-bottom:1px solid var(--line);font-size:11px;color:var(--dim)}
+.hk.staged .hh .hr{color:var(--acc)}
+.hk .sp{flex:1}
+.lnkb.del{color:var(--del)}
+.hk .hl{margin:0;padding:4px 0;font:11.5px/1.45 var(--ui);overflow-x:auto;max-height:240px}
+.hk .hl>div{padding:0 8px;white-space:pre}
+.hk .hl .a{color:var(--add);background:var(--addbg)}
+.hk .hl .d{color:var(--del);background:var(--delbg)}
+.hk .hl .c{color:var(--mid)}
+.hk .hl .more{color:var(--faint);font-style:italic}
+
+/* Pull request card */
+.prc{margin:10px 8px;padding:10px 12px;border:1px solid var(--line);border-radius:var(--r2);background:var(--s1);display:flex;flex-direction:column;gap:6px;flex:none}
+.prc .ch2{display:flex;justify-content:space-between;gap:10px;color:var(--dim);font-size:11px}
+.prc .ch2 span:last-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.prc .prt{font-family:var(--prose);font-size:13px;color:var(--fg);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.prc .prs{font-size:11.5px;color:var(--acc)}
+.prc .ca{display:flex;gap:6px;align-items:center;margin-top:2px}
+.prc .ca .sp{flex:1}
+.prc .prf{display:flex;flex-direction:column;gap:6px}
+.prc .prf .sin{min-width:0;width:100%}
+.prc .prf textarea{background:var(--bg);border:1px solid var(--line);border-radius:var(--r2);color:var(--fg);font:12.5px/1.5 var(--prose);padding:6px 9px;resize:vertical;outline:0;min-height:120px}
+.prc .chk{display:flex;align-items:center;gap:6px;color:var(--mid);font-size:12px}
+.prc .chk input{accent-color:var(--acc)}
+
+.sdot{display:inline-block;width:8px;height:8px;border-radius:50%;flex:none}
+.sdot.ok{background:var(--add)}
+.sdot.no{background:var(--del)}
+.sdot.mid{background:transparent;border:1.5px solid var(--acc);border-right-color:transparent;animation:spin .9s linear infinite}
+.sdot.off{background:transparent;border:1.5px solid var(--faint)}
+@media (prefers-reduced-motion: reduce){.sdot.mid{animation:none;border-right-color:var(--acc)}}
+
+.cks{display:flex;flex-direction:column;border-top:1px solid var(--line);margin-top:2px}
+.ck{border-bottom:1px solid var(--line)}
+.ck .ckh{display:grid;grid-template-columns:12px auto minmax(0,1fr) auto;gap:8px;align-items:center;width:100%;padding:5px 0;text-align:left;color:var(--mid);font-size:12px}
+.ck .ckh:hover{color:var(--fg)}
+.ck .ckn{color:var(--fg)}
+.ck .ckd{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--dim);font-size:11.5px}
+.ck .ckt{color:var(--faint);font-size:11px;font-variant-numeric:tabular-nums}
+.ck .cklog{margin:0 0 6px;padding:6px 8px;max-height:220px;overflow:auto;background:var(--bg);border:1px solid var(--line);border-radius:var(--r2);font:11px/1.45 var(--ui);color:var(--mid);white-space:pre-wrap;word-break:break-word}
+.ck .ckact{padding:0 0 6px}
+
+.cms{display:flex;flex-direction:column;gap:8px;margin-top:4px}
+.cm{border-left:2px solid var(--acc);padding:2px 0 2px 8px;display:flex;flex-direction:column;gap:4px;align-items:flex-start}
+.cm .cmh{font-size:11.5px;color:var(--dim)}
+.cm .cmh b{color:var(--fg);font-weight:500}
+.cm .cmb{font-family:var(--prose);font-size:12.5px;color:var(--fg);line-height:1.5;white-space:pre-wrap}
+
+.warnb{border:1px solid var(--acc);background:var(--accbg);color:var(--fg);border-radius:var(--r2);padding:6px 8px;font-family:var(--prose);font-size:12px;line-height:1.45}
+.btn.warn{border-color:var(--acc);color:var(--acc);background:var(--accbg)}
+
+/* Commit box additions */
+.commit .idf{display:flex;flex-direction:column;gap:6px;margin-bottom:8px}
+.commit .idf .sin{min-width:0;width:100%}
+.commit .pout{margin-top:6px;font-size:11px;color:var(--dim)}
+.commit .pout pre{margin:4px 0 0;max-height:120px;overflow:auto;font:11px/1.4 var(--ui);white-space:pre-wrap;word-break:break-word;color:var(--mid)}
+.commit .ce2{color:var(--del);font-size:11.5px;margin-top:4px;font-family:var(--prose)}
+
+/* Walkthrough */
+.walk{margin:10px 8px 0;border:1px solid var(--acc);border-radius:var(--r2);background:var(--s2);padding:10px 12px;outline:0;animation:rise .3s var(--ease);flex:none}
+.walk:focus-visible{box-shadow:0 0 0 2px var(--accbg)}
+.walk .wh{display:flex;justify-content:space-between;gap:8px;color:var(--dim);font-size:11px}
+.walk .wbar{color:var(--acc);letter-spacing:2px;white-space:nowrap}
+.walk .wt{font-family:var(--prose);font-size:13.5px;line-height:1.55;margin:4px 0 8px;color:var(--fg)}
+.walk .wa{display:flex;gap:6px;align-items:center}
+.walk .wk{margin-left:auto;color:var(--faint);font-size:10.5px}
+@keyframes rise{from{opacity:0;transform:translateY(4px)}}
+@media (prefers-reduced-motion: reduce){.walk{animation:none}}
+
+/* Settings › Git & GitHub */
+.ghcard{border:1px solid var(--line);border-radius:var(--r2);background:var(--s1);padding:12px 14px;max-width:880px;display:flex;flex-direction:column;gap:12px;margin-bottom:8px}
+.ghcard .ghs{display:flex;align-items:center;gap:8px;color:var(--mid);font-size:12.5px}
+.ghcard .ghs b{color:var(--fg);font-weight:500}
+.ghcard .ghs .sp{flex:1}
+.ghcard .ghblock{display:flex;flex-direction:column;gap:6px}
+.ghcard .l{font-family:var(--prose);font-weight:500;font-size:13.5px;color:var(--fg)}
+.ghcard .d{font-family:var(--prose);font-size:12.5px;color:var(--dim);line-height:1.5}
+.ghcard .keyw{display:flex;gap:6px}
+.ghcard .keyw .sin{flex:1;min-width:0}
+.ghcard .ce2{color:var(--del);font-size:12px;font-family:var(--prose)}
+.devc{display:flex;flex-direction:column;gap:8px}
+.devc .code{font:500 22px var(--display);letter-spacing:4px;color:var(--acc)}
+.devc .row{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.devc .devurl{font-size:12px;color:var(--mid)}
+.sr2 .col2{display:flex;flex-direction:column;gap:4px;align-items:flex-end}
+.sr2 .col2 .ce2{color:var(--del);font-size:11.5px;font-family:var(--prose)}
+.meta.one>span.prm b{color:var(--acc)}
+.meta.one>span.prm.bad b{color:var(--del)}
+
+/* Headers that keep the count and the base visible: only the branch name shortens. */
+.commit .ch2.ch3{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:10px}
+.commit .ch2.ch3 .br{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:right}
+.commit .ch2.ch3 .ah{white-space:nowrap}
+.prc .ch2 .hb{display:flex;gap:4px;min-width:0;white-space:nowrap}
+.prc .ch2 .hb .br{overflow:hidden;text-overflow:ellipsis;min-width:0}
+.prc .ch2>span:first-child{white-space:nowrap}

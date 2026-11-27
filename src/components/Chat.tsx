@@ -3,6 +3,7 @@
 // The agent itself runs in the sidecar (src/lib/chat.ts).
 
 import { For, Show, createEffect, createSignal, on, onCleanup, onMount, type JSX } from "solid-js";
+import { prLine } from "../lib/sessions";
 import type { Chat as ChatStore } from "../lib/chat";
 import { ENV_TYPES } from "../lib/envcfg";
 import type { SessionMeta } from "../lib/sessions";
@@ -108,6 +109,13 @@ function ChatView(props: { app: AppState; chat: ChatStore }): JSX.Element {
           <h1>{meta()?.title ?? "New session"}</h1>
           {/* One row that truncates: model, effort, approvals, environment, branch. */}
           <div class="meta one">
+            <Show when={meta()?.pr}>
+              {(p) => (
+                <span class="prm" classList={{ bad: p().failing > 0 && p().state === "open" }} title={prLine(p())}>
+                  <b>{prLine(p())}</b>
+                </span>
+              )}
+            </Show>
             <Show
               when={cur()}
               fallback={
@@ -121,28 +129,34 @@ function ChatView(props: { app: AppState; chat: ChatStore }): JSX.Element {
             >
               {(c) => (
                 <>
-                  <span>
+                  <span title={`model ${c().model.name}`}>
                     model <b>{c().model.name}</b>
                   </span>
-                  <span>
+                  <span title={`effort ${app.settings().agent.effort}`}>
                     effort <b>{app.settings().agent.effort}</b>
                   </span>
-                  <span>
+                  <span title={`approvals ${app.settings().agent.approvals}`}>
                     approvals <b>{app.settings().agent.approvals}</b>
                   </span>
                 </>
               )}
             </Show>
             <Show when={meta()}>
-              {(m) => (
-                <span>
-                  {ENV_TYPES[m().envType][0].toLowerCase()} <b>{m().envName === ENV_TYPES[m().envType][0] ? "" : m().envName}</b>
-                </span>
-              )}
+              {(m) => {
+                const label = () => {
+                  const t = ENV_TYPES[m().envType][0].toLowerCase();
+                  return m().envName === ENV_TYPES[m().envType][0] ? t : `${t} ${m().envName}`;
+                };
+                return (
+                  <span class="shr" title={`runs in ${label()}`}>
+                    runs in <b>{label()}</b>
+                  </span>
+                );
+              }}
             </Show>
             <Show when={meta()?.branch ?? app.ws.branch()}>
               {(b) => (
-                <span>
+                <span class="shr" title={`branch ${b()}`}>
                   branch <b>{b()}</b>
                 </span>
               )}

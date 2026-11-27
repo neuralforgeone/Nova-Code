@@ -7,6 +7,8 @@ import { Decoration, EditorView, type DecorationSet } from "@codemirror/view";
 
 /** Marks a 1-based line. Clamped to the document. */
 export const jumpTo = StateEffect.define<number>();
+/** Marks lines `from`..`to` (1-based, inclusive): a walkthrough step's hunk. */
+export const jumpRange = StateEffect.define<{ from: number; to: number }>();
 export const clearJump = StateEffect.define<null>();
 
 interface JumpState {
@@ -20,9 +22,11 @@ export function clampLine(state: EditorState, line: number): number {
   return Math.max(1, Math.min(state.doc.lines, Math.floor(line) || 1));
 }
 
-function build(state: EditorState, line: number, flip: boolean): DecorationSet {
-  const l = state.doc.line(line);
-  return Decoration.set([Decoration.line({ class: `cm-jline ${flip ? "cm-jump-b" : "cm-jump-a"}` }).range(l.from)]);
+function build(state: EditorState, line: number, flip: boolean, to = line): DecorationSet {
+  const cls = Decoration.line({ class: `cm-jline ${flip ? "cm-jump-b" : "cm-jump-a"}` });
+  const out = [];
+  for (let n = line; n <= Math.max(line, to); n++) out.push(cls.range(state.doc.line(n).from));
+  return Decoration.set(out);
 }
 
 export const jumpField = StateField.define<JumpState>({
@@ -33,6 +37,12 @@ export const jumpField = StateField.define<JumpState>({
         const line = clampLine(tr.state, e.value);
         const flip = !v.flip;
         return { line, flip, deco: build(tr.state, line, flip) };
+      }
+      if (e.is(jumpRange)) {
+        const line = clampLine(tr.state, e.value.from);
+        const to = Math.min(clampLine(tr.state, e.value.to), line + 400);
+        const flip = !v.flip;
+        return { line, flip, deco: build(tr.state, line, flip, to) };
       }
       if (e.is(clearJump)) return { line: null, flip: v.flip, deco: Decoration.none };
     }
@@ -50,12 +60,13 @@ export const jumpField = StateField.define<JumpState>({
   provide: (f) => EditorView.decorations.from(f, (v) => v.deco),
 });
 
-/** The transaction spec that selects, scrolls to and flashes a line. */
-export function revealLine(state: EditorState, line: number) {
+/** The transaction spec that selects, scrolls to and flashes a line (or lines up to `end`). */
+export function revealLine(state: EditorState, line: number, end?: number) {
   const l = state.doc.line(clampLine(state, line));
+  const range = end !== undefined && end > l.number;
   return {
     selection: { anchor: l.from },
-    effects: [jumpTo.of(l.number), EditorView.scrollIntoView(l.from, { y: "center" })],
+    effects: [range ? jumpRange.of({ from: l.number, to: end }) : jumpTo.of(l.number), EditorView.scrollIntoView(l.from, { y: range ? "start" : "center", yMargin: 60 })],
   };
 }
 

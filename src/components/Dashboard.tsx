@@ -57,9 +57,23 @@ export function Dashboard(props: { app: AppState }): JSX.Element {
           <span class="da">+{p.m.changes.added}</span> <span class="dr">−{p.m.changes.removed}</span>
         </Show>
       </span>
-      <button class="btn" onClick={() => void openS(p.m)}>
-        open
-      </button>
+      <span class="dbtns">
+        <Show when={p.m.last === "interrupted"}>
+          <button
+            class="btn pri"
+            title="Pick the interrupted run back up"
+            onClick={async () => {
+              await openS(p.m);
+              await s.chatFor(p.m.id).continueRun();
+            }}
+          >
+            continue
+          </button>
+        </Show>
+        <button class="btn" onClick={() => void openS(p.m)}>
+          open
+        </button>
+      </span>
     </div>
   );
 

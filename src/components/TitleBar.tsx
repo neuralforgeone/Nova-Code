@@ -120,7 +120,7 @@ export function TitleBar(props: { app: AppState }): JSX.Element {
               </button>
             </Show>
             <button class="it2" role="menuitem" disabled>
-              Clone from GitHub…<span class="k">arrives in M4</span>
+              Clone from GitHub…<span class="k">arrives later</span>
             </button>
           </div>
         </Show>

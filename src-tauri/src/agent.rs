@@ -22,7 +22,7 @@ use crate::secrets::{account, env_account, Keychain, SecretStore};
 use crate::util::quiet_command;
 
 /// Commands the sidecar understands; anything else is refused here.
-const COMMANDS: &[&str] = &["start", "send", "interrupt", "approve", "answer", "set", "compact", "clear", "close", "listModels", "remember"];
+const COMMANDS: &[&str] = &["start", "send", "interrupt", "approve", "answer", "set", "compact", "clear", "close", "listModels", "remember", "draft"];
 
 /// Provider kinds that take an API key.
 fn needs_key(kind: &str) -> bool {
@@ -45,7 +45,7 @@ pub fn prepare(mut cmd: Value, secrets: &dyn SecretStore) -> Result<(String, Vec
     let mut used: Vec<String> = Vec::new();
     if let Some(p) = obj.get_mut("provider").and_then(Value::as_object_mut) {
         p.remove("key");
-        if c == "start" || c == "listModels" {
+        if c == "start" || c == "listModels" || c == "draft" {
             let id = p.get("id").and_then(Value::as_str).unwrap_or_default().to_string();
             let kind = p.get("kind").and_then(Value::as_str).unwrap_or_default().to_string();
             if needs_key(&kind) {
@@ -318,7 +318,7 @@ mod tests {
 
     #[test]
     fn every_sidecar_command_is_allowed() {
-        for c in ["start", "send", "interrupt", "approve", "answer", "set", "compact", "clear", "close", "listModels", "remember"] {
+        for c in ["start", "send", "interrupt", "approve", "answer", "set", "compact", "clear", "close", "listModels", "remember", "draft"] {
             let cmd = json!({"sid": "a", "c": c, "provider": {"id": "ollama", "kind": "ollama"}});
             assert!(prepare(cmd, &store()).is_ok(), "{c}");
         }

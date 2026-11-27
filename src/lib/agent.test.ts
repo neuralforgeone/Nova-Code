@@ -254,7 +254,7 @@ describe("chat store", () => {
     expect(toasts).toContain("picker");
     await chat.send("/effort xhigh");
     await chat.send("/rewind");
-    expect(toasts).toContain("/rewind arrives in M4");
+    expect(toasts).toContain("/rewind arrives in a later milestone");
     f.emit({ t: "text", id: "x", delta: "not mine" }, "other-session");
     expect(chat.thread().items).toEqual([]);
     expect(f.sent.some((c) => c.c === "send")).toBe(false);

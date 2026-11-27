@@ -2,6 +2,7 @@
 // is a backend: the Tauri store in the app, localStorage in a plain browser, and
 // memory in tests.
 
+import { DEFAULT_GIT, sanitizeGit, type GitSettings } from "./gitcfg";
 import { DEFAULT_AGENT, DEFAULT_MEMORY, sanitizeAgent, type AgentSettings } from "./agentcfg";
 import { BUILTIN_ENVS, sanitizeEnvs, type EnvConfig } from "./envcfg";
 import { DEFAULT_LAYOUT, sanitizeLayout, type LayoutState } from "./layout";
@@ -46,6 +47,8 @@ export interface Settings {
   environments: EnvConfig[];
   /** The environment new sessions use. */
   defaultEnv: string;
+  /** Settings › Git & GitHub. Never a token. */
+  git: GitSettings;
 }
 
 export const DEFAULT_SETTINGS: Readonly<Settings> = Object.freeze({
@@ -61,6 +64,7 @@ export const DEFAULT_SETTINGS: Readonly<Settings> = Object.freeze({
   agent: { ...DEFAULT_AGENT, providers: [], memory: { ...DEFAULT_MEMORY, projects: {} }, projectAllow: {} },
   environments: BUILTIN_ENVS.map((e) => ({ ...e })),
   defaultEnv: "worktree",
+  git: { ...DEFAULT_GIT },
 });
 
 const oneOf = <T extends string>(list: readonly T[], v: unknown, d: T): T =>
@@ -110,6 +114,7 @@ export function sanitizeSettings(raw: unknown): Settings {
     agent: sanitizeAgent(r.agent),
     environments: sanitizeEnvs(r.environments),
     defaultEnv: typeof r.defaultEnv === "string" && sanitizeEnvs(r.environments).some((e) => e.id === r.defaultEnv) ? r.defaultEnv : "worktree",
+    git: sanitizeGit(r.git),
   };
 }
 

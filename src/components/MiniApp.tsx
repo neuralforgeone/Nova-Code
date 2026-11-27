@@ -59,9 +59,14 @@ export function MiniApp(): JSX.Element {
     <div class="miniwin">
       <div class="mh" data-tauri-drag-region>
         <span class={`st ${shown()?.state ?? "idle"}`} aria-hidden="true" />
-        <select class="msel" aria-label="session in mini chat" value={shown()?.id ?? ""} onChange={(e) => setPicked(e.currentTarget.value)}>
-          <For each={snap().sessions}>{(s) => <option value={s.id}>{s.title}</option>}</For>
-        </select>
+        {/* A <select> cannot ellipsize, so the title shows in a span and the select sits on top, invisible. */}
+        <span class="mpick" title={shown()?.title ?? ""}>
+          <span class="mlabel">{shown()?.title ?? "no session"}</span>
+          <span class="mchev" aria-hidden="true">▾</span>
+          <select class="msel" aria-label="session in mini chat" value={shown()?.id ?? ""} onChange={(e) => setPicked(e.currentTarget.value)}>
+            <For each={snap().sessions}>{(s) => <option value={s.id}>{s.title}</option>}</For>
+          </select>
+        </span>
         <span class="s2" data-tauri-drag-region>
           {shown() ? { working: "working", waiting: "needs you", failed: "failed", done: "finished", idle: "idle", draft: "draft" }[shown()!.state] : ""}
         </span>

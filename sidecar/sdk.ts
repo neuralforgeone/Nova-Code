@@ -422,3 +422,37 @@ export class SdkEngine implements Engine {
 }
 
 export { Interrupted };
+
+/**
+ * One answer with no tools, for review and ship drafts. Same isolation as a
+ * session: the stored key only, an empty config folder, no settings files.
+ */
+export async function sdkDraft(provider: { key?: string }, model: string, system: string, user: string, signal: AbortSignal): Promise<string> {
+  if (!provider.key) throw new Error("No API key is stored for this provider.");
+  const { query } = await import("@anthropic-ai/claude-agent-sdk");
+  const configDir = path.join(process.env.NOVA_DATA_DIR ?? path.join(process.cwd(), ".novacode"), "claude");
+  const ac = new AbortController();
+  signal.addEventListener("abort", () => ac.abort(), { once: true });
+  const q = query({
+    prompt: user,
+    options: {
+      model,
+      tools: [],
+      maxTurns: 1,
+      settingSources: [],
+      permissionMode: "default",
+      canUseTool: async () => ({ behavior: "deny", message: "No tools for drafts." }),
+      env: sdkEnv(process.env, provider.key, configDir),
+      systemPrompt: system,
+      abortController: ac,
+    },
+  });
+  let text = "";
+  for await (const m of q as AsyncIterable<SDKMessage>) {
+    if (m.type === "result") {
+      if (m.subtype === "success") text = m.result;
+      else throw new Error(unbrand("The model could not write the draft."));
+    }
+  }
+  return text.trim();
+}

@@ -94,3 +94,10 @@ export function parse(file: string, text: string, scope: Scope): Memory | null {
   const type = (MEMORY_TYPES as readonly string[]).includes(fm.type) ? (fm.type as MemoryType) : "project";
   return { file, name: fm.name || file.replace(/\.md$/, ""), description: fm.description ?? "", type, body: clean(m[2]), scope };
 }
+
+/** A short title for lists: the entry's name, cut to six words when it runs longer than eight. */
+export function shortTitle(name: string, body = ""): string {
+  const words = (name.trim() || body.trim()).split(/\s+/).filter(Boolean);
+  if (!words.length) return "untitled";
+  return words.length > 8 ? words.slice(0, 6).join(" ") + "…" : words.join(" ");
+}

@@ -41,6 +41,7 @@ fn check(account: &str) -> Result<&str, String> {
     let ok = match account.split_once(':') {
         Some(("provider", id)) => id_ok(id, 64),
         Some(("env", rest)) => rest.split_once(':').map(|(e, n)| env_account(e, n).is_ok()).unwrap_or(false),
+        Some(("github", host)) => id_ok(host, 64),
         _ => false,
     };
     if ok {
@@ -48,6 +49,12 @@ fn check(account: &str) -> Result<&str, String> {
     } else {
         Err(format!("not a NovaCode keychain account: {account:?}"))
     }
+}
+
+/// The GitHub token for one API base URL, as `github:<fnv of the base URL>`.
+/// A token is only ever sent to the API base it was saved for.
+pub fn github_account(api_base: &str) -> String {
+    format!("github:{:016x}", crate::chats::fnv(api_base.trim_end_matches('/')))
 }
 
 /// One keychain entry per provider id, as `provider:<id>`.
@@ -131,6 +138,9 @@ mod tests {
         assert!(check("provider:x").is_ok());
         assert!(check("env:e:API_TOKEN").is_ok());
         assert!(check("other-app:token").is_err());
+        assert!(check(&github_account("https://api.github.com")).is_ok());
+        assert_eq!(github_account("https://api.github.com/"), github_account("https://api.github.com"));
+        assert_ne!(github_account("https://api.github.com"), github_account("http://127.0.0.1:5999"));
         assert!(check("env:e").is_err());
     }
 

@@ -3,7 +3,7 @@
 // data folder, never in the repo, and never hold secrets.
 
 import { For, Show, createResource, createSignal, type JSX } from "solid-js";
-import { MEMORY_TYPES, findSecret, format, parse, slugName, type Memory, type MemoryType } from "../../sidecar/memfmt.ts";
+import { MEMORY_TYPES, findSecret, format, parse, shortTitle, slugName, type Memory, type MemoryType } from "../../sidecar/memfmt.ts";
 import { envApi } from "../lib/agentapi";
 import { folderName as basename } from "../lib/paths";
 import { inTauri } from "../lib/platform";
@@ -42,9 +42,8 @@ function MemoryCard(props: { m: Memory; project: string | null; onChange: () => 
         fallback={
           <>
             <div class="memh">
-              <b>{props.m.name}</b>
+              <b title={props.m.name}>{shortTitle(props.m.name, props.m.body)}</b>
               <span class="envtype">{props.m.type}</span>
-              <span class="memd">{props.m.description}</span>
               <span class="sp" />
               <button class="btn" onClick={() => setEdit(true)}>
                 edit
@@ -66,7 +65,7 @@ function MemoryCard(props: { m: Memory; project: string | null; onChange: () => 
                 {armed() ? "click again to delete" : "delete"}
               </button>
             </div>
-            <div class="memb">{props.m.body}</div>
+            <div class="memb">{props.m.body || props.m.description}</div>
           </>
         }
       >

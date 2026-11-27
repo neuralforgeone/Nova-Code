@@ -15,6 +15,9 @@ import type { EnvConfig } from "./lib/envcfg";
 import type { Approvals, Effort } from "../sidecar/protocol.ts";
 import { createProviders } from "./lib/providers";
 import { createSessions } from "./lib/sessions";
+import { createShip } from "./lib/ship";
+import { createDrafts, shipApi } from "./lib/shipapi";
+import type { GitSettings } from "./lib/gitcfg";
 import { SLASH } from "./lib/slash";
 import { STATUS_REPLAY } from "./lib/replay";
 import { basename } from "./lib/paths";
@@ -134,6 +137,7 @@ export function createAppState(store: SettingsStore) {
     toast,
     ask: (title, body, options) => ask({ title, body, cancelId: "cancel", options }),
     onRemove: (id) => terms.dropGroup(id),
+    branchPrefix: () => settings().git.prefix,
     fileText: async (rel) => {
       const open = ws.docText(rel);
       if (open !== undefined) return open;
@@ -144,6 +148,11 @@ export function createAppState(store: SettingsStore) {
       }
     },
     ui: {
+      startReview: () => {
+        actions.setSidebarView("changes");
+        void ship.startWalk();
+      },
+      focusComposer: () => requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>(".composer textarea")?.focus()),
       openModelPicker: () => setChatMenu("model"),
       openApprovals: () => setChatMenu("agent"),
       openProviders: () => {
@@ -174,6 +183,26 @@ export function createAppState(store: SettingsStore) {
   const termFolders = new Map<string, string>();
   // Terminals follow the current session: its own tabs, started in its folder
   // with its environment's variables (secrets are added by the Rust core).
+  // Review and ship for the session on screen. Drafts come back on their own channel.
+  const drafts = createDrafts((cmd) => aapi.send(cmd));
+  const ship = createShip({
+    api: shipApi(),
+    draft: (p, model, kind, input) => drafts.request(p, model, kind, input),
+    git: () => settings().git,
+    agent: () => settings().agent,
+    meta: () => sessions.currentMeta(),
+    patchMeta: (id, p) => sessions.patch(id, p),
+    chatOf: (id) => sessions.chat(id),
+    refreshStatus: () => ws.refreshStatus(),
+    toast,
+    ask: (title, body, options) => ask({ title, body, cancelId: options[0]?.id ?? "cancel", options }),
+    openAt: (p, line, end) => ws.openAt(p, line, end),
+    retire: (id, head) => sessions.retire(id, head),
+    hidden: () => document.hidden,
+  });
+  document.addEventListener("visibilitychange", () => ship.onVisible());
+  createEffect(on(() => sessions.currentId(), () => void ship.refresh()));
+
   createEffect(
     on(
       () => {
@@ -288,6 +317,7 @@ export function createAppState(store: SettingsStore) {
     setDiffLayout: (v: DiffLayout) => update({ diffLayout: v }),
     setEnvironments: (envs: EnvConfig[]) => update({ environments: envs }),
     setDefaultEnv: (id: string) => update({ defaultEnv: id }),
+    setGit: (g: GitSettings) => update({ git: g }),
     setMemory: (m: MemorySettings) => {
       update({ agent: { ...settings().agent, memory: m } });
       sessions.restartAll();
@@ -447,6 +477,11 @@ export function createAppState(store: SettingsStore) {
           },
         ]
       : []),
+    { id: "walkthrough.start", title: "Walk me through the changes", keywords: "review explain diff", run: () => void ship.startWalk() },
+    { id: "walkthrough.next", title: "Walkthrough: next step", keywords: "review", run: () => void (ship.walk() ? ship.next() : undefined) },
+    { id: "walkthrough.prev", title: "Walkthrough: previous step", keywords: "review", run: () => void (ship.walk() ? ship.prev() : undefined) },
+    { id: "git.commit", title: "Commit staged changes", keywords: "git source control", run: () => void ship.commit() },
+    { id: "git.push", title: "Push the session branch", keywords: "git upload", run: () => void ship.push() },
     { id: "session.new", title: "New session", keywords: "chat agent worktree", run: () => void sessions.newSession() },
     { id: "dashboard.open", title: "Open dashboard", keywords: "sessions overview waiting", run: () => setDashOpen(true) },
     { id: "mini.open", title: "Open mini chat", keywords: "pop out window always on top", run: () => void import("./lib/agentapi").then((m) => m.envApi.miniOpen()) },
@@ -512,7 +547,8 @@ export function createAppState(store: SettingsStore) {
     sessions,
     projectRoot,
     /** Starts receiving agent events for every session. */
-    listenAgent: () => aapi.attach(sessions.dispatch),
+    listenAgent: () => aapi.attach((e) => drafts.onEvent(e) || sessions.dispatch(e)),
+    ship,
     started,
     setStarted,
     ws,

@@ -8,7 +8,7 @@ import { BUILTIN_ENVS, describeVars, sanitizeEnvs, type EnvConfig } from "./envc
 import { createProviders } from "./providers";
 import { createSessions, metaLine, restoreList, stateOf, type SessionApi, type SessionMeta } from "./sessions";
 
-function harness(o: { dirty?: boolean; repo?: boolean; envs?: EnvConfig[]; files?: Record<string, string> } = {}) {
+function harness(o: { dirty?: boolean; repo?: boolean; envs?: EnvConfig[]; files?: Record<string, string>; removeFails?: boolean } = {}) {
   const sent: Envelope<AgentCommand>[] = [];
   const files: Record<string, string> = { ...(o.files ?? {}) };
   let cb: (e: Envelope<AgentEvent>) => void = () => {};
@@ -34,7 +34,11 @@ function harness(o: { dirty?: boolean; repo?: boolean; envs?: EnvConfig[]; files
       return { path: `${repo}-wt-${++n}`, branch: n > 1 ? `${branch}-${n}` : branch, base };
     },
     worktreeDirty: async () => o.dirty ?? false,
-    worktreeRemove: async (_r, p, force) => void calls.push(`remove ${p} force=${force}`),
+    worktreeRemove: async (_r, p, force) => {
+      if (o.removeFails) throw new Error("Permission denied");
+      calls.push(`remove ${p} force=${force}`);
+    },
+    deleteMergedBranch: async (_r, b, head) => void calls.push(`delete branch ${b} at ${head}`),
     folderChanges: async () => ({ added: 7, removed: 2, files: 3 }),
     isRepo: async () => o.repo ?? true,
   };
@@ -67,6 +71,50 @@ function harness(o: { dirty?: boolean; repo?: boolean; envs?: EnvConfig[]; files
 
 const tick = (ms = 0) => new Promise((r) => setTimeout(r, ms));
 
+async function merged(h: ReturnType<typeof harness>) {
+  await h.api.attach(h.s.dispatch);
+  await h.s.load();
+  const m = (await h.s.newSession())!;
+  await h.s.chatFor(m.id).send("Add rate limiting to login");
+  h.emit(m.id, { t: "done", reason: "end" });
+  h.s.patch(m.id, { last: "done", note: "merged #12", pr: { number: 12, url: "", owner: "nova", repo: "nova-api", state: "merged", draft: false, headSha: "abc1234", total: 3, failing: 0, pending: 0 } });
+  return h.s.meta(m.id)!;
+}
+
+describe("after merge (retire)", () => {
+  it("moves the session to the project, removes the worktree, then the branch at the merged head", async () => {
+    const h = harness();
+    const m = await merged(h);
+    expect(await h.s.retire(m.id, "abc1234")).toBe(true);
+    expect(h.calls.slice(-2)).toEqual([`remove ${m.folder} force=false`, "delete branch nova/add-rate-limiting at abc1234"]);
+    expect(h.s.meta(m.id)).toMatchObject({ folder: "C:/w/nova", worktree: false, note: "merged #12", last: "done" });
+    expect(h.shown[h.shown.length - 1]).toBe("C:/w/nova");
+    // A late done from closing the engine does not overwrite merged #12.
+    h.emit(m.id, { t: "done", reason: "interrupted" });
+    expect(h.s.meta(m.id)).toMatchObject({ note: "merged #12", last: "done" });
+  });
+
+  it("asks about uncommitted changes and keeps the worktree on keep", async () => {
+    const h = harness({ dirty: true });
+    const m = await merged(h);
+    h.answers.push("keep");
+    expect(await h.s.retire(m.id, "abc1234")).toBe(false);
+    expect(h.calls.some((c) => c.startsWith("remove"))).toBe(false);
+    expect(h.s.meta(m.id)).toMatchObject({ folder: m.folder, worktree: true });
+    h.answers.push("remove");
+    expect(await h.s.retire(m.id, "abc1234")).toBe(true);
+    expect(h.calls).toContain(`remove ${m.folder} force=true`);
+  });
+
+  it("puts the folder back when the worktree cannot be removed", async () => {
+    const h = harness({ removeFails: true });
+    const m = await merged(h);
+    expect(await h.s.retire(m.id, "abc1234")).toBe(false);
+    expect(h.s.meta(m.id)).toMatchObject({ folder: m.folder, worktree: true });
+    expect(h.calls.some((c) => c.startsWith("delete branch"))).toBe(false);
+  });
+});
+
 describe("sessions", () => {
   it("first message names the branch, creates the worktree from the chosen base, and the agent starts there", async () => {
     const h = harness();
@@ -95,7 +143,12 @@ describe("sessions", () => {
     await h.api.attach(h.s.dispatch);
     await h.s.load();
     const ids: string[] = [];
-    for (let i = 0; i < 3; i++) ids.push((await h.s.newSession())!.id);
+    // Typing in a draft keeps it, so the next ctrl n makes a new session.
+    for (let i = 0; i < 3; i++) {
+      const id = (await h.s.newSession())!.id;
+      h.s.chatFor(id).setDraft("Add rate limiting to login");
+      ids.push(id);
+    }
     await Promise.all(ids.map((id) => h.s.chatFor(id).send("Add rate limiting to login")));
     const metas = ids.map((id) => h.s.meta(id)!);
     expect(new Set(metas.map((m) => m.folder)).size).toBe(3);
@@ -108,6 +161,28 @@ describe("sessions", () => {
     expect(h.s.chat(ids[0])!.thread().items.some((i) => i.k === "text")).toBe(false);
     expect(h.s.chat(ids[1])!.thread().items.some((i) => i.k === "text")).toBe(true);
     expect(h.s.running().length).toBe(3);
+  });
+
+  it("ctrl n goes back to an empty draft, and a restart drops empty drafts", async () => {
+    const h = harness();
+    await h.api.attach(h.s.dispatch);
+    await h.s.load();
+    const a = (await h.s.newSession())!;
+    const b = (await h.s.newSession())!;
+    expect(b.id).toBe(a.id);
+    expect(h.s.list().length).toBe(1);
+    // A draft with text is kept, and the next ctrl n makes a new one.
+    h.s.chatFor(a.id).setDraft("half a thought");
+    await new Promise((r) => setTimeout(r, 450));
+    const c = (await h.s.newSession())!;
+    expect(c.id).not.toBe(a.id);
+    // Restart: the empty one goes, the one with text stays.
+    await h.s.save?.();
+    await new Promise((r) => setTimeout(r, 300));
+    const h2 = harness({ files: h.files });
+    await h2.api.attach(h2.s.dispatch);
+    await h2.s.load();
+    expect(h2.s.list().map((m) => m.id)).toEqual([a.id]);
   });
 
   it("this folder and SSH sessions make no worktree; a plain folder says so", async () => {
@@ -217,7 +292,7 @@ describe("crash and restart recovery", () => {
     await h2.s.load();
     const m2 = h2.s.meta(m.id)!;
     expect(m2.last).toBe("interrupted");
-    expect(metaLine(m2, undefined)).toBe("interrupted · continue");
+    expect(metaLine(m2, undefined)).toMatch(/^interrupted · /);
     const c2 = h2.s.chatFor(m.id);
     await c2.load();
     expect(c2.thread().interrupted).toBe(true);

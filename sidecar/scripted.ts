@@ -201,6 +201,42 @@ function rateLimitStep(step: number, ctx: { max: number; lastResult: string; tes
   }
 }
 
+/**
+ * The scripted fix for "use a named const for the 60 s window". `read` is the
+ * file as this turn read it: when the const is already there, nothing changes.
+ */
+function constFixStep(step: number, file: string, read: string): Turn | null {
+  if (step >= 1 && read.includes("const LOGIN_WINDOW")) {
+    return step === 1 ? { text: `The window in ${file} is already the named const \`LOGIN_WINDOW\` (from the fix for the lint check), so this is addressed. Commit and push if you have not yet.` } : null;
+  }
+  switch (step) {
+    case 0:
+      return { text: `Reading ${file} where the check points.`, calls: [{ name: "read_file", args: { path: file } }] };
+    case 1:
+      return {
+        text: "Naming the window as a const, so the limit reads clearly and lint passes.",
+        calls: [
+          {
+            name: "edit_file",
+            args: {
+              path: file,
+              old_string: "use std::time::{Duration, Instant};\n",
+              new_string: "use std::time::{Duration, Instant};\n\n/// How long sign-in attempts from one IP are counted before the count resets.\nconst LOGIN_WINDOW: Duration = Duration::from_secs(60);\n",
+            },
+          },
+        ],
+      };
+    case 2:
+      return { text: "", calls: [{ name: "edit_file", args: { path: file, old_string: ", Duration::from_secs(60))\n    }", new_string: ", LOGIN_WINDOW)\n    }" } }] };
+    case 3:
+      return { text: "Running the tests again.", calls: [{ name: "run_command", args: { command: "cargo test" } }] };
+    case 4:
+      return { text: `The 60-second window is now \`LOGIN_WINDOW\` in ${file}, and the tests pass. Commit and push to run the checks again.` };
+    default:
+      return null;
+  }
+}
+
 /** Index of the assistant message being produced in the current user turn. */
 function stepOf(messages: Msg[]): number {
   let n = 0;
@@ -248,7 +284,12 @@ export class ScriptedModel implements ChatModel {
     await sleep(this.pace * 12, signal);
     const step = stepOf(messages);
     let turn: Turn | null;
-    if (/rate.?limit/i.test(lastUser)) {
+    if (/magic number|named const|const for the 60|Duration::from_secs\(60\)/i.test(lastUser)) {
+      // A failing lint check or a review comment sent back from the pull request.
+      const file = /([\w./-]+\.rs)/.exec(lastUser)?.[1] ?? "src/limiter.rs";
+      const read = step >= 1 ? ([...messages].reverse().find((m) => m.role === "tool" && m.name === "read_file")?.content ?? "") : "";
+      turn = constFixStep(step, file, read);
+    } else if (/rate.?limit/i.test(lastUser)) {
       const answer = messages.find((m) => m.role === "tool" && m.name === "ask_user")?.content ?? "";
       const max = /\b10\b/.test(answer) ? 10 : 5;
       const lastResult = [...messages].reverse().find((m) => m.role === "tool")?.content ?? "";

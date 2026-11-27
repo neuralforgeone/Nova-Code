@@ -4,32 +4,15 @@
 // the file edits and `cargo test`.
 
 import { execFileSync } from "node:child_process";
-import { cpSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync } from "node:fs";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { cleanFixtures, freshFixture } from "./fixture.ts";
 import { NativeEngine } from "./native.ts";
 import type { AgentEvent } from "./protocol.ts";
 import { ScriptedModel } from "./scripted.ts";
 
-const FIXTURE = path.resolve(__dirname, "../test-fixtures/nova-api");
-let dirs: string[] = [];
-
-export function freshFixture(): string {
-  const dir = mkdtempSync(path.join(tmpdir(), "nova-api-"));
-  cpSync(FIXTURE, dir, { recursive: true, filter: (s) => !/[\\/]target([\\/]|$)/.test(s) });
-  const git = (...a: string[]) => execFileSync("git", a, { cwd: dir, stdio: "ignore" });
-  git("init", "-q");
-  git("add", "-A");
-  git("-c", "user.name=NovaCode test", "-c", "user.email=test@novacode.invalid", "commit", "-qm", "fixture");
-  dirs.push(dir);
-  return dir;
-}
-
-afterEach(() => {
-  for (const d of dirs) rmSync(d, { recursive: true, force: true });
-  dirs = [];
-});
+afterEach(cleanFixtures);
 
 function run(root: string, opts: { approvals?: "ask" | "auto edits" | "full auto"; answer?: string | null; deny?: "edit" | "command" } = {}) {
   const events: AgentEvent[] = [];

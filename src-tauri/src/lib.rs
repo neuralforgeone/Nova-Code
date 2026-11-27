@@ -3,11 +3,14 @@ mod chats;
 mod commands;
 mod envdetect;
 mod git;
+mod github;
 mod pty;
+mod redact;
 mod search;
 mod secrets;
 mod sessions;
 mod settings_guard;
+mod ship;
 mod tree;
 mod util;
 mod watch;
@@ -38,6 +41,7 @@ pub fn run() {
         .manage(commands::Workspace::default())
         .manage(pty::Ptys::default())
         .manage(agent::Agent::default())
+        .manage(github::DeviceFlow::default())
         .setup(|app| {
             // Move a corrupt settings file aside before the store plugin reads it,
             // so the UI starts on defaults instead of failing to load.
@@ -107,6 +111,32 @@ pub fn run() {
             sessions::memory_delete,
             sessions::mini_open,
             sessions::mini_close,
+            ship::ship_file_diff,
+            ship::ship_apply,
+            ship::ship_discard,
+            ship::ship_identity,
+            ship::ship_set_identity,
+            ship::ship_commit,
+            ship::ship_branch_info,
+            ship::ship_range_diff,
+            ship::ship_log,
+            ship::ship_remote,
+            ship::ship_push,
+            ship::ship_delete_branch,
+            github::gh_token_set,
+            github::gh_token_delete,
+            github::gh_status,
+            github::gh_device_start,
+            github::gh_device_poll,
+            github::gh_device_cancel,
+            github::gh_pr_create,
+            github::gh_pr_get,
+            github::gh_pr_find,
+            github::gh_checks,
+            github::gh_check_log,
+            github::gh_comments,
+            github::gh_merge,
+            github::gh_delete_branch,
         ])
         .build(tauri::generate_context!())
         .expect("error while building NovaCode")

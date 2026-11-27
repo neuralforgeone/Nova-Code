@@ -41,19 +41,59 @@ export interface SessionMeta {
   /** Why, in a few words (the list's meta line). */
   note: string;
   changes: { added: number; removed: number };
+  /** The session's pull request, as last read from GitHub. */
+  pr?: SessionPr;
+}
+
+export interface SessionPr {
+  number: number;
+  url: string;
+  owner: string;
+  repo: string;
+  state: "open" | "merged" | "closed";
+  draft: boolean;
+  headSha: string;
+  total: number;
+  failing: number;
+  pending: number;
+  /** GitHub says the branch conflicts with its base. */
+  conflict?: boolean;
+}
+
+/** "PR #12 · 2 checks failing", "PR #12 · ready to merge", "merged #12". */
+export function prLine(p: SessionPr): string {
+  if (p.state === "merged") return `merged #${p.number}`;
+  if (p.state === "closed") return `PR #${p.number} · closed`;
+  if (p.conflict) return `PR #${p.number} · merge conflicts`;
+  if (p.failing) return `PR #${p.number} · ${p.failing} check${p.failing === 1 ? "" : "s"} failing`;
+  if (p.pending) return `PR #${p.number} · checks running`;
+  if (p.draft) return `PR #${p.number} · draft`;
+  return `PR #${p.number} · ${p.total ? "ready to merge" : "open"}`;
+}
+
+function restorePr(v: unknown): SessionPr | undefined {
+  if (!v || typeof v !== "object") return undefined;
+  const r = v as Record<string, unknown>;
+  const n = (k: string) => (typeof r[k] === "number" && Number.isFinite(r[k]) ? (r[k] as number) : 0);
+  const t = (k: string) => (typeof r[k] === "string" ? (r[k] as string) : "");
+  if (!n("number")) return undefined;
+  const state = (["open", "merged", "closed"] as const).includes(r.state as never) ? (r.state as SessionPr["state"]) : "open";
+  return { number: n("number"), url: t("url"), owner: t("owner"), repo: t("repo"), state, draft: r.draft === true, headSha: t("headSha"), total: n("total"), failing: n("failing"), pending: n("pending"), ...(r.conflict === true ? { conflict: true } : {}) };
 }
 
 /** The Rust commands sessions use (src-tauri/src/sessions.rs). */
 export interface SessionApi {
   stateLoad(name: string): Promise<string | null>;
   stateSave(name: string, data: string): Promise<void>;
-  branchName(text: string): Promise<string>;
+  branchName(text: string, prefix?: string): Promise<string>;
   branches(repo: string): Promise<{ branches: string[]; current: string | null; default: string | null }>;
   worktreeCreate(repo: string, branch: string, base: string): Promise<{ path: string; branch: string; base: string }>;
   worktreeDirty(path: string): Promise<boolean>;
   worktreeRemove(repo: string, path: string, force: boolean): Promise<void>;
   folderChanges(path: string): Promise<{ added: number; removed: number; files: number }>;
   isRepo(path: string): Promise<boolean>;
+  /** Deletes a merged session branch (only at the merged commit). */
+  deleteMergedBranch?(repo: string, branch: string, mergedHead: string): Promise<void>;
 }
 
 export interface SessionsDeps {
@@ -74,6 +114,8 @@ export interface SessionsDeps {
   ui: ChatDeps["ui"];
   /** A session is being deleted: its terminals end. */
   onRemove?: (id: string) => void;
+  /** Settings › Git & GitHub: the prefix for session branches. */
+  branchPrefix?: () => string;
   now?: () => number;
 }
 
@@ -101,8 +143,9 @@ export function metaLine(meta: SessionMeta, chat: Chat | undefined, now = Date.n
     const verb = { think: "thinking", read: "reading", search: "searching", write: "writing", edit: "editing", run: "running", skill: "loading a skill", agent: "subagent", agentread: "reading subagent output", browse: "browser", setup: "setting up", reply: "writing the reply", pick: "pick a run" }[s.kind];
     return s.target ? `${verb} ${s.target.split("/").pop()}` : verb;
   }
-  if (meta.last === "interrupted") return "interrupted · continue";
+  if (meta.last === "interrupted") return `interrupted · ${ago(meta.updatedAt, now)}`;
   if (meta.last === "none") return t?.items.length ? "idle" : "draft";
+  if (meta.pr) return `${prLine(meta.pr)} · ${ago(meta.updatedAt, now)}`;
   return `${meta.note || meta.last} · ${ago(meta.updatedAt, now)}`;
 }
 
@@ -115,6 +158,22 @@ export function ago(t: number, now = Date.now()): string {
 }
 
 /** Sanitizes the stored list; runs that were going when the app died become interrupted. */
+/** A session nobody used yet: no message, no draft text, no setting changed from the defaults. */
+export function untouchedMeta(m: SessionMeta, defaultEnv: string): boolean {
+  return m.last === "none" && m.title === "New session" && !m.archived && !m.noMemory && !m.base && !m.worktree && m.envId === defaultEnv;
+}
+
+/** The chat file of an untouched session holds no message, draft or queued follow-up. */
+export function untouchedChat(text: string | null): boolean {
+  if (!text) return true;
+  try {
+    const j = JSON.parse(text) as { items?: unknown[]; draft?: unknown; queue?: unknown[] };
+    return !(Array.isArray(j.items) && j.items.length) && !(typeof j.draft === "string" && j.draft.trim()) && !(Array.isArray(j.queue) && j.queue.length);
+  } catch {
+    return false;
+  }
+}
+
 export function restoreList(raw: unknown): SessionMeta[] {
   const arr = raw && typeof raw === "object" && Array.isArray((raw as { sessions?: unknown }).sessions) ? (raw as { sessions: unknown[] }).sessions : [];
   const out: SessionMeta[] = [];
@@ -141,6 +200,7 @@ export function restoreList(raw: unknown): SessionMeta[] {
       last: r.last === "running" ? "interrupted" : (["none", "done", "failed", "stopped", "interrupted"] as const).includes(r.last as never) ? (r.last as SessionMeta["last"]) : "none",
       note: r.last === "running" ? "interrupted" : typeof r.note === "string" ? r.note : "",
       changes: r.changes && typeof r.changes === "object" ? { added: Number(r.changes.added) || 0, removed: Number(r.changes.removed) || 0 } : { added: 0, removed: 0 },
+      pr: restorePr(r.pr),
     });
   }
   return out;
@@ -230,7 +290,8 @@ export function createSessions(d: SessionsDeps) {
       patch(id, { last: "running", note: "", title, updatedAt: Date.now() }, true);
       return;
     }
-    if (e.t === "done") {
+    // Only a run in progress ends: a late "done" (closing an idle engine) never overwrites a finished state.
+    if (e.t === "done" && m.last === "running") {
       const last = e.reason === "end" ? "done" : e.reason === "interrupted" ? "stopped" : "failed";
       const err = [...c.thread().items].reverse().find((i) => i.k === "error") as { message: string } | undefined;
       patch(id, { last, note: last === "done" ? "finished" : last === "stopped" ? "stopped" : (err?.message ?? "failed").slice(0, 60), updatedAt: Date.now() }, true);
@@ -265,7 +326,7 @@ export function createSessions(d: SessionsDeps) {
       return true;
     }
     const base = m.base ?? (await d.sapi.branches(m.project).then((b) => b.default ?? b.current ?? "main").catch(() => "main"));
-    const wanted = await d.sapi.branchName(text);
+    const wanted = await d.sapi.branchName(text, d.branchPrefix?.());
     const stepId = `wt-${id}`;
     chat.inject({ t: "status", kind: "setup", target: `worktree ${wanted}` });
     chat.inject({ t: "step", id: stepId, kind: "setup", target: `worktree ${wanted} from ${base}` });
@@ -292,8 +353,17 @@ export function createSessions(d: SessionsDeps) {
     } catch (e) {
       console.error("novacode: could not read sessions", e);
     }
-    const l = restoreList(raw);
+    let l = restoreList(raw);
+    // Empty drafts from the last run are not kept: nothing was typed or changed in them.
+    const drop = new Set<string>();
+    for (const m of l) {
+      if (!untouchedMeta(m, d.defaultEnv())) continue;
+      const text = await d.api.chatLoad(chatKey(m.id)).catch(() => "x");
+      if (untouchedChat(text)) drop.add(m.id);
+    }
+    if (drop.size) l = l.filter((m) => !drop.has(m.id));
     setList(l);
+    if (drop.size) await save();
     // Bring interrupted sessions' chats in, so their threads show what happened.
     for (const s of l) if (s.last === "interrupted") chatFor(s.id);
     // Record the interruption, so the next start does not report it again.
@@ -333,6 +403,17 @@ export function createSessions(d: SessionsDeps) {
     if (!p) {
       d.toast("Open a folder first");
       return null;
+    }
+    // One empty draft per project: ctrl n goes back to it instead of making another.
+    const empty = list().find((m) => {
+      if (m.project !== p || !untouchedMeta(m, d.defaultEnv())) return false;
+      const c = chats.get(m.id);
+      return !c || (!c.thread().items.length && !c.draft().trim() && !c.queue().length);
+    });
+    if (empty) {
+      await open(empty.id);
+      d.ui.focusComposer?.();
+      return empty;
     }
     const s = create(p);
     await open(s.id);
@@ -397,6 +478,44 @@ export function createSessions(d: SessionsDeps) {
   }
 
   /** Deletes a session; its worktree goes too (asks first when it has uncommitted changes). */
+  /**
+   * After a merge: the session stays (finished, "merged #12") but its worktree
+   * and local branch go. Asks first when the worktree has uncommitted changes.
+   * The branch is only deleted while it still points at the merged commit.
+   */
+  async function retire(id: string, mergedHead: string): Promise<boolean> {
+    const m = meta(id);
+    if (!m || !m.worktree) return false;
+    const dirty = await d.sapi.worktreeDirty(m.folder).catch(() => false);
+    if (dirty) {
+      const choice = await d.ask(`Remove the worktree of "${m.title}"?`, `It has uncommitted changes on ${m.branch}. The pull request is merged; removing the folder throws those changes away.`, [
+        { id: "keep", label: "keep the worktree", primary: true },
+        { id: "remove", label: "remove with changes", danger: true },
+      ]);
+      if (choice !== "remove") return false;
+    }
+    await d.api.send({ sid: id, c: "close" }).catch(() => {});
+    d.onRemove?.(id);
+    // Move the session to the project folder first, so its terminal and the
+    // workspace follow it there and nothing keeps the worktree open.
+    patch(id, { folder: m.project, worktree: false, setupDone: false }, true);
+    if (currentId() === id) await d.showFolder(m.project).catch(() => {});
+    // Shells end a moment after they are told to; give them that before the folder goes.
+    await new Promise((r) => setTimeout(r, 600));
+    try {
+      await d.sapi.worktreeRemove(m.project, m.folder, dirty);
+    } catch (e) {
+      patch(id, { folder: m.folder, worktree: true }, true);
+      d.toast(`Could not remove the worktree: ${e instanceof Error ? e.message : e}`);
+      return false;
+    }
+    if (m.branch && d.sapi.deleteMergedBranch) {
+      await d.sapi.deleteMergedBranch(m.project, m.branch, mergedHead).catch((e) => d.toast(`The local branch was kept: ${e instanceof Error ? e.message : e}`));
+    }
+    d.toast(`Removed the worktree${m.branch ? ` and ${m.branch}` : ""}`);
+    return true;
+  }
+
   async function remove(id: string): Promise<boolean> {
     const m = meta(id);
     if (!m) return false;
@@ -435,6 +554,7 @@ export function createSessions(d: SessionsDeps) {
       if (!currentId()) await d.showFolder(m.project).catch(() => {});
     }
     if (m.worktree) {
+      await new Promise((r) => setTimeout(r, 400)); // shells end a moment after they are told to
       try {
         await d.sapi.worktreeRemove(m.project, m.folder, force);
       } catch (e) {
@@ -497,6 +617,8 @@ export function createSessions(d: SessionsDeps) {
     currentId,
     current,
     currentMeta,
+    /** Updates a session's meta (PR state from review and ship). */
+    patch: (id: string, p: Partial<SessionMeta>) => patch(id, p, true),
     meta,
     chat: (id: string) => {
       chatsVersion();
@@ -506,6 +628,7 @@ export function createSessions(d: SessionsDeps) {
     load,
     save,
     newSession,
+    retire,
     open,
     openProject,
     rename,

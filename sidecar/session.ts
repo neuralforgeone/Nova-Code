@@ -2,6 +2,7 @@
 // turns one at a time, and turns every failure into an event.
 
 import { OllamaModel, OpenAIModel, listModels } from "./adapters.ts";
+import { finishDraft, runDraft } from "./draft.ts";
 import { errorKind, type Engine } from "./engine.ts";
 import { makeEnvironment } from "./env.ts";
 import { fromRemember, memoryFor } from "./memory.ts";
@@ -147,6 +148,19 @@ export class Session {
           this.emit({ t: "memory", name: fromRemember(cmd.text).name, scope: r.scope, updated: r.updated });
         } catch (e) {
           this.emit({ t: "error", kind: "internal", message: (e as Error).message });
+        }
+        return;
+      }
+      case "draft": {
+        const ac = new AbortController();
+        const timer = setTimeout(() => ac.abort(), 120_000);
+        try {
+          const text = await runDraft(cmd.provider, cmd.model, cmd.kind, cmd.input, ac.signal);
+          this.emit({ t: "draft", id: cmd.id, text: finishDraft(cmd.kind, text, cmd.input) });
+        } catch (e) {
+          this.emit({ t: "draft", id: cmd.id, error: (e as Error).message });
+        } finally {
+          clearTimeout(timer);
         }
         return;
       }

@@ -8,6 +8,7 @@
 // died comes back marked interrupted with a "continue" action.
 
 import { batch, createSignal } from "solid-js";
+import { SLASH } from "./slash";
 import { isWaiting, type AgentCommand, type AgentEvent, type Approvals, type Attachment, type Decision, type Effort, type Envelope, type StartOptions } from "../../sidecar/protocol.ts";
 import { resolveModel, windowOf, type AgentSettings, type ModelEntry, type ProviderConfig } from "./agentcfg";
 import type { AgentApi } from "./agentapi";
@@ -40,7 +41,7 @@ export interface ChatDeps {
   fileText: (rel: string) => Promise<string | null>;
   toast: (s: string) => void;
   /** Opens the model picker / settings (slash commands). */
-  ui: { openModelPicker(): void; openApprovals(): void; openHelp(): void; openProviders(): void };
+  ui: { openModelPicker(): void; openApprovals(): void; openHelp(): void; openProviders(): void; focusComposer?(): void; startReview?(): void };
   hooks?: ChatHooks;
   now?: () => number;
 }
@@ -407,9 +408,13 @@ export function createChat(d: ChatDeps) {
       case "/help":
         d.ui.openHelp();
         return true;
+      case "/review":
+        if (d.ui.startReview) d.ui.startReview();
+        else d.toast("Open the Changes view to review");
+        return true;
       default: {
-        const later = name === "/review" ? "M4" : name === "/fork" || name === "/rewind" ? "M4" : "M6";
-        d.toast(`${name} arrives in ${later}`);
+        const later = SLASH.find((c) => c.name === name)?.later;
+        d.toast(later ? `${name} arrives in ${later}` : `${name} is not a command`);
         return true;
       }
     }

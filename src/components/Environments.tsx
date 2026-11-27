@@ -235,12 +235,17 @@ export function Environments(props: { app: AppState }): JSX.Element {
             <>
               <div class="tr2 envrow">
                 <span class="a1">
-                  {e.name}
-                  <span class="envtype">{ENV_TYPES[e.type][0]}</span>
-                  <Show when={e.id === app.settings().defaultEnv}>
-                    <span class="tag2">default</span>
-                  </Show>
-                  <small>{ENV_TYPES[e.type][1]}</small>
+                  <span class="envn">
+                    {e.name}
+                    {/* The type chip only when the name does not already say it. */}
+                    <Show when={e.name.trim().toLowerCase() !== ENV_TYPES[e.type][0].toLowerCase()}>
+                      <span class="envtype">{ENV_TYPES[e.type][0]}</span>
+                    </Show>
+                    <Show when={e.id === app.settings().defaultEnv}>
+                      <span class="tag2">default</span>
+                    </Show>
+                  </span>
+                  <small class="envdesc">{ENV_TYPES[e.type][1]}</small>
                 </span>
                 <span class="envsum">
                   {e.setup ? `setup: ${e.setup}` : "no setup script"}

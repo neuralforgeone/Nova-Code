@@ -262,3 +262,13 @@ describe("resumed native history", () => {
     expect(e.messages[1]).toEqual({ role: "user", content: "hi" });
   });
 });
+
+describe("memory list titles", () => {
+  it("keep a short name and cut a long one to six words", async () => {
+    const { shortTitle } = await import("./memfmt.ts");
+    expect(shortTitle("deploy days")).toBe("deploy days");
+    expect(shortTitle("the team prefers small pull requests with one change each")).toBe("the team prefers small pull requests…");
+    expect(shortTitle("", "we deploy on Fridays only")).toBe("we deploy on Fridays only");
+    expect(fromRemember("the team prefers small pull requests with one change each").name).toBe("the team prefers small pull requests");
+  });
+});

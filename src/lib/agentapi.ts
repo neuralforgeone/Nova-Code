@@ -62,7 +62,8 @@ import type { SessionApi } from "./sessions";
 export const tauriSessionApi: SessionApi = {
   stateLoad: (name) => invoke("state_load", { name }),
   stateSave: (name, data) => invoke("state_save", { name, data }),
-  branchName: (text) => invoke("branch_name", { text }),
+  branchName: (text, prefix) => invoke("branch_name", { text, prefix: prefix ?? null }),
+  deleteMergedBranch: (repo, branch, mergedHead) => invoke("ship_delete_branch", { repo, branch, mergedHead }),
   branches: (repo) => invoke("git_branches", { repo }),
   worktreeCreate: (repo, branch, base) => invoke("worktree_create", { repo, branch, base }),
   worktreeDirty: (path) => invoke("worktree_dirty", { path }),
@@ -76,7 +77,7 @@ const mem = new Map<string, string>();
 export const browserSessionApi: SessionApi = {
   stateLoad: async (name) => mem.get(name) ?? null,
   stateSave: async (name, data) => void mem.set(name, data),
-  branchName: async (text) => `nova/${text.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").split("-").slice(0, 5).join("-") || "session"}`,
+  branchName: async (text, prefix) => `${prefix ?? "nova/"}${text.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").split("-").slice(0, 5).join("-") || "session"}`,
   branches: async () => ({ branches: [], current: null, default: null }),
   worktreeCreate: notInApp,
   worktreeDirty: async () => false,
