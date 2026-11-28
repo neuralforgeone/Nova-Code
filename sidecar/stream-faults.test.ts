@@ -219,3 +219,61 @@ describe("finish reasons", () => {
     expect(toolResults(eng.messages)[0]?.content).toMatch(/output token limit/);
   });
 });
+
+describe("stalled streams", () => {
+  /** One chunk of text, then only keepalive comments every 20 ms. */
+  const keepalive = () =>
+    serve((_r, res) => {
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      res.write(`data: ${JSON.stringify(text("Let me look"))}\n\n`);
+      const t = setInterval(() => res.write(": PROCESSING\n\n"), 20);
+      res.on("close", () => clearInterval(t));
+    });
+
+  it("keepalive comments do not keep a stalled OpenAI stream open", async () => {
+    const s = await keepalive();
+    const { eng, events } = engine(new OpenAIModel(s.url, undefined, fetch, { idleMs: 150 }));
+    await eng.send("hi", []);
+    expect(events.find((e) => e.t === "error")).toMatchObject({ message: expect.stringMatching(/sent no data for 0.15 s/) });
+    expect(events.filter((e) => e.t === "done")).toEqual([{ t: "done", reason: "error" }]);
+  });
+
+  it("steady data is not a stall", async () => {
+    const s = await serve((_r, res) => {
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      let i = 0;
+      const t = setInterval(() => {
+        if (++i < 6) return res.write(`data: ${JSON.stringify(text(`part ${i} `))}\n\n`);
+        clearInterval(t);
+        res.end("data: [DONE]\n\n");
+      }, 60);
+    });
+    const { eng, events } = engine(new OpenAIModel(s.url, undefined, fetch, { idleMs: 150 }));
+    await eng.send("hi", []);
+    expect(events.filter((e) => e.t === "done")).toEqual([{ t: "done", reason: "end" }]);
+    expect(eng.messages.at(-1)?.content).toContain("part 5");
+  });
+
+  it("a silent Ollama stream times out too", async () => {
+    const s = await serve((_r, res) => {
+      res.writeHead(200, { "content-type": "application/x-ndjson" });
+      res.write(JSON.stringify({ message: { content: "Thinking" }, done: false }) + "\n");
+    });
+    const { eng, events } = engine(new OllamaModel(s.base, 8192, fetch, { idleMs: 150 }));
+    await eng.send("hi", []);
+    expect(events.find((e) => e.t === "error")).toMatchObject({ message: expect.stringMatching(/sent no data/) });
+  });
+
+  it("Stop during a stall ends the turn as interrupted, not as an error", async () => {
+    const s = await keepalive();
+    const { eng, events } = engine(new OpenAIModel(s.url, undefined, fetch, { idleMs: 60_000 }));
+    const p = eng.send("hi", []);
+    await new Promise<void>((r) => {
+      const t = setInterval(() => events.some((e) => e.t === "text") && (clearInterval(t), r()), 5);
+    });
+    eng.interrupt();
+    await p;
+    expect(events.some((e) => e.t === "error")).toBe(false);
+    expect(events.filter((e) => e.t === "done")).toEqual([{ t: "done", reason: "interrupted" }]);
+  });
+});

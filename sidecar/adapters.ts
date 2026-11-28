@@ -30,27 +30,54 @@ async function fail(r: Response, what: string): Promise<never> {
   throw new Error(`${what}: HTTP ${r.status}${detail ? ` ${detail}` : ""}`);
 }
 
-/** Reads a streamed body line by line. */
-async function* lines(body: ReadableStream<Uint8Array>, signal: AbortSignal): AsyncIterable<string> {
+/** How long a stream may go without data before it counts as stalled. Under the 300 s
+ * body timeout of Node's fetch, so a silent server gets the same clear error. */
+export const IDLE_MS = 240_000;
+
+/**
+ * Reads a streamed body line by line. Only lines that `isData` accepts reset the idle
+ * timer: a server that sends nothing but keepalive comments still times out.
+ */
+async function* lines(body: ReadableStream<Uint8Array>, signal: AbortSignal, idleMs: number, isData: (l: string) => boolean): AsyncIterable<string> {
   const reader = body.getReader();
   const dec = new TextDecoder();
   let buf = "";
+  let stalled = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const arm = () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      stalled = true;
+      void reader.cancel().catch(() => {});
+    }, idleMs);
+  };
   const onAbort = () => void reader.cancel().catch(() => {});
   signal.addEventListener("abort", onAbort, { once: true });
+  arm();
   try {
     while (true) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buf += dec.decode(value, { stream: true });
+      let r: ReadableStreamReadResult<Uint8Array>;
+      try {
+        r = await reader.read();
+      } catch (e) {
+        if (stalled || signal.aborted) break;
+        throw e;
+      }
+      if (r.done) break;
+      buf += dec.decode(r.value, { stream: true });
       let i;
       while ((i = buf.indexOf("\n")) >= 0) {
         const l = buf.slice(0, i).replace(/\r$/, "");
         buf = buf.slice(i + 1);
-        if (l) yield l;
+        if (!l) continue;
+        if (isData(l)) arm();
+        yield l;
       }
     }
+    if (stalled && !signal.aborted) throw new Error(`The provider sent no data for ${idleMs / 1000} s, so NovaCode stopped waiting for the reply. Try again; if it keeps happening, the provider may be overloaded.`);
     if (buf.trim()) yield buf.trim();
   } finally {
+    clearTimeout(timer);
     signal.removeEventListener("abort", onAbort);
   }
 }
@@ -96,7 +123,9 @@ export class OpenAIModel implements ChatModel {
   private key?: string;
   private f: Fetch;
   private reasoning: boolean;
-  constructor(base: string, key?: string, f: Fetch = fetch, o: { reasoning?: boolean } = {}) {
+  private idleMs: number;
+  constructor(base: string, key?: string, f: Fetch = fetch, o: { reasoning?: boolean; idleMs?: number } = {}) {
+    this.idleMs = o.idleMs ?? IDLE_MS;
     this.base = trimBase(base);
     this.key = key;
     this.f = f;
@@ -126,7 +155,7 @@ export class OpenAIModel implements ChatModel {
     // "length" means the reply hit the output token limit; no finish and no [DONE] means it was cut.
     let finish: string | null = null;
     let ended = false;
-    for await (const l of lines(r.body!, req.signal)) {
+    for await (const l of lines(r.body!, req.signal, this.idleMs, (x) => x.startsWith("data:"))) {
       if (!l.startsWith("data:")) continue;
       const data = l.slice(5).trim();
       if (data === "[DONE]") {
@@ -188,7 +217,9 @@ export class OllamaModel implements ChatModel {
   private base: string;
   private f: Fetch;
   private ctx: number;
-  constructor(base: string, ctx = 32_768, f: Fetch = fetch) {
+  private idleMs: number;
+  constructor(base: string, ctx = 32_768, f: Fetch = fetch, o: { idleMs?: number } = {}) {
+    this.idleMs = o.idleMs ?? IDLE_MS;
     this.base = trimBase(base || "http://localhost:11434");
     this.ctx = ctx;
     this.f = f;
@@ -213,7 +244,7 @@ export class OllamaModel implements ChatModel {
     let parsed = 0;
     const calls: ToolCall[] = [];
     const raw: (string | null)[] = [];
-    for await (const l of lines(r.body!, req.signal)) {
+    for await (const l of lines(r.body!, req.signal, this.idleMs, (x) => !x.startsWith(":"))) {
       let j: {
         message?: { content?: string; thinking?: string; tool_calls?: { function?: { name?: string; arguments?: Record<string, unknown> | string } }[] };
         done?: boolean;
