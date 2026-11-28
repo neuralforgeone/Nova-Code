@@ -219,11 +219,12 @@ fn prune(repo: &Path) {
     let _ = run(c);
 }
 
-/// Uncommitted changes (tracked or untracked) in a worktree.
+/// Uncommitted changes (tracked or untracked) in a worktree, its submodules too
+/// whatever `.gitmodules` says to ignore: removing the worktree removes them.
 pub fn dirty(path: &Path) -> Result<bool, String> {
     // Plain git counts a file past 260 characters as deleted.
     let mut c = wgit(path);
-    c.args(["status", "--porcelain"]);
+    c.args(["status", "--porcelain", "--ignore-submodules=none"]);
     Ok(!run(c)?.is_empty())
 }
 
@@ -265,13 +266,22 @@ fn leftover_cleared(repo: &Path, path: &Path, force: bool) -> bool {
 /// deleted only when it is fully merged (`git branch -d`), so no commit is lost.
 pub fn remove(repo: &Path, path: &Path, force: bool) -> Result<(), String> {
     let branch = crate::git::branch(path);
-    let mut c = wgit(repo);
-    c.arg("worktree").arg("remove");
-    if force {
-        c.arg("--force");
+    let attempt = |force: bool| {
+        let mut c = wgit(repo);
+        c.args(["worktree", "remove"]);
+        if force {
+            c.arg("--force");
+        }
+        c.arg(path);
+        run(c)
+    };
+    let mut res = attempt(force);
+    // git never removes a worktree with a submodule in it without --force, even
+    // a clean one. With nothing uncommitted, --force loses nothing.
+    if res.is_err() && !force && dirty(path) == Ok(false) {
+        res = attempt(true);
     }
-    c.arg(path);
-    if let Err(e) = run(c) {
+    if let Err(e) = res {
         // On Windows a shell that is still exiting can hold the folder for a
         // moment: git has dropped the worktree, but the empty folder stays.
         // Retry the folder itself; an empty leftover is NovaCode's to clear.
@@ -432,6 +442,35 @@ mod tests {
         let mut c = git(r.path());
         c.args(["worktree", "list", "--porcelain"]);
         assert_eq!(String::from_utf8_lossy(&run(c).unwrap()).matches("worktree ").count(), 1);
+    }
+
+    #[test]
+    fn a_clean_worktree_with_a_submodule_is_removed() {
+        let sub = repo();
+        let r = repo();
+        let g = |dir: &Path, args: &[&str]| {
+            let mut c = git(dir);
+            c.args(["-c", "protocol.file.allow=always", "-c", "user.name=t", "-c", "user.email=t@t.invalid"]).args(args);
+            run(c).unwrap();
+        };
+        g(r.path(), &["submodule", "add", "-q", &sub.path().to_string_lossy(), "lib"]);
+        g(r.path(), &["commit", "-qm", "sub"]);
+        let data = tempfile::tempdir().unwrap();
+        let w = create(data.path(), r.path(), "nova/with-sub", "main").unwrap();
+        let p = PathBuf::from(&w.path);
+        g(&p, &["submodule", "update", "--init", "-q"]);
+        assert!(p.join("lib").join("a.txt").is_file());
+        assert!(!dirty(&p).unwrap());
+        remove(r.path(), &p, false).unwrap();
+        assert!(!p.exists());
+        // A change inside the submodule counts as uncommitted, so nothing is forced past it.
+        let w = create(data.path(), r.path(), "nova/with-sub", "main").unwrap();
+        let p = PathBuf::from(&w.path);
+        g(&p, &["submodule", "update", "--init", "-q"]);
+        fs::write(p.join("lib").join("a.txt"), "changed\n").unwrap();
+        assert!(dirty(&p).unwrap());
+        assert!(remove(r.path(), &p, false).is_err());
+        assert!(p.join("lib").join("a.txt").is_file());
     }
 
     #[test]
