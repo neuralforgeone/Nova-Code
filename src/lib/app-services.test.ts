@@ -159,6 +159,26 @@ describe("updates", () => {
     await u.installNow();
     expect(calls.at(-1)).toBe("install");
   });
+
+  it("asks about unsaved files and saves settings before installing", async () => {
+    const calls: string[] = [];
+    const api = {
+      version: async () => "1.0.0",
+      check: async () => ({ version: "1.1.0", notes: "", date: null }),
+      download: async () => {},
+      ready: async () => "1.1.0",
+      install: async () => void calls.push("install"),
+    } as unknown as Parameters<typeof createUpdates>[0]["api"];
+    let quit = false;
+    const u = createRoot(() =>
+      createUpdates({ api, endpoint: () => "http://127.0.0.1:4330/x.json", channel: () => "stable", ask: async () => true, mayQuit: async () => (calls.push("mayQuit"), quit), flush: async () => void calls.push("flush") }),
+    );
+    await u.installNow();
+    expect(calls).toEqual(["mayQuit"]);
+    quit = true;
+    await u.installNow();
+    expect(calls).toEqual(["mayQuit", "mayQuit", "flush", "install"]);
+  });
 });
 
 describe("language", () => {

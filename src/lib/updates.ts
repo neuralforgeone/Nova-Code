@@ -40,7 +40,16 @@ export const tauriUpdateApi: UpdateApi = {
 
 export type UpdateState = "idle" | "checking" | "none" | "available" | "downloading" | "ready" | "error";
 
-export function createUpdates(d: { api: UpdateApi; endpoint: () => string; channel: () => string; ask: (title: string, body: string) => Promise<boolean> }) {
+export function createUpdates(d: {
+  api: UpdateApi;
+  endpoint: () => string;
+  channel: () => string;
+  ask: (title: string, body: string) => Promise<boolean>;
+  /** The same checks as closing the window (unsaved files, sessions saved); false stops the install. */
+  mayQuit?: () => Promise<boolean>;
+  /** Writes pending settings before the app goes away. */
+  flush?: () => Promise<void>;
+}) {
   const [state, setState] = createSignal<UpdateState>("idle");
   const [info, setInfo] = createSignal<UpdateInfo | null>(null);
   const [error, setError] = createSignal("");
@@ -82,6 +91,8 @@ export function createUpdates(d: { api: UpdateApi; endpoint: () => string; chann
   async function installNow() {
     if (!(await d.ask(t("Restart to update?"), t("NovaCode closes, installs {version} and starts again. Running sessions stop; their threads are kept.", { version: info()?.version ?? "" })))) return;
     try {
+      if (d.mayQuit && !(await d.mayQuit())) return;
+      await d.flush?.();
       await d.api.install();
     } catch (e) {
       fail(e);

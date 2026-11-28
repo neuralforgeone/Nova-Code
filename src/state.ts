@@ -277,6 +277,8 @@ export function createAppState(store: SettingsStore) {
     endpoint: () => settings().prefs.updates.endpoint,
     channel: () => settings().prefs.updates.channel,
     ask: async (title, body) => (await ask({ title, body, cancelId: "no", options: [{ id: "no", label: tx("not now"), primary: true }, { id: "yes", label: tx("restart") }] })) === "yes",
+    mayQuit: () => actions.mayQuit(),
+    flush: () => store.flush(),
   });
   // Settings › Privacy: opt-in crash reports, previewed before sending.
   const crash = createCrash({
