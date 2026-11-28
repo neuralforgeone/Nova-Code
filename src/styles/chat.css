@@ -263,6 +263,9 @@
 .findbar{display:flex;gap:6px;align-items:center;padding:8px 22px;border-bottom:1px solid var(--line);flex:none}
 .findbar .sin{flex:1;min-width:0}
 .findbar .fn{color:var(--dim);font-size:11.5px;min-width:70px;text-align:right;white-space:nowrap}
+/* Narrow chat pane: the search field keeps the room (no space held for an empty match count). */
+.findbar .fn:empty{display:none}
+@container (max-width:420px){.findbar{padding:8px 12px}.findbar .fn{min-width:0}}
 .hitm{outline:1px solid var(--acc);outline-offset:4px;border-radius:6px}
 .hitm.hcur{background:var(--accbg)}
 ::highlight(nova-find){background:var(--accbg);color:inherit}

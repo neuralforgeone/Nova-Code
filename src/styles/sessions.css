@@ -134,12 +134,16 @@ body.mini-body{background:var(--s2)}
 
 /* The composer row wraps onto a second row before any chip clips; a very long
    model name ends in an ellipsis with the full name in its tooltip. */
-/* One row at every width: the two pickers shorten with an ellipsis so the ring, stop and send stay on the line. */
-.chips{flex-wrap:nowrap;min-width:0;row-gap:2px}
-.chips .csel{min-width:0;flex:0 1 auto;max-width:100%}
-/* The model name gives way first: "Build · ask" stays readable, the model ends in "…" (its tooltip has it). */
-.chips .csel:not([data-chip=model]){flex-shrink:0}.chips .csel[data-chip=model]{min-width:48px}
+/* Narrow chat pane: the two pickers shrink first (the model name ends in "…", its tooltip has
+   it; the agent chip drops to its role), then the row wraps. Nothing leaves the composer. */
+.chips{flex-wrap:wrap;min-width:0;row-gap:4px}
+.chips .csel{min-width:0;flex:1 1 0;max-width:max-content}
+.chips .csel[data-chip=model]{min-width:64px}
+.chips .csel[data-chip=agent]{flex:0 0 auto}
 .chips .csel span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
 .chips .cbtn,.chips .send,.chips .ctx{flex:none}
+/* A wrapped send button stays at the right edge. */
+.chips .send{margin-left:auto}
+@container (max-width:420px){.chips{padding-left:6px;padding-right:6px}.chips .csel[data-chip=agent] .ap,.chips .csel[data-chip=model] .k{display:none}.chips .csel[data-chip=model]{min-width:58px}}
 
 .dbtns{display:flex;gap:6px;justify-content:flex-end}

@@ -156,6 +156,8 @@ export function Composer(props: { app: AppState; chat: Chat }): JSX.Element {
     if (!ta) return;
     ta.style.height = "auto";
     ta.style.height = `${Math.min(160, ta.scrollHeight)}px`;
+    // A scrollbar only once the text is taller than the box can grow.
+    ta.style.overflowY = ta.scrollHeight > 160 ? "auto" : "hidden";
   }
 
   async function submit() {
@@ -501,6 +503,16 @@ export function Composer(props: { app: AppState; chat: Chat }): JSX.Element {
             ta = el;
             el.value = chat.draft();
             requestAnimationFrame(autosize);
+            // A narrower pane wraps the text (or the placeholder) onto more lines: grow with it.
+            let w = 0;
+            const ro = new ResizeObserver(() => {
+              if (el.clientWidth !== w) {
+                w = el.clientWidth;
+                autosize();
+              }
+            });
+            ro.observe(el);
+            onCleanup(() => ro.disconnect());
           }}
           rows="1"
           placeholder={running() ? t("Queue a follow-up, or esc to stop") : t("Ask NovaCode to build, fix, or explain something")}
@@ -534,7 +546,8 @@ export function Composer(props: { app: AppState; chat: Chat }): JSX.Element {
           </button>
           <button type="button" class="csel" ref={(el) => (anchors.agent = el)} aria-haspopup="true" aria-expanded={menu() === "agent"} data-chip="agent" data-tip={t("agent role {role} · approvals {approvals}", { role: roleLabel(), approvals: t(agent().approvals) })} onClick={() => toggleMenu("agent")}>
             <span>
-              {roleLabel()} · {t(agent().approvals)}
+              {roleLabel()}
+              <span class="ap"> · {t(agent().approvals)}</span>
             </span>
             <Icon name="chev" size={12} />
           </button>
