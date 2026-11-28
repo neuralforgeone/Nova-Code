@@ -58,7 +58,7 @@ pub fn quiet_command(program: impl AsRef<std::ffi::OsStr>) -> Command {
 /// rewriting the index, which would wake the file watcher and loop.
 pub fn git(dir: &Path) -> Command {
     let mut c = quiet_command("git");
-    c.arg("--no-optional-locks").arg("-c").arg("core.quotepath=off").current_dir(dir);
+    c.arg("--no-optional-locks").arg("-c").arg("core.quotepath=off").arg("-c").arg("core.longpaths=true").current_dir(dir);
     c
 }
 
