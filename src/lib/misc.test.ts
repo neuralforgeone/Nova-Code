@@ -123,7 +123,7 @@ describe("provider catalog", () => {
     expect(catalogEntry("muse")).toMatchObject({ name: "Muse app", desc: "Meta's Muse engine on this PC", kind: "muse" });
     expect(CATALOG.some((c) => /astra/i.test(c.preset + c.name))).toBe(false);
     const p = { id: "meta-1", preset: "meta", kind: "openai" as const, name: "Meta", baseUrl: "https://api.meta.ai/v1", hasKey: true, models: [] };
-    expect(providerRef(p)).toEqual({ id: "meta-1", kind: "openai", baseUrl: "https://api.meta.ai/v1", reasoning: true });
+    expect(providerRef(p)).toEqual({ id: "meta-1", name: "Meta", kind: "openai", baseUrl: "https://api.meta.ai/v1", reasoning: true });
     expect(providerRef({ ...p, preset: "openai" })).not.toHaveProperty("reasoning");
   });
 });

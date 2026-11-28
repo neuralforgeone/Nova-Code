@@ -163,6 +163,8 @@ export type ProviderKind = "anthropic" | "openai" | "ollama" | "muse" | "scripte
 
 export interface ProviderRef {
   id: string;
+  /** The provider's name as the user sees it ("Meta"); the native system prompt names it. */
+  name?: string;
   kind: ProviderKind;
   baseUrl?: string;
   /** Filled in by the Rust core from the keychain; never set by the UI. */

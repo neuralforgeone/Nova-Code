@@ -146,7 +146,7 @@ export const offered = (m: ModelEntry) => m.on && isChatModel(m.id);
 export const catalogEntry = (preset: string) => CATALOG.find((c) => c.preset === preset);
 
 /** What the sidecar gets to reach a provider (the key is added by the Rust core). */
-export const providerRef = (p: ProviderConfig): ProviderRef => ({ id: p.id, kind: p.kind, baseUrl: p.baseUrl, ...(catalogEntry(p.preset)?.reasoning ? { reasoning: true } : {}) });
+export const providerRef = (p: ProviderConfig): ProviderRef => ({ id: p.id, name: p.name, kind: p.kind, baseUrl: p.baseUrl, ...(catalogEntry(p.preset)?.reasoning ? { reasoning: true } : {}) });
 
 const KINDS: readonly ProviderKind[] = ["anthropic", "openai", "ollama", "muse", "scripted"];
 const ID = /^[a-z0-9_-]{1,64}$/i;

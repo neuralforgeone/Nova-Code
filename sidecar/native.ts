@@ -65,9 +65,9 @@ export interface ModelRequest {
 }
 
 /** The system prompt for these options (the browser section when the tools are on). */
-const systemFor = (o: { root: string; browser?: boolean; role?: RoleSpec; skills?: SkillRef[]; instructions?: Instructions }) => {
+const systemFor = (o: { root: string; model?: string; provider?: { id: string; name?: string }; browser?: boolean; role?: RoleSpec; skills?: SkillRef[]; instructions?: Instructions }) => {
   const extra = [powerPrompt(o), instructionsPrompt(o.instructions)].filter(Boolean).join("\n\n");
-  return SYSTEM_PROMPT(o.root) + (o.browser && o.role?.tools.browser !== false ? "\n\n" + BROWSER_PROMPT : "") + (extra ? "\n\n" + extra : "");
+  return SYSTEM_PROMPT(o.root) + runsOn(o) + (o.browser && o.role?.tools.browser !== false ? "\n\n" + BROWSER_PROMPT : "") + (extra ? "\n\n" + extra : "");
 };
 
 /** One provider's chat call. Adapters stream chunks; the loop does the rest. */
@@ -77,6 +77,8 @@ export interface ChatModel {
 
 export interface NativeOptions {
   model: string;
+  /** Which provider runs the model; the system prompt names it. */
+  provider?: { id: string; name?: string };
   window: number;
   effort: Effort;
   approvals: Approvals;
@@ -110,6 +112,10 @@ export interface NativeOptions {
   /** Settings › Agent: always and never allowed commands. */
   commands?: CommandLists;
 }
+
+/** One line naming the provider and the exact model id, so the agent can say what it runs on. */
+export const runsOn = (o: { model?: string; provider?: { id: string; name?: string } }) =>
+  o.model && o.provider ? `\nYou are running on ${o.provider.name || o.provider.id}, model ${o.model}.` : "";
 
 export const SYSTEM_PROMPT = (root: string) =>
   [
@@ -289,7 +295,11 @@ export class NativeEngine implements Engine {
   }
 
   set(o: { model?: string; window?: number; effort?: Effort; approvals?: Approvals; compactAt?: number }) {
-    if (o.model) this.o.model = o.model;
+    if (o.model && o.model !== this.o.model) {
+      this.o.model = o.model;
+      // The system message names the model: keep it true after a switch.
+      if (this.history[0]?.role === "system") this.history[0] = { role: "system", content: systemFor(this.o) };
+    }
     if (o.window) this.o.window = o.window;
     if (o.effort) this.o.effort = o.effort;
     if (o.compactAt) this.o.compactAt = o.compactAt;
