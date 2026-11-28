@@ -42,9 +42,38 @@ export function hookMatches(matcher: string, name: string): boolean {
 export interface HookOutcome {
   /** Set when a hook exited with code 2: why the call is blocked. */
   blocked?: string;
+  /** session_start and prompt_submit: what the hooks printed for the model, at most CONTEXT_CAP characters. */
+  context?: string;
 }
 
 const CAP = 20_000;
+export const CONTEXT_CAP = 10_000;
+
+/**
+ * What a successful hook adds to the model's context. JSON in Claude Code's shape
+ * gives hookSpecificOutput.additionalContext; other JSON (control fields only)
+ * gives nothing; anything else is taken as plain text.
+ */
+export function hookContext(out: string): string {
+  const s = out.trim();
+  if (!s) return "";
+  if (s.startsWith("{")) {
+    try {
+      const j = JSON.parse(s) as { hookSpecificOutput?: { additionalContext?: unknown } };
+      const c = j?.hookSpecificOutput?.additionalContext;
+      return typeof c === "string" ? c.trim() : "";
+    } catch {
+      // Not JSON after all: plain text.
+    }
+  }
+  return s;
+}
+
+/** The user's message with hook context in front of it, as the model sees it. */
+export function withHookContext(text: string, parts: { event: HookEvent; text?: string }[]): string {
+  const blocks = parts.filter((p) => p.text).map((p) => `<hook-context event="${p.event}">\n${p.text}\n</hook-context>`);
+  return blocks.length ? `${blocks.join("\n\n")}\n\n${text}` : text;
+}
 
 /**
  * Runs one hook command in the session folder with the session's command
@@ -95,6 +124,8 @@ if ($LASTEXITCODE) { exit $LASTEXITCODE }` : h.command;
  * Exit code 2 from a prompt_submit or before_tool hook blocks, with the hook's
  * stderr (else stdout) as the reason the agent sees. Any other non-zero exit
  * shows as a failed step and does not block. The first block stops the rest.
+ * What session_start and prompt_submit hooks print on exit 0 comes back as
+ * `context` for the engine to put in front of the user's message.
  */
 export async function runHooks(
   hooks: readonly HookSpec[] | undefined,
@@ -103,6 +134,8 @@ export async function runHooks(
   ctx: { root: string; env: NodeJS.ProcessEnv; emit: Emit; signal?: AbortSignal; parent?: string },
 ): Promise<HookOutcome> {
   const list = (hooks ?? []).filter((h) => h.event === event && (event === "before_tool" || event === "after_tool" ? hookMatches(h.matcher, payload.tool ?? "") : true));
+  const injects = event === "session_start" || event === "prompt_submit";
+  const context: string[] = [];
   for (const h of list) {
     const id = newId("hk");
     const label = `${event.replace("_", " ")}${payload.tool ? ` · ${payload.tool}` : ""}: ${h.command}`;
@@ -113,6 +146,11 @@ export async function runHooks(
     const meta = r.timedOut ? `timed out after ${h.timeout} s` : blocks ? "blocked" : r.code === 0 ? (r.out.split("\n")[0] ?? "").slice(0, 60) || "ok" : `exit ${r.code ?? "?"}`;
     ctx.emit({ t: "step_end", id, ok: r.code === 0, meta, detail: { kind: "run", command: h.command, output: text, code: r.code } });
     if (blocks) return { blocked: (r.err || r.out || "A hook blocked this.").slice(0, 2000) };
+    if (injects && r.code === 0) {
+      const c = hookContext(r.out);
+      if (c) context.push(c);
+    }
   }
-  return {};
+  const all = context.join("\n\n");
+  return all ? { context: all.length > CONTEXT_CAP ? all.slice(0, CONTEXT_CAP) + "\n…(cut)" : all } : {};
 }

@@ -11,7 +11,7 @@ import { MEMORY_TOOL, memoryPrompt, type MemoryStore } from "./memory.ts";
 import { BROWSER_PROMPT, BROWSER_TOOLS, BROWSER_TOOL_NAMES, BrowserBridge, stepLabel, toolText } from "./browsertools.ts";
 import { imagesOf } from "./images.ts";
 import type { Approvals, Attachment, Decision, Effort, HookSpec, ImageRef, Instructions, McpServerSpec, ProjectAllow, RoleSpec, SkillRef, StatusKind, StepDetail, StepKind } from "./protocol.ts";
-import { runHooks } from "./hooks.ts";
+import { runHooks, withHookContext } from "./hooks.ts";
 import { McpHub } from "./mcp.ts";
 import { SKILL_TOOL, loadSkill } from "./skills.ts";
 import { COMMENT_TOOL, lineOf, powerPrompt } from "./power.ts";
@@ -222,8 +222,11 @@ export class NativeEngine implements Engine {
         this.policy.addMcpTool(full, t.server, spec?.tools[t.tool.name] ?? { on: true, approval: "ask" });
       }
     }
-    await runHooks(this.o.hooks, "session_start", {}, this.hookCtx(signal));
+    this.startContext = (await runHooks(this.o.hooks, "session_start", {}, this.hookCtx(signal))).context ?? "";
   }
+
+  /** What session-start hooks printed, sent with the first message. */
+  private startContext = "";
 
   private hookCtx(signal?: AbortSignal) {
     return { root: this.o.root, env: this.o.env, emit: this.emit, signal };
@@ -383,10 +386,12 @@ export class NativeEngine implements Engine {
       this.ctl = null;
     }
     this.ready = true;
+    let promptContext = "";
     {
       const ctl = (this.ctl = new AbortController());
       await this.initPower(ctl.signal).catch((e) => this.emit({ t: "log", level: "warn", message: `setup failed: ${e}` }));
       const h = await runHooks(this.o.hooks, "prompt_submit", { prompt: text }, this.hookCtx(ctl.signal));
+      promptContext = h.context ?? "";
       this.ctl = null;
       if (h.blocked || ctl.signal.aborted) {
         if (h.blocked) this.emit({ t: "error", kind: "internal", message: `A prompt-submit hook blocked this message: ${h.blocked}` });
@@ -400,7 +405,12 @@ export class NativeEngine implements Engine {
     }
     const ctl = (this.ctl = new AbortController());
     const images = imagesOf(attachments);
-    this.history.push({ role: "user", content: withAttachments(text, attachments), ...(images.length ? { images } : {}) });
+    const userContent = withHookContext(withAttachments(text, attachments), [
+      { event: "session_start", text: this.startContext },
+      { event: "prompt_submit", text: promptContext },
+    ]);
+    this.startContext = "";
+    this.history.push({ role: "user", content: userContent, ...(images.length ? { images } : {}) });
     let output = 0;
     let reason: "end" | "interrupted" | "error" = "end";
     try {
@@ -592,9 +602,11 @@ export class NativeEngine implements Engine {
     if (call.name === SKILL_TOOL.name) {
       const id = newId("st");
       const reason = str(a.reason);
-      this.emit({ t: "status", kind: "skill", target: str(a.name) });
-      this.emit({ t: "step", id, kind: "skill", target: str(a.name) });
-      const r = await loadSkill(this.o.skills, str(a.name));
+      const file = str(a.file).trim();
+      const target = file ? `${str(a.name)} · ${file}` : str(a.name);
+      this.emit({ t: "status", kind: "skill", target });
+      this.emit({ t: "step", id, kind: "skill", target });
+      const r = await loadSkill(this.o.skills, str(a.name), file || undefined);
       this.emit({ t: "step_end", id, ok: r.ok, meta: r.ok ? (reason.length > 60 ? reason.slice(0, 58) + "…" : reason || "loaded") : "not found", detail: { kind: "text", text: r.ok ? `Why: ${reason || "(no reason given)"}\nFrom: ${r.skill!.dir} (${r.skill!.scope})` : r.text } });
       return r.text;
     }

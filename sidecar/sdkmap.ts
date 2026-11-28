@@ -26,7 +26,7 @@ export const SDK_TOOLS: Record<string, { kind: StepKind; status: StatusKind; fie
 export function mcpStep(name: string, input: Record<string, unknown>): { kind: StepKind; status: StatusKind; target: string } | null | undefined {
   if (!name.startsWith("mcp__")) return undefined;
   if (name === "mcp__nova__comment_on_diff") return null;
-  if (name === "mcp__nova__load_skill") return { kind: "skill", status: "skill", target: String(input.name ?? "") };
+  if (name === "mcp__nova__load_skill") return { kind: "skill", status: "skill", target: String(input.name ?? "") + (input.file ? ` · ${String(input.file)}` : "") };
   if (name.startsWith("mcp__nova__browser_") || name === "mcp__nova__dev_server_start") return { kind: "browse", status: "browse", target: name.slice(11) };
   if (name === "mcp__nova__memory_save") return { kind: "skill", status: "think", target: "memory" };
   const m = /^mcp__(.+?)__(.+)$/.exec(name);

@@ -15,7 +15,7 @@ import { MEMORY_TOOL, MEMORY_TYPES, memoryFor, memoryPrompt } from "./memory.ts"
 import { BROWSER_PROMPT, BROWSER_TOOLS, BrowserBridge, toolText } from "./browsertools.ts";
 import { z } from "zod";
 import { diffDetail, projectPath, ToolError } from "./tools.ts";
-import { runHooks } from "./hooks.ts";
+import { runHooks, withHookContext } from "./hooks.ts";
 import { SKILL_TOOL, loadSkill } from "./skills.ts";
 import { COMMENT_TOOL, lineOf, powerPrompt } from "./power.ts";
 import { instructionsPrompt } from "./instructions.ts";
@@ -401,8 +401,8 @@ export class SdkEngine implements Engine {
     const plan = sdkPlan(this.o, !!mem?.write);
     const skillTools = this.o.skills?.length
       ? [
-          tool(SKILL_TOOL.name, SKILL_TOOL.description, { name: z.string(), reason: z.string() }, async (args) => {
-            const r = await loadSkill(this.o.skills, args.name);
+          tool(SKILL_TOOL.name, SKILL_TOOL.description, { name: z.string(), reason: z.string(), file: z.string().optional() }, async (args) => {
+            const r = await loadSkill(this.o.skills, args.name, args.file);
             return { content: [{ type: "text", text: r.text }], ...(r.ok ? {} : { isError: true }) };
           }),
         ]
@@ -510,6 +510,8 @@ export class SdkEngine implements Engine {
 
   /** Session-start hooks ran (once per engine). */
   private started = false;
+  /** What they printed, sent with the first message. */
+  private startContext = "";
 
   async send(text: string, atts: Attachment[]) {
     this.turnOn = true;
@@ -519,7 +521,7 @@ export class SdkEngine implements Engine {
     // Same order as NovaCode's own loop: session start once, then prompt submit.
     if (!this.started) {
       this.started = true;
-      await runHooks(this.o.hooks, "session_start", {}, this.hookCtx());
+      this.startContext = (await runHooks(this.o.hooks, "session_start", {}, this.hookCtx())).context ?? "";
     }
     const pre = await runHooks(this.o.hooks, "prompt_submit", { prompt: text }, this.hookCtx());
     if (pre.blocked) {
@@ -543,7 +545,12 @@ export class SdkEngine implements Engine {
       this.turn = null;
     }
     try {
-      if (await this.runTurn(this.withCarry(withAttachments(text, atts)), imagesOf(atts))) reason = "interrupted";
+      const hooked = withHookContext(withAttachments(text, atts), [
+        { event: "session_start", text: this.startContext },
+        { event: "prompt_submit", text: pre.context },
+      ]);
+      this.startContext = "";
+      if (await this.runTurn(this.withCarry(hooked), imagesOf(atts))) reason = "interrupted";
       else if (this.turnFailed) reason = "error";
       await this.refreshUsage();
     } catch (e) {

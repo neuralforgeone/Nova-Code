@@ -42,6 +42,10 @@ Choose **This project** to save changes for the open project only. **Reset for t
 
 A skill is a folder with a `SKILL.md` file. The file starts with a name and a description, followed by instructions. The agent sees the list of enabled skills and reads one when it needs it. A skill step in the thread shows which skill it read and why.
 
+A skill folder can hold more than `SKILL.md`, such as `references/` notes, scripts and templates. When the agent reads a skill, it also gets the list of the other files in the folder (up to 100), and it can read any of them. It can read only text files of up to 200 KB inside that skill's folder. It cannot use a path with `..`, or a link that leads out of the folder.
+
+The description in the front matter can be on one line or spread over several. Block styles such as `description: >` or `description: |` work, and the list shows the description as one line.
+
 - **Global skills** live in NovaCode's app data folder.
 - **Project skills** live in `.nova/skills` inside your project.
 
@@ -94,6 +98,7 @@ Things to know:
 - **New hooks start off.** A hook you add runs only after you turn it on.
 - **Blocking.** If a before-tool or prompt-submit hook exits with code 2, the call or message is blocked. The agent sees the hook's output as the reason. Any other failure shows as a failed hook step but does not block.
 - **Output.** Every hook shows as a **hook** step in the thread, with its output.
+- **Adding context for the agent.** When a session-start or prompt-submit hook exits with code 0, the agent also reads what it printed. Session-start output goes with the first message of the session. Prompt-submit output goes with the message that triggered it. A hook can print plain text. It can also print JSON in the form `{"hookSpecificOutput": {"additionalContext": "..."}}`, and then the agent reads only the `additionalContext` text. JSON without that field adds nothing. All the hooks for one point together add at most 10,000 characters.
 - **Where hooks run.** Always on this computer, even for container and SSH sessions.
 - **A project's own hooks.** A `.nova/hooks.json` file in the project follows the same trust rule as `.nova/mcp.json`: you see the exact commands, and a changed file asks again.
 
