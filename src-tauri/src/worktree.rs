@@ -238,6 +238,14 @@ pub fn dirty(path: &Path) -> Result<bool, String> {
     Ok(!run(c)?.is_empty())
 }
 
+/// True when no submodule in the worktree has a commit that is on no remote.
+/// Any doubt (git fails) counts as unpushed.
+fn submodules_pushed(path: &Path) -> bool {
+    let mut c = wgit(path);
+    c.args(["submodule", "foreach", "--quiet", "--recursive", "git log --oneline -1 HEAD --branches --not --remotes"]);
+    matches!(run(c), Ok(out) if String::from_utf8_lossy(&out).trim().is_empty())
+}
+
 /// A path as git and Windows may both spell it: for comparing, not for use.
 fn same_path(a: &Path, b: &Path) -> bool {
     if let (Ok(x), Ok(y)) = (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
@@ -326,8 +334,9 @@ pub fn remove(repo: &Path, path: &Path, force: bool) -> Result<(), String> {
     };
     let mut res = attempt(force);
     // git never removes a worktree with a submodule in it without --force, even
-    // a clean one. With nothing uncommitted, --force loses nothing.
-    if res.is_err() && !force && dirty(path) == Ok(false) {
+    // a clean one. With nothing uncommitted and every submodule commit pushed,
+    // --force loses nothing (the submodule's repository goes with the worktree).
+    if res.is_err() && !force && dirty(path) == Ok(false) && submodules_pushed(path) {
         res = attempt(true);
     }
     if let Err(e) = res {
@@ -667,6 +676,14 @@ mod tests {
         g(&p, &["submodule", "update", "--init", "-q"]);
         fs::write(p.join("lib").join("a.txt"), "changed\n").unwrap();
         assert!(dirty(&p).unwrap());
+        assert!(remove(r.path(), &p, false).is_err());
+        assert!(p.join("lib").join("a.txt").is_file());
+        // A submodule commit that is on no remote, with the pointer committed: clean, but
+        // forcing would delete the only copy, so it is not forced either.
+        g(&p.join("lib"), &["commit", "-qam", "local only"]);
+        g(&p, &["commit", "-qam", "bump lib"]);
+        assert!(!dirty(&p).unwrap());
+        assert!(!submodules_pushed(&p));
         assert!(remove(r.path(), &p, false).is_err());
         assert!(p.join("lib").join("a.txt").is_file());
     }
