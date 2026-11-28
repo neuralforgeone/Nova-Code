@@ -104,3 +104,15 @@ describe("Claude Code guard hooks", () => {
     expect((await runHooks(spec(cmd, "Edit|Write"), "before_tool", { tool: "Edit", input: { file_path: path.join(root, ".env"), old_string: "a", new_string: "b" } }, ctx)).blocked).toBe("no .env edits");
   }, 60_000);
 });
+
+describe("hooks that leave a process behind", () => {
+  it("finish when the hook's shell exits, not when the background process lets go of the output", async () => {
+    const root = tmp("nova-hookbg-");
+    writeFileSync(path.join(root, "bg.cjs"), 'require("child_process").spawn(process.execPath, ["-e", "setTimeout(() => {}, 8000)"], { stdio: "inherit", detached: true, cwd: require("os").tmpdir() }).unref(); console.log("started");');
+    const t0 = Date.now();
+    const r = await runHooks([{ id: "bg", event: "session_start", matcher: "", command: "node bg.cjs", timeout: 30, source: "global" }], "session_start", {}, { root, env: process.env, emit: () => {} });
+    const took = Date.now() - t0;
+    expect(took, `took ${took} ms`).toBeLessThan(5000);
+    expect(r.context).toBe("started");
+  }, 20_000);
+});

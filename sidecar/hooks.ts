@@ -254,22 +254,42 @@ if ($LASTEXITCODE) { exit $LASTEXITCODE }` : h.command;
       resolve({ code: null, out: "", err: (e as Error).message, timedOut: false });
       return;
     }
+    // A background process the hook started can hold its output open after the shell
+    // exits: finish shortly after the exit, and soon after a kill, never on "close" alone.
+    let done = false;
+    let drain: NodeJS.Timeout | undefined;
+    let giveUp: NodeJS.Timeout | undefined;
+    const finish = (code: number | null) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      clearTimeout(drain);
+      clearTimeout(giveUp);
+      signal?.removeEventListener("abort", stop);
+      resolve({ code: timedOut ? null : code, out: out.trim(), err: err.trim(), timedOut });
+    };
+    const kill = () => {
+      if (child.pid) killTree(child.pid);
+      giveUp ??= setTimeout(() => finish(null), 5000);
+    };
     const timer = setTimeout(() => {
       timedOut = true;
-      if (child.pid) killTree(child.pid);
+      kill();
     }, Math.max(1, Math.min(600, h.timeout || 30)) * 1000);
-    const stop = () => child.pid && killTree(child.pid);
+    const stop = () => kill();
     signal?.addEventListener("abort", stop, { once: true });
     child.stdout?.setEncoding("utf8");
     child.stderr?.setEncoding("utf8");
     child.stdout?.on("data", (d: string) => (out = (out + d).slice(-CAP)));
     child.stderr?.on("data", (d: string) => (err = (err + d).slice(-CAP)));
-    child.on("error", (e) => (err += e.message));
-    child.on("close", (code) => {
-      clearTimeout(timer);
-      signal?.removeEventListener("abort", stop);
-      resolve({ code: timedOut ? null : code, out: out.trim(), err: err.trim(), timedOut });
+    child.on("error", (e) => {
+      err += e.message;
+      finish(null);
     });
+    child.on("exit", (code) => {
+      drain ??= setTimeout(() => finish(code), 500);
+    });
+    child.on("close", (code) => finish(code));
     child.stdin?.on("error", () => {});
     child.stdin?.end(JSON.stringify(payload));
   });
