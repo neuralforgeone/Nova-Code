@@ -174,6 +174,19 @@ describe("finish reasons", () => {
     expect(events.filter((e) => e.t === "done")).toEqual([{ t: "done", reason: "end" }]);
   });
 
+  it("a call cut right after its name is not run with empty arguments", async () => {
+    const s = await serve(({ n }, res) =>
+      n === 0
+        ? sse(res, [call(0, "c1", "read_file", "{\"path\":\"a.txt\"}"), call(1, "c2", "write_file", ""), { choices: [{ index: 0, delta: {}, finish_reason: "length" }] }, "[DONE]"])
+        : sse(res, [text("ok"), "[DONE]"]),
+    );
+    const { eng } = engine(new OpenAIModel(s.url), { "a.txt": "ay\n" });
+    await eng.send("go", []);
+    const [first, second] = toolResults(eng.messages);
+    expect(first.content).toContain("ay");
+    expect(second.content).toMatch(/output token limit/);
+  });
+
   it("arguments that are not JSON are refused without a token limit", async () => {
     const s = await serve(({ n }, res) => (n === 0 ? sse(res, [call(0, "c1", "read_file", "{path: a.txt}"), "[DONE]"]) : sse(res, [text("ok"), "[DONE]"])));
     const { eng } = engine(new OpenAIModel(s.url), { "a.txt": "ay\n" });
@@ -246,9 +259,10 @@ describe("stalled streams", () => {
         if (++i < 6) return res.write(`data: ${JSON.stringify(text(`part ${i} `))}\n\n`);
         clearInterval(t);
         res.end("data: [DONE]\n\n");
-      }, 60);
+      }, 30);
     });
-    const { eng, events } = engine(new OpenAIModel(s.url, undefined, fetch, { idleMs: 150 }));
+    // Five gaps of 30 ms, together longer than the idle limit, each well under it.
+    const { eng, events } = engine(new OpenAIModel(s.url, undefined, fetch, { idleMs: 120 }));
     await eng.send("hi", []);
     expect(events.filter((e) => e.t === "done")).toEqual([{ t: "done", reason: "end" }]);
     expect(eng.messages.at(-1)?.content).toContain("part 5");

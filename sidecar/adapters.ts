@@ -85,7 +85,9 @@ async function* lines(body: ReadableStream<Uint8Array>, signal: AbortSignal, idl
 /** A finished call. Arguments that do not parse mark it broken: cut by the token limit
  * when the reply ended for length, otherwise not JSON. It keeps empty args then, so the
  * history sent back stays valid. */
-function toCall(id: string, name: string, raw: string, cut: boolean): ToolCall {
+function toCall(id: string, name: string, raw: string, cut: boolean, last = false): ToolCall {
+  // Cut right after the name: no arguments at all, which would parse as {}.
+  if (cut && last && !raw.trim()) return { id, name, args: {}, broken: "length" };
   try {
     const v = JSON.parse(raw.trim() || "{}");
     return { id, name, args: v && typeof v === "object" && !Array.isArray(v) ? v : {} };
@@ -199,7 +201,7 @@ export class OpenAIModel implements ChatModel {
     }
     if (req.signal.aborted) return;
     if (!ended && !finish) throw new Error(CUT);
-    for (const c of calls) yield { type: "tool_call", call: toCall(c.id, c.name, c.args, finish === "length") };
+    for (const [i, c] of calls.entries()) yield { type: "tool_call", call: toCall(c.id, c.name, c.args, finish === "length", i === calls.length - 1) };
   }
 }
 
