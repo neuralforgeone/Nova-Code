@@ -13,9 +13,12 @@ type Tok = { w: string } | { op: string };
 const OPS = ["&&", "||", "|&", "$(", "<(", ">(", ">>", "|", ";", "&", "\n", "`", "(", ")", "{", "}", ">", "<"];
 const OP_OF: Record<string, string> = { "\n": ";", "|&": "|", ">>": ">", "<(": "(", ">(": "(" };
 
+/** Every line break a shell may run as one: CR alone ends a command in PowerShell and cmd. */
+const lines = (cmd: string) => cmd.replace(/\r\n?|[\u0085\u2028\u2029]/g, "\n");
+
 /** Words and operators. Quotes only split words: `sh -c 'rm -rf /'` reads as sh -c rm -rf /. */
 function tokens(cmd: string): Tok[] {
-  const s = cmd.replace(/\r\n?/g, "\n").replace(/\\\n/g, " ");
+  const s = lines(cmd).replace(/\\\n/g, " ");
   const out: Tok[] = [];
   let w = "";
   const flush = () => {
@@ -31,7 +34,7 @@ function tokens(cmd: string): Tok[] {
       continue;
     }
     const c = s[i];
-    if (c === " " || c === "\t" || c === "'" || c === '"') flush();
+    if (/\s/.test(c) || c === "'" || c === '"') flush();
     else w += c;
     i++;
   }
@@ -59,7 +62,10 @@ const bare = (w: string) => w.replace(/^.*[\\/]/, "").replace(/\.(exe|cmd|bat|co
 
 const FLAGS = /^-[a-z0-9]+$/;
 
-/** Do the entry's words appear in order in this part? Short flags may be split or reordered (-rf, -fr, -r -f). */
+/**
+ * Do the entry's words appear in order in this part? Short flags may be split or
+ * reordered (-rf, -fr, -r -f). A * in a word matches anything ("git push +*").
+ */
 function inSegment(entry: string[], seg: string[]): boolean {
   let i = 0;
   for (const e of entry) {
@@ -69,7 +75,9 @@ function inSegment(entry: string[], seg: string[]): boolean {
       if (![...e.slice(1)].every((ch) => have.has(ch))) return false;
       continue;
     }
-    while (i < seg.length && seg[i] !== e && !(e.indexOf("/") < 0 && e.indexOf("\\") < 0 && bare(seg[i]) === e)) i++;
+    const glob = e.includes("*") ? new RegExp("^" + e.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*") + "$") : null;
+    const same = (w: string) => (glob ? glob.test(w) : w === e || (e.indexOf("/") < 0 && e.indexOf("\\") < 0 && bare(w) === e));
+    while (i < seg.length && !same(seg[i])) i++;
     if (i >= seg.length) return false;
     i++;
   }
@@ -129,8 +137,10 @@ const words = (s: string) => s.trim().split(/\s+/).filter(Boolean);
 
 /** True when every chained part of the command starts with an allowed entry, word by word. */
 export function allowedBy(command: string, allow: readonly string[]): boolean {
-  const c = command.trim();
+  const c = lines(command).trim();
   if (!c || !allow.length) return false;
+  // Other control characters may split or hide a command: such a line always asks.
+  if (/[\x00-\x08\x0b-\x1f\x7f]/.test(c)) return false;
   const whole = c.replace(/\s+/g, " ");
   // An entry with operators allows only that exact command line.
   if (allow.some((a) => a.trim().replace(/\s+/g, " ") === whole)) return true;

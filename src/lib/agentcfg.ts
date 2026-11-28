@@ -66,7 +66,36 @@ export interface InstructionSettings {
 }
 
 export const DEFAULT_INSTRUCTIONS: Readonly<InstructionSettings> = Object.freeze({ mode: "ask", global: "", trust: {} });
-export const DEFAULT_COMMANDS = Object.freeze({ allow: [] as string[], deny: ["git push --force", "rm -rf", "curl | sh"] });
+export const DEFAULT_COMMANDS = Object.freeze({
+  allow: [] as string[],
+  deny: [
+    "git push --force",
+    "git push -f",
+    "git push +*",
+    "rm -rf",
+    "Remove-Item -r -fo",
+    "ri -r -fo",
+    "del -r -fo",
+    "erase -r -fo",
+    "rd -r -fo",
+    "rmdir -r -fo",
+    "rd /s",
+    "rmdir /s",
+    "del /s",
+    "curl | sh",
+    "curl | bash",
+    "wget | sh",
+    "wget | bash",
+    "irm | iex",
+    "iwr | iex",
+    "Invoke-RestMethod | Invoke-Expression",
+    "Invoke-WebRequest | Invoke-Expression",
+    "iex (irm",
+    "iex (iwr",
+  ],
+});
+/** The list before the PowerShell and cmd spellings were added: a stored copy of it is upgraded. */
+const OLD_DENY = ["git push --force", "rm -rf", "curl | sh"];
 export const GOAL_TURNS = { min: 1, max: 100, default: 10 } as const;
 
 /** Onboarding and Providers: why a local engine with no models cannot be used yet, or null. */
@@ -231,7 +260,9 @@ function sanitizeInstructions(v: unknown): InstructionSettings {
 /** Missing lists get the defaults; a list the user emptied stays empty. */
 function sanitizeCommands(v: unknown): { allow: string[]; deny: string[] } {
   const r = (v && typeof v === "object" ? v : {}) as Record<string, unknown>;
-  return { allow: Array.isArray(r.allow) ? cleanList(r.allow) : [...DEFAULT_COMMANDS.allow], deny: Array.isArray(r.deny) ? cleanList(r.deny) : [...DEFAULT_COMMANDS.deny] };
+  let deny = Array.isArray(r.deny) ? cleanList(r.deny) : [...DEFAULT_COMMANDS.deny];
+  if (deny.length === OLD_DENY.length && OLD_DENY.every((d) => deny.includes(d))) deny = [...DEFAULT_COMMANDS.deny];
+  return { allow: Array.isArray(r.allow) ? cleanList(r.allow) : [...DEFAULT_COMMANDS.allow], deny };
 }
 
 /** The picked model if it still exists, else the best default: Opus 5.5, then the first model shown. */

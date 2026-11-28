@@ -5,7 +5,7 @@
 import { createRoot } from "solid-js";
 import { describe, expect, it } from "vitest";
 import type { AgentCommand, AgentEvent, Envelope } from "../../sidecar/protocol.ts";
-import { DEFAULT_AGENT, noModelsText, sanitizeAgent, type AgentSettings } from "./agentcfg";
+import { DEFAULT_AGENT, DEFAULT_COMMANDS, noModelsText, sanitizeAgent, type AgentSettings } from "./agentcfg";
 import type { AgentApi } from "./agentapi";
 import { createChat } from "./chat";
 import { setLang } from "./i18n";
@@ -156,7 +156,10 @@ describe("Settings › Agent fields", () => {
   it("sanitizes instructions, command lists and the goal turn limit", () => {
     const a = sanitizeAgent({});
     expect(a.instructions).toEqual({ mode: "ask", global: "", trust: {} });
-    expect(a.commands.deny).toEqual(["git push --force", "rm -rf", "curl | sh"]);
+    expect(a.commands.deny).toEqual([...DEFAULT_COMMANDS.deny]);
+    // A stored copy of the old three-entry default gets the PowerShell and cmd spellings too.
+    expect(sanitizeAgent({ commands: { allow: [], deny: ["rm -rf", "curl | sh", "git push --force"] } }).commands.deny).toEqual([...DEFAULT_COMMANDS.deny]);
+    expect(sanitizeAgent({ commands: { allow: [], deny: ["rm -rf"] } }).commands.deny).toEqual(["rm -rf"]);
     expect(a.commands.allow).toEqual([]);
     expect(a.goalLimit).toBe(10);
     const b = sanitizeAgent({ instructions: { mode: "load", global: "hi", trust: { p: { hash: "a".repeat(64), load: true }, q: { hash: "bad", load: true } } }, commands: { allow: [" cargo  test ", ""], deny: [] }, goalLimit: 999 });
