@@ -28,14 +28,31 @@ pub fn parse_skill(folder: &str, text: &str) -> (String, String) {
     let mut body = t.as_str();
     if let Some(rest) = t.strip_prefix("---\n") {
         if let Some(end) = rest.find("\n---") {
-            for line in rest[..end].lines() {
-                if let Some((k, v)) = line.split_once(':') {
-                    let v = v.trim().trim_matches('"').trim_matches('\'').to_string();
-                    match k.trim() {
-                        "name" => name = v,
-                        "description" => desc = v,
-                        _ => {}
-                    }
+            let lines: Vec<&str> = rest[..end].lines().collect();
+            let mut i = 0;
+            while i < lines.len() {
+                let line = lines[i];
+                i += 1;
+                if line.starts_with([' ', '\t']) || line.trim_start().starts_with('#') {
+                    continue;
+                }
+                let Some((k, v)) = line.split_once(':') else { continue };
+                // Indented lines (and blank ones between them) after a key belong to its value.
+                let mut more = Vec::new();
+                while i < lines.len() && (lines[i].starts_with([' ', '\t']) || lines[i].trim().is_empty()) {
+                    more.push(lines[i].trim());
+                    i += 1;
+                }
+                let v = v.trim();
+                let block = v.starts_with(['|', '>']);
+                let mut parts: Vec<&str> = if block { Vec::new() } else { vec![v] };
+                parts.extend(more.into_iter().filter(|l| !l.is_empty()));
+                let joined = parts.join(" ");
+                let v = unquote(joined.trim());
+                match k.trim() {
+                    "name" => name = v,
+                    "description" => desc = v,
+                    _ => {}
                 }
             }
             body = &rest[end + 4..];
@@ -48,6 +65,17 @@ pub fn parse_skill(folder: &str, text: &str) -> (String, String) {
         desc = body.split("\n\n").map(str::trim).find(|p| !p.is_empty() && !p.starts_with('#')).unwrap_or("").replace('\n', " ");
     }
     (name.chars().take(80).collect(), desc.chars().take(400).collect())
+}
+
+/// A YAML scalar without its quotes: `''` in single quotes and `\"` in double quotes unescaped.
+fn unquote(v: &str) -> String {
+    if v.len() >= 2 && v.starts_with('\'') && v.ends_with('\'') {
+        return v[1..v.len() - 1].replace("''", "'");
+    }
+    if v.len() >= 2 && v.starts_with('"') && v.ends_with('"') {
+        return v[1..v.len() - 1].replace("\\\"", "\"").replace("\\\\", "\\");
+    }
+    v.to_string()
 }
 
 /// The skills in one folder: each subfolder with a SKILL.md.
@@ -316,6 +344,57 @@ mod tests {
     fn front_matter_or_folder_name() {
         assert_eq!(parse_skill("x", "---\nname: release-notes\ndescription: \"Write notes\"\n---\n\nBody"), ("release-notes".into(), "Write notes".into()));
         assert_eq!(parse_skill("lint-fix", "# Lint fix\n\nFix lint errors one by one.\n"), ("lint-fix".into(), "Fix lint errors one by one.".into()));
+    }
+
+    #[test]
+    fn block_scalars_fold_into_one_line() {
+        for ind in [">", "|", ">-", "|-", ">+", "|2"] {
+            let t = format!("---\nname: notes\ndescription: {ind}\n  Write release notes\n  from the commits.\n---\nBody");
+            assert_eq!(parse_skill("x", &t).1, "Write release notes from the commits.", "{ind}");
+        }
+        let t = "---\r\ndescription: |\r\n  First paragraph.\r\n\r\n  Second one.\r\nname: n\r\n---\r\n";
+        assert_eq!(parse_skill("x", t), ("n".into(), "First paragraph. Second one.".into()));
+    }
+
+    #[test]
+    fn plain_and_quoted_values_continue_on_indented_lines() {
+        let t = "---\nname: n\ndescription: Use when the task\n  spans many files.\n---\n";
+        assert_eq!(parse_skill("x", t).1, "Use when the task spans many files.");
+        let t = "---\nname: n\ndescription: \"Say \\\"hi\\\" and\n  wave\"\n---\n";
+        assert_eq!(parse_skill("x", t).1, "Say \"hi\" and wave");
+        assert_eq!(parse_skill("x", "---\ndescription: 'it''s fine'\n---\n").1, "it's fine");
+    }
+
+    #[test]
+    fn real_world_front_matter() {
+        let t = [
+            "\u{feff}---",
+            "name: brainstorming",
+            "description: >-",
+            "  You MUST use this before any creative work: creating features,",
+            "  building components, adding functionality or modifying behavior.",
+            "license: MIT",
+            "metadata:",
+            "  name: not-this-one",
+            "  description: not this either",
+            "allowed-tools:",
+            "  - Read",
+            "  - Grep",
+            "---",
+            "",
+            "# Brainstorming",
+            "",
+            "Body text.",
+        ]
+        .join("\n");
+        let t = t.as_str();
+        assert_eq!(
+            parse_skill("folder", t),
+            (
+                "brainstorming".into(),
+                "You MUST use this before any creative work: creating features, building components, adding functionality or modifying behavior.".into()
+            )
+        );
     }
 
     #[test]
