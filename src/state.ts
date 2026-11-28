@@ -315,12 +315,21 @@ export function createAppState(store: SettingsStore) {
     const need = new Set(waitingOn().map((m) => m.id));
     notify.update(sessions.list().map((m) => ({ id: m.id, run: !!m.runOf, state: snapState(sessions.state(m), need.has(m.id)) })));
   });
-  const tray = createTray({ on: () => settings().prefs.notify.tray, dirty: () => ws.dirtyPaths().length > 0, mayQuit: () => actions.mayQuit(), flush: () => store.flush() });
+  const tray = createTray({
+    on: () => settings().prefs.closeToTray,
+    dirty: () => ws.dirtyPaths().length > 0,
+    mayQuit: () => actions.mayQuit(),
+    flush: () => store.flush(),
+    hint: () => {
+      if (settings().prefs.trayHintShown) return;
+      void systemNotify("", "NovaCode", tx("NovaCode is still running in the tray. Right-click the icon to quit.")).then((shown) => shown && actions.setPrefs({ trayHintShown: true }));
+    },
+  });
   if (typeof window !== "undefined" && !location.hash.includes("mini")) {
-    createEffect(on([() => settings().prefs.notify.tray, () => settings().prefs.language], ([v]) => void tray.sync(v)));
+    createEffect(on([() => settings().prefs.closeToTray, () => settings().prefs.language], ([v]) => void tray.sync(v)));
     void tray.listen();
     // A clicked notification: Rust already brought the window back.
-    void onNotifyOpen((id) => void sessions.open(id));
+    void onNotifyOpen((id) => id && void sessions.open(id));
   }
 
   const terms = createTerminals({

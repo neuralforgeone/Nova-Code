@@ -50,7 +50,7 @@ export const TR_MORE: Record<string, string> = {
   "Open a folder first": "Önce bir klasör aç",
   // General
   General: "Genel",
-  "Language, motion and the first-run steps. Changes apply at once.": "Dil, hareket ve ilk açılış adımları. Değişiklikler hemen uygulanır.",
+  "Language, motion, the tray and the first-run steps. Changes apply at once.": "Dil, hareket, tepsi ve ilk açılış adımları. Değişiklikler hemen uygulanır.",
   Language: "Dil",
   "The whole interface, dates and numbers. No restart needed.": "Arayüzün tamamı, tarihler ve sayılar. Yeniden başlatmak gerekmez.",
   Motion: "Hareket",

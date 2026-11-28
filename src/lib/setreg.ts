@@ -15,11 +15,11 @@ export interface SettingsSection {
 }
 
 export const SECTIONS: readonly SettingsSection[] = [
-  { id: "general", title: "General", group: "GENERAL", keywords: "language turkish english motion reduce animation boot density compact welcome onboarding", keywordsTr: "dil türkçe ingilizce hareket azalt animasyon açılış yoğunluk sıkı hoş geldin" },
+  { id: "general", title: "General", group: "GENERAL", keywords: "language turkish english motion reduce animation boot density compact welcome onboarding tray close background", keywordsTr: "dil türkçe ingilizce hareket azalt animasyon açılış yoğunluk sıkı hoş geldin tepsi kapat arka plan" },
   { id: "appearance", title: "Appearance", group: "GENERAL", keywords: "look theme accent colors motion panel sizes soft hard paper", keywordsTr: "görünüm tema vurgu renk renkler hareket animasyon panel boyut yumuşak sert kâğıt koyu açık" },
   { id: "keys", title: "Keyboard shortcuts", group: "GENERAL", keywords: "keybindings hotkeys keys", keywordsTr: "klavye kısayol kısayollar tuş tuşlar" },
   { id: "editor", title: "Editor", group: "GENERAL", keywords: "font size tab width word wrap line numbers code", keywordsTr: "düzenleyici yazı boyutu sekme genişliği satır kaydırma satır numaraları kod" },
-  { id: "notify", title: "Notifications", group: "GENERAL", keywords: "notifications taskbar flash sound needs you attention finished failed popup toast tray close background", keywordsTr: "bildirim bildirimler görev çubuğu yanıp sönme ses dikkat bitti başarısız açılır tepsi kapat arka plan" },
+  { id: "notify", title: "Notifications", group: "GENERAL", keywords: "notifications taskbar flash sound needs you attention finished failed popup toast", keywordsTr: "bildirim bildirimler görev çubuğu yanıp sönme ses dikkat bitti başarısız açılır" },
   { id: "providers", title: "Providers", group: "AI", keywords: "models api key anthropic openai ollama lm studio muse endpoint", keywordsTr: "sağlayıcı sağlayıcılar model modeller api anahtar adres bağlan" },
   { id: "agent", title: "Agent", group: "AI", keywords: "approvals effort auto compact context instructions agents.md nova.md global allowed never allowed commands deny block goal turn limit", keywordsTr: "onay onaylar efor otomatik sıkıştırma bağlam düşünme talimat talimatlar genel izinli yasak komut komutlar hedef tur sınırı" },
   { id: "agents", title: "Agents", group: "AI", keywords: "roles build plan review explore custom role system prompt allowed tools subagents per project", keywordsTr: "rol roller geliştir planla incele keşfet özel sistem prompt izinli araçlar alt agent proje" },

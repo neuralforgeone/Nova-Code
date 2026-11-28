@@ -99,9 +99,13 @@ describe("notifications", () => {
     expect(snapState("idle", false)).toBe("other");
   });
 
-  it("old settings get every event on and the tray off", () => {
-    expect(sanitizePrefs({ notify: { attention: false, sound: true } }).notify).toEqual({ needsYou: true, finished: true, failed: true, attention: false, sound: true, tray: false });
-    expect(sanitizePrefs({ notify: { needsYou: false, tray: true, finished: "x" } }).notify).toMatchObject({ needsYou: false, tray: true, finished: true });
+  it("old settings get every event on; the tray is on unless turned off, and the old notify.tray is ignored", () => {
+    const p = sanitizePrefs({ notify: { attention: false, sound: true, tray: false } });
+    expect(p.notify).toEqual({ needsYou: true, finished: true, failed: true, attention: false, sound: true });
+    expect([p.closeToTray, p.trayHintShown]).toEqual([true, false]);
+    expect(sanitizePrefs({ notify: { needsYou: false, finished: "x" } }).notify).toMatchObject({ needsYou: false, finished: true });
+    expect(sanitizePrefs({ closeToTray: false, trayHintShown: true })).toMatchObject({ closeToTray: false, trayHintShown: true });
+    expect(sanitizePrefs({ closeToTray: "no" }).closeToTray).toBe(true);
   });
 });
 

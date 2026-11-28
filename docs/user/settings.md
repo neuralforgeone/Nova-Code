@@ -18,6 +18,8 @@ The sections below follow the order of the settings list.
 
 The language of the whole interface, dates and numbers (English or Turkish, with no restart). **Motion**: **system** follows your operating system's setting, **reduce** turns every animation off, including the boot animation, and **full** keeps them on. **Boot animation** turns the start-up animation on or off. **Density**: comfortable or compact. **show the welcome steps** opens the first-run steps again.
 
+**Keep running in the tray when closed** (on by default): NovaCode shows an icon in the system tray, and closing the window only hides it, so sessions keep running. The first time the window hides, a notification says NovaCode is still running. Click the icon or pick **Open NovaCode** to bring the window back; **Quit** ends NovaCode (it asks about unsaved files first). With it off there is no tray icon and closing the window quits.
+
 ### Appearance
 
 The look (soft, hard, paper, or system, which follows your operating system: paper in light mode, soft in dark mode) and the accent color (amber, mint or ice). **Panel sizes**: **reset all** puts every panel back to its default size. You can also double-click a resize handle to reset just that panel. Motion is set in **General**, not here.
@@ -33,8 +35,6 @@ Font size (10 to 24 px), tab width, word wrap and line numbers for the code edit
 ### Notifications
 
 What happens while NovaCode is in the background. On Windows, a system notification tells you; click it to open that session. Three switches pick the events (all on by default): **When a session needs you** (a question, an approval or a run to pick), **When a session finishes** and **When a session fails**. A multi-run notifies for each run that needs you, and once more when all runs are done and one must be picked. **Flash the taskbar** (on by default) also flashes the NovaCode taskbar button until you switch to it; on macOS and Linux this is the only signal. **Play a sound** (off by default) plays a short tone, and **test** plays it now.
-
-**Keep running in the tray when closed** (off by default): NovaCode shows an icon in the system tray, and closing the window only hides it, so sessions keep running. Click the icon or pick **Open NovaCode** to bring the window back; **Quit** ends NovaCode (it asks about unsaved files first). With it off there is no tray icon and closing the window quits.
 
 ## AI group
 

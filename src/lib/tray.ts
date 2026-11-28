@@ -1,4 +1,4 @@
-// "Keep running in the tray when closed" (Settings › Notifications). Rust (tray.rs) owns
+// "Keep running in the tray when closed" (Settings › General). Rust (tray.rs) owns
 // the icon; this keeps it in step with the setting, hides the window instead of closing
 // it, and runs the tray's Quit through the same unsaved-files question as closing.
 
@@ -15,6 +15,8 @@ export function createTray(d: {
   dirty: () => boolean;
   mayQuit: () => Promise<boolean>;
   flush: () => Promise<void>;
+  /** After the window first hides to the tray: says once that NovaCode is still running. */
+  hint: () => void;
 }) {
   /** Shows or removes the icon (menu text in the UI language). */
   async function sync(on: boolean) {
@@ -29,6 +31,7 @@ export function createTray(d: {
     if (!invoke) return d.mayQuit();
     await d.flush();
     await invoke("window_hide");
+    d.hint();
     return false;
   }
 

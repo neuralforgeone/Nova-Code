@@ -46,7 +46,7 @@ export function GeneralSettings(props: { app: AppState }): JSX.Element {
   return (
     <>
       <h2>{t("General")}</h2>
-      <p class="sub">{t("Language, motion and the first-run steps. Changes apply at once.")}</p>
+      <p class="sub">{t("Language, motion, the tray and the first-run steps. Changes apply at once.")}</p>
       <Row label={t("Language")} desc={t("The whole interface, dates and numbers. No restart needed.")}>
         <Seg label={t("Language")} value={p().language} options={LANGS.map((l) => ({ id: l.id, name: l.name }))} set={(v) => set({ language: v as Lang })} />
       </Row>
@@ -64,6 +64,9 @@ export function GeneralSettings(props: { app: AppState }): JSX.Element {
       </Row>
       <Row label={t("Boot animation")} desc={t("The blueprint drawing when NovaCode starts. Any key skips it.")}>
         <Toggle on={p().boot} label={t("Boot animation")} set={(v) => set({ boot: v })} />
+      </Row>
+      <Row label={t("Keep running in the tray when closed")} desc={t("Closing the window hides it and sessions keep running. Open or quit from the tray icon.")}>
+        <Toggle on={p().closeToTray} label={t("Keep running in the tray when closed")} set={(v) => set({ closeToTray: v })} />
       </Row>
       <Row label={t("Density")} desc={t("Compact makes the whole interface a little smaller.")}>
         <Seg
@@ -159,9 +162,6 @@ export function NotifySettings(props: { app: AppState }): JSX.Element {
           </button>
           <Toggle on={n().sound} label={t("Play a sound")} set={(v) => set({ sound: v })} />
         </div>
-      </Row>
-      <Row label={t("Keep running in the tray when closed")} desc={t("Closing the window hides it and sessions keep running. Open or quit from the tray icon.")}>
-        <Toggle on={n().tray} label={t("Keep running in the tray when closed")} set={(v) => set({ tray: v })} />
       </Row>
     </>
   );

@@ -33,9 +33,11 @@ export interface Prefs {
     attention: boolean;
     /** A short tone too. */
     sound: boolean;
-    /** Closing the window hides it to the tray; sessions keep running. */
-    tray: boolean;
   };
+  /** Closing the window hides it to the tray; sessions keep running. */
+  closeToTray: boolean;
+  /** The one-time notification that NovaCode is still running in the tray was shown. */
+  trayHintShown: boolean;
   /** Opt-in crash reports: off until the user turns them on; no endpoint ships. */
   crash: { enabled: boolean; endpoint: string };
   /** Auto-update: no endpoint ships; whoever ships the build sets theirs. */
@@ -51,7 +53,9 @@ export const DEFAULT_PREFS: Readonly<Prefs> = Object.freeze({
   density: "comfortable",
   onboarded: false,
   editor: { fontSize: 13, tabSize: 4, wordWrap: false, lineNumbers: true },
-  notify: { needsYou: true, finished: true, failed: true, attention: true, sound: false, tray: false },
+  notify: { needsYou: true, finished: true, failed: true, attention: true, sound: false },
+  closeToTray: true,
+  trayHintShown: false,
   crash: { enabled: false, endpoint: "" },
   updates: { endpoint: "", channel: "stable", checkOnStart: true },
   keys: {},
@@ -76,7 +80,9 @@ export function sanitizePrefs(raw: unknown): Prefs {
     density: r.density === "compact" ? "compact" : "comfortable",
     onboarded: r.onboarded === true,
     editor: { fontSize: num(e.fontSize, 10, 24, 13), tabSize: num(e.tabSize, 1, 8, 4), wordWrap: bool(e.wordWrap, false), lineNumbers: bool(e.lineNumbers, true) },
-    notify: { needsYou: bool(n.needsYou, true), finished: bool(n.finished, true), failed: bool(n.failed, true), attention: bool(n.attention, true), sound: bool(n.sound, false), tray: bool(n.tray, false) },
+    notify: { needsYou: bool(n.needsYou, true), finished: bool(n.finished, true), failed: bool(n.failed, true), attention: bool(n.attention, true), sound: bool(n.sound, false) },
+    closeToTray: bool(r.closeToTray, true),
+    trayHintShown: r.trayHintShown === true,
     crash: { enabled: c.enabled === true, endpoint: cleanUrl(c.endpoint) },
     updates: { endpoint: cleanUrl(u.endpoint), channel: u.channel === "beta" ? "beta" : "stable", checkOnStart: bool(u.checkOnStart, true) },
     keys: sanitizeKeyOverrides(r.keys),
