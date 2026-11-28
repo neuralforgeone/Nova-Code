@@ -31,4 +31,7 @@ export const TR_STATUS: Record<string, string> = {
   "Diagnostics copied": "Tanı bilgisi kopyalandı",
   "Could not copy: {err}": "Kopyalanamadı: {err}",
   "Diagnostics leave out keys, tokens and your home folder.": "Tanı bilgisinde anahtarlar, token'lar ve ana klasörün yer almaz.",
+  // Step results for a tool call whose arguments came incomplete
+  "cut off by the token limit": "token sınırında kesildi",
+  "invalid arguments": "geçersiz argümanlar",
 };

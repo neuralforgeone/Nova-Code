@@ -42,6 +42,9 @@ export interface ToolCall {
   id: string;
   name: string;
   args: Record<string, unknown>;
+  /** Set by an adapter when the arguments came incomplete: "length" when the reply hit
+   * the output token limit, "json" when they were not valid JSON. Such a call is not run. */
+  broken?: "length" | "json";
 }
 
 export type Msg =
@@ -555,6 +558,17 @@ export class NativeEngine implements Engine {
    */
   private async runCall(call: ToolCall, signal: AbortSignal): Promise<string> {
     const cls = nativeClass(call.name);
+    // Incomplete arguments are never run: a cut write_file would write half a file.
+    if (call.broken) {
+      const id = newId("st");
+      this.emit({ t: "step", id, kind: STEP[call.name]?.kind ?? (cls === "browser" ? "browse" : cls === "mcp" ? "mcp" : "skill"), target: call.name });
+      const cut = call.broken === "length";
+      const why = cut
+        ? "Your reply reached the output token limit while you were writing this call's arguments, so they were cut off and the call was not run. Make the call again with less in it, for example write a large file in several smaller edits."
+        : "This call's arguments were not valid JSON, so it was not run. Make the call again with valid JSON arguments.";
+      this.emit({ t: "step_end", id, ok: false, meta: cut ? "cut off by the token limit" : "invalid arguments", detail: { kind: "text", text: why } });
+      return why;
+    }
     const why = this.policy.limit(cls, call.name) ?? (call.name === "dev_server_start" ? this.policy.limit("command") : null);
     if (why) {
       const id = newId("st");

@@ -55,14 +55,20 @@ async function* lines(body: ReadableStream<Uint8Array>, signal: AbortSignal): As
   }
 }
 
-const parseArgs = (s: string): Record<string, unknown> => {
+/** A finished call. Arguments that do not parse mark it broken: cut by the token limit
+ * when the reply ended for length, otherwise not JSON. It keeps empty args then, so the
+ * history sent back stays valid. */
+function toCall(id: string, name: string, raw: string, cut: boolean): ToolCall {
   try {
-    const v = JSON.parse(s || "{}");
-    return v && typeof v === "object" ? v : {};
+    const v = JSON.parse(raw.trim() || "{}");
+    return { id, name, args: v && typeof v === "object" && !Array.isArray(v) ? v : {} };
   } catch {
-    return { _raw: s };
+    return { id, name, args: {}, broken: cut ? "length" : "json" };
   }
-};
+}
+
+/** Thrown when a stream ends without its end marker: the reply is incomplete. */
+const CUT = "The connection to the provider closed before the reply finished, so the reply is incomplete. Try again.";
 
 /** `vision`: the model takes images; otherwise each one becomes a short note. */
 export function toOpenAI(messages: Msg[], o: { vision?: boolean; load?: ImageLoader } = {}) {
@@ -117,12 +123,21 @@ export class OpenAIModel implements ChatModel {
     // name does.
     const calls: { id: string; name: string; args: string }[] = [];
     const byIndex = new Map<number, (typeof calls)[number]>();
+    // "length" means the reply hit the output token limit; no finish and no [DONE] means it was cut.
+    let finish: string | null = null;
+    let ended = false;
     for await (const l of lines(r.body!, req.signal)) {
       if (!l.startsWith("data:")) continue;
       const data = l.slice(5).trim();
-      if (data === "[DONE]") break;
+      if (data === "[DONE]") {
+        ended = true;
+        break;
+      }
       let j: {
-        choices?: { delta?: { content?: string | null; reasoning_content?: string; reasoning?: string; tool_calls?: { index?: number; id?: string; function?: { name?: string; arguments?: string } }[] } }[];
+        choices?: {
+          delta?: { content?: string | null; reasoning_content?: string; reasoning?: string; tool_calls?: { index?: number; id?: string; function?: { name?: string; arguments?: string } }[] };
+          finish_reason?: string | null;
+        }[];
         usage?: { prompt_tokens?: number; completion_tokens?: number };
         error?: { message?: string };
       };
@@ -150,9 +165,12 @@ export class OpenAIModel implements ChatModel {
         if (name && name !== c.name) c.name += name;
         if (tc.function?.arguments) c.args += tc.function.arguments;
       }
+      if (j.choices?.[0]?.finish_reason) finish = j.choices[0].finish_reason;
       if (j.usage) yield { type: "usage", input: j.usage.prompt_tokens ?? 0, output: j.usage.completion_tokens ?? 0 };
     }
-    for (const c of calls) yield { type: "tool_call", call: { id: c.id, name: c.name, args: parseArgs(c.args) } as ToolCall };
+    if (req.signal.aborted) return;
+    if (!ended && !finish) throw new Error(CUT);
+    for (const c of calls) yield { type: "tool_call", call: toCall(c.id, c.name, c.args, finish === "length") };
   }
 }
 
@@ -191,10 +209,15 @@ export class OllamaModel implements ChatModel {
     });
     if (!r.ok || !r.body) await fail(r, "Ollama chat failed");
     let n = 0;
+    let done = false;
+    let parsed = 0;
+    const calls: ToolCall[] = [];
+    const raw: (string | null)[] = [];
     for await (const l of lines(r.body!, req.signal)) {
       let j: {
         message?: { content?: string; thinking?: string; tool_calls?: { function?: { name?: string; arguments?: Record<string, unknown> | string } }[] };
         done?: boolean;
+        done_reason?: string;
         prompt_eval_count?: number;
         eval_count?: number;
         error?: string;
@@ -204,15 +227,27 @@ export class OllamaModel implements ChatModel {
       } catch {
         continue;
       }
+      parsed++;
       if (j.error) throw new Error(j.error);
       if (j.message?.thinking) yield { type: "thinking", delta: j.message.thinking };
       if (j.message?.content) yield { type: "text", delta: j.message.content };
       for (const tc of j.message?.tool_calls ?? []) {
         const a = tc.function?.arguments;
-        yield { type: "tool_call", call: { id: `call_${++n}`, name: tc.function?.name ?? "", args: typeof a === "string" ? parseArgs(a) : (a ?? {}) } };
+        // Ids are only unique in this reply; the engine makes them unique in the history.
+        calls.push({ id: `call_${++n}`, name: tc.function?.name ?? "", args: typeof a === "object" && a ? a : {} });
+        raw.push(typeof a === "string" ? a : null);
       }
-      if (j.done) yield { type: "usage", input: j.prompt_eval_count ?? 0, output: j.eval_count ?? 0 };
+      if (j.done) {
+        done = true;
+        // Calls go out only once the reply is complete; "length" means it hit the token limit.
+        const cut = j.done_reason === "length";
+        for (const [i, c] of calls.entries()) yield { type: "tool_call", call: raw[i] === null ? c : toCall(c.id, c.name, raw[i]!, cut) };
+        calls.length = 0;
+        raw.length = 0;
+        yield { type: "usage", input: j.prompt_eval_count ?? 0, output: j.eval_count ?? 0 };
+      }
     }
+    if (!done && !req.signal.aborted) throw new Error(parsed ? CUT : `The reply from ${this.base} was not an Ollama chat stream. Check the address: it is the server's root, without /v1.`);
   }
 }
 

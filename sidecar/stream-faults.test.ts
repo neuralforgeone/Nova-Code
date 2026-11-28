@@ -151,3 +151,71 @@ describe("parallel tool calls", () => {
     expect(paired(eng.messages)).toEqual([]);
   });
 });
+
+describe("finish reasons", () => {
+  it("a call cut by the token limit is not run, and the model is told why", async () => {
+    const s = await serve(({ n }, res) =>
+      n === 0
+        ? sse(res, [
+            text("Writing the module."),
+            call(0, "c1", "write_file", '{"path":"rate.ts","content":"export const LIMIT = 5;'),
+            { choices: [{ index: 0, delta: {}, finish_reason: "length" }] },
+            "[DONE]",
+          ])
+        : sse(res, [text("Done."), { choices: [{ index: 0, delta: {}, finish_reason: "stop" }] }, "[DONE]"]),
+    );
+    const { eng, events } = engine(new OpenAIModel(s.url));
+    await eng.send("write the module", []);
+    const [result] = toolResults(eng.messages);
+    expect(result.content).toMatch(/output token limit/);
+    expect(events.some((e) => e.t === "step_end" && e.meta === "cut off by the token limit")).toBe(true);
+    // The replayed call has valid, empty arguments.
+    expect(s.bodies[1].messages.find((m: any) => m.tool_calls).tool_calls[0].function.arguments).toBe("{}");
+    expect(events.filter((e) => e.t === "done")).toEqual([{ t: "done", reason: "end" }]);
+  });
+
+  it("arguments that are not JSON are refused without a token limit", async () => {
+    const s = await serve(({ n }, res) => (n === 0 ? sse(res, [call(0, "c1", "read_file", "{path: a.txt}"), "[DONE]"]) : sse(res, [text("ok"), "[DONE]"])));
+    const { eng } = engine(new OpenAIModel(s.url), { "a.txt": "ay\n" });
+    await eng.send("read", []);
+    expect(toolResults(eng.messages)[0].content).toMatch(/not valid JSON/);
+  });
+
+  it("an OpenAI stream that closes without [DONE] or a finish reason is an error", async () => {
+    const s = await serve((_r, res) => {
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      res.write(`data: ${JSON.stringify(text("The bug is in auth.ts line 4"))}\n\n`);
+      res.end();
+    });
+    const { eng, events } = engine(new OpenAIModel(s.url));
+    await eng.send("where is the bug", []);
+    expect(events.find((e) => e.t === "error")).toMatchObject({ message: expect.stringMatching(/closed before the reply finished/) });
+    expect(events.filter((e) => e.t === "done")).toEqual([{ t: "done", reason: "error" }]);
+    expect(eng.messages.at(-1)?.role).toBe("user");
+  });
+
+  it("a finish reason without [DONE] is a complete reply", async () => {
+    const s = await serve((_r, res) => {
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      res.end(`data: ${JSON.stringify({ choices: [{ index: 0, delta: { content: "ok" }, finish_reason: "stop" }] })}\n\n`);
+    });
+    const { eng, events } = engine(new OpenAIModel(s.url));
+    await eng.send("hi", []);
+    expect(events.filter((e) => e.t === "done")).toEqual([{ t: "done", reason: "end" }]);
+  });
+
+  it("an Ollama stream without its done line is an error; done_reason length marks a string call cut", async () => {
+    const s = await serve(({ n }, res) => {
+      if (n === 0) return ndjson(res, [{ message: { role: "assistant", content: "Half an ans" }, done: false }]);
+      ndjson(res, [
+        { message: { role: "assistant", content: "", tool_calls: [{ function: { name: "write_file", arguments: '{"path":"x.ts","content":"ab' } }] }, done: false },
+        { message: { role: "assistant", content: "" }, done: true, done_reason: "length", prompt_eval_count: 10, eval_count: 10 },
+      ]);
+    });
+    const { eng, events } = engine(new OllamaModel(s.base, 8192));
+    await eng.send("hi", []);
+    expect(events.find((e) => e.t === "error")).toMatchObject({ message: expect.stringMatching(/closed before the reply finished/) });
+    await eng.send("again", []);
+    expect(toolResults(eng.messages)[0]?.content).toMatch(/output token limit/);
+  });
+});
