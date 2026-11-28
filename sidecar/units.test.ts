@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import path from "node:path";
 import { OllamaModel, OpenAIModel, listModels, toOllama, toOpenAI, type Fetch } from "./adapters.ts";
 import { unified, firstChangedLine } from "./diff.ts";
 import { isNarration, withAttachments, Waiters, Interrupted } from "./engine.ts";
@@ -79,7 +80,10 @@ describe("tools", () => {
     expect(projectPath("/p", "src/a.rs").rel).toBe("src/a.rs");
     expect(() => projectPath("/p", "../etc/passwd")).toThrow(/outside/);
     expect(() => projectPath("/p", "src/../../x")).toThrow(/outside/);
-    expect(() => projectPath(process.cwd(), "C:/Windows/win.ini")).toThrow(/outside/);
+    // An absolute path outside the project, in this OS's own form.
+    const outside = process.platform === "win32" ? "C:/Windows/win.ini" : "/etc/passwd";
+    expect(() => projectPath(process.cwd(), outside)).toThrow(/outside/);
+    expect(() => projectPath(process.cwd(), path.resolve(process.cwd(), "..", "elsewhere", "x.txt"))).toThrow(/outside/);
   });
   it("globs like other tools", () => {
     expect(globToRegExp("*.rs").test("src/login.rs")).toBe(true);

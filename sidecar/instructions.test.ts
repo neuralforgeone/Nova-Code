@@ -21,8 +21,11 @@ const tmp = () => {
   dirs.push(d);
   return d;
 };
+const engines: NativeEngine[] = [];
 afterEach(() => {
-  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
+  // A command still running inside a temp folder keeps it locked on Windows: stop it first.
+  for (const e of engines.splice(0)) e.close();
+  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   cleanFixtures();
 });
 
@@ -44,8 +47,11 @@ function scripted(turns: Chunk[][]): ChatModel & { reqs: ModelRequest[] } {
 const text = (s: string): Chunk[] => [{ type: "text", delta: s }];
 const run = (command: string, id = "c1"): Chunk[] => [{ type: "tool_call", call: { id, name: "run_command", args: { command } } }];
 
-const native = (model: ChatModel, o: Partial<ConstructorParameters<typeof NativeEngine>[1]> = {}, events: AgentEvent[] = []) =>
-  new NativeEngine(model, { model: "m", window: 100_000, effort: "high", approvals: "ask", root: tmp(), compactAt: 0.85, env: {}, ...o }, (e) => events.push(e));
+const native = (model: ChatModel, o: Partial<ConstructorParameters<typeof NativeEngine>[1]> = {}, events: AgentEvent[] = []) => {
+  const e = new NativeEngine(model, { model: "m", window: 100_000, effort: "high", approvals: "ask", root: tmp(), compactAt: 0.85, env: {}, ...o }, (ev) => events.push(ev));
+  engines.push(e);
+  return e;
+};
 
 describe("instructions in the system prompt", () => {
   it("writes the global text and each trusted file", () => {
@@ -218,8 +224,11 @@ describe("always allowed commands", () => {
     expect(p.needsApproval("command", "cargo build")).toBe(true);
     expect(p.blocked("cargo test --force")).not.toBeNull();
     const events: AgentEvent[] = [];
-    const m = scripted([run("cargo test --help"), text("done")]);
-    await native(m, { approvals: "ask", role: BUILD, commands: { allow: ["cargo test"], deny: [] } }, events).send("test", []);
+    // The command really runs, so it is a shell builtin: with the empty environment here
+    // (no PATHEXT on Windows) PowerShell cannot find cargo.exe and searches every installed
+    // module for a "cargo" command instead, which took over 20 s on the Windows CI runner.
+    const m = scripted([run("echo allowed"), text("done")]);
+    await native(m, { approvals: "ask", role: BUILD, commands: { allow: ["echo"], deny: [] } }, events).send("test", []);
     expect(events.some((x) => x.t === "approval")).toBe(false);
   });
 
