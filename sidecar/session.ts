@@ -22,7 +22,7 @@ export const commandEnv = (): NodeJS.ProcessEnv => {
   return env;
 };
 
-export function makeEngine(o: StartOptions, emit: (e: AgentEvent) => void): Promise<Engine> | Engine {
+export function makeEngine(o: StartOptions, emit: (e: AgentEvent) => void, sessionId?: string): Promise<Engine> | Engine {
   const remote = o.env?.type === "container" || o.env?.type === "ssh";
   const native = (model: ConstructorParameters<typeof NativeEngine>[0]) =>
     new NativeEngine(
@@ -37,6 +37,7 @@ export function makeEngine(o: StartOptions, emit: (e: AgentEvent) => void): Prom
         allow: o.allow,
         browser: o.browser === true,
         devCommand: o.env?.dev,
+        sessionId,
       },
       emit,
     );
@@ -54,7 +55,7 @@ export function makeEngine(o: StartOptions, emit: (e: AgentEvent) => void): Prom
     case "anthropic":
       if (remote) throw new Error(REMOTE_ONLY_NATIVE);
       // Loaded only when used: the SDK is large.
-      return import("./sdk.ts").then((m) => new m.SdkEngine(o, emit));
+      return import("./sdk.ts").then((m) => new m.SdkEngine(o, emit, sessionId));
   }
 }
 
@@ -88,7 +89,7 @@ export class Session {
         this.opts = o;
         this.ready = (async () => {
           try {
-            this.engine = await makeEngine(o, this.emit);
+            this.engine = await makeEngine(o, this.emit, this.sid);
           } catch (e) {
             this.emit({ t: "error", kind: "provider", message: (e as Error).message });
           }

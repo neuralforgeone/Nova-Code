@@ -95,6 +95,8 @@ Each hook has:
 Things to know:
 
 - **What a hook receives.** The hook gets one JSON object on its standard input, with the event, the project folder, the tool, the tool's input, its result and the prompt. It runs in the session's folder.
+- **Hooks written for Claude Code.** The same object also has Claude Code's fields: `hook_event_name`, `session_id`, `cwd`, `tool_name`, `tool_input`, `tool_response` and `prompt`. They use Claude Code's tool names (`Bash`, `Edit`, `Write`, `Read`, `Grep`, `Glob`) and input keys (`file_path` as a full path). Every model sends the same object, so one hook works whichever model runs. `CLAUDE_PROJECT_DIR` is set to the project folder. A hook can block by exiting with code 2, or by printing `{"hookSpecificOutput": {"permissionDecision": "deny", "permissionDecisionReason": "..."}}` or `{"decision": "block", "reason": "..."}`.
+- **The shell.** On Windows, hooks run in PowerShell 7 (`pwsh`) when it is on your PATH, and in Windows PowerShell otherwise. `$CLAUDE_PROJECT_DIR` in a command is filled in, a command that starts with a quoted program path works, and in Windows PowerShell `&&` and `||` work too.
 - **New hooks start off.** A hook you add runs only after you turn it on.
 - **Blocking.** If a before-tool or prompt-submit hook exits with code 2, the call or message is blocked. The agent sees the hook's output as the reason. Any other failure shows as a failed hook step but does not block.
 - **Output.** Every hook shows as a **hook** step in the thread, with its output.

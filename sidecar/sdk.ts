@@ -157,8 +157,12 @@ export class SdkEngine implements Engine {
   private turnFailed = false;
   private envReady = false;
 
-  constructor(o: StartOptions, emit: Emit) {
+  /** NovaCode's session id, for hooks (session_id): the same as the native engine sends. */
+  private sessionId: string;
+
+  constructor(o: StartOptions, emit: Emit, sessionId = "") {
     this.o = o;
+    this.sessionId = sessionId;
     // SDK error text names the engine it bundles; NovaCode never shows that name.
     this.emit = (e) => emit(e.t === "error" || e.t === "log" ? { ...e, message: unbrand(e.message) } : e);
     this.policy = new Policy(o.approvals, o.allow, o.role, o.commands);
@@ -253,7 +257,7 @@ export class SdkEngine implements Engine {
   }
 
   private hookCtx(signal?: AbortSignal) {
-    return { root: this.o.root, env: commandEnv(), emit: this.emit, signal };
+    return { root: this.o.root, env: commandEnv(), emit: this.emit, signal, session: this.sessionId };
   }
 
   /** PostToolUse: after-tool hooks see the result. */

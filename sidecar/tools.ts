@@ -3,7 +3,7 @@
 // project folder; nothing can read or write outside it.
 
 import { spawn, execFile } from "node:child_process";
-import { existsSync, realpathSync } from "node:fs";
+import { existsSync, lstatSync, realpathSync } from "node:fs";
 import { lstat, mkdir, readFile, readdir, realpath, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { splitLines, unified } from "./diff.ts";
@@ -368,14 +368,25 @@ export async function globTool(root: string, a: { pattern: string }, fs: Fs = lo
 }
 
 /** The shell the command tool uses: PowerShell on Windows, sh elsewhere. */
-export function shellFor(platform = process.platform): { exe: string; args: (cmd: string) => string[] } {
-  if (platform === "win32") {
-    const pf = process.env.ProgramFiles ?? "C:\\Program Files";
-    const pwsh = path.join(pf, "PowerShell", "7", "pwsh.exe");
-    const exe = existsSync(pwsh) ? pwsh : "powershell.exe";
-    return { exe, args: (cmd) => ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", cmd] };
-  }
+export function shellFor(platform = process.platform, env: NodeJS.ProcessEnv = process.env): { exe: string; args: (cmd: string) => string[] } {
+  if (platform === "win32") return { exe: pwshPath(env) ?? "powershell.exe", args: (cmd) => ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", cmd] };
   return { exe: "/bin/sh", args: (cmd) => ["-c", cmd] };
+}
+
+let pwshCache: { key: string; exe: string | null } | null = null;
+
+/** PowerShell 7 (pwsh.exe): first on PATH, as a terminal would find it, then its default install folder. */
+export function pwshPath(env: NodeJS.ProcessEnv = process.env): string | null {
+  const dirs = (env.PATH ?? env.Path ?? "").split(";").filter(Boolean);
+  const pf = env.ProgramFiles ?? "C:\\Program Files";
+  const key = dirs.join(";") + "|" + pf;
+  if (pwshCache?.key === key) return pwshCache.exe;
+  // lstat, not stat: the Microsoft Store's pwsh.exe is an app execution alias that stat cannot open.
+  const found = [...dirs.map((d) => path.join(d.replace(/^"|"$/g, ""), "pwsh.exe")), path.join(pf, "PowerShell", "7", "pwsh.exe")].find(
+    (p) => !!lstatSync(p, { throwIfNoEntry: false }),
+  );
+  pwshCache = { key, exe: found ?? null };
+  return pwshCache.exe;
 }
 
 /** Kills a process and all its children (a cargo build spawns many). */

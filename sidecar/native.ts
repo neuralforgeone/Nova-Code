@@ -84,6 +84,8 @@ export interface NativeOptions {
   effort: Effort;
   approvals: Approvals;
   root: string;
+  /** NovaCode's session id, for hooks (session_id). */
+  sessionId?: string;
   compactAt: number;
   history?: Msg[];
   /** The thread from another engine, as text (see StartOptions.carry). */
@@ -230,7 +232,7 @@ export class NativeEngine implements Engine {
   private startContext = "";
 
   private hookCtx(signal?: AbortSignal) {
-    return { root: this.o.root, env: this.o.env, emit: this.emit, signal };
+    return { root: this.o.root, env: this.o.env, emit: this.emit, signal, session: this.o.sessionId };
   }
 
   private bridge = new BrowserBridge((e) => this.emit(e));
