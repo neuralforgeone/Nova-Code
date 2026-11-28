@@ -290,23 +290,38 @@ export interface RepoHook {
   timeout: number;
 }
 
-/** Parses .nova/mcp.json: { "servers": [ { name, type?, command?, args?, url?, env? } ] }. */
+/**
+ * Parses .nova/mcp.json in NovaCode's shape ({ "servers": [ { name, ... } ] }),
+ * Claude Code's and Cursor's ({ "mcpServers": { name: { ... } } }) or VS Code's
+ * ({ "servers": { name: { ... } } }). An HTTP server's headers go where NovaCode
+ * keeps them (env); "sse" and "streamable-http" count as http. ${VAR} references
+ * stay as written and are filled in when the server starts.
+ */
 export function parseRepoMcp(text: string): { servers: RepoMcp[]; error?: string } {
+  let j: Record<string, unknown>;
   try {
-    const j = rec(JSON.parse(text));
-    const list = Array.isArray(j.servers) ? j.servers : [];
-    const servers = list
-      .slice(0, 30)
-      .map((x) => {
-        const r = rec(x);
-        const name = s(r.name, 60).trim();
-        return { name, type: (r.type === "http" ? "http" : "stdio") as RepoMcp["type"], command: s(r.command, 1000), args: strList(r.args, 64), url: s(r.url, 2000), env: strMap(r.env) };
-      })
-      .filter((x) => ID.test(x.name.toLowerCase().replace(/[^a-z0-9_-]/g, "-")) && (x.type === "http" ? !!x.url : !!x.command));
-    return { servers };
+    j = rec(JSON.parse(text.replace(/^\uFEFF/, "")));
   } catch (e) {
     return { servers: [], error: `.nova/mcp.json is not valid JSON: ${e instanceof Error ? e.message : e}` };
   }
+  const named = (o: unknown) => Object.entries(rec(o)).map(([name, v]) => ({ ...rec(v), name }));
+  const list: Record<string, unknown>[] = Array.isArray(j.servers) ? j.servers.map(rec) : j.servers ? named(j.servers) : named(j.mcpServers);
+  const servers = list
+    .slice(0, 30)
+    .map((r): RepoMcp => {
+      const name = s(r.name, 60).trim();
+      const http = r.type === "http" || r.type === "sse" || r.type === "streamable-http" || (!r.command && !!r.url);
+      return { name, type: http ? "http" : "stdio", command: s(r.command, 1000), args: strList(r.args, 64), url: s(r.url, 2000), env: http ? { ...strMap(r.env), ...strMap(r.headers) } : strMap(r.env) };
+    })
+    .filter((x) => ID.test(x.name.toLowerCase().replace(/[^a-z0-9_-]/g, "-")) && (x.type === "http" ? !!x.url : !!x.command));
+  if (!servers.length)
+    return {
+      servers,
+      error: list.length
+        ? ".nova/mcp.json lists servers, but none has a usable name and a command (or a URL)."
+        : '.nova/mcp.json has no servers. Use { "servers": [ { "name", "command", "args" } ] } or { "mcpServers": { "name": { "command", "args" } } }.',
+    };
+  return { servers };
 }
 
 /** Parses .nova/hooks.json: { "hooks": [ { event, matcher?, command, timeout? } ] }. */

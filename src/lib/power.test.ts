@@ -151,6 +151,29 @@ describe("repo files need trust", () => {
     expect(parseRepoHooks(HOOKS).hooks[0]).toMatchObject({ event: "before_tool", command: "./check.sh", timeout: 30 });
   });
 
+  it("reads Claude Code, Cursor and VS Code shapes, with headers, sse and a BOM", () => {
+    const claude = JSON.stringify({
+      mcpServers: {
+        echo: { command: "npx", args: ["-y", "echo-mcp"], env: { TOKEN: "${ECHO_TOKEN}" } },
+        docs: { type: "sse", url: "https://docs.example/sse", headers: { Authorization: "Bearer ${DOCS_KEY}" } },
+      },
+    });
+    expect(parseRepoMcp(claude)).toEqual({
+      servers: [
+        { name: "echo", type: "stdio", command: "npx", args: ["-y", "echo-mcp"], url: "", env: { TOKEN: "${ECHO_TOKEN}" } },
+        { name: "docs", type: "http", command: "", args: [], url: "https://docs.example/sse", env: { Authorization: "Bearer ${DOCS_KEY}" } },
+      ],
+    });
+    const vscode = JSON.stringify({ servers: { git: { type: "stdio", command: "uvx", args: ["mcp-server-git"] }, api: { type: "http", url: "http://127.0.0.1:9/mcp" } } });
+    expect(parseRepoMcp(vscode).servers.map((x) => [x.name, x.type])).toEqual([
+      ["git", "stdio"],
+      ["api", "http"],
+    ]);
+    expect(parseRepoMcp("\uFEFF" + MCP).servers).toHaveLength(1);
+    expect(parseRepoMcp("{}").error).toMatch(/has no servers/);
+    expect(parseRepoMcp(JSON.stringify({ mcpServers: { "bad name!": {} } })).error).toMatch(/none has a usable name/);
+  });
+
   it("nothing from the repo runs until trusted, and a changed file asks again", async () => {
     let files: Record<string, string | null> = { mcp: MCP, hooks: HOOKS };
     const asked: string[] = [];

@@ -70,7 +70,7 @@ MCP servers give the agent extra tools. Add them in **Settings › MCP**.
 
 ### A project's own MCP servers
 
-A project can include a `.nova/mcp.json` file that lists MCP servers. NovaCode never starts them until you trust that file.
+A project can include a `.nova/mcp.json` file that lists MCP servers. NovaCode never starts them until you trust that file. The file can use NovaCode's form (`{"servers": [{"name": ..., "command": ...}]}`), the `mcpServers` form Claude Code and Cursor use, or VS Code's `servers` form, so you can copy one of those files as it is. HTTP headers, `"type": "sse"` and `${VAR}` references are read too. If the file lists no server NovaCode can use, **Settings › MCP** says so.
 
 1. In the first message of a session, NovaCode shows the exact commands from the file.
 2. Choose **trust and run**, or **not now**.
