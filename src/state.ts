@@ -52,12 +52,15 @@ import { KeybindingRegistry, effectiveBindings } from "./lib/keybindings";
 import {
   effectiveBottom,
   effectiveColumns,
+  moveCol as moveColumn,
+  resetLayout,
   resetPanel as resetPanelSize,
   resetSizes,
   resizeBottom,
   resizeColumn,
   setOpen,
   toggle,
+  type Col,
   type LayoutState,
   type Panel,
 } from "./lib/layout";
@@ -509,6 +512,15 @@ export function createAppState(store: SettingsStore) {
       setLayout(resetSizes(layout()));
       toast(tx("Panel sizes reset"));
     },
+    /** A column's grip: moves it to position `to` (0 is leftmost). */
+    moveCol: (col: Col, to: number) => {
+      const order = moveColumn(layout().order, col, to);
+      if (order) setLayout({ ...layout(), order });
+    },
+    resetLayout: () => {
+      setLayout(resetLayout());
+      toast(tx("Layout reset"));
+    },
     openPalette: () => setPaletteOpen(true),
     closePalette: () => setPaletteOpen(false),
     openSettings: (section?: string) => {
@@ -663,6 +675,7 @@ export function createAppState(store: SettingsStore) {
     { id: "view.toggleBottom", title: "Toggle bottom panel", keywords: "terminal agents status hide show", run: () => actions.toggle("bottom") },
     { id: "view.toggleChat", title: "Toggle chat", keywords: "right panel hide show", run: () => actions.toggle("chat") },
     { id: "view.resetSizes", title: "Reset panel sizes", keywords: "layout width height default", run: actions.resetSizes },
+    { id: "view.resetLayout", title: "Reset layout", keywords: "panes order move grip default sidebar editor chat", run: actions.resetLayout },
     { id: "settings.open", title: "Open settings", keywords: "preferences", run: actions.openSettings },
     // Every settings section, so settings search also works from the palette.
     ...SECTIONS.map((x) => ({ id: `settings.${x.id}`, title: `Settings: ${x.title}`, keywords: x.keywords, run: () => actions.openSettings(x.id) })),

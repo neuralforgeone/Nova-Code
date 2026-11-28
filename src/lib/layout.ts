@@ -3,6 +3,9 @@
 // window and never persist, so a small window never rewrites the desired ones.
 
 export type Panel = "sidebar" | "bottom" | "chat";
+/** The three columns, in the order they can be dragged into by their grip. */
+export type Col = "sessions" | "bench" | "convo";
+export const DEFAULT_ORDER: readonly Col[] = Object.freeze(["sessions", "bench", "convo"]);
 
 export interface LayoutState {
   sidebarW: number;
@@ -11,6 +14,8 @@ export interface LayoutState {
   sidebarOpen: boolean;
   bottomOpen: boolean;
   chatOpen: boolean;
+  /** Left to right. */
+  order: Col[];
 }
 
 // Numbers come from the v10 mockup (docs/design/novacode-v10.html, resize block).
@@ -31,6 +36,7 @@ export const DEFAULT_LAYOUT: Readonly<LayoutState> = Object.freeze({
   sidebarOpen: true,
   bottomOpen: true,
   chatOpen: true,
+  order: [...DEFAULT_ORDER],
 });
 
 export function clamp(v: number, min: number, max: number): number {
@@ -52,7 +58,50 @@ export function sanitizeLayout(raw: unknown): LayoutState {
     sidebarOpen: isBool(r.sidebarOpen) ? r.sidebarOpen : d.sidebarOpen,
     bottomOpen: isBool(r.bottomOpen) ? r.bottomOpen : d.bottomOpen,
     chatOpen: isBool(r.chatOpen) ? r.chatOpen : d.chatOpen,
+    order: sanitizeOrder(r.order),
   };
+}
+
+/** Each column exactly once; anything else is the default order. */
+export function sanitizeOrder(raw: unknown): Col[] {
+  if (!Array.isArray(raw) || raw.length !== DEFAULT_ORDER.length) return [...DEFAULT_ORDER];
+  const seen = new Set(raw);
+  return DEFAULT_ORDER.every((c) => seen.has(c)) ? (raw as Col[]).slice() : [...DEFAULT_ORDER];
+}
+
+/** Moves a column to position `to` (0 is leftmost). Out of range or no change returns null. */
+export function moveCol(order: readonly Col[], col: Col, to: number): Col[] | null {
+  const from = order.indexOf(col);
+  if (from < 0 || to < 0 || to >= order.length || to === from) return null;
+  const next = order.filter((c) => c !== col);
+  next.splice(to, 0, col);
+  return next;
+}
+
+/**
+ * Where a dragged column lands: the number of other columns whose middle is left of the pointer.
+ * `mids` holds each column's horizontal middle on screen.
+ */
+export function dropIndex(order: readonly Col[], col: Col, x: number, mids: Record<Col, number>): number {
+  return order.filter((c) => c !== col && x > mids[c]).length;
+}
+
+/**
+ * The grid's columns for an order: the sidebar and chat at their widths (--c1, --c3), the
+ * workbench takes the rest. In chat focus mode only the chat shows, wherever it is.
+ */
+export function gridTemplate(order: readonly Col[], focus: boolean): string {
+  return order.map((c) => (focus ? (c === "convo" ? "minmax(0,1fr)" : "0px") : c === "sessions" ? "var(--c1)" : c === "convo" ? "var(--c3)" : "minmax(0,1fr)")).join(" ");
+}
+
+/** A fixed-width column's resize handle sits on the edge that faces the workbench. */
+export function resizeEdge(order: readonly Col[], col: "sessions" | "convo"): "r" | "l" {
+  return order.indexOf(col) < order.indexOf("bench") ? "r" : "l";
+}
+
+/** "Reset layout": the default order, sizes and visibility. */
+export function resetLayout(): LayoutState {
+  return { ...DEFAULT_LAYOUT, order: [...DEFAULT_ORDER] };
 }
 
 export function isOpen(s: LayoutState, p: Panel): boolean {

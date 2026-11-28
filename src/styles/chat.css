@@ -2,7 +2,6 @@
    final cascade of docs/design/novacode-v10.html; additions are marked. */
 
 .chatcol{display:flex;flex-direction:column;flex:1;min-height:0}
-.grid.focus{grid-template-columns:0 0 minmax(0,1fr)!important}
 .thread{scroll-behavior:auto;user-select:text}
 
 .convo code,.tdet code,.approve code{font-family:var(--ui);font-size:.92em;background:var(--s3);padding:1px 5px;border-radius:4px;color:var(--fg)}

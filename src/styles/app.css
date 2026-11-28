@@ -225,3 +225,16 @@ html[data-density="compact"] body{zoom:.92}
 .sin:focus-visible,textarea:focus-visible{outline-offset:0}
 .setnav .setq{margin:0 4px 6px;font-size:12.5px}
 .setnav .noresult{color:var(--dim);font-size:12.5px;padding:8px 10px}
+/* Pane grips (v10 mockup): drag or arrow keys move a column; the accent line shows where it lands. */
+.grip{flex:none;cursor:grab;touch-action:none;color:var(--faint);padding:2px 4px;border-radius:4px;transition:color .2s;font-size:13px;line-height:1}
+.grip:hover,.grip:focus-visible{color:var(--fg)}
+.col.lifted{border-color:var(--acc)!important;opacity:.92;box-shadow:var(--shadow);z-index:2}
+.lifted .grip,body.moving,body.moving *{cursor:grabbing!important}
+.lifted .grip{color:var(--acc)}
+.dropmark{position:fixed;width:2px;margin-left:-1px;background:var(--acc);border-radius:1px;z-index:90;pointer-events:none;box-shadow:0 0 0 3px var(--accbg)}
+.sidehead{display:flex;align-items:center;gap:4px}.sidehead .newbtn{flex:1;min-width:0}
+.sky .grip{position:absolute;left:10px;top:8px;z-index:3}
+.etabsbar{display:flex;align-items:stretch;border-bottom:1px solid var(--line);min-height:38px;flex:none;min-width:0}
+.etabsbar .etabs{flex:1;min-width:0;border-bottom:0}
+.etabsbar .grip{align-self:center;margin:0 6px}
+.cgrip{position:absolute;left:10px;top:8px;z-index:3}

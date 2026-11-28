@@ -11,7 +11,7 @@ import { TitleBar } from "./components/TitleBar";
 import { Tooltips } from "./components/Tooltips";
 import { t, tn } from "./lib/i18n";
 import { basename } from "./lib/paths";
-import { LIMITS } from "./lib/layout";
+import { LIMITS, gridTemplate, resizeEdge } from "./lib/layout";
 import { inTauri, isMac, windowControls } from "./lib/platform";
 import { applyTheme, watchOsScheme } from "./lib/theme";
 import { toastState } from "./lib/toast";
@@ -134,12 +134,12 @@ export function App(props: { app: AppState }): JSX.Element {
         class="grid"
         classList={{ focus: app.chatFocus() && l().chatOpen }}
         ref={grid}
-        style={{ "--c1": `${app.columns().sidebar}px`, "--c3": `${app.columns().chat}px` }}
+        style={{ "--c1": `${app.columns().sidebar}px`, "--c3": `${app.columns().chat}px`, "grid-template-columns": gridTemplate(l().order, app.chatFocus() && l().chatOpen) }}
       >
-        <aside class="col sessions" classList={{ gone: !l().sidebarOpen || (app.chatFocus() && l().chatOpen) }} inert={!l().sidebarOpen || (app.chatFocus() && l().chatOpen)} aria-label={t("sidebar")}>
+        <aside class="col sessions" style={{ order: l().order.indexOf("sessions") }} classList={{ gone: !l().sidebarOpen || (app.chatFocus() && l().chatOpen) }} inert={!l().sidebarOpen || (app.chatFocus() && l().chatOpen)} aria-label={t("sidebar")}>
           <Sidebar app={app} />
           <Resizer
-            edge="r"
+            edge={resizeEdge(l().order, "sessions")}
             label={t("resize the sidebar")}
             hidden={!l().sidebarOpen}
             size={() => app.columns().sidebar}
@@ -150,14 +150,14 @@ export function App(props: { app: AppState }): JSX.Element {
             onDragging={setDragging}
           />
         </aside>
-        <section class="col bench" classList={{ gone: app.chatFocus() && l().chatOpen }} ref={bench} style={{ "--bh": `${app.bottom()}px` }} aria-label={t("editor")}>
+        <section class="col bench" classList={{ gone: app.chatFocus() && l().chatOpen }} ref={bench} style={{ "--bh": `${app.bottom()}px`, order: l().order.indexOf("bench") }} aria-label={t("editor")}>
           <Editor app={app} />
           <BottomPanel app={app} onDragging={setDragging} />
         </section>
-        <section class="col convo" classList={{ gone: !l().chatOpen }} inert={!l().chatOpen} aria-label={t("chat")}>
+        <section class="col convo" style={{ order: l().order.indexOf("convo") }} classList={{ gone: !l().chatOpen }} inert={!l().chatOpen} aria-label={t("chat")}>
           <Chat app={app} />
           <Resizer
-            edge="l"
+            edge={resizeEdge(l().order, "convo")}
             label={t("resize the chat")}
             hidden={!l().chatOpen}
             size={() => app.columns().chat}

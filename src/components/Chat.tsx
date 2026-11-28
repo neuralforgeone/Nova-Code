@@ -10,6 +10,7 @@ import type { Chat as ChatStore } from "../lib/chat";
 import { ENV_TYPES } from "../lib/envcfg";
 import type { SessionMeta } from "../lib/sessions";
 import type { AppState } from "../state";
+import { Grip } from "./Grip";
 import { Composer } from "./chat/Composer";
 import { StatusLine } from "./chat/StatusLine";
 import { Thread } from "./chat/Thread";
@@ -28,6 +29,9 @@ export function Chat(props: { app: AppState }): JSX.Element {
       keyed
       fallback={
         <div class="chatcol">
+          <div class="cgrip">
+            <Grip app={app} col="convo" />
+          </div>
           <div class="empty">
             <b>{app.projectRoot() ? t("No session") : t("No project open")}</b>
             {app.projectRoot() ? (app.keys.comboFor("session.new") ? t("Start a session with New session ({keys}).", { keys: displayCombo(app.keys.comboFor("session.new")!) }) : t("Start a session with New session.")) : t("Open a folder to start a session.")}
@@ -172,6 +176,7 @@ function ChatView(props: { app: AppState; chat: ChatStore }): JSX.Element {
   return (
     <div class="chatcol" ref={host}>
       <div class="sky">
+        <Grip app={app} col="convo" />
         <div class="chath">
           <button class="ib" aria-label={t("pop out as mini chat")} data-tip={t("pop out as mini chat")} onClick={() => void app.openMini()}>
             <Icon name="popout" />

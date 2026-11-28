@@ -22,7 +22,7 @@ The language of the whole interface, dates and numbers (English or Turkish, with
 
 ### Appearance
 
-The look (soft, hard, paper, or system, which follows your operating system: paper in light mode, soft in dark mode) and the accent color (amber, mint or ice). **Panel sizes**: **reset all** puts every panel back to its default size. You can also double-click a resize handle to reset just that panel. Motion is set in **General**, not here.
+The look (soft, hard, paper, or system, which follows your operating system: paper in light mode, soft in dark mode) and the accent color (amber, mint or ice). **Panel sizes**: **reset all** puts every panel back to its default size. You can also double-click a resize handle to reset just that panel. **Pane order**: drag a pane (sidebar, editor or chat) by its ⠿ grip to move it, or focus the grip and use the left and right arrow keys. The order is kept when NovaCode restarts. **reset layout** (also **Reset layout** in the command palette) puts the panes back in their default order, sizes and visibility. Motion is set in **General**, not here.
 
 ### Keyboard shortcuts
 

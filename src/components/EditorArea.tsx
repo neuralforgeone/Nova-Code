@@ -12,6 +12,7 @@ import { basename, dirname, folderName } from "../lib/paths";
 import { activeTab, type Tab } from "../lib/tabs";
 import { missingPaths } from "../lib/recent";
 import type { AppState } from "../state";
+import { Grip } from "./Grip";
 import { DiffView } from "./DiffView";
 import { BrowserView } from "./BrowserView";
 import { Icon } from "./Icon";
@@ -117,6 +118,7 @@ export function EditorArea(props: { app: AppState }): JSX.Element {
 
   return (
     <>
+      <div class="etabsbar">
       <div class="etabs" role="tablist" aria-label={t("open editors")} onKeyDown={onTabKey}>
         <For each={ws.tabs().tabs}>
           {(tab) => (
@@ -140,6 +142,8 @@ export function EditorArea(props: { app: AppState }): JSX.Element {
             </div>
           )}
         </For>
+      </div>
+      <Grip app={app} col="bench" />
       </div>
       <div class="editor" role="tabpanel" aria-label={active()?.path ?? t("welcome")}>
         <div class="cmhost" ref={host} hidden={active()?.kind !== "file"} />

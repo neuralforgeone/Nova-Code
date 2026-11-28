@@ -5,6 +5,7 @@ import { Match, Show, Switch, type JSX } from "solid-js";
 import { t } from "../lib/i18n";
 import type { SidebarView } from "../lib/settings";
 import type { AppState } from "../state";
+import { Grip } from "./Grip";
 import { Changes } from "./Changes";
 import { Explorer } from "./Explorer";
 import { Icon, type IconName } from "./Icon";
@@ -33,11 +34,14 @@ export function Sidebar(props: { app: AppState }): JSX.Element {
   return (
     <>
       <div class="sidetop">
+        <div class="sidehead">
+        <Grip app={app} col="sessions" />
         <button class="newbtn" disabled={!app.projectRoot()} data-tip={app.projectRoot() ? `${t("new session")}${app.keys.comboFor("session.new") ? ` (${displayCombo(app.keys.comboFor("session.new")!)})` : ""}` : t("Open a folder first")} onClick={() => void app.sessions.newSession().then(() => app.actions.setSidebarView("sessions"))}>
           <Icon name="plus" />
           <span class="tx">{t("New session")}</span>
           <kbd>ctrl n</kbd>
         </button>
+        </div>
         <div class="vsw" role="tablist" aria-label={t("sidebar view")} onKeyDown={onTabKey}>
           {VIEWS.map(([v, ic, label]) => (
             <button

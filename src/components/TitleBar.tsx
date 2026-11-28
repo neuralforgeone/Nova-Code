@@ -7,6 +7,7 @@ import { folderName } from "../lib/paths";
 import { windowControls } from "../lib/platform";
 import { t } from "../lib/i18n";
 import type { AppState } from "../state";
+import { resizeEdge } from "../lib/layout";
 import { folderName as basename } from "../lib/paths";
 import { Icon } from "./Icon";
 import { missingPaths } from "../lib/recent";
@@ -21,6 +22,8 @@ function shortPath(p: string): string {
 export function TitleBar(props: { app: AppState }): JSX.Element {
   const app = props.app;
   const l = () => app.layout();
+  /** The panel icons show the pane on the side of the editor it is on now (panes can be moved by their grip). */
+  const side = (c: "sessions" | "convo") => (resizeEdge(l().order, c) === "r" ? "pleft" : "pright");
   const [projOpen, setProjOpen] = createSignal(false);
   // Checked when the project menu opens: a deleted folder shows as missing, with "remove".
   const [missing] = createResource(() => (projOpen() ? app.settings().recentProjects : null), missingPaths);
@@ -161,7 +164,7 @@ export function TitleBar(props: { app: AppState }): JSX.Element {
             aria-pressed={l().sidebarOpen}
             onClick={() => app.actions.toggle("sidebar")}
           >
-            <Icon name="pleft" />
+            <Icon name={side("sessions")} />
           </button>
           <button
             aria-label={t("toggle bottom panel")}
@@ -172,7 +175,7 @@ export function TitleBar(props: { app: AppState }): JSX.Element {
             <Icon name="pbottom" />
           </button>
           <button aria-label={t("toggle chat")} data-tip={t("chat")} aria-pressed={l().chatOpen} onClick={() => app.actions.toggle("chat")}>
-            <Icon name="pright" />
+            <Icon name={side("convo")} />
           </button>
         </div>
         <div class="win" role="group" aria-label={t("window")}>

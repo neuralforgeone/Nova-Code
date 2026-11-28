@@ -168,6 +168,15 @@ export function SettingsPanel(props: { app: AppState }): JSX.Element {
               {t("reset all")}
             </button>
           </div>
+          <div class="sr2">
+            <div>
+              <div class="l">{t("Pane order")}</div>
+              <div class="d">{t("Drag a pane by its ⠿ grip to move it, or focus the grip and use the left and right arrow keys. Reset layout puts the panes back in their default order, sizes and visibility.")}</div>
+            </div>
+            <button class="btn" onClick={app.actions.resetLayout}>
+              {t("reset layout")}
+            </button>
+          </div>
         </Show>
         <Show when={section() === "browser"}>
           <BrowserSettings app={app} />
