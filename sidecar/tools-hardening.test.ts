@@ -8,7 +8,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { runHook } from "./hooks.ts";
 import { McpClient } from "./mcp.ts";
-import { commit, diffDetail, globTool, grepTool, listFiles, localFs, planEdit, planWrite, readTool, runTool, sizeText } from "./tools.ts";
+import { commit, diffDetail, globTool, grepTool, headTail, listFiles, localFs, planEdit, planWrite, readTool, runTool, sizeText } from "./tools.ts";
 
 let dirs: string[] = [];
 afterEach(() => {
@@ -161,6 +161,29 @@ rl.on("line", (l) => {
     const r = await runHook({ id: "h", event: "prompt_submit", matcher: "", command: cmd, timeout: 20, source: "project" }, {}, tmp("nova-hook-split-"), process.env);
     expect(r.out).toBe("ç");
   }, 20_000);
+});
+
+describe("long command output", () => {
+  it("keeps the start and the end, with a note of what was cut", async () => {
+    const cmd = `node -e "for(let i=0;i<20000;i++)console.log('line '+i);console.log('Tests  3 failed | 40 passed')"`;
+    const r = await runTool(process.cwd(), { command: cmd }, new AbortController().signal, process.env);
+    expect(r.content).toMatch(/^exit code: 0\nline 0\n/);
+    expect(r.content).toContain("line 19999\nTests  3 failed | 40 passed");
+    expect(r.content).not.toContain("line 10000\n");
+    expect(r.content).toMatch(/\n\(… [\d,]+ characters of output cut from the middle …\)\nline \d+\n/);
+    expect(r.content.length).toBeLessThan(61_000);
+    expect(r.meta).toBe("3 failed");
+  }, 30_000);
+
+  it("leaves short output whole and never splits a character pair", () => {
+    const small = headTail(10, 10);
+    small.add("12345");
+    small.add("abcdefghij");
+    expect(small.text()).toBe("12345abcdefghij");
+    const emoji = headTail(5, 5);
+    emoji.add("ab" + "😀".repeat(10));
+    expect(emoji.text()).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/);
+  });
 });
 
 describe("line endings on edit", () => {

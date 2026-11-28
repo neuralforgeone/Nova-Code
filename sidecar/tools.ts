@@ -440,7 +440,44 @@ export function killTree(pid: number) {
   }
 }
 
-const OUT_CAP = 60_000;
+/**
+ * Keeps the first `head` and last `tail` characters of a long output, cut on
+ * line breaks, with a note of how much was left out in between. Build errors
+ * and test summaries come at the end, so the tail gets the larger share.
+ */
+export function headTail(head = 20_000, tail = 40_000) {
+  let first = "";
+  let last = "";
+  let total = 0;
+  return {
+    add(s: string) {
+      total += s.length;
+      if (first.length < head) {
+        const room = head - first.length;
+        first += s.slice(0, room);
+        s = s.slice(room);
+      }
+      if (s) {
+        last += s;
+        if (last.length > 2 * tail) last = last.slice(-tail);
+      }
+    },
+    text() {
+      if (last.length > tail) last = last.slice(-tail);
+      if (total === first.length + last.length) return first + last;
+      let a = first;
+      let b = last;
+      const nl = a.lastIndexOf("\n");
+      if (nl > head / 2) a = a.slice(0, nl + 1);
+      else if (/[\uD800-\uDBFF]$/.test(a)) a = a.slice(0, -1);
+      const nl2 = b.indexOf("\n");
+      if (nl2 >= 0 && nl2 < tail / 2) b = b.slice(nl2 + 1);
+      else if (/^[\uDC00-\uDFFF]/.test(b)) b = b.slice(1);
+      const cut = total - a.length - b.length;
+      return `${a.replace(/\n?$/, "\n")}(… ${cut.toLocaleString("en-US")} characters of output cut from the middle …)\n${b}`;
+    },
+  };
+}
 
 export function runTool(
   root: string,
@@ -457,8 +494,7 @@ export function runTool(
   const how = spec ? spec(command) : { exe: sh.exe, args: sh.args(command) };
   const timeout = Math.min(1800, Math.max(5, a.timeout_s ?? 600)) * 1000;
   return new Promise((resolve) => {
-    let out = "";
-    let capped = false;
+    const out = headTail();
     const child = spawn(how.exe, how.args, {
       cwd: root,
       env: { ...env, CARGO_TERM_COLOR: "never", NO_COLOR: "1", TERM: "dumb" },
@@ -470,8 +506,7 @@ export function runTool(
     const add = (s: string) => {
       if (!s) return;
       onOutput?.(s);
-      if (out.length < OUT_CAP) out += s;
-      else capped = true;
+      out.add(s);
     };
     // One decoder per stream, so a character split across two chunks is not cut in half.
     const decoders = [child.stdout, child.stderr].map((st) => {
@@ -493,7 +528,7 @@ export function runTool(
       clearTimeout(timer);
       signal.removeEventListener("abort", stop);
       for (const d of decoders) add(d.end());
-      const text = (err ? `could not start: ${err.message}\n` : "") + out.replace(/\x1b\[[0-9;]*[A-Za-z]/g, "").trimEnd() + (capped ? "\n(output cut at 60 kB)" : "");
+      const text = (err ? `could not start: ${err.message}\n` : "") + out.text().replace(/\x1b\[[0-9;]*[A-Za-z]/g, "").trimEnd();
       const note = killedBy === "stop" ? "stopped" : killedBy === "timeout" ? "timed out" : code === 0 ? summarizeRun(text) : `exit ${code}`;
       resolve({
         content: `exit code: ${code ?? "none"}${killedBy ? ` (${note})` : ""}\n${text}`,
