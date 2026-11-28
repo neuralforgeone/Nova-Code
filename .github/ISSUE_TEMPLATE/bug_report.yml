@@ -1,0 +1,46 @@
+name: Bug report
+description: Something in NovaCode does not work as expected.
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open a project
+        2. Start a session with ...
+        3. ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: NovaCode version
+      description: Settings › About.
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options: [Windows, macOS, Linux]
+    validations:
+      required: true
+  - type: input
+    id: provider
+    attributes:
+      label: Model provider and model
+      placeholder: e.g. Anthropic, Ollama, Scripted demo
+  - type: textarea
+    id: logs
+    attributes:
+      label: Diagnostics
+      description: Status tab › "copy diagnostics" removes keys and tokens. Check the text before you paste it here.
+      render: text

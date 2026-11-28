@@ -1,7 +1,6 @@
-// Line-level change model between two texts (HEAD and the editor), built on
-// @codemirror/merge's diff. Used for the gutter change bars and counts.
-// Both sides are normalized to "\n" first, so a CRLF file whose HEAD blob is
-// LF does not show every line as changed.
+// Line-level change model between HEAD and the editor text, built on @codemirror/merge,
+// for the gutter bars and counts. Both sides are normalized to "\n" first, so a CRLF
+// file whose HEAD blob is LF does not show every line as changed.
 
 import { Chunk } from "@codemirror/merge";
 import { Text } from "@codemirror/state";

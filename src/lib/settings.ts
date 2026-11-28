@@ -3,6 +3,7 @@
 // memory in tests.
 
 import { DEFAULT_GIT, sanitizeGit, type GitSettings } from "./gitcfg";
+import { sanitizePrefs, type Prefs } from "./prefs";
 import { DEFAULT_BROWSER, sanitizeBrowser, type BrowserSettings } from "./browsercfg";
 import { DEFAULT_AGENT, DEFAULT_MEMORY, sanitizeAgent, type AgentSettings } from "./agentcfg";
 import { BUILTIN_ENVS, sanitizeEnvs, type EnvConfig } from "./envcfg";
@@ -50,8 +51,9 @@ export interface Settings {
   defaultEnv: string;
   /** Settings › Git & GitHub. Never a token. */
   git: GitSettings;
-  /** Settings › Browser. */
   browser: BrowserSettings;
+  /** Language, motion, boot animation, density, onboarding, editor, notifications, crash reports, updates. */
+  prefs: Prefs;
 }
 
 export const DEFAULT_SETTINGS: Readonly<Settings> = Object.freeze({
@@ -69,6 +71,7 @@ export const DEFAULT_SETTINGS: Readonly<Settings> = Object.freeze({
   defaultEnv: "worktree",
   git: { ...DEFAULT_GIT },
   browser: { ...DEFAULT_BROWSER, sites: {} },
+  prefs: sanitizePrefs({}),
 });
 
 const oneOf = <T extends string>(list: readonly T[], v: unknown, d: T): T =>
@@ -120,6 +123,7 @@ export function sanitizeSettings(raw: unknown): Settings {
     defaultEnv: typeof r.defaultEnv === "string" && sanitizeEnvs(r.environments).some((e) => e.id === r.defaultEnv) ? r.defaultEnv : "worktree",
     git: sanitizeGit(r.git),
     browser: sanitizeBrowser(r.browser),
+    prefs: sanitizePrefs(r.prefs),
   };
 }
 

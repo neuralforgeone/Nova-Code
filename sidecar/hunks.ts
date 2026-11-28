@@ -1,6 +1,5 @@
-// Unified diffs as files and hunks: hunk staging builds one-hunk patches for
-// `git apply`, the walkthrough checks the agent's steps against real hunks,
-// and drafts number the hunks so a model can point at them.
+// Unified diffs as files and hunks, for hunk staging (one-hunk patches for
+// `git apply`), the walkthrough check, and numbered hunks in draft prompts.
 // Pure, shared by the sidecar and the UI.
 
 export interface Hunk {

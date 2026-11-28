@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-snap-take"
+description = "Enables the snap_take command without any pre-configured scope."
+commands.allow = ["snap_take"]
+
+[[permission]]
+identifier = "deny-snap-take"
+description = "Denies the snap_take command without any pre-configured scope."
+commands.deny = ["snap_take"]

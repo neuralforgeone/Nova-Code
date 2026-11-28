@@ -4,10 +4,13 @@
 
 import { Interrupted, Waiters, carryIntro, errorKind, estTokens, isNarration, newId, withAttachments, type Emit, type Engine } from "./engine.ts";
 import { Policy, type ToolClass } from "./policy.ts";
+import type { CommandLists } from "./cmdlist.ts";
+import { instructionsPrompt } from "./instructions.ts";
 import { makeEnvironment, type Environment } from "./env.ts";
 import { MEMORY_TOOL, memoryPrompt, type MemoryStore } from "./memory.ts";
 import { BROWSER_PROMPT, BROWSER_TOOLS, BROWSER_TOOL_NAMES, BrowserBridge, stepLabel, toolText } from "./browsertools.ts";
-import type { Approvals, Attachment, Decision, Effort, HookSpec, McpServerSpec, ProjectAllow, RoleSpec, SkillRef, StatusKind, StepDetail, StepKind } from "./protocol.ts";
+import { imagesOf } from "./images.ts";
+import type { Approvals, Attachment, Decision, Effort, HookSpec, ImageRef, Instructions, McpServerSpec, ProjectAllow, RoleSpec, SkillRef, StatusKind, StepDetail, StepKind } from "./protocol.ts";
 import { runHooks } from "./hooks.ts";
 import { McpHub } from "./mcp.ts";
 import { SKILL_TOOL, loadSkill } from "./skills.ts";
@@ -42,7 +45,8 @@ export interface ToolCall {
 
 export type Msg =
   | { role: "system"; content: string }
-  | { role: "user"; content: string }
+  /** `images` are references; adapters read the bytes when they build the request. */
+  | { role: "user"; content: string; images?: ImageRef[] }
   | { role: "assistant"; content: string; toolCalls?: ToolCall[] }
   | { role: "tool"; toolCallId: string; name: string; content: string };
 
@@ -60,13 +64,13 @@ export interface ModelRequest {
   signal: AbortSignal;
 }
 
-/** One provider's chat call. Adapters stream chunks; the loop does the rest. */
 /** The system prompt for these options (the browser section when the tools are on). */
-const systemFor = (o: { root: string; browser?: boolean; role?: RoleSpec; skills?: SkillRef[] }) => {
-  const extra = powerPrompt(o);
+const systemFor = (o: { root: string; browser?: boolean; role?: RoleSpec; skills?: SkillRef[]; instructions?: Instructions }) => {
+  const extra = [powerPrompt(o), instructionsPrompt(o.instructions)].filter(Boolean).join("\n\n");
   return SYSTEM_PROMPT(o.root) + (o.browser && o.role?.tools.browser !== false ? "\n\n" + BROWSER_PROMPT : "") + (extra ? "\n\n" + extra : "");
 };
 
+/** One provider's chat call. Adapters stream chunks; the loop does the rest. */
 export interface ChatModel {
   stream(req: ModelRequest): AsyncIterable<Chunk>;
 }
@@ -101,6 +105,10 @@ export interface NativeOptions {
   skills?: SkillRef[];
   mcp?: McpServerSpec[];
   hooks?: HookSpec[];
+  /** Trusted AGENTS.md / NOVA.md and the global instructions, from the UI. */
+  instructions?: Instructions;
+  /** Settings › Agent: always and never allowed commands. */
+  commands?: CommandLists;
 }
 
 export const SYSTEM_PROMPT = (root: string) =>
@@ -158,7 +166,7 @@ export class NativeEngine implements Engine {
     this.model = model;
     this.o = o;
     this.emit = emit;
-    this.policy = new Policy(o.approvals, o.allow, o.role);
+    this.policy = new Policy(o.approvals, o.allow, o.role, o.commands);
     this.history = o.history?.length ? [...o.history] : [{ role: "system", content: systemFor(o) }];
     // A resumed history gets a fresh system message: the memory index (and the
     // switches) are this start's, never the ones saved with an older run.
@@ -230,6 +238,12 @@ export class NativeEngine implements Engine {
     this.emit({ t: "step", id, kind: "browse", target });
     // Starting the dev server runs a command from the repo: it is approved like run_command.
     if (call.name === "dev_server_start") {
+      // One already serving this folder (started from the palette or another session) is reused: no card.
+      const up = await this.bridge.call("dev_server_start", { check: true }, signal);
+      if (up.ok) {
+        this.emit({ t: "step_end", id, ok: true, meta: (up.text.split("\n")[0] ?? "").slice(0, 60), detail: { kind: "text", text: toolText(up).slice(0, 4000) } });
+        return toolText(up);
+      }
       const cmd = this.o.devCommand ?? "";
       if (this.policy.needsApproval("command", cmd || "dev server")) {
         const d = await this.askApproval("command", `NovaCode wants to start the dev server${cmd ? `: \`${cmd}\`` : " (the command detected from the project)"}`, { kind: "run", command: cmd || "dev server", output: "", code: null }, signal);
@@ -249,7 +263,8 @@ export class NativeEngine implements Engine {
     if (!m || this.memoryLoaded) return;
     this.memoryLoaded = true;
     const sys = this.history[0];
-    if (sys?.role !== "system" || sys.content.includes("## Memory")) return;
+    // The section memoryPrompt writes, not any "## Memory" heading (an AGENTS.md may have one).
+    if (sys?.role !== "system" || /\n\n## Memory\n(What you remembered from earlier sessions:|No memories saved yet\.)/.test(sys.content)) return;
     const idx = m.read ? await m.store.index().catch(() => "") : "";
     sys.content += "\n\n" + memoryPrompt(idx, m.write);
   }
@@ -345,7 +360,8 @@ export class NativeEngine implements Engine {
       await this.compact(true).catch((e) => this.emit({ t: "log", level: "warn", message: `compact before the turn failed: ${e}` }));
     }
     const ctl = (this.ctl = new AbortController());
-    this.history.push({ role: "user", content: withAttachments(text, attachments) });
+    const images = imagesOf(attachments);
+    this.history.push({ role: "user", content: withAttachments(text, attachments), ...(images.length ? { images } : {}) });
     let output = 0;
     let reason: "end" | "interrupted" | "error" = "end";
     try {
@@ -475,6 +491,15 @@ export class NativeEngine implements Engine {
       this.emit({ t: "step", id, kind, target: str(a.command ?? a.path ?? a.pattern ?? a.url ?? call.name) || call.name });
       this.emit({ t: "step_end", id, ok: false, meta: this.policy.role && cls !== "mcp" ? `not allowed in ${this.policy.role.name}` : "switched off", detail: { kind: "text", text: why } });
       return `Refused by NovaCode: ${why}`;
+    }
+    // Never-allowed commands: refused in every approval mode, after any "always" answer.
+    const cmd = call.name === "run_command" ? str(call.args?.command) : call.name === "dev_server_start" ? (this.o.devCommand ?? "") : "";
+    const no = cmd ? this.policy.blocked(cmd) : null;
+    if (no) {
+      const id = newId("st");
+      this.emit({ t: "step", id, kind: call.name === "run_command" ? "run" : "browse", target: cmd });
+      this.emit({ t: "step_end", id, ok: false, meta: "never allowed", detail: { kind: "text", text: no } });
+      return `Blocked by NovaCode: ${no}`;
     }
     if (cls !== "question" && this.o.hooks?.length) {
       const h = await runHooks(this.o.hooks, "before_tool", { tool: call.name, input: call.args }, this.hookCtx(signal));
@@ -648,7 +673,7 @@ export class NativeEngine implements Engine {
           ? `[tool ${m.name}] ${m.content.slice(0, 1500)}`
           : m.role === "assistant"
             ? `[assistant] ${m.content}${m.toolCalls ? " " + m.toolCalls.map((c) => `${c.name}(${JSON.stringify(c.args).slice(0, 300)})`).join(" ") : ""}`
-            : `[${m.role}] ${m.content.slice(0, 4000)}`,
+            : `[${m.role}] ${m.content.slice(0, 4000)}${m.role === "user" && m.images?.length ? ` (attached images: ${m.images.map((i) => i.name).join(", ")})` : ""}`,
       )
       .join("\n");
     let summary = "";

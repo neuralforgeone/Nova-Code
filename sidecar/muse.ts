@@ -1,10 +1,6 @@
-// Muse adapter. Muse's local engine speaks MSP: newline-delimited JSON-RPC 2.0
-// over the stdio of `muse serve`, which NovaCode spawns itself (there is no
-// port to attach to). Muse runs its own built-in tools, so this adapter maps
-// Muse's items onto NovaCode's events instead of running NovaCode's tool set.
-//
-// The contract comes from reading the Muse desktop app's client; Muse ships no
-// published MSP schema. What is not known yet is listed in docs/AGENT.md.
+// Muse adapter: MSP (newline-delimited JSON-RPC 2.0) over the stdio of
+// `muse serve`, which NovaCode spawns (there is no port to attach to). Muse runs
+// its own tools, mapped here onto NovaCode's events. Open questions: docs/dev/agent.md.
 
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -12,8 +8,10 @@ import { existsSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { Waiters, carryIntro, fitCarry, newId, withAttachments, type Emit, type Engine } from "./engine.ts";
 import { Policy } from "./policy.ts";
+import { instructionsPrompt } from "./instructions.ts";
 import type { Approvals, Attachment, Decision, Effort, ModelInfo, StartOptions, StepKind } from "./protocol.ts";
 import { killTree } from "./tools.ts";
+import { knownWindow } from "./modelinfo.ts";
 
 /** UUID v7 (MSP requires v7 command ids). */
 export function uuidv7(now = Date.now()): string {
@@ -124,14 +122,18 @@ export class MspClient {
   }
 }
 
+type MuseModelList = { models?: { modelId: string; displayLabel?: string; contextLimit?: number }[] };
+
+/** model/list as NovaCode's model entries; Muse reports each window as contextLimit. */
+export const museModels = (r: MuseModelList): ModelInfo[] => (r.models ?? []).map((m) => ({ id: m.modelId, name: m.displayLabel ?? m.modelId, window: m.contextLimit ?? knownWindow(m.modelId) }));
+
 export async function listMuseModels(): Promise<ModelInfo[]> {
   const exe = findMuse();
   if (!exe) throw new Error("Muse is not installed on this computer.");
   const c = new MspClient(exe, ["serve", "--no-session-log", "--disable-request-user-input"], process.cwd());
   try {
     await c.initialize();
-    const r = await c.request<{ models?: { modelId: string; displayLabel?: string; contextLimit?: number }[] }>("model/list", {}, 20_000);
-    return (r.models ?? []).map((m) => ({ id: m.modelId, name: m.displayLabel ?? m.modelId, window: m.contextLimit }));
+    return museModels(await c.request<MuseModelList>("model/list", {}, 20_000));
   } finally {
     c.kill();
   }
@@ -164,9 +166,21 @@ export class MuseEngine implements Engine {
   constructor(o: StartOptions, emit: Emit) {
     this.o = o;
     this.emit = emit;
-    this.policy = new Policy(o.approvals);
+    this.policy = new Policy(o.approvals, undefined, undefined, o.commands);
     this.sessionId = (o.resume as { muse?: string } | undefined)?.muse ?? null;
     if (!this.sessionId && o.carry) this.carry = o.carry;
+    // Muse takes no system prompt: a new Muse session gets the instructions with its first message.
+    if (!this.sessionId) this.instructions = instructionsPrompt(o.instructions) || null;
+  }
+
+  private instructions: string | null = null;
+
+  /**
+   * Muse's approval mode. Full auto lets Muse run everything without asking,
+   * so with a never-allowed list it asks NovaCode, which allows the rest.
+   */
+  museMode(mode: Approvals): string {
+    return mode === "full auto" && this.o.commands?.deny.length ? APPROVAL_MODE.ask : APPROVAL_MODE[mode];
   }
 
   private async ensure() {
@@ -185,7 +199,7 @@ export class MuseEngine implements Engine {
     if (this.sessionId) {
       r = await c.request<typeof r>("session/resume", { commandId: uuidv7(), sessionId: this.sessionId, excludeItems: true, ...base }).catch(() => undefined);
     }
-    if (!r?.session) r = await c.request<typeof r>("session/start", { commandId: uuidv7(), workspaceRoot: this.o.root, approvalMode: APPROVAL_MODE[this.policy.mode], ...base });
+    if (!r?.session) r = await c.request<typeof r>("session/start", { commandId: uuidv7(), workspaceRoot: this.o.root, approvalMode: this.museMode(this.policy.mode), ...base });
     this.sessionId = r!.session!.sessionId;
     this.emit({ t: "checkpoint", state: { muse: this.sessionId } });
     this.c = c;
@@ -258,14 +272,24 @@ export class MuseEngine implements Engine {
     const allow = choices.find((c) => /allow|approve|yes|once/i.test(idOf(c) + " " + (c.label ?? ""))) ?? choices[0];
     const deny = choices.find((c) => /deny|reject|no|decline/i.test(idOf(c) + " " + (c.label ?? ""))) ?? choices[choices.length - 1];
     const title = String(p.title ?? p.summary ?? p.description ?? "NovaCode wants to run a step");
+    // The command, when Muse sends one; else the title stands in for it.
+    const args = (p.args && typeof p.args === "object" ? p.args : {}) as Record<string, unknown>;
+    const command = typeof p.command === "string" ? p.command : typeof args.command === "string" ? args.command : "";
     let d: Decision = "once";
-    if (this.policy.needsApproval("command", title)) {
+    // Never-allowed commands: denied whatever the mode; checked on the title too, to err wide.
+    const no = (command && this.policy.blocked(command)) || this.policy.blocked(title);
+    if (no) {
+      const id = newId("st");
+      this.emit({ t: "step", id, kind: "run", target: command || title });
+      this.emit({ t: "step_end", id, ok: false, meta: "never allowed", detail: { kind: "text", text: no } });
+      d = "deny";
+    } else if (this.policy.needsApproval("command", command || title)) {
       const id = newId("ap");
       this.emit({ t: "status", kind: "approve", target: title });
       this.emit({ t: "approval", id, tool: "command", title });
       d = await this.approvals.wait(id, this.ctl?.signal ?? new AbortController().signal).catch(() => "deny" as Decision);
       this.emit({ t: "approval_end", id, decision: d });
-      this.policy.remember(d, "command", title);
+      this.policy.remember(d, "command", command || title);
     }
     await this.c
       ?.request("approval/decide", { sessionId: this.sessionId, approvalId: p.approvalId, requirementId: p.requirementId, choiceId: idOf((d === "deny" ? deny : allow) ?? {}) })
@@ -289,10 +313,19 @@ export class MuseEngine implements Engine {
 
   /** Prefixes the carried-over thread to the first message, trimmed to fit. */
   private withCarry(text: string): string {
+    text = this.withInstructions(text);
     if (!this.carry) return text;
     const budget = Math.floor((this.o.window || 200_000) * this.o.compactAt * 0.5);
     const out = `${carryIntro(fitCarry(this.carry, budget))}\n\n---\n\n${text}`;
     this.carry = null;
+    return out;
+  }
+
+  /** The instructions before a new Muse session's first message (then dropped). */
+  withInstructions(text: string): string {
+    if (!this.instructions) return text;
+    const out = `Follow these instructions for the whole session.\n\n${this.instructions}\n\n---\n\n${text}`;
+    this.instructions = null;
     return out;
   }
 
@@ -341,7 +374,7 @@ export class MuseEngine implements Engine {
     if (o.effort) this.o.effort = o.effort;
     if (o.approvals) {
       this.policy.mode = o.approvals;
-      void this.c?.request("session/setApprovalMode", { sessionId: this.sessionId, mode: APPROVAL_MODE[o.approvals] }).catch(() => {});
+      void this.c?.request("session/setApprovalMode", { sessionId: this.sessionId, mode: this.museMode(o.approvals) }).catch(() => {});
     }
     if (o.model) {
       this.o.model = o.model;

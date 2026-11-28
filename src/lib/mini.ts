@@ -4,6 +4,7 @@
 
 import { createEffect, createRoot, on } from "solid-js";
 import type { Decision, StatusKind } from "../../sidecar/protocol.ts";
+import { lang, type Lang } from "./i18n";
 import type { Sessions } from "./sessions";
 
 export interface MiniSession {
@@ -24,6 +25,8 @@ export interface MiniSession {
 export interface MiniSnapshot {
   sessions: MiniSession[];
   current: string | null;
+  /** The main window's UI language: the mini window follows it live (its meta lines come translated). */
+  lang: Lang;
 }
 
 export type MiniCmd =
@@ -65,7 +68,7 @@ export function snapshot(s: Sessions): MiniSnapshot {
         question: q ? { id: q.id, question: q.question, options: q.options.map((o) => o.label) } : null,
       };
     });
-  return { sessions, current: s.currentId() };
+  return { sessions, current: s.currentId(), lang: lang() };
 }
 
 /** Main window: keeps the mini window up to date and carries out what it asks. */

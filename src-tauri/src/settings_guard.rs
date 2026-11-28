@@ -1,11 +1,6 @@
-//! Startup guard for the settings file.
-//!
-//! The UI keeps its settings (look, accent, panel sizes) in a JSON store. If that
-//! file is truncated or hand-edited into invalid JSON, the store plugin cannot load
-//! it and every later save would fail or overwrite it silently. Before the plugin
-//! starts, this guard checks the file and, when it is not a JSON object, renames it
-//! to `settings.corrupt-<unix-seconds>.json` so the user keeps a copy and the app
-//! starts on defaults. The UI sanitizes individual values itself.
+//! The store plugin cannot load a settings file that is not a JSON object, and later
+//! saves would fail or overwrite it. Before it starts, such a file is renamed to
+//! `settings.corrupt-<unix-seconds>.json` so the user keeps a copy.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -22,7 +17,6 @@ pub enum Health {
     Corrupt,
 }
 
-/// Classifies the settings file at `path`.
 pub fn check(path: &Path) -> Health {
     let Ok(bytes) = fs::read(path) else {
         return if path.exists() { Health::Corrupt } else { Health::Missing };

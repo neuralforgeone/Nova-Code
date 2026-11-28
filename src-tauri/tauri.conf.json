@@ -6,7 +6,7 @@
   "build": {
     "beforeDevCommand": "pnpm dev",
     "devUrl": "http://localhost:1420",
-    "beforeBuildCommand": "pnpm build",
+    "beforeBuildCommand": "pnpm build && node scripts/release-prep.mjs",
     "frontendDist": "../dist"
   },
   "app": {
@@ -22,6 +22,7 @@
         "decorations": false,
         "shadow": true,
         "center": true,
+        "visible": false,
         "backgroundColor": "#0c0c0e"
       }
     ],
@@ -40,6 +41,21 @@
       "icons/icon.ico"
     ],
     "category": "DeveloperTool",
-    "shortDescription": "Parallel AI coding sessions on your desktop"
+    "shortDescription": "Parallel AI coding sessions on your desktop",
+    "longDescription": "A desktop workspace where several AI agent sessions work in parallel, each in its own git worktree.",
+    "license": "Apache-2.0",
+    "homepage": "https://github.com/neuralforgeone/Nova-Code",
+    "resources": {
+      "resources/sidecar/": "sidecar/",
+      "resources/node/": "node/",
+      "resources/sample/": "sample/"
+    }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "",
+      "endpoints": [],
+      "dangerousInsecureTransportProtocol": true
+    }
   }
 }

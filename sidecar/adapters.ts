@@ -1,10 +1,12 @@
-// HTTP adapters for the native loop: OpenAI-compatible chat completions
-// (OpenAI, Astra, LM Studio, OpenRouter, any /v1 endpoint) and Ollama's
-// /api/chat. Both stream; both map tool calls to the shared tool set.
-// `fetch` is injected so tests run against a mock server.
+// HTTP adapters for the native loop: OpenAI-compatible chat completions (any /v1
+// endpoint) and Ollama's /api/chat. Both stream and map tool calls to the shared
+// tool set. `fetch` is injected so tests can use a mock server.
 
 import type { ChatModel, Chunk, ModelRequest, Msg, ToolCall } from "./native.ts";
-import type { ModelInfo, ProviderRef } from "./protocol.ts";
+import type { Effort, ModelInfo, ProviderRef } from "./protocol.ts";
+import { ollamaContent, openaiContent, readImage, type ImageLoader } from "./images.ts";
+import { takesImages } from "./vision.ts";
+import { knownWindow, windowField } from "./modelinfo.ts";
 
 export type Fetch = typeof fetch;
 
@@ -62,9 +64,8 @@ const parseArgs = (s: string): Record<string, unknown> => {
   }
 };
 
-// ── OpenAI-compatible ─────────────────────────────────────────
-
-export function toOpenAI(messages: Msg[]) {
+/** `vision`: the model takes images; otherwise each one becomes a short note. */
+export function toOpenAI(messages: Msg[], o: { vision?: boolean; load?: ImageLoader } = {}) {
   return messages.map((m) => {
     if (m.role === "assistant")
       return {
@@ -75,18 +76,25 @@ export function toOpenAI(messages: Msg[]) {
           : {}),
       };
     if (m.role === "tool") return { role: "tool", tool_call_id: m.toolCallId, content: m.content };
+    if (m.role === "user") return { role: "user", content: openaiContent(m.content, m.images, o.vision === true, o.load ?? readImage) };
     return { role: m.role, content: m.content };
   });
 }
+
+/** NovaCode's effort as an OpenAI-style `reasoning_effort` (minimal…xhigh): "max" has no
+ * equal there, so it goes as the highest, xhigh. */
+export const reasoningEffort = (e: Effort | undefined): "low" | "medium" | "high" | "xhigh" => (e === "max" || e === "xhigh" ? "xhigh" : e === "low" || e === "medium" ? e : "high");
 
 export class OpenAIModel implements ChatModel {
   private base: string;
   private key?: string;
   private f: Fetch;
-  constructor(base: string, key?: string, f: Fetch = fetch) {
+  private reasoning: boolean;
+  constructor(base: string, key?: string, f: Fetch = fetch, o: { reasoning?: boolean } = {}) {
     this.base = trimBase(base);
     this.key = key;
     this.f = f;
+    this.reasoning = !!o.reasoning;
   }
 
   async *stream(req: ModelRequest): AsyncIterable<Chunk> {
@@ -98,8 +106,9 @@ export class OpenAIModel implements ChatModel {
         model: req.model,
         stream: true,
         stream_options: { include_usage: true },
-        messages: toOpenAI(req.messages),
+        messages: toOpenAI(req.messages, { vision: takesImages("openai", req.model) }),
         ...(req.tools.length ? { tools: req.tools.map((t) => ({ type: "function", function: t })) } : {}),
+        ...(this.reasoning ? { reasoning_effort: reasoningEffort(req.effort) } : {}),
       }),
     });
     if (!r.ok || !r.body) await fail(r, "chat request failed");
@@ -137,13 +146,12 @@ export class OpenAIModel implements ChatModel {
   }
 }
 
-// ── Ollama ────────────────────────────────────────────────────
-
-export function toOllama(messages: Msg[]) {
+export function toOllama(messages: Msg[], o: { vision?: boolean; load?: ImageLoader } = {}) {
   return messages.map((m) => {
     if (m.role === "assistant")
       return { role: "assistant", content: m.content, ...(m.toolCalls?.length ? { tool_calls: m.toolCalls.map((c) => ({ function: { name: c.name, arguments: c.args } })) } : {}) };
     if (m.role === "tool") return { role: "tool", content: m.content, tool_name: m.name };
+    if (m.role === "user") return { role: "user", ...ollamaContent(m.content, m.images, o.vision === true, o.load ?? readImage) };
     return { role: m.role, content: m.content };
   });
 }
@@ -166,7 +174,7 @@ export class OllamaModel implements ChatModel {
       body: JSON.stringify({
         model: req.model,
         stream: true,
-        messages: toOllama(req.messages),
+        messages: toOllama(req.messages, { vision: takesImages("ollama", req.model) }),
         ...(req.tools.length ? { tools: req.tools.map((t) => ({ type: "function", function: t })) } : {}),
         options: { num_ctx: Math.min(this.ctx, 32_768) },
       }),
@@ -198,10 +206,15 @@ export class OllamaModel implements ChatModel {
   }
 }
 
-// ── model lists ───────────────────────────────────────────────
-
 /** Known Anthropic windows, used only when /v1/models does not say. */
-const ANTHROPIC_WINDOW = (id: string) => (/-(5|4-[6-9])(-|$)/.test(id) ? 1_000_000 : 200_000);
+const ANTHROPIC_WINDOW = (id: string) => {
+  // "claude-opus-5-5", "claude-haiku-4-5-20251001": the version is the two numbers after the
+  // family name. 5.x and 4.6 or later have the 1M window; earlier models 200k.
+  const v = /-(\d+)-(\d+)(?:-\d{8})?$/.exec(id);
+  const major = v ? Number(v[1]) : 0;
+  const minor = v ? Number(v[2]) : 0;
+  return major >= 5 || (major === 4 && minor >= 6) ? 1_000_000 : 200_000;
+};
 
 export async function listModels(p: ProviderRef, f0: Fetch = fetch, signal?: AbortSignal): Promise<ModelInfo[]> {
   // A refused connection reads better as "not running" than "fetch failed".
@@ -223,8 +236,8 @@ export async function listModels(p: ProviderRef, f0: Fetch = fetch, signal?: Abo
         headers: { "x-api-key": p.key, "anthropic-version": "2023-06-01" },
       });
       if (!r.ok) await fail(r, "Anthropic /v1/models");
-      const j = (await r.json()) as { data?: { id: string; display_name?: string; max_input_tokens?: number }[]; has_more?: boolean; last_id?: string };
-      for (const m of j.data ?? []) out.push({ id: m.id, name: m.display_name ?? m.id, window: m.max_input_tokens ?? ANTHROPIC_WINDOW(m.id) });
+      const j = (await r.json()) as { data?: ({ id: string; display_name?: string } & Record<string, unknown>)[]; has_more?: boolean; last_id?: string };
+      for (const m of j.data ?? []) out.push({ id: m.id, name: m.display_name ?? m.id, window: windowField(m) ?? ANTHROPIC_WINDOW(m.id) });
       if (!j.has_more || !j.last_id) break;
       after = j.last_id;
     }
@@ -234,8 +247,27 @@ export async function listModels(p: ProviderRef, f0: Fetch = fetch, signal?: Abo
     if (!p.baseUrl) throw new Error("This provider has no base URL.");
     const r = await f(`${trimBase(p.baseUrl)}/models`, { signal, headers: p.key ? { authorization: `Bearer ${p.key}` } : {} });
     if (!r.ok) await fail(r, "GET /models");
-    const j = (await r.json()) as { data?: { id: string; name?: string; context_length?: number; max_context_length?: number }[] };
-    return (j.data ?? []).map((m) => ({ id: m.id, name: m.name ?? m.id, window: m.context_length ?? m.max_context_length }));
+    const j = (await r.json()) as { data?: ({ id: string; name?: string } & Record<string, unknown>)[] };
+    const list: ModelInfo[] = (j.data ?? []).map((m) => ({ id: m.id, name: m.name ?? m.id, window: windowField(m) }));
+    // Detection order: the list's own fields, then the provider's own endpoint, then the
+    // documented values in knownWindow(). LM Studio reports windows only on its own REST API (/api/v0/models). Asked only for a
+    // server on this computer, so no extra request goes to a remote provider.
+    const base = new URL(trimBase(p.baseUrl));
+    if (list.some((m) => m.window === undefined) && ["localhost", "127.0.0.1", "[::1]"].includes(base.hostname)) {
+      try {
+        const r2 = await f(`${base.origin}/api/v0/models`, { signal });
+        if (r2.ok) {
+          const j2 = (await r2.json()) as { data?: { id: string; loaded_context_length?: number; max_context_length?: number }[] };
+          // A loaded model runs with its loaded length; otherwise the most it can take.
+          const by = new Map((j2.data ?? []).map((m) => [m.id, m.loaded_context_length ?? m.max_context_length]));
+          for (const m of list) if (m.window === undefined && typeof by.get(m.id) === "number") m.window = by.get(m.id);
+        }
+      } catch {
+        /* not LM Studio: the list stands without windows */
+      }
+    }
+    for (const m of list) m.window ??= knownWindow(m.id);
+    return list;
   }
   if (p.kind === "ollama") {
     const base = trimBase(p.baseUrl || "http://localhost:11434");
@@ -249,14 +281,18 @@ export async function listModels(p: ProviderRef, f0: Fetch = fetch, signal?: Abo
         try {
           const s = await f(`${base}/api/show`, { method: "POST", signal, headers: { "content-type": "application/json" }, body: JSON.stringify({ model: m.name }) });
           if (s.ok) {
-            const info = ((await s.json()) as { model_info?: Record<string, unknown> }).model_info ?? {};
+            const show = (await s.json()) as { model_info?: Record<string, unknown>; parameters?: string };
+            const info = show.model_info ?? {};
             const k = Object.keys(info).find((x) => x.endsWith(".context_length"));
             if (k && typeof info[k] === "number") window = info[k] as number;
+            // A num_ctx set in the Modelfile is what the model runs with: it wins.
+            const ctx = /(?:^|\n)\s*num_ctx\s+(\d+)/.exec(show.parameters ?? "");
+            if (ctx) window = Number(ctx[1]);
           }
         } catch {
           /* the list still works without windows */
         }
-        return { id: m.name, name: m.name, window };
+        return { id: m.name, name: m.name, window: window ?? knownWindow(m.name) };
       }),
     );
   }

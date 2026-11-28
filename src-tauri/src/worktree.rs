@@ -1,15 +1,12 @@
-//! One git worktree per session. Worktrees live in the app data folder, never
-//! inside the user's repo: `<data>/worktrees/<repo>-<hash>/<branch-slug>`.
-//! The branch is named from the session's first message (`nova/<slug>`) and
-//! cut from the base branch the user picked.
+//! One git worktree per session, kept in app data (never inside the user's repo):
+//! `<data>/worktrees/<repo>-<hash>/<branch-slug>`. The branch is named from the
+//! session's first message and cut from the base branch the user picked.
 
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 
 use crate::util::{git, run};
 
-/// A branch-safe slug from a message: lowercase words joined by dashes,
-/// at most five words and 40 characters.
 /// A branch prefix from settings: empty, or letters, digits, `-`, `_`, `.` and `/`,
 /// with no `..`, no leading `/` or `-`, and ending in `/` or `-`.
 pub fn prefix_ok(p: &str) -> bool {
@@ -22,6 +19,8 @@ pub fn prefix_ok(p: &str) -> bool {
             && (p.ends_with('/') || p.ends_with('-')))
 }
 
+/// A branch-safe slug from a message: lowercase words joined by dashes,
+/// at most five words and 40 characters.
 pub fn slug(text: &str) -> String {
     let mut words: Vec<String> = Vec::new();
     let mut cur = String::new();
@@ -136,11 +135,10 @@ pub fn dirty(path: &Path) -> Result<bool, String> {
     Ok(!run(c)?.is_empty())
 }
 
-/// Removes a worktree; `force` drops uncommitted changes. The branch is
-/// deleted only when it is fully merged (`git branch -d`), so no commit is lost.
 /// True when `path` is no longer one of the repo's worktrees and its folder is
-/// gone or could be removed (it is empty, or only held a moment longer).
-fn leftover_cleared(repo: &Path, path: &Path) -> bool {
+/// gone or could be removed (it is empty, or only held a moment longer). With
+/// `force` (the user chose to discard everything) a non-empty leftover goes too.
+fn leftover_cleared(repo: &Path, path: &Path, force: bool) -> bool {
     let listed = {
         let mut c = git(repo);
         c.args(["worktree", "list", "--porcelain"]);
@@ -162,10 +160,17 @@ fn leftover_cleared(repo: &Path, path: &Path) -> bool {
         if empty && std::fs::remove_dir(path).is_ok() {
             return true;
         }
+        // Forced: git dropped the tree part way (files a process had just closed
+        // were still held). The rest is debris of a removal the user confirmed.
+        if force && !empty && std::fs::remove_dir_all(path).is_ok() {
+            return true;
+        }
     }
     false
 }
 
+/// Removes a worktree; `force` drops uncommitted changes. The branch is
+/// deleted only when it is fully merged (`git branch -d`), so no commit is lost.
 pub fn remove(repo: &Path, path: &Path, force: bool) -> Result<(), String> {
     let branch = crate::git::branch(path);
     let mut c = git(repo);
@@ -178,7 +183,7 @@ pub fn remove(repo: &Path, path: &Path, force: bool) -> Result<(), String> {
         // On Windows a shell that is still exiting can hold the folder for a
         // moment: git has dropped the worktree, but the empty folder stays.
         // Retry the folder itself; an empty leftover is NovaCode's to clear.
-        if !leftover_cleared(repo, path) {
+        if !leftover_cleared(repo, path, force) {
             return Err(e);
         }
     }
@@ -242,6 +247,9 @@ mod tests {
         std::fs::write(p.join("keep.txt"), "x").unwrap();
         assert!(remove(r.path(), &p, false).is_err());
         assert!(p.join("keep.txt").exists());
+        // Forced (the user chose to discard), such debris goes as well.
+        remove(r.path(), &p, true).unwrap();
+        assert!(!p.exists());
     }
 
     #[test]

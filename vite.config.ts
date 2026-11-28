@@ -17,6 +17,19 @@ export default defineConfig({
   },
   build: {
     target: "es2022",
+    rollupOptions: {
+      output: {
+        // Big libraries in their own cached chunks; screens not on the first frame are lazy (see App.tsx).
+        manualChunks(id) {
+          // CodeMirror core only: language packs stay lazy (src/editor/languages.ts).
+          if (/node_modules[\/](@codemirror[\/](state|view|language|commands|search|autocomplete|merge|lint)|@lezer[\/](common|highlight|lr)|codemirror[\/]|crelt|style-mod|w3c-keyname)/.test(id)) return "codemirror";
+          if (/node_modules[\/]@xterm/.test(id)) return "xterm";
+          if (/node_modules[\/]solid-js/.test(id)) return "solid";
+          if (/src[\/]i18n[\/]/.test(id)) return "i18n-tr";
+          return undefined;
+        },
+      },
+    },
   },
   test: {
     environment: "node",

@@ -1,4 +1,4 @@
-// M6 power features, sidecar side: role limits enforced in the approval layer
+// Power features, sidecar side: role limits enforced in the approval layer
 // (both engines), hooks, the MCP client against the local fixture server,
 // skills, Review comments and the scripted variants multi-run compares.
 

@@ -29,7 +29,7 @@ describe("registry", () => {
   const reg = new KeybindingRegistry();
   DEFAULT_BINDINGS.forEach(([c, id]) => reg.bind(c, id));
 
-  it("has the M0 defaults", () => {
+  it("has the default bindings", () => {
     expect(reg.match(ev("k", { ctrl: true }), false)).toBe("palette.open");
     expect(reg.match(ev("b", { ctrl: true }), false)).toBe("view.toggleSidebar");
     expect(reg.match(ev("j", { ctrl: true }), false)).toBe("view.toggleBottom");

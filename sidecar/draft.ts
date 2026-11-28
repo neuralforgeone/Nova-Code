@@ -1,7 +1,6 @@
-// Drafts for review and ship: a commit message, a pull request title and
-// body, and the Changes walkthrough. One model call each, with no tools and
-// outside the session's thread. The scripted demo model answers from the diff
-// itself, so the whole flow works with no provider key.
+// Drafts for review and ship (commit message, pull request, Changes walkthrough):
+// one model call each, with no tools and outside the session's thread. The scripted
+// demo model drafts from the diff itself, so this works with no provider key.
 
 import { OllamaModel, OpenAIModel } from "./adapters.ts";
 import { draftPrompt, scriptedDraft, type DraftInput, type DraftKind } from "./draftfmt.ts";
@@ -10,8 +9,6 @@ import type { ProviderRef } from "./protocol.ts";
 
 export { finishDraft } from "./draftfmt.ts";
 export type { DraftInput, DraftKind } from "./draftfmt.ts";
-
-// ── running a draft ──────────────────────────────────────────
 
 async function collect(model: ChatModel, modelId: string, system: string, user: string, signal: AbortSignal): Promise<string> {
   let text = "";

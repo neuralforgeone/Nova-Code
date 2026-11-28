@@ -64,7 +64,9 @@ export const newId = (p: string) => `${p}${Date.now().toString(36)}${(n++).toStr
 export const estTokens = (s: string) => Math.ceil(s.length / 4);
 
 /** Attachments as context in front of the user's text. */
-export function withAttachments(text: string, atts: Attachment[]): string {
+export function withAttachments(text: string, all: Attachment[]): string {
+  // Images go as their own content parts (see images.ts), never as text.
+  const atts = all.filter((a) => !a.image);
   if (!atts.length) return text;
   const blocks = atts.map((a) => `<file path="${a.path}">\n${a.text}\n</file>`).join("\n\n");
   return `${blocks}\n\n${text}`;

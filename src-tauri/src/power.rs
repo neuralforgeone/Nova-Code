@@ -1,8 +1,5 @@
-//! M6 file access: skills (folders with a SKILL.md, global in app data or per
-//! project in `.nova/skills`), a project's repo config files (`.nova/mcp.json`,
-//! `.nova/hooks.json`, read so the UI can ask for trust before anything in them
-//! runs), and removing a discarded multi-run branch.
-//!
+//! Skills (global in app data or per project in `.nova/skills`), repo config files read so
+//! the UI can ask for trust before anything in them runs, and multi-run branch cleanup.
 //! Never a `.claude` path: NovaCode reads only its own folders.
 
 use serde::Serialize;
@@ -162,16 +159,23 @@ pub fn skills_dir(app: AppHandle) -> Result<String, String> {
     Ok(d.to_string_lossy().to_string())
 }
 
-/// A project's `.nova/mcp.json` or `.nova/hooks.json`, or None. Read only so
-/// the UI can show the exact commands and ask for trust.
+/// A project's `.nova/mcp.json` or `.nova/hooks.json`, or its root
+/// `AGENTS.md` or `NOVA.md`, or None. Read only so the UI can show the exact
+/// text and ask for trust.
 #[tauri::command]
 pub fn repo_config(project: String, kind: String) -> Result<Option<String>, String> {
-    let file = match kind.as_str() {
-        "mcp" => "mcp.json",
-        "hooks" => "hooks.json",
+    let (dir, file) = match kind.as_str() {
+        "mcp" => (Some(".nova"), "mcp.json"),
+        "hooks" => (Some(".nova"), "hooks.json"),
+        "agents" => (None, "AGENTS.md"),
+        "nova" => (None, "NOVA.md"),
         _ => return Err("unknown config".into()),
     };
-    let p = Path::new(&project).join(".nova").join(file);
+    let base = Path::new(&project);
+    let p = match dir {
+        Some(d) => base.join(d).join(file),
+        None => base.join(file),
+    };
     match fs::metadata(&p) {
         Ok(m) if m.len() > 256 * 1024 => Err(format!("{file} is too big")),
         Ok(_) => fs::read_to_string(&p).map(Some).map_err(|e| e.to_string()),
@@ -208,6 +212,102 @@ pub async fn run_branch_delete(repo: String, branch: String) -> Result<(), Strin
     .map_err(|e| e.to_string())?
 }
 
+/// The folder name a clone of `url` gets: the last path part without `.git`.
+pub fn clone_name(url: &str) -> Option<String> {
+    let last = url.trim().trim_end_matches(['/', '\\']).rsplit(['/', '\\', ':']).next()?;
+    let name = last.strip_suffix(".git").unwrap_or(last);
+    let ok = !name.is_empty() && name != "." && name != ".." && name.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c));
+    ok.then(|| name.to_string())
+}
+
+/// Onboarding › project › clone: `git clone` into `parent/<name>`. No credentials
+/// are added; a private repository needs the user's own git credential setup.
+#[tauri::command]
+pub async fn project_clone(url: String, parent: String) -> Result<String, String> {
+    let u = url.trim().to_string();
+    if u.is_empty() || u.starts_with('-') || u.chars().any(char::is_whitespace) {
+        return Err("That is not a repository URL.".into());
+    }
+    let name = clone_name(&u).ok_or("Could not tell the folder name from that URL.")?;
+    let dest = Path::new(&parent).join(&name);
+    if dest.exists() {
+        return Err(format!("{} already exists.", dest.display()));
+    }
+    let d = dest.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let out = crate::util::git(Path::new(&parent)).args(["clone", "--", &u]).arg(&d).env("GIT_TERMINAL_PROMPT", "0").output().map_err(|e| e.to_string())?;
+        if out.status.success() {
+            Ok(d.to_string_lossy().to_string())
+        } else {
+            Err(String::from_utf8_lossy(&out.stderr).trim().to_string())
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Copies a folder tree, skipping links and build output (`target`, `node_modules`).
+pub fn copy_tree(src: &Path, dest: &Path) -> Result<(), String> {
+    fs::create_dir_all(dest).map_err(|e| e.to_string())?;
+    for e in fs::read_dir(src).map_err(|e| e.to_string())?.flatten() {
+        let p = e.path();
+        let meta = fs::symlink_metadata(&p).map_err(|e| e.to_string())?;
+        let name = e.file_name();
+        if meta.file_type().is_symlink() || name == "target" || name == "node_modules" || name == ".git" {
+            continue;
+        }
+        if meta.is_dir() {
+            copy_tree(&p, &dest.join(&name))?;
+        } else {
+            fs::copy(&p, dest.join(&name)).map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(())
+}
+
+fn sample_source(app: &AppHandle) -> Option<PathBuf> {
+    if let Ok(res) = app.path().resource_dir() {
+        let p = res.join("sample").join("nova-api");
+        if p.is_dir() {
+            return Some(p);
+        }
+    }
+    // Dev builds only: the fixture in the repo checkout.
+    #[cfg(debug_assertions)]
+    {
+        let p = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..").join("test-fixtures").join("nova-api");
+        if p.is_dir() {
+            return Some(p);
+        }
+    }
+    None
+}
+
+/// Onboarding › "open the sample project": copies the bundled sample to
+/// Documents/NovaCode/nova-api-sample as a fresh git repository (once).
+#[tauri::command]
+pub async fn sample_project(app: AppHandle) -> Result<String, String> {
+    let src = sample_source(&app).ok_or("The sample project is missing from this build.")?;
+    let docs = app.path().document_dir().or_else(|_| app.path().home_dir()).map_err(|e| e.to_string())?;
+    let dest = docs.join("NovaCode").join("nova-api-sample");
+    if dest.join(".git").is_dir() {
+        return Ok(dest.to_string_lossy().to_string());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        copy_tree(&src, &dest)?;
+        let git = |args: &[&str]| crate::util::git(&dest).args(args).output().map_err(|e| e.to_string());
+        git(&["init", "-q", "-b", "main"])?;
+        git(&["add", "-A"])?;
+        let out = git(&["-c", "user.name=NovaCode", "-c", "user.email=sample@novacode.invalid", "commit", "-q", "-m", "Sample project"])?;
+        if !out.status.success() {
+            return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
+        }
+        Ok(dest.to_string_lossy().to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -235,6 +335,23 @@ mod tests {
         let list = scan(&dest, "global");
         assert_eq!(list.len(), 1);
         assert_eq!(list[0].name, "mine");
+        let _ = fs::remove_dir_all(&t);
+    }
+
+    #[test]
+    fn clones_a_local_bare_repo() {
+        assert_eq!(clone_name("https://example.invalid/nova/nova-api.git").as_deref(), Some("nova-api"));
+        assert_eq!(clone_name("git@host:team/app.git").as_deref(), Some("app"));
+        assert_eq!(clone_name("C:\\repos\\bare.git").as_deref(), Some("bare"));
+        assert!(clone_name("https://x/..").is_none());
+        let t = std::env::temp_dir().join(format!("nova-clone-{}", std::process::id()));
+        let bare = t.join("src.git");
+        fs::create_dir_all(&t).unwrap();
+        assert!(crate::util::git(&t).args(["init", "-q", "--bare"]).arg(&bare).status().unwrap().success());
+        fs::create_dir_all(t.join("out")).unwrap();
+        let dest = tauri::async_runtime::block_on(project_clone(bare.to_string_lossy().to_string(), t.join("out").to_string_lossy().to_string())).unwrap();
+        assert!(Path::new(&dest).join(".git").exists());
+        assert!(tauri::async_runtime::block_on(project_clone("--upload-pack=x".into(), t.to_string_lossy().to_string())).is_err());
         let _ = fs::remove_dir_all(&t);
     }
 

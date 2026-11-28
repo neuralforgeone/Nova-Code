@@ -2,19 +2,21 @@
 // the OS keychain; the models load from each provider automatically.
 
 import { For, Show, createSignal, onCleanup, type JSX } from "solid-js";
-import { CATALOG, catalogEntry, windowOf, type CatalogEntry, type ProviderConfig } from "../lib/agentcfg";
+import { CATALOG, catalogEntry, offered, reportedWindow, type CatalogEntry, type ModelEntry, type ProviderConfig } from "../lib/agentcfg";
+import { fmtWindow, isChatModel, isContributor } from "../../sidecar/modelinfo.ts";
 import { isMac } from "../lib/platform";
 import { toast } from "../lib/toast";
+import { Icon } from "./Icon";
+import { t, tn } from "../lib/i18n";
 import type { AppState } from "../state";
 
-const keychainName = () => (navigator.userAgent.includes("Windows") ? "Windows Credential Manager" : isMac() ? "the macOS Keychain" : "the system keyring");
-const fmtWindow = (n: number) => (n >= 1_000_000 ? `${n / 1_000_000}M` : `${Math.round(n / 1000)}k`);
+const keychainName = () => t(navigator.userAgent.includes("Windows") ? "Windows Credential Manager" : isMac() ? "the macOS Keychain" : "the system keyring");
 const SPIN = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏";
 
 function Spinner(): JSX.Element {
   const [i, setI] = createSignal(0);
-  const t = setInterval(() => setI((x) => x + 1), 80);
-  onCleanup(() => clearInterval(t));
+  const timer = setInterval(() => setI((x) => x + 1), 80);
+  onCleanup(() => clearInterval(timer));
   return (
     <span class="spin" style={{ color: "var(--acc)" }}>
       {SPIN[i() % SPIN.length]}
@@ -29,15 +31,15 @@ function KeyField(props: { onInput: (v: string) => void; onEnter: () => void }):
       <input
         class="sin"
         type={show() ? "text" : "password"}
-        placeholder="paste an API key"
+        placeholder={t("paste an API key")}
         autocomplete="off"
         spellcheck={false}
-        aria-label="API key"
+        aria-label={t("API key")}
         onInput={(e) => props.onInput(e.currentTarget.value)}
         onKeyDown={(e) => e.key === "Enter" && props.onEnter()}
       />
       <button class="btn" type="button" onClick={() => setShow(!show())}>
-        {show() ? "hide" : "show"}
+        {show() ? t("hide") : t("show")}
       </button>
     </div>
   );
@@ -61,7 +63,7 @@ function ConnectForm(props: { app: AppState; entry: CatalogEntry; replacing?: Pr
     setBusy(false);
     if (err) setMsg(err);
     else {
-      toast(props.replacing ? "Key replaced" : `${e.name} connected`);
+      toast(props.replacing ? t("Key replaced") : t("{name} connected", { name: t(e.name) }));
       props.onDone();
     }
   };
@@ -69,46 +71,59 @@ function ConnectForm(props: { app: AppState; entry: CatalogEntry; replacing?: Pr
     <div class="pc">
       <div class="ph">
         <b>
-          {props.replacing?.name ?? e.name} <span class="pd">{e.desc}</span>
+          {props.replacing?.name ?? t(e.name)} <span class="pd">{t(e.desc)}</span>
         </b>
         <span class="stt">
-          <Show when={busy()} fallback={props.replacing ? "replace the key" : "not connected"}>
-            <Spinner /> loading models from {e.name}…
+          <Show when={busy()} fallback={props.replacing ? t("replace the key") : t("not connected")}>
+            <Spinner /> {t("loading models from {name}…", { name: t(e.name) })}
           </Show>
         </span>
       </div>
       <div class="fl2">
         <Show when={e.auth === "url+key" && !props.replacing}>
-          <span>name</span>
-          <input class="sin" placeholder={e.name} value={name()} onInput={(ev) => setName(ev.currentTarget.value)} />
-          <span>base URL</span>
+          <span>{t("name")}</span>
+          <input class="sin" placeholder={t(e.name)} value={name()} onInput={(ev) => setName(ev.currentTarget.value)} />
+          <span>{t("base URL")}</span>
           <input class="sin" placeholder="https://api.example.com/v1" value={url()} spellcheck={false} onInput={(ev) => setUrl(ev.currentTarget.value)} />
         </Show>
         <Show when={e.auth === "local" && !props.replacing}>
-          <span>address</span>
-          <span class="mid">{e.kind === "muse" ? "the Muse engine installed on this PC" : e.kind === "scripted" ? "built in (no network)" : `${e.baseUrl} · no key needed`}</span>
+          <span>{t("address")}</span>
+          <span class="mid">{e.kind === "muse" ? t("the Muse engine installed on this PC") : e.kind === "scripted" ? t("built in (no network)") : t("{url} · no key needed", { url: e.baseUrl ?? "" })}</span>
         </Show>
         <Show when={e.auth !== "local" || props.replacing}>
-          <span>API key{e.auth === "url+key" ? " (if needed)" : ""}</span>
+          <span>{e.auth === "url+key" ? t("API key (if needed)") : t("API key")}</span>
           <KeyField onInput={setKey} onEnter={() => void connect()} />
         </Show>
       </div>
       <div class="acts2">
         <button class="btn pri" disabled={busy()} onClick={() => void connect()}>
-          {props.replacing ? "save key and reload models" : "connect and load models"}
+          {props.replacing ? t("save key and reload models") : t("connect and load models")}
         </button>
         <button class="btn" disabled={busy()} onClick={props.onDone}>
-          cancel
+          {t("cancel")}
         </button>
         <span class="stt err">{msg()}</span>
       </div>
       <Show when={e.kind === "anthropic"}>
-        <div class="nt">Use an API key from the Anthropic Console. Signing in with a Claude account is not supported.</div>
+        <div class="nt">{t("Use an API key from the Anthropic Console. Signing in with a Claude account is not supported.")}</div>
+      </Show>
+      <Show when={e.preset === "meta"}>
+        <div class="nt">{t("Use an API key from dev.meta.ai (it starts with LLM_). The models load from Meta's list when you connect.")}</div>
       </Show>
       <Show when={e.auth !== "local"}>
-        <div class="nt">Keys go to {keychainName()}. NovaCode never writes them to a file.</div>
+        <div class="nt">{t("Keys go to {keychain}. NovaCode never writes them to a file.", { keychain: keychainName() })}</div>
       </Show>
     </div>
+  );
+}
+
+/** A model's context window as detected, read-only; "refresh models" detects it again. */
+function WindowSize(props: { m: ModelEntry }): JSX.Element {
+  const w = () => reportedWindow(props.m);
+  return (
+    <span class="mwin" classList={{ none: w() === undefined }} data-tip={w() === undefined ? t("the provider does not report this model's context window") : t("context window")}>
+      {w() === undefined ? t("size not reported") : fmtWindow(w()!)}
+    </span>
   );
 }
 
@@ -119,13 +134,17 @@ function ProviderCard(props: { app: AppState; p: ProviderConfig }): JSX.Element 
   const [armed, setArmed] = createSignal(false);
   const [err, setErr] = createSignal("");
   const p = () => props.p;
-  const shown = () => p().models.filter((m) => m.on).length;
+  const shown = () => p().models.filter(offered).length;
+  const matching = () => p().models.filter((m) => `${m.name} ${m.id}`.toLowerCase().includes(filter()));
+  const chatModels = () => matching().filter((m) => isChatModel(m.id));
+  const otherModels = () => matching().filter((m) => !isChatModel(m.id));
+  const [others, setOthers] = createSignal(false);
   const entry = () => catalogEntry(p().preset) ?? CATALOG[0];
   const refresh = async () => {
     setErr("");
     const e = await chat.loadModels(p().id);
     if (e) setErr(e);
-    else toast(`${p().name}: ${p().models.length} models`);
+    else toast(tn(p().models.length, "{name}: {n} model", "{name}: {n} models", { name: p().name }));
   };
   return (
     <Show when={!rekey()} fallback={<ConnectForm app={props.app} entry={entry()} replacing={p()} onDone={() => setRekey(false)} />}>
@@ -134,45 +153,66 @@ function ProviderCard(props: { app: AppState; p: ProviderConfig }): JSX.Element 
           <b>
             {p().name}{" "}
             <span class="pd">
-              {p().kind === "anthropic" ? "Claude Agent SDK" : p().baseUrl ?? entry().desc}
-              {p().hasKey ? ` · key in ${keychainName()}` : ""}
+              {p().kind === "anthropic" ? "Claude Agent SDK" : p().baseUrl ?? t(entry().desc)}
+              {p().hasKey ? ` · ${t("key in {keychain}", { keychain: keychainName() })}` : ""}
             </span>
           </b>
           <span class="stt ok">
-            <Show when={!chat.loading()[p().id]} fallback={<><Spinner /> loading models…</>}>
-              connected · {p().models.length} model{p().models.length === 1 ? "" : "s"}, {shown()} in the picker
+            <Show when={!chat.loading()[p().id]} fallback={<><Spinner /> {t("loading models…")}</>}>
+              {tn(p().models.length, "connected · {n} model, {shown} in the picker", "connected · {n} models, {shown} in the picker", { shown: shown() })}
             </Show>
           </span>
         </div>
         <Show when={p().models.length > 4}>
-          <input class="sin mfilter" placeholder="filter models" aria-label="filter models" onInput={(e) => setFilter(e.currentTarget.value.toLowerCase())} />
+          <input class="sin mfilter" placeholder={t("filter models")} aria-label={t("filter models")} onInput={(e) => setFilter(e.currentTarget.value.toLowerCase())} />
         </Show>
         <Show when={!p().models.length && !chat.loading()[p().id]}>
           <div class="nt">
             {p().kind === "muse"
-              ? "The Muse engine answered but listed no models. Set up a model in Muse, then refresh."
-              : "The provider listed no models. Check the address or key, then refresh."}
+              ? t("The Muse engine answered but listed no models. Set up a model in Muse, then refresh.")
+              : t("The provider listed no models. Check the address or key, then refresh.")}
           </div>
         </Show>
         <div class="mtab">
-          <For each={p().models.filter((m) => `${m.name} ${m.id}`.toLowerCase().includes(filter()))}>
+          <For each={chatModels()}>
             {(m) => (
               <div class="mrow">
-                <span class="mn">{m.name}</span>
+                <span class="mn">
+                  {m.name}
+                  <Show when={isContributor(m.id)}>
+                    <span class="mnote">{t("contributor tier: Meta may use prompts and code for training")}</span>
+                  </Show>
+                </span>
                 <span class="mi">{m.id}</span>
-                <span class="mc">{fmtWindow(windowOf(p(), m))}</span>
-                <button class="tg" role="switch" aria-checked={m.on} aria-label={`show ${m.name} in the model picker`} onClick={() => chat.toggleModel(p().id, m.id)} />
+                <WindowSize m={m} />
+                <button class="tg" role="switch" aria-checked={m.on} aria-label={t("show {model} in the model picker", { model: m.name })} onClick={() => chat.toggleModel(p().id, m.id)} />
               </div>
             )}
           </For>
+          <Show when={otherModels().length}>
+            <button class="mother" aria-expanded={others()} onClick={() => setOthers(!others())}>
+              <Icon name="chev" size={12} />
+              {tn(otherModels().length, "{n} model not for chat (image, voice, embedding)", "{n} models not for chat (image, voice, embedding)")}
+            </button>
+            <Show when={others()}>
+              <For each={otherModels()}>
+                {(m) => (
+                  <div class="mrow off">
+                    <span class="mn">{m.name}</span>
+                    <span class="mi">{m.id}</span>
+                  </div>
+                )}
+              </For>
+            </Show>
+          </Show>
         </div>
         <div class="acts2">
           <button class="btn" disabled={!!chat.loading()[p().id]} onClick={() => void refresh()}>
-            refresh models
+            {t("refresh models")}
           </button>
           <Show when={p().hasKey || entry().auth !== "local"}>
             <button class="btn" onClick={() => setRekey(true)}>
-              replace key
+              {t("replace key")}
             </button>
           </Show>
           <button
@@ -184,10 +224,12 @@ function ProviderCard(props: { app: AppState; p: ProviderConfig }): JSX.Element 
                 setTimeout(() => setArmed(false), 3000);
                 return;
               }
-              void chat.removeProvider(p().id).then(() => toast(`${p().name} disconnected${p().hasKey ? `; its key was removed from ${keychainName()}` : ""}`));
+              void chat.removeProvider(p().id).then(() =>
+                toast(p().hasKey ? t("{name} disconnected; its key was removed from {keychain}", { name: p().name, keychain: keychainName() }) : t("{name} disconnected", { name: p().name })),
+              );
             }}
           >
-            {armed() ? "click again to disconnect" : "disconnect"}
+            {armed() ? t("click again to disconnect") : t("disconnect")}
           </button>
           <span class="stt err">{err()}</span>
         </div>
@@ -205,23 +247,23 @@ export function Providers(props: { app: AppState }): JSX.Element {
   const catalog = () => CATALOG.filter((c) => !c.devOnly || import.meta.env.DEV).filter((c) => `${c.name} ${c.desc}`.toLowerCase().includes(q().toLowerCase()));
   return (
     <>
-      <h2>Providers</h2>
+      <h2>{t("Providers")}</h2>
       <p class="sub">
-        Models load from each provider as soon as it connects. Anthropic models run on the Claude Agent SDK; the others run on NovaCode's own agent loop with the same tools.
+        {t("Models load from each provider as soon as it connects. Anthropic models run on the Claude Agent SDK; the others run on NovaCode's own agent loop with the same tools.")}
       </p>
       <For each={providers()}>{(p) => <ProviderCard app={app} p={p} />}</For>
       <Show when={adding()}>{(e) => <ConnectForm app={app} entry={e()} onDone={() => setAdding(null)} />}</Show>
       <Show when={!adding()}>
         <button class="btn addp" onClick={() => setCat(!cat())}>
-          {cat() ? "close" : "+ add provider"}
+          {cat() ? t("close") : t("+ add provider")}
         </button>
         <Show when={cat()}>
           <div>
-            <input class="sin catq" placeholder="search providers" aria-label="search providers" ref={(el) => queueMicrotask(() => el.focus())} onInput={(e) => setQ(e.currentTarget.value)} />
+            <input class="sin catq" placeholder={t("search providers")} aria-label={t("search providers")} ref={(el) => queueMicrotask(() => el.focus())} onInput={(e) => setQ(e.currentTarget.value)} />
             <div class="cat">
               <For each={catalog()}>
                 {(c) => {
-                  const has = () => c.preset !== "custom" && c.preset !== "astra" && providers().some((p) => p.preset === c.preset);
+                  const has = () => c.preset !== "custom" && providers().some((p) => p.preset === c.preset);
                   return (
                     <button
                       class="ce"
@@ -232,8 +274,8 @@ export function Providers(props: { app: AppState }): JSX.Element {
                         setAdding(c);
                       }}
                     >
-                      <b>{c.name}</b>
-                      <span>{has() ? "connected" : c.desc}</span>
+                      <b>{t(c.name)}</b>
+                      <span>{has() ? t("connected") : t(c.desc)}</span>
                     </button>
                   );
                 }}

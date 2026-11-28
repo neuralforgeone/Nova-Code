@@ -1,14 +1,6 @@
-//! The agent sidecar: a Node process (sidecar/main.ts) that runs the Claude
-//! Agent SDK for Anthropic models and NovaCode's own tool loop for the rest.
-//!
-//! The core spawns it on first use, talks to it over stdin/stdout in JSON
-//! lines (see sidecar/protocol.ts), forwards its events to the UI over one
-//! Tauri channel, and restarts it on the next command if it dies.
-//!
-//! Keys: the UI never sends or receives one. On `start` and `listModels` the
-//! core reads the provider's key from the keychain and writes it into the
-//! command on its way to the sidecar's stdin. Anything the sidecar prints
-//! is scrubbed of every key it was given before it goes anywhere else.
+//! The agent sidecar (sidecar/main.ts), spoken to in JSON lines over stdio and restarted
+//! on the next command if it dies. The UI never sees a key: the core adds it on the way
+//! to stdin and scrubs every key it handed over from the sidecar's output.
 
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Write};
@@ -134,18 +126,24 @@ pub fn sidecar_env(vars: impl Iterator<Item = (String, String)>) -> Vec<(String,
 
 /// Node runtime and entry script. Dev builds run the TypeScript source with
 /// the system Node; a release looks for a bundled runtime and script in the
-/// app's resources first (see docs/AGENT.md).
+/// app's resources first (see docs/dev/agent.md).
 fn locate(app: &AppHandle) -> Result<(PathBuf, PathBuf), String> {
+    // Dev builds run the TypeScript source first, even when a release bundle
+    // was prepared in this checkout (tauri-build copies resources next to the exe).
+    #[cfg(debug_assertions)]
+    {
+        let dev = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..").join("sidecar").join("main.ts");
+        if dev.is_file() {
+            return Ok((PathBuf::from("node"), dev));
+        }
+    }
     if let Ok(res) = app.path().resource_dir() {
         let script = res.join("sidecar").join("main.mjs");
         let node = res.join("node").join(if cfg!(windows) { "node.exe" } else { "node" });
-        if script.is_file() {
-            return Ok((if node.is_file() { node } else { PathBuf::from("node") }, script));
+        // A release build runs its own bundled Node and sidecar, never a system Node.
+        if script.is_file() && node.is_file() {
+            return Ok((node, script));
         }
-    }
-    let dev = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..").join("sidecar").join("main.ts");
-    if dev.is_file() {
-        return Ok((PathBuf::from("node"), dev));
     }
     Err("the agent sidecar is missing from this build".into())
 }
@@ -242,6 +240,21 @@ impl Agent {
             }
         }
         Err("could not reach the agent process".into())
+    }
+
+    /// For the Status tab: "running", "stopped" (not started yet, or ended cleanly) or "error", with a detail.
+    pub fn health(&self, app: &AppHandle) -> (&'static str, String) {
+        let mut guard = self.proc.lock().unwrap();
+        match guard.as_mut().map(|p| p.child.try_wait()) {
+            Some(Ok(None)) => ("running", String::new()),
+            Some(Ok(Some(s))) if s.success() => ("stopped", String::new()),
+            Some(Ok(Some(s))) => ("error", format!("exited with {s}")),
+            Some(Err(e)) => ("error", e.to_string()),
+            None => match locate(app) {
+                Ok(_) => ("stopped", String::new()),
+                Err(e) => ("error", e),
+            },
+        }
     }
 
     /// Ends the sidecar and everything it started (shell commands too).

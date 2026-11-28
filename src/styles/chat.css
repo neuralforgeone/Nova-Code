@@ -4,7 +4,7 @@
 .chatcol{display:flex;flex-direction:column;flex:1;min-height:0}
 .grid.focus{grid-template-columns:0 0 minmax(0,1fr)!important}
 .thread{scroll-behavior:auto;user-select:text}
-.thread::-webkit-scrollbar{width:8px}.thread::-webkit-scrollbar-thumb{background:var(--line);border-radius:8px}
+
 .convo code,.tdet code,.approve code{font-family:var(--ui);font-size:.92em;background:var(--s3);padding:1px 5px;border-radius:4px;color:var(--fg)}
 .convo code.path{cursor:pointer}
 .convo code.path:hover{outline:1px solid var(--line2)}
@@ -18,7 +18,7 @@
 .who{display:flex;align-items:center;gap:8px;font-family:var(--ui);font-size:11px;color:var(--dim);margin-bottom:4px}
 .who .dot{color:var(--acc)}
 .cur{display:inline-block;width:.5em;height:1.05em;background:var(--acc);vertical-align:-.18em;margin-left:2px;border-radius:1px}
-/* Markdown inside replies (addition: the mockup has no block markup). */
+/* Markdown inside replies (addition: the design has no block markup). */
 .md p{margin:0 0 8px}.md p:last-child{margin-bottom:0}
 .md ul,.md ol{margin:4px 0 8px;padding-left:22px}
 .md li{margin:2px 0}
@@ -26,7 +26,7 @@
 .md blockquote{margin:6px 0;padding-left:12px;border-left:2px solid var(--line2);color:var(--mid)}
 .md .url{color:var(--dim);font-size:.9em}
 .mdcode{position:relative;margin:8px 0;border:1px solid var(--line);border-radius:var(--r2);background:var(--s2);overflow:hidden}
-.mdcode .lang{position:absolute;top:4px;right:8px;font:10.5px var(--ui);color:var(--faint)}
+.mdcode .lang{position:absolute;top:4px;right:8px;font:10.5px var(--ui);color:var(--dim)}
 .mdcode pre{margin:0;padding:10px 12px;overflow:auto;font:12px/1.6 var(--ui);color:var(--mid)}
 .mdcode pre code{background:none;padding:0;color:inherit;font-size:inherit}
 .md + .cur{margin-left:0}
@@ -58,7 +58,7 @@
 .tdet{margin:3px 0 10px 26px;border:1px solid var(--line);border-radius:var(--r2);overflow:hidden;background:var(--s1);animation:rise .3s var(--ease);max-width:694px}
 .tdet .dh{display:flex;gap:8px;align-items:baseline;padding:6px 10px;border-bottom:1px solid var(--line);font-size:11.5px;color:var(--dim);min-width:0}
 .tdet .dh b{color:var(--fg);font-weight:500;flex:none}
-/* The mockup draws the card path as a small bordered chip. */
+/* The card path is a small bordered chip, as in the design. */
 .tdet .dh .plk{color:var(--acc);cursor:pointer;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;max-width:240px;font-size:inherit;border:1px solid var(--line2);border-radius:var(--r2);padding:1px 7px}
 .tdet .dh .plk:hover{text-decoration:underline;text-underline-offset:3px}
 .tdet .dh .pt{color:var(--mid);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
@@ -68,7 +68,7 @@
 .tdet.full .db{max-height:none}
 .tdet:not(.full) .db.long::after{content:"";position:absolute;left:0;right:0;bottom:0;height:40px;background:linear-gradient(transparent,var(--s1));pointer-events:none}
 .dl2{display:grid;grid-template-columns:34px 16px minmax(0,1fr);white-space:pre}
-.dl2 .n{color:var(--faint);text-align:right;padding-right:6px}
+.dl2 .n{color:var(--dim);text-align:right;padding-right:6px}
 .dl2 .s{color:var(--dim);text-align:center}
 .dl2 .x{overflow:hidden;padding-right:8px;color:var(--mid)}
 .dl2.a{background:var(--addbg)}.dl2.a .s{color:var(--add)}
@@ -89,6 +89,7 @@
 .approve{max-width:720px;margin:4px 0 16px;border:1px solid var(--acc);border-radius:var(--r);padding:12px 14px;background:var(--accbg);animation:rise .4s var(--ease) backwards;transition:border-radius .45s}
 .approve .q{font-family:var(--prose);font-size:14px;margin-bottom:10px}
 .approve .acts{display:flex;gap:8px;flex-wrap:wrap}
+.approve .acts .btn{max-width:100%;white-space:normal;text-align:left}
 .approve .apdiff .tdet{margin:0 0 10px}
 .ask{max-width:720px;margin:4px 0 16px;border:1px solid var(--line2);border-radius:var(--r);padding:12px 14px;background:var(--s2);animation:rise .4s var(--ease) backwards}
 .ask .q{font-family:var(--prose);font-size:14px;margin-bottom:10px}
@@ -101,6 +102,8 @@
 .ask .lnk{margin-top:8px;color:var(--dim);font-size:11.5px;text-decoration:underline;text-underline-offset:3px}
 .ask .ans{font-family:var(--prose);font-size:13px;color:var(--mid)}
 .ask .ans b{color:var(--fg);font-weight:500}
+/* A question or site prompt left from a run that ended (NovaCode closed): no longer answerable. */
+.ask.expired,.sitec.expired{border-style:dashed;background:transparent}.ask.expired .q,.sitec.expired .sitet{color:var(--mid)}
 .errc{border:1px solid var(--del);border-radius:var(--r);padding:12px 14px;background:var(--delbg);max-width:720px;margin:4px 0 16px;animation:rise .4s var(--ease) backwards}
 .errc b{display:block;font-family:var(--prose);font-weight:500;color:var(--fg);margin-bottom:2px}
 .errc p{margin:0 0 10px;font-family:var(--prose);font-size:13.5px;color:var(--mid);word-break:break-word}
@@ -111,15 +114,23 @@
 .cdiv::before,.cdiv::after{content:"";flex:1;border-top:1px dashed var(--line2)}
 
 /* live status line */
-.agstat{display:flex;align-items:center;gap:9px;margin:0 16px 6px;padding:6px 12px;border:1px solid var(--line);border-radius:var(--r);background:var(--s2);font-size:12px;min-width:0;animation:rise .3s var(--ease);flex:none}
+.agstat{display:flex;align-items:center;gap:9px;margin:0 16px 6px;padding:6px 12px;overflow:hidden;border:1px solid var(--line);border-radius:var(--r);background:var(--s2);font-size:12px;min-width:0;animation:rise .3s var(--ease);flex:none}
 .agi{width:14px;flex:none;text-align:center;color:var(--acc);font-size:13px;line-height:1}
-.agv{flex:none;font-family:var(--prose);font-size:13px;color:var(--fg);background:linear-gradient(90deg,var(--fg) 0%,var(--fg) 38%,var(--acc) 50%,var(--fg) 62%,var(--fg) 100%);background-size:260% 100%;-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;animation:shimmer 2.4s linear infinite}
+.agv{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:var(--prose);font-size:13px;color:var(--fg);background:linear-gradient(90deg,var(--fg) 0%,var(--fg) 38%,var(--acc) 50%,var(--fg) 62%,var(--fg) 100%);background-size:260% 100%;-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;animation:shimmer 2.4s linear infinite}
 @keyframes shimmer{from{background-position:100% 0}to{background-position:-160% 0}}
 .agstat[data-g="wait"] .agv{animation:none;-webkit-text-fill-color:var(--acc)}
 .agstat[data-g="wait"]{border-color:var(--acc)}
 .agt{color:var(--mid);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;font-size:12px}
 .agstat .sp{flex:1}
-.agm{flex:none;color:var(--dim);font-size:11px;white-space:nowrap;font-variant-numeric:tabular-nums}
+.agm{flex:0 0 auto;color:var(--dim);font-size:11px;white-space:nowrap;font-variant-numeric:tabular-nums}
+.agstat .agi{flex:none}
+.agwrap{container-type:inline-size;flex:none;min-width:0}
+@container (max-width:380px){.agesc{display:none}}
+.agt{flex:1 1 0}
+/* A goal turn NovaCode sent by itself: a quiet row, not a user bubble. */
+.gturn{display:flex;align-items:center;gap:8px;margin:6px 0 10px;color:var(--dim);font-size:12px}
+.gturn::before,.gturn::after{content:"";flex:1;border-top:1px dashed var(--line2)}
+.gturn b{color:var(--acc);font-weight:500}
 
 /* chips above the composer */
 .qd{display:flex;gap:6px;flex-wrap:wrap;margin:0 16px 4px;flex:none}
@@ -143,7 +154,8 @@
 .send:active{transform:scale(.96)}
 .ctx{display:inline-flex;align-items:center;gap:5px;color:var(--dim);font-size:11px;padding:4px 6px;margin-left:auto;cursor:pointer;border-radius:var(--r2)}
 .ctx:hover{background:var(--s3)}
-@container (max-width:520px){.ctx{display:none}.chips .send{margin-left:auto}}
+/* Narrow composer: the ring stays (its tooltip and click-through give the numbers); only the percentage text goes. */
+@container (max-width:520px){.ctx{padding:4px}.ctx>span{display:none}}
 .cerr{color:var(--del);font-size:11.5px;padding:0 14px 6px;display:none}
 .cerr.on{display:block}
 .slash{position:absolute;left:16px;right:16px;bottom:calc(100% + 6px);background:var(--s2);border:1px solid var(--line2);border-radius:var(--r);box-shadow:var(--shadow);padding:6px;display:none;z-index:20;max-height:280px;overflow:auto}
@@ -170,14 +182,14 @@
 .cbrk{width:300px}
 .cbrk .cr2{display:grid;grid-template-columns:120px minmax(0,1fr) 70px;gap:8px;font-size:12px;padding:3px 8px;align-items:center}
 .cbrk .cr2 .bb{color:var(--acc);white-space:pre;overflow:hidden}
-.cbrk .cr2 .bb.rest{color:var(--faint)}
+.cbrk .cr2 .bb.rest{color:var(--dim)}
 .cbrk .cr2 .v{text-align:right;color:var(--mid)}
 .cbrk .cr2 .lb{color:var(--dim);font-family:var(--prose);font-size:12.5px}
 .pop .row{display:flex;gap:6px;padding:8px 6px 4px}
 .pop .row .btn{flex:1;text-align:center}
 .status .wk{color:var(--acc)}
 
-/* Settings › Providers (mockup provBlock) */
+/* Settings › Providers */
 .pc{border:1px solid var(--line);border-radius:var(--r);padding:14px 16px;margin:10px 0;max-width:880px;background:var(--s1);animation:rise .3s var(--ease) backwards}
 .pc .ph{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:10px}
 .pc .ph b{font-family:var(--prose);font-weight:500;font-size:14.5px}
@@ -193,10 +205,15 @@
 .pc .keyw{display:flex;gap:6px}.pc .keyw .sin{flex:1}
 .pc .mfilter{width:100%;min-width:0;margin-bottom:4px}
 .mtab{border-top:1px solid var(--line);margin-top:10px;max-height:340px;overflow:auto}
-.mrow{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) 54px 46px;gap:10px;align-items:center;padding:6px 0;border-bottom:1px solid var(--line);font-size:12px}
+.mrow{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) 120px 46px;gap:10px;align-items:center;padding:6px 0;border-bottom:1px solid var(--line);font-size:12px}
 .mrow .mn{font-family:var(--prose);font-size:13px;color:var(--fg)}
 .mrow .mi{color:var(--dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .mrow .mc{color:var(--dim);text-align:right}
+.mrow .mwin{text-align:right;color:var(--dim);font-size:12px;white-space:nowrap}.mrow .mwin.none{font-style:italic}
+.mnote{display:block;font:11px/1.4 var(--ui);color:var(--dim);margin-top:2px}
+.mother{display:flex;align-items:center;gap:6px;width:100%;padding:8px 0;color:var(--dim);font-size:12px;border-bottom:1px solid var(--line)}
+.mother svg{transform:rotate(-90deg);transition:transform .15s}.mother[aria-expanded="true"] svg{transform:none}
+.mrow.off{grid-template-columns:minmax(0,1fr) minmax(0,1fr);color:var(--dim)}.mrow.off .mn{color:var(--mid)}
 .tg{width:38px;height:22px;border-radius:22px;background:var(--line2);position:relative;transition:background .25s}
 .tg::after{content:"";position:absolute;top:3px;left:3px;width:16px;height:16px;border-radius:50%;background:var(--fg);transition:transform .28s var(--ease),background .25s}
 .tg[aria-checked="true"]{background:var(--acc)}
@@ -235,3 +252,26 @@
 .cmtc{max-width:720px;margin:4px 0 10px;border-left:2px solid var(--acc);padding:6px 12px;background:var(--panel);border-radius:0 var(--r) var(--r) 0}
 .cmtc .cmtloc{font:12px var(--mono);color:var(--acc)}
 .cmtc .md{font-size:13.5px;margin-top:4px}
+
+/* Image chips, images in messages, find in conversation */
+.imgchip .xthumb{width:34px;height:24px}
+.imgnote{flex-basis:100%;display:flex;flex-wrap:wrap;gap:4px 10px;align-items:baseline;font-size:11.5px;color:var(--mid);padding:2px 2px 0}
+.imgnote>span{flex:1 1 220px;min-width:0}
+.uimgs{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.uimg{padding:0;border:1px solid var(--line);border-radius:6px;background:var(--s2);overflow:hidden;cursor:zoom-in;line-height:0}
+.uimg img{display:block;max-width:160px;max-height:110px;object-fit:cover}
+.uimg.gone{cursor:default;line-height:1.4;padding:4px 8px;font-size:11.5px;color:var(--dim)}
+.findbar{display:flex;gap:6px;align-items:center;padding:8px 22px;border-bottom:1px solid var(--line);flex:none}
+.findbar .sin{flex:1;min-width:0}
+.findbar .fn{color:var(--dim);font-size:11.5px;min-width:70px;text-align:right;white-space:nowrap}
+.hitm{outline:1px solid var(--acc);outline-offset:4px;border-radius:6px}
+.hitm.hcur{background:var(--accbg)}
+::highlight(nova-find){background:var(--accbg);color:inherit}
+::highlight(nova-find-cur){background:var(--acc);color:var(--bg)}
+/* Settings › Keyboard shortcuts */
+.tr2.keyrow{grid-template-columns:minmax(0,1fr) 170px auto}
+.tr2.keyrow .keyact{display:flex;gap:6px;justify-content:flex-end}
+.tr2.cap kbd{border-color:var(--acc);color:var(--acc)}
+.tr2 kbd.none{color:var(--dim);border-style:dashed}
+.tr2 .keyhint{grid-column:1/-1;font-size:11.5px;color:var(--mid)}
+.keyall{max-width:880px;display:flex;justify-content:flex-end;margin-top:10px}

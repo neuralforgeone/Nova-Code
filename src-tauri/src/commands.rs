@@ -66,6 +66,12 @@ pub async fn open_project(app: AppHandle, ws: State<'_, Workspace>, path: String
     Ok(info)
 }
 
+/// Which of these folders still exist (the recent-projects lists hide or mark the rest).
+#[tauri::command]
+pub fn dirs_exist(paths: Vec<String>) -> Vec<bool> {
+    paths.iter().take(100).map(|p| std::path::Path::new(p).is_dir()).collect()
+}
+
 #[tauri::command]
 pub fn close_project(ws: State<'_, Workspace>) {
     *ws.project.lock().unwrap() = None;

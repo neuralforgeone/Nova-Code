@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-dirs-exist"
+description = "Enables the dirs_exist command without any pre-configured scope."
+commands.allow = ["dirs_exist"]
+
+[[permission]]
+identifier = "deny-dirs-exist"
+description = "Denies the dirs_exist command without any pre-configured scope."
+commands.deny = ["dirs_exist"]

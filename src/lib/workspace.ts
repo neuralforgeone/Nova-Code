@@ -1,10 +1,6 @@
-// The open project: Explorer tree, git status, editor tabs and documents.
-// Components read signals from here and call its actions. Rust does the IO
-// (see ./ipc); this module keeps the UI state consistent with the disk.
-//
-// Documents are CodeMirror EditorStates kept per path. One EditorView shows
-// the active one (components/EditorArea.tsx); while attached, edits flow back
-// through `viewUpdated`, so the stored state is always current.
+// The open project: Explorer tree, git status, editor tabs and documents. Rust does
+// the IO (see ./ipc). Documents are CodeMirror EditorStates per path; the one EditorView
+// sends edits back through `viewUpdated`, so the stored state is always current.
 
 import { createSignal } from "solid-js";
 import { createStore, produce, reconcile } from "solid-js/store";
@@ -98,8 +94,6 @@ export function createWorkspace(deps: WorkspaceDeps) {
   };
 
   const bump = (path: string) => setRevs(path, (n) => (n ?? 0) + 1);
-
-  // ── documents ──────────────────────────────────────────────
 
   /** Applies a transaction to a document, through the view when it shows it. */
   function dispatchTo(path: string, spec: TransactionSpec) {
@@ -298,8 +292,6 @@ export function createWorkspace(deps: WorkspaceDeps) {
     return opened;
   }
 
-  // ── tree ───────────────────────────────────────────────────
-
   async function loadDir(rel: string): Promise<void> {
     try {
       const entries = await api.listDir(rel);
@@ -394,8 +386,6 @@ export function createWorkspace(deps: WorkspaceDeps) {
     return true;
   }
 
-  // ── git ────────────────────────────────────────────────────
-
   let statusTimer: ReturnType<typeof setTimeout> | undefined;
   let statusRunning = false;
   let statusAgain = false;
@@ -438,8 +428,6 @@ export function createWorkspace(deps: WorkspaceDeps) {
     }
     await refreshStatus();
   }
-
-  // ── project ────────────────────────────────────────────────
 
   function reset() {
     docs.clear();

@@ -3,6 +3,8 @@
 // toggles. Arrow keys move through matches; Enter opens one with openAt.
 
 import { For, Show, createMemo, createSignal, onCleanup, onMount, type JSX } from "solid-js";
+import { fmtNumber, t } from "../lib/i18n";
+import { errText } from "../lib/errtext";
 import type { FindHit, FindResults } from "../lib/ipc";
 import { basename, dirname } from "../lib/paths";
 import type { AppState } from "../state";
@@ -43,7 +45,7 @@ export function FindInFiles(props: { app: AppState }): JSX.Element {
         setError(null);
         setSel(0);
       } catch (e) {
-        if (my === seq) setError(e instanceof Error ? e.message : String(e));
+        if (my === seq) setError(errText(e));
       } finally {
         if (my === seq) setBusy(false);
       }
@@ -101,17 +103,25 @@ export function FindInFiles(props: { app: AppState }): JSX.Element {
   const summary = () => {
     const r = results();
     if (error()) return error();
-    if (!query()) return "type to search every file the Explorer shows";
-    if (!r) return busy() ? "searching…" : "";
+    if (!query()) return t("type to search every file the Explorer shows");
+    if (!r) return busy() ? t("searching…") : "";
     const n = r.hits.length;
     const files = new Set(r.hits.map((h) => h.path)).size;
-    if (!n) return `no matches in ${r.files} files`;
-    return `${n}${r.truncated ? "+" : ""} ${n === 1 ? "match" : "matches"} in ${files} ${files === 1 ? "file" : "files"}${r.truncated ? " (first 2000 shown)" : ""}`;
+    if (!n) return t("no matches in {n} files", { n: r.files });
+    // A capped search shows "2000+": the count becomes text so the plus sign stays with it.
+    const count = r.truncated ? `${fmtNumber(n)}+` : n;
+    const text =
+      n === 1 && !r.truncated
+        ? t("1 match in 1 file")
+        : files === 1
+          ? t("{n} matches in 1 file", { n: count })
+          : t("{n} matches in {files} files", { n: count, files });
+    return r.truncated ? t("{summary} (first {max} shown)", { summary: text, max: "2000" }) : text;
   };
 
   return (
     <div class="scrim" onMouseDown={(e) => e.target === e.currentTarget && app.actions.closeFind()}>
-      <div class="pal fif" role="dialog" aria-label="find in files">
+      <div class="pal fif" role="dialog" aria-label={t("find in files")}>
         <div class="fifq">
           <input
             ref={input}
@@ -121,18 +131,18 @@ export function FindInFiles(props: { app: AppState }): JSX.Element {
               run();
             }}
             onKeyDown={onKey}
-            placeholder={`Find in ${ws.project()?.name ?? "files"}`}
+            placeholder={ws.project() ? t("Find in {project}", { project: ws.project()!.name }) : t("Find in files")}
             autocomplete="off"
             spellcheck={false}
-            aria-label="text to find"
+            aria-label={t("text to find")}
             role="combobox"
             aria-expanded="true"
             aria-controls="fifres"
           />
-          <button class="tog" aria-pressed={caseSensitive()} title="match case (alt c)" onClick={() => (setCase(!caseSensitive()), run(), input.focus())}>
+          <button class="tog" aria-pressed={caseSensitive()} aria-label={t("match case")} aria-keyshortcuts="Alt+C" data-tip={`${t("match case")} (alt c)`} onClick={() => (setCase(!caseSensitive()), run(), input.focus())}>
             Aa
           </button>
-          <button class="tog" aria-pressed={regex()} title="regular expression (alt r)" onClick={() => (setRegex(!regex()), run(), input.focus())}>
+          <button class="tog" aria-pressed={regex()} aria-label={t("regular expression")} aria-keyshortcuts="Alt+R" data-tip={`${t("regular expression")} (alt r)`} onClick={() => (setRegex(!regex()), run(), input.focus())}>
             .*
           </button>
         </div>
@@ -172,7 +182,7 @@ export function FindInFiles(props: { app: AppState }): JSX.Element {
             )}
           </For>
           <Show when={busy() && !results()}>
-            <div class="none">searching…</div>
+            <div class="none">{t("searching…")}</div>
           </Show>
         </div>
       </div>

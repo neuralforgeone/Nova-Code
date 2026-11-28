@@ -2,10 +2,11 @@
 // the context ring, the model and effort picker, stop and send. Attachments
 // and queued follow-ups show as chips above it.
 
-import { For, Show, createMemo, createSignal, onCleanup, onMount, type JSX } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal, on, onCleanup, onMount, type JSX } from "solid-js";
 import { createResource as createThumb } from "solid-js";
 import { APPROVALS, EFFORTS, type Approvals } from "../../../sidecar/protocol.ts";
-import { windowOf } from "../../lib/agentcfg";
+import { offered, reportedWindow, windowOf } from "../../lib/agentcfg";
+import { fmtWindow, isContributor } from "../../../sidecar/modelinfo.ts";
 import { chipText } from "../../lib/queue";
 import { fuzzyFiles, mentionAt, slashMatches, slashQuery } from "../../lib/slash";
 import { contextPct } from "../../lib/thread";
@@ -14,8 +15,13 @@ import type { AppState } from "../../state";
 import type { Chat } from "../../lib/chat";
 import { Icon } from "../Icon";
 import { fmtTokens } from "./StatusLine";
+import { t } from "../../lib/i18n";
+import { errText } from "../../lib/errtext";
+import { providerHint } from "../../lib/labels";
+import { IMAGE_EXTS, fileBase64, imageApi, imageBlock, imageProblem, imageRoom } from "../../lib/images";
 
-const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
+// The tables below hold English (the i18n keys); t() runs where they show.
+const APPROVAL_NAME: Record<Approvals, string> = { ask: "Ask", "auto edits": "Auto edits", "full auto": "Full auto" };
 const APPROVAL_DESC: Record<Approvals, string> = {
   ask: "approve every edit and command",
   "auto edits": "edits apply, commands ask",
@@ -28,7 +34,6 @@ const EFFORT_TIP: Record<string, string> = {
   xhigh: "extra high: best for hard coding tasks",
   max: "deepest thinking, slowest",
 };
-const fmtWindow = (n: number) => (n >= 1_000_000 ? `${n / 1_000_000}M` : `${Math.round(n / 1000)}k`);
 
 /** Places a fixed popover above its anchor, kept inside the window. */
 function placeAbove(pop: HTMLElement, anchor: HTMLElement, alignRight = false) {
@@ -43,7 +48,8 @@ interface MenuItem {
   key: string;
   label: string;
   desc: string;
-  later?: string;
+  /** A slash command that waits for its argument when picked. */
+  arg?: boolean;
 }
 
 export function Composer(props: { app: AppState; chat: Chat }): JSX.Element {
@@ -57,6 +63,20 @@ export function Composer(props: { app: AppState; chat: Chat }): JSX.Element {
     setTextRaw(t);
     chat.setDraft(t);
   };
+  // A draft set from outside the box (edit the last message after a rewind) shows in it.
+  createEffect(
+    on(
+      chat.draft,
+      (d) => {
+        if (d === text() || !ta) return;
+        setTextRaw(d);
+        ta.value = d;
+        autosize();
+        ta.setSelectionRange(d.length, d.length);
+      },
+      { defer: true },
+    ),
+  );
   const [caret, setCaret] = createSignal(0);
   const [sel, setSel] = createSignal(0);
   const [err, setErr] = createSignal("");
@@ -71,22 +91,29 @@ export function Composer(props: { app: AppState; chat: Chat }): JSX.Element {
   const agent = () => app.sessions.effectiveAgent(chat.sid);
   const meta = () => app.sessions.meta(chat.sid);
   const role = () => (meta() ? app.sessions.roleOf(meta()!) : null);
-  /** + › Run on several models: the picked models (2–5), until the next message. */
+  const roleLabel = () => { const r = role(); return r ? (r.builtin ? t(r.name) : r.name) : t("Build"); };
+  /** + › Run on several models: the picked models (2 to 5), until the next message. */
   const [runModels, setRunModels] = createSignal<{ provider: string; id: string }[]>([]);
   const [goalText, setGoalText] = createSignal("");
-  const [goalLimit, setGoalLimit] = createSignal("10");
-  const allModels = () => app.settings().agent.providers.flatMap((p) => p.models.filter((m) => m.on).map((m) => ({ ref: { provider: p.id, id: m.id }, label: m.name, provider: p.name })));
+  const [goalLimit, setGoalLimit] = createSignal(String(app.settings().agent.goalLimit));
+  /** The goal popover starts from the goal being edited, else Settings › Agent › Turn limit for session goals. */
+  const openGoal = () => (setGoalText(chat.goal()?.text ?? ""), setGoalLimit(String(chat.goal()?.limit ?? app.settings().agent.goalLimit)), setMenu("goal"));
+  const allModels = () => app.settings().agent.providers.flatMap((p) => p.models.filter(offered).map((m) => ({ ref: { provider: p.id, id: m.id }, label: m.name, provider: p.name })));
   const runLabel = () => runModels().map((r) => app.modelName(r)).join(", ");
   const cur = () => chat.current();
   const running = () => chat.thread().running;
   const pct = () => contextPct(chat.thread().usage);
+  /** The current model reports no window: the ring works against the fallback size. */
+  const assumed = () => {
+    const c = cur();
+    return !!c && reportedWindow(c.model) === undefined;
+  };
 
-  // ── / and @ suggestions ───────────────────────────────
   const suggestions = createMemo((): MenuItem[] => {
-    const t = text();
-    const sq = slashQuery(t);
-    if (sq !== null) return slashMatches(sq).map((c) => ({ key: c.name, label: c.name, desc: c.desc, later: c.later }));
-    const m = mentionAt(t, caret());
+    const tx = text();
+    const sq = slashQuery(tx);
+    if (sq !== null) return slashMatches(sq).map((c) => ({ key: c.name, label: c.name, desc: t(c.desc), arg: c.arg }));
+    const m = mentionAt(tx, caret());
     if (m) return fuzzyFiles(m.query, chat.files(), 8).map((f) => ({ key: "@" + f, label: "@" + f.split("/").pop(), desc: f }));
     return [];
   });
@@ -110,11 +137,12 @@ export function Composer(props: { app: AppState; chat: Chat }): JSX.Element {
       ta.focus();
       return;
     }
-    // A slash command runs as soon as it is picked; /effort waits for its argument.
-    if (it.key === "/effort") {
-      setText("/effort ");
-      ta.value = "/effort ";
-      setDismissed("/effort ");
+    // A slash command runs as soon as it is picked; /effort and /browse wait for their argument.
+    if (it.arg) {
+      const v = `${it.key} `;
+      setText(v);
+      ta.value = v;
+      setDismissed(v);
       ta.focus();
       return;
     }
@@ -131,14 +159,20 @@ export function Composer(props: { app: AppState; chat: Chat }): JSX.Element {
   }
 
   async function submit() {
-    const t = text().trim();
-    if (!t) {
-      setErr("Type a message first.");
+    const msg = text().trim();
+    if (!msg) {
+      setErr(t("Type a message first."));
       ta.focus();
       return;
     }
-    if (!cur() && !t.startsWith("/")) {
+    if (!cur() && !msg.startsWith("/")) {
       setErr("connect");
+      return;
+    }
+    // Images are never dropped quietly: a model without vision stops the send.
+    const why = msg.startsWith("/") ? null : imgBlock();
+    if (why) {
+      setErr(why === "model" ? t("This model does not take images. Pick another model or take the images off.") : t("Images go with a single run. Take them off or go back to one model."));
       return;
     }
     setErr("");
@@ -147,11 +181,11 @@ export function Composer(props: { app: AppState; chat: Chat }): JSX.Element {
     autosize();
     // Several models picked: the message starts one run per model instead.
     const many = runModels();
-    const ok = many.length >= 2 && !t.startsWith("/") ? await app.multi.start(chat.sid, t, many).then((r) => (r && setRunModels([]), r)) : await chat.send(t);
-    if (!ok && !t.startsWith("/")) {
+    const ok = many.length >= 2 && !msg.startsWith("/") ? await app.multi.start(chat.sid, msg, many).then((r) => (r && setRunModels([]), r)) : await chat.send(msg);
+    if (!ok && !msg.startsWith("/")) {
       // Keep what was typed when it could not go out.
-      setText(t);
-      ta.value = t;
+      setText(msg);
+      ta.value = msg;
       autosize();
     }
   }
@@ -182,7 +216,6 @@ export function Composer(props: { app: AppState; chat: Chat }): JSX.Element {
     }
   }
 
-  // ── popovers ──────────────────────────────────────────
   function toggleMenu(name: "model" | "agent" | "plus" | "ctx" | "goal" | "runs") {
     setMenu(menu() === name ? null : name);
   }
@@ -219,7 +252,7 @@ export function Composer(props: { app: AppState; chat: Chat }): JSX.Element {
   const modelGroups = createMemo(() => {
     const f = mq().toLowerCase();
     return agent()
-      .providers.map((p) => ({ p, ms: p.models.filter((m) => m.on && `${m.name} ${m.id} ${p.name}`.toLowerCase().includes(f)) }))
+      .providers.map((p) => ({ p, ms: p.models.filter((m) => offered(m) && `${m.name} ${m.id} ${p.name}`.toLowerCase().includes(f)) }))
       .filter((g) => g.ms.length);
   });
 
@@ -227,46 +260,92 @@ export function Composer(props: { app: AppState; chat: Chat }): JSX.Element {
   async function attachFolder() {
     setMenu(null);
     const root = app.ws.project()?.root;
-    if (!root) return toast("Open a folder first");
+    if (!root) return toast(t("Open a folder first"));
     try {
       const { open } = await import("@tauri-apps/plugin-dialog");
-      const r = await open({ directory: true, multiple: false, defaultPath: root, title: "Attach a folder from the project" });
+      const r = await open({ directory: true, multiple: false, defaultPath: root, title: t("Attach a folder from the project") });
       if (typeof r !== "string") return;
       const norm = (x: string) => x.split(String.fromCharCode(92)).join("/").replace(/\/+$/, "");
       const a = norm(r);
       const b = norm(root);
-      if (a.toLowerCase() !== b.toLowerCase() && !a.toLowerCase().startsWith(b.toLowerCase() + "/")) return toast("Pick a folder inside the project");
+      if (a.toLowerCase() !== b.toLowerCase() && !a.toLowerCase().startsWith(b.toLowerCase() + "/")) return toast(t("Pick a folder inside the project"));
       const rel = a.length > b.length ? a.slice(b.length + 1) : "";
       const inside = chat.files().filter((f) => !rel || f.startsWith(rel + "/"));
-      if (!inside.length) return toast("That folder has no files the agent can see");
+      if (!inside.length) return toast(t("That folder has no files the agent can see"));
       for (const f of inside.slice(0, 20)) chat.attach(f);
-      if (inside.length > 20) toast(`Attached the first 20 of ${inside.length} files; type @ for others`);
+      if (inside.length > 20) toast(t("Attached the first 20 of {n} files; type @ for others", { n: inside.length }));
     } catch (e) {
-      toast(e instanceof Error ? e.message : String(e));
+      toast(errText(e));
+    }
+  }
+
+  const imgBlock = () => {
+    const c = cur();
+    return imageBlock(chat.images().length, c ? { kind: c.provider.kind, id: c.model.id } : null, runModels().length >= 2);
+  };
+  const tooMany = () => toast(t("Up to {n} images per message", { n: imageRoom(0) }));
+
+  /** + › Attach an image: the open dialog, any folder, several at once. */
+  async function attachImage() {
+    setMenu(null);
+    try {
+      const { open } = await import("@tauri-apps/plugin-dialog");
+      const r = await open({ directory: false, multiple: true, title: t("Attach an image"), filters: [{ name: t("Images"), extensions: IMAGE_EXTS }] });
+      const paths = r === null ? [] : Array.isArray(r) ? r : [r];
+      if (!paths.length) return;
+      const room = imageRoom(chat.images().length);
+      if (paths.length > room) tooMany();
+      for (const p of paths.slice(0, room)) chat.addImage(await imageApi.import(chat.sid, p));
+      ta?.focus();
+    } catch (e) {
+      toast(t(errText(e)));
+    }
+  }
+
+  /** An image pasted into the message box; text pastes go through as usual. */
+  async function onPaste(e: ClipboardEvent) {
+    const files = [...(e.clipboardData?.items ?? [])].filter((i) => i.kind === "file" && i.type.startsWith("image/")).flatMap((i) => i.getAsFile() ?? []);
+    // Office apps put text and a picture of it on the clipboard: the text wins.
+    if (!files.length || e.clipboardData?.getData("text/plain")) return;
+    e.preventDefault();
+    const room = imageRoom(chat.images().length);
+    if (files.length > room) tooMany();
+    for (const f of files.slice(0, room)) {
+      const bad = imageProblem(f.type, f.size);
+      if (bad) {
+        toast(t(bad));
+        continue;
+      }
+      try {
+        chat.addImage(await imageApi.paste(chat.sid, f.name || "pasted image.png", await fileBase64(f)));
+      } catch (err) {
+        toast(t(errText(err)));
+      }
     }
   }
 
   async function attachFile() {
     setMenu(null);
     const root = app.ws.project()?.root;
-    if (!root) return toast("Open a folder first");
+    if (!root) return toast(t("Open a folder first"));
     try {
       const { open } = await import("@tauri-apps/plugin-dialog");
-      const r = await open({ directory: false, multiple: false, defaultPath: root, title: "Attach a file from the project" });
+      const r = await open({ directory: false, multiple: false, defaultPath: root, title: t("Attach a file from the project") });
       if (typeof r !== "string") return;
       const norm = (s: string) => s.replace(/\\/g, "/").replace(/\/+$/, "");
       const a = norm(r);
       const b = norm(root);
-      if (!a.toLowerCase().startsWith(b.toLowerCase() + "/")) return toast("Pick a file inside the project folder");
+      if (!a.toLowerCase().startsWith(b.toLowerCase() + "/")) return toast(t("Pick a file inside the project folder"));
       chat.attach(a.slice(b.length + 1));
     } catch (e) {
-      toast(e instanceof Error ? e.message : String(e));
+      toast(errText(e));
     }
   }
 
-  const PLUS: { k: string; label: string; hint: string; later?: string }[] = [
+  // English labels (i18n keys), shown with t().
+  const PLUS: { k: string; label: string; hint: string }[] = [
     { k: "file", label: "Attach a file…", hint: "or type @" },
-    { k: "image", label: "Attach an image", hint: "", later: "M5" },
+    { k: "image", label: "Attach an image…", hint: "or paste one" },
     { k: "folder", label: "Attach a folder…", hint: "its files, up to 20" },
     { k: "runs", label: "Run on several models…", hint: "2 to 5, side by side" },
     { k: "goal", label: "Set a goal…", hint: "keeps going until it is met" },
@@ -277,42 +356,64 @@ export function Composer(props: { app: AppState; chat: Chat }): JSX.Element {
       <div class="qd" aria-live="polite">
         <For each={chat.attached()}>
           {(p) => (
-            <button type="button" class="chip att" aria-label={`remove ${p}`} title="remove" onClick={() => chat.detach(p)}>
+            <button type="button" class="chip att" aria-label={t("remove {name}", { name: p })} data-tip={t("remove")} onClick={() => chat.detach(p)}>
               <Icon name="clip" size={12} />
               {p} <span class="k">×</span>
             </button>
           )}
         </For>
+        <For each={chat.images()}>
+          {(im) => (
+            <span class="chip att xchip imgchip" data-tip={im.name}>
+              <img class="xthumb" src={im.url} alt="" />
+              <span class="xl">{im.name}</span>
+              <button type="button" class="k" aria-label={t("remove {name}", { name: im.name })} onClick={() => chat.removeImage(im.file)}>
+                ×
+              </button>
+            </span>
+          )}
+        </For>
+        <Show when={imgBlock() === "model"}>
+          <div class="imgnote" role="status">
+            <span>{t("{model} does not take images. Pick a model that does, or take the images off.", { model: cur()?.model.name ?? "" })}</span>
+            <button type="button" class="lnk2" onClick={() => setMenu("model")}>
+              {t("pick a model")}
+            </button>
+            <button type="button" class="lnk2" onClick={() => chat.images().forEach((im) => chat.removeImage(im.file))}>
+              {t("take the images off")}
+            </button>
+          </div>
+        </Show>
         <For each={chat.extras()}>
           {(x) => (
-            <span class="chip att xchip" title={x.text}>
+            <span class="chip att xchip" data-tip={x.text}>
               <Show when={x.image}>
                 <ExtraThumb file={x.image!} read={(f) => props.app.browser.shotRead(f)} />
               </Show>
               <span class="xl">{x.label}</span>
-              <button type="button" class="k" aria-label={`remove ${x.label}`} onClick={() => chat.removeExtra(x.id)}>
+              <button type="button" class="k" aria-label={t("remove {name}", { name: x.label })} onClick={() => chat.removeExtra(x.id)}>
                 ×
               </button>
             </span>
           )}
         </For>
         <Show when={runModels().length}>
-          <span class="chip rchip" title={runLabel()}>
-            <button type="button" class="qt" aria-label="change the models" onClick={() => setMenu("runs")}>
-              {runModels().length} models · {runLabel()}
+          <span class="chip rchip" data-tip={runLabel()}>
+            <button type="button" class="qt" aria-label={t("change the models")} onClick={() => setMenu("runs")}>
+              {t("{n} models · {models}", { n: runModels().length, models: runLabel() })}
             </button>
-            <button type="button" class="k" aria-label="back to a single run" onClick={() => setRunModels([])}>
+            <button type="button" class="k" aria-label={t("back to a single run")} onClick={() => setRunModels([])}>
               ×
             </button>
           </span>
         </Show>
         <Show when={chat.goal() && chat.goal()!.state !== "met"}>
-          <span class="chip gchip" title={chat.goal()!.text}>
-            <button type="button" class="qt" aria-label="edit the goal" onClick={() => (setGoalText(chat.goal()!.text), setMenu("goal"))}>
-              goal · {chipText(chat.goal()!.text)} · {chat.goal()!.turns}/{chat.goal()!.limit}
-              {chat.goal()!.state === "stopped" ? " · paused" : chat.goal()!.state === "limit" ? " · at the limit" : ""}
+          <span class="chip gchip" data-tip={chat.goal()!.text}>
+            <button type="button" class="qt" aria-label={t("edit the goal")} onClick={openGoal}>
+              {t("goal {turns}/{limit}", { turns: String(chat.goal()!.turns), limit: String(chat.goal()!.limit) })}
+              {chat.goal()!.state === "stopped" ? ` · ${t("paused")}` : chat.goal()!.state === "limit" ? ` · ${t("at the limit")}` : ""} · {chat.goal()!.text}
             </button>
-            <button type="button" class="k" aria-label="clear the goal" onClick={() => chat.clearGoal()}>
+            <button type="button" class="k" aria-label={t("clear the goal")} onClick={() => chat.clearGoal()}>
               ×
             </button>
           </span>
@@ -322,11 +423,11 @@ export function Composer(props: { app: AppState; chat: Chat }): JSX.Element {
             <Show
               when={editing() === q.id}
               fallback={
-                <span class="chip qchip" title={q.text}>
-                  <button type="button" class="qt" aria-label="edit queued message" onClick={() => setEditing(q.id)}>
-                    queued: {chipText(q.text)}
+                <span class="chip qchip" data-tip={q.text}>
+                  <button type="button" class="qt" aria-label={t("edit queued message")} onClick={() => setEditing(q.id)}>
+                    {t("queued: {text}", { text: chipText(q.text) })}
                   </button>
-                  <button type="button" class="k" aria-label="remove queued message" onClick={() => chat.removeQueued(q.id)}>
+                  <button type="button" class="k" aria-label={t("remove queued message")} onClick={() => chat.removeQueued(q.id)}>
                     ×
                   </button>
                 </span>
@@ -335,7 +436,7 @@ export function Composer(props: { app: AppState; chat: Chat }): JSX.Element {
               <input
                 class="sin qedit"
                 value={q.text}
-                aria-label="edit queued message"
+                aria-label={t("edit queued message")}
                 ref={(el) => queueMicrotask(() => el.focus())}
                 onKeyDown={(e) => {
                   if (e.key === "Enter") {
@@ -366,13 +467,13 @@ export function Composer(props: { app: AppState; chat: Chat }): JSX.Element {
         }}
       >
         <Show when={showSug()}>
-          <div class="slash on" role="listbox" aria-label="suggestions">
+          <div class="slash on" role="listbox" aria-label={t("suggestions")}>
             <For each={suggestions()}>
               {(s, i) => (
                 <button
                   type="button"
                   class="si"
-                  classList={{ sel: i() === sel(), later: !!s.later }}
+                  classList={{ sel: i() === sel() }}
                   role="option"
                   aria-selected={i() === sel()}
                   onMouseDown={(e) => {
@@ -383,7 +484,6 @@ export function Composer(props: { app: AppState; chat: Chat }): JSX.Element {
                   <b>{s.label}</b>
                   <span>
                     {s.desc}
-                    {s.later ? ` · arrives in ${s.later}` : ""}
                   </span>
                 </button>
               )}
@@ -391,17 +491,19 @@ export function Composer(props: { app: AppState; chat: Chat }): JSX.Element {
           </div>
         </Show>
         <label class="sr" for="q">
-          Message NovaCode
+          {t("Message NovaCode")}
         </label>
         <textarea
           id="q"
+          spellcheck={true}
+          aria-label={t("Message to the agent")}
           ref={(el) => {
             ta = el;
             el.value = chat.draft();
             requestAnimationFrame(autosize);
           }}
           rows="1"
-          placeholder={running() ? "Queue a follow-up, or esc to stop" : "Ask NovaCode to build, fix, or explain something"}
+          placeholder={running() ? t("Queue a follow-up, or esc to stop") : t("Ask NovaCode to build, fix, or explain something")}
           onInput={(e) => {
             setText(e.currentTarget.value);
             setCaret(e.currentTarget.selectionStart ?? 0);
@@ -412,26 +514,27 @@ export function Composer(props: { app: AppState; chat: Chat }): JSX.Element {
           onKeyUp={(e) => setCaret(e.currentTarget.selectionStart ?? 0)}
           onClick={(e) => setCaret(e.currentTarget.selectionStart ?? 0)}
           onKeyDown={onKey}
+          onPaste={(e) => void onPaste(e)}
           onBlur={() => setTimeout(() => setDismissed(text()), 150)}
           onFocus={() => setDismissed("")}
         />
         <Show when={err()}>
           <div class="cerr on" role="alert">
             <Show when={err() === "connect"} fallback={err()}>
-              Connect a model provider first.{" "}
+              {t("Connect a model provider first.")}{" "}
               <button type="button" class="lnk2" onClick={() => app.actions.openSettings("providers")}>
-                Open Providers
+                {t("Open Providers")}
               </button>
             </Show>
           </div>
         </Show>
         <div class="chips">
-          <button type="button" class="cbtn" ref={(el) => (anchors.plus = el)} aria-label="attach and more" title="attach files" aria-haspopup="true" aria-expanded={menu() === "plus"} onClick={() => toggleMenu("plus")}>
+          <button type="button" class="cbtn" ref={(el) => (anchors.plus = el)} aria-label={t("attach and more")} data-tip={t("attach files")} aria-haspopup="true" aria-expanded={menu() === "plus"} onClick={() => toggleMenu("plus")}>
             <Icon name="plus" />
           </button>
-          <button type="button" class="csel" ref={(el) => (anchors.agent = el)} aria-haspopup="true" aria-expanded={menu() === "agent"} aria-label="agent and approvals" title="agent role and approvals" onClick={() => toggleMenu("agent")}>
+          <button type="button" class="csel" ref={(el) => (anchors.agent = el)} aria-haspopup="true" aria-expanded={menu() === "agent"} data-chip="agent" data-tip={t("agent role {role} · approvals {approvals}", { role: roleLabel(), approvals: t(agent().approvals) })} onClick={() => toggleMenu("agent")}>
             <span>
-              {role()?.name ?? "Build"} · {agent().approvals}
+              {roleLabel()} · {t(agent().approvals)}
             </span>
             <Icon name="chev" size={12} />
           </button>
@@ -439,9 +542,13 @@ export function Composer(props: { app: AppState; chat: Chat }): JSX.Element {
             type="button"
             class="ctx"
             ref={(el) => (anchors.ctx = el)}
+            aria-label={t("context used: {pct}%", { pct: pct() })}
             aria-haspopup="dialog"
             aria-expanded={menu() === "ctx"}
-            title={chat.thread().usage ? `context: ${pct()}% of ${fmtWindow(chat.thread().usage!.window)} tokens used · auto-compacts at ${Math.round(agent().compactAt * 100)}%` : "context used: nothing yet"}
+            data-tip={
+              (chat.thread().usage ? t("context: {pct}% of {window} tokens used · auto-compacts at {at}%", { pct: pct(), window: fmtWindow(chat.thread().usage!.window), at: Math.round(agent().compactAt * 100) }) : t("context used: nothing yet")) +
+              (assumed() ? " · " + t("size not reported, so NovaCode assumes {window}", { window: fmtWindow(windowOf(cur()!.provider, cur()!.model)) }) : "")
+            }
             onClick={() => toggleMenu("ctx")}
           >
             <svg class="ring" width="18" height="18" viewBox="0 0 18 18" aria-hidden="true">
@@ -460,30 +567,30 @@ export function Composer(props: { app: AppState; chat: Chat }): JSX.Element {
                 style={{ transition: "stroke-dashoffset .6s var(--ease)" }}
               />
             </svg>
-            <span style={{ color: pct() >= 90 ? "var(--del)" : undefined }}>{pct()}%</span>
+            <span style={{ color: pct() >= 90 ? "var(--del)" : undefined }}>{t("{n}%", { n: pct() })}</span>
           </button>
-          <button type="button" class="csel" ref={(el) => (anchors.model = el)} aria-haspopup="true" aria-expanded={menu() === "model"} aria-label="model and effort" onClick={() => toggleMenu("model")}>
-            <span>{cur()?.model.name ?? "no model"}</span>
-            <span class="k">{agent().effort}</span>
+          <button type="button" class="csel" ref={(el) => (anchors.model = el)} aria-haspopup="true" aria-expanded={menu() === "model"} data-chip="model" data-tip={t("model {model} · effort {effort}", { model: cur()?.model.name ?? t("none"), effort: t(agent().effort) })} onClick={() => toggleMenu("model")}>
+            <span>{cur()?.model.name ?? t("no model")}</span>
+            <span class="k">{t(agent().effort)}</span>
             <Icon name="chev" size={12} />
           </button>
           <Show when={running()}>
-            <button type="button" class="cbtn stop" aria-label="stop the run" title="stop (esc)" onClick={() => void chat.interrupt()}>
+            <button type="button" class="cbtn stop" aria-label={t("stop the run")} data-tip={t("stop (esc)")} onClick={() => void chat.interrupt()}>
               <Icon name="stop" size={14} />
             </button>
           </Show>
-          <button type="submit" class="send" aria-label={running() ? "send as a follow-up" : "send"} title={running() ? "queue as a follow-up (runs after this one)" : "send (enter)"}>
+          <button type="submit" class="send" aria-label={running() ? t("send as a follow-up") : t("send")} data-tip={running() ? t("queue as a follow-up (runs after this one)") : t("send (enter)")}>
             <Icon name="send" />
           </button>
         </div>
       </form>
 
       <Show when={menu() === "runs"}>
-        <div class="pop rpop" ref={position("runs")} role="dialog" aria-label="run on several models">
-          <div class="h">run on several models</div>
-          <div class="d">Pick 2 to 5. Each runs the next message in its own worktree and branch; you compare and keep one.</div>
+        <div class="pop rpop" ref={position("runs")} role="dialog" aria-label={t("run on several models")}>
+          <div class="h">{t("run on several models")}</div>
+          <div class="d">{t("Pick 2 to 5. Each runs the next message in its own worktree and branch; you compare and keep one.")}</div>
           <div class="mlist">
-            <For each={allModels()} fallback={<span class="d">Connect a provider first.</span>}>
+            <For each={allModels()} fallback={<span class="d">{t("Connect a provider first.")}</span>}>
               {(m) => {
                 const on = () => runModels().some((r) => r.provider === m.ref.provider && r.id === m.ref.id);
                 return (
@@ -494,7 +601,10 @@ export function Composer(props: { app: AppState; chat: Chat }): JSX.Element {
                       disabled={!on() && runModels().length >= 5}
                       onChange={() => setRunModels(on() ? runModels().filter((r) => !(r.provider === m.ref.provider && r.id === m.ref.id)) : [...runModels(), m.ref])}
                     />
-                    {m.label} <span class="k">{m.provider}</span>
+                    {m.label}
+                    <Show when={providerHint(m.provider, m.label)}>
+                      <span class="k">{m.provider}</span>
+                    </Show>
                   </label>
                 );
               }}
@@ -509,42 +619,42 @@ export function Composer(props: { app: AppState; chat: Chat }): JSX.Element {
                 ta.focus();
               }}
             >
-              {runModels().length < 2 ? "pick at least 2" : `use ${runModels().length} models`}
+              {runModels().length < 2 ? t("pick at least 2") : t("use {n} models", { n: runModels().length })}
             </button>
             <button class="btn" onClick={() => (setRunModels([]), setMenu(null))}>
-              single run
+              {t("single run")}
             </button>
           </div>
         </div>
       </Show>
 
       <Show when={menu() === "goal"}>
-        <div class="pop gpop" ref={position("goal")} role="dialog" aria-label="set a goal">
-          <div class="h">session goal</div>
-          <div class="d">After each turn the agent checks the goal and keeps going until it is met, the turn limit is hit, or you stop it.</div>
-          <textarea class="sin" aria-label="goal" placeholder="e.g. all tests pass and login is rate limited" value={goalText()} onInput={(e) => setGoalText(e.currentTarget.value)} ref={(el) => queueMicrotask(() => el.focus())} />
+        <div class="pop gpop" ref={position("goal")} role="dialog" aria-label={t("set a goal")}>
+          <div class="h">{t("session goal")}</div>
+          <div class="d">{t("After each turn the agent checks the goal and keeps going until it is met, the turn limit is hit, or you stop it.")}</div>
+          <textarea class="sin" aria-label={t("goal")} placeholder={t("e.g. all tests pass and login is rate limited")} value={goalText()} onInput={(e) => setGoalText(e.currentTarget.value)} ref={(el) => queueMicrotask(() => el.focus())} />
           <div class="row">
-            <span class="d">turn limit</span>
-            <input class="sin" aria-label="turn limit" style={{ width: "60px" }} value={goalLimit()} onInput={(e) => setGoalLimit(e.currentTarget.value)} />
+            <span class="d">{t("turn limit")}</span>
+            <input class="sin" aria-label={t("turn limit")} style={{ width: "60px" }} value={goalLimit()} onInput={(e) => setGoalLimit(e.currentTarget.value)} />
             <span style={{ flex: "1" }} />
             <button
               class="btn pri"
               onClick={() => {
                 const n = Math.round(Number(goalLimit()));
-                if (!goalText().trim()) return toast("Describe the goal first");
-                if (!Number.isFinite(n) || n < 1 || n > 100) return toast("Turn limit: 1 to 100");
+                if (!goalText().trim()) return toast(t("Describe the goal first"));
+                if (!Number.isFinite(n) || n < 1 || n > 100) return toast(t("Turn limit: 1 to 100"));
                 chat.startGoal(goalText(), n);
                 setMenu(null);
                 if (!chat.thread().running && !text().trim() && chat.thread().items.length) void chat.send("Work toward the session goal.");
-                else toast("Goal set. It starts with your next message");
+                else toast(t("Goal set. It starts with your next message"));
                 ta.focus();
               }}
             >
-              set goal
+              {t("set goal")}
             </button>
             <Show when={chat.goal()}>
               <button class="btn" onClick={() => (chat.clearGoal(), setMenu(null))}>
-                clear
+                {t("clear")}
               </button>
             </Show>
           </div>
@@ -552,12 +662,12 @@ export function Composer(props: { app: AppState; chat: Chat }): JSX.Element {
       </Show>
 
       <Show when={menu() === "plus"}>
-        <div class="pop menu" ref={position("plus")} role="menu" aria-label="attach and more">
+        <div class="pop menu" ref={position("plus")} role="menu" aria-label={t("attach and more")}>
           <For each={PLUS}>
             {(it) => (
-              <button class="it2" role="menuitem" disabled={!!it.later} onClick={() => (it.k === "file" ? void attachFile() : it.k === "folder" ? void attachFolder() : it.k === "runs" ? setMenu("runs") : it.k === "goal" ? (setGoalText(chat.goal()?.text ?? ""), setMenu("goal")) : undefined)}>
-                {it.label}
-                <span class="k">{it.later ? `arrives in ${it.later}` : it.hint}</span>
+              <button class="it2" role="menuitem" onClick={() => (it.k === "file" ? void attachFile() : it.k === "image" ? void attachImage() : it.k === "folder" ? void attachFolder() : it.k === "runs" ? setMenu("runs") : it.k === "goal" ? openGoal() : undefined)}>
+                {t(it.label)}
+                <span class="k">{it.hint ? t(it.hint) : ""}</span>
               </button>
             )}
           </For>
@@ -571,17 +681,17 @@ export function Composer(props: { app: AppState; chat: Chat }): JSX.Element {
               setMenu(null);
             }}
           >
-            No memory in this session
-            <span class="k">{app.sessions.meta(chat.sid)?.noMemory ? "on: memory is not read or saved" : "off"}</span>
+            {t("No memory in this session")}
+            <span class="k">{app.sessions.meta(chat.sid)?.noMemory ? t("on: memory is not read or saved") : t("off")}</span>
           </button>
           <hr />
-          <div class="h">type / for commands, @ for files</div>
+          <div class="h">{t("type / for commands, @ for files")}</div>
         </div>
       </Show>
 
       <Show when={menu() === "agent"}>
-        <div class="pop menu" ref={position("agent")} role="menu" aria-label="agent and approvals">
-          <div class="h">agent</div>
+        <div class="pop menu" ref={position("agent")} role="menu" aria-label={t("agent and approvals")}>
+          <div class="h">{t("agent")}</div>
           <For each={app.power.roles()}>
             {(r) => (
               <button
@@ -591,19 +701,20 @@ export function Composer(props: { app: AppState; chat: Chat }): JSX.Element {
                 onClick={() => {
                   app.sessions.setRole(chat.sid, r.id);
                   setMenu(null);
-                  toast(`${r.name}: ${r.desc || "custom role"}`);
+                  toast(`${r.builtin ? t(r.name) : r.name}: ${r.desc ? t(r.desc) : t("custom role")}`);
                 }}
               >
-                {r.name}
-                <span class="k">{r.desc || "custom role"}</span>
+                {r.builtin ? t(r.name) : r.name}
+                <span class="k">{r.desc ? t(r.desc) : t("custom role")}</span>
               </button>
             )}
           </For>
           <button class="it2" role="menuitem" onClick={() => (setMenu(null), app.actions.openSettings("agents"))}>
-            Edit roles…<span class="k">Settings › Agents</span>
+            {t("Edit roles…")}
+            <span class="k">{t("Settings › Agents")}</span>
           </button>
           <hr />
-          <div class="h">approvals</div>
+          <div class="h">{t("approvals")}</div>
           <For each={[...APPROVALS]}>
             {(m) => (
               <button
@@ -615,8 +726,8 @@ export function Composer(props: { app: AppState; chat: Chat }): JSX.Element {
                   setMenu(null);
                 }}
               >
-                {cap(m)}
-                <span class="k">{APPROVAL_DESC[m]}</span>
+                {t(APPROVAL_NAME[m])}
+                <span class="k">{t(APPROVAL_DESC[m])}</span>
               </button>
             )}
           </For>
@@ -624,12 +735,12 @@ export function Composer(props: { app: AppState; chat: Chat }): JSX.Element {
       </Show>
 
       <Show when={menu() === "model"}>
-        <div class="pop mpop" ref={position("model", true)} role="menu" aria-label="model">
-          <div class="h">model</div>
+        <div class="pop mpop" ref={position("model", true)} role="menu" aria-label={t("model")}>
+          <div class="h">{t("model")}</div>
           <input
             class="sin"
-            placeholder="Search models"
-            aria-label="search models"
+            placeholder={t("Search models")}
+            aria-label={t("search models")}
             autocomplete="off"
             value={mq()}
             ref={(el) => queueMicrotask(() => el.focus())}
@@ -649,9 +760,9 @@ export function Composer(props: { app: AppState; chat: Chat }): JSX.Element {
               each={modelGroups()}
               fallback={
                 <div class="h">
-                  {agent().providers.length ? "No model matches." : "No providers yet."}{" "}
+                  {agent().providers.length ? t("No model matches.") : t("No providers yet.")}{" "}
                   <button class="lnk2" onClick={() => (setMenu(null), app.actions.openSettings("providers"))}>
-                    Connect providers in settings
+                    {t("Connect providers in settings")}
                   </button>
                 </div>
               }
@@ -671,7 +782,10 @@ export function Composer(props: { app: AppState; chat: Chat }): JSX.Element {
                         }}
                       >
                         <span>
-                          {m.name} <span class="d">{fmtWindow(windowOf(g.p, m))}</span>
+                          {m.name} <span class="d">{reportedWindow(m) === undefined ? t("size not reported") : fmtWindow(reportedWindow(m)!)}</span>
+                          <Show when={isContributor(m.id)}>
+                            <span class="mnote">{t("contributor tier: Meta may use prompts and code for training")}</span>
+                          </Show>
                         </span>
                       </button>
                     )}
@@ -680,12 +794,12 @@ export function Composer(props: { app: AppState; chat: Chat }): JSX.Element {
               )}
             </For>
           </div>
-          <div class="h">effort</div>
-          <div class="effort" role="group" aria-label="effort">
+          <div class="h">{t("effort")}</div>
+          <div class="effort" role="group" aria-label={t("effort")}>
             <For each={[...EFFORTS]}>
               {(e) => (
-                <button aria-pressed={agent().effort === e} title={EFFORT_TIP[e]} onClick={() => chat.setEffort(e)}>
-                  {e}
+                <button aria-pressed={agent().effort === e} data-tip={t(EFFORT_TIP[e])} onClick={() => chat.setEffort(e)}>
+                  {t(e)}
                 </button>
               )}
             </For>
@@ -694,25 +808,26 @@ export function Composer(props: { app: AppState; chat: Chat }): JSX.Element {
       </Show>
 
       <Show when={menu() === "ctx"}>
-        <div class="pop menu cbrk" ref={position("ctx", true)} role="dialog" aria-label="context">
+        <div class="pop menu cbrk" ref={position("ctx", true)} role="dialog" aria-label={t("context")}>
           <Show
             when={chat.thread().usage}
-            fallback={<div class="h">No context used yet. It fills as the agent reads files and talks.</div>}
+            fallback={<div class="h">{t("No context used yet. It fills as the agent reads files and talks.")}</div>}
           >
             {(u) => (
               <>
-                <div class="h">
-                  context · {pct()}% of {fmtWindow(u().window)} used
-                </div>
+                <div class="h">{t("context · {pct}% of {window} used", { pct: pct(), window: fmtWindow(u().window) })}</div>
+                <Show when={assumed()}>
+                  <div class="d">{t("The provider does not report this model's window, so NovaCode assumes {window} and compacts early.", { window: fmtWindow(u().window) })}</div>
+                </Show>
                 <div class="cr2">
-                  <span class="lb">in the context now</span>
+                  <span class="lb">{t("in the context now")}</span>
                   <span class="bb">{"█".repeat(Math.max(1, Math.round((pct() / 100) * 24)))}</span>
                   <span class="v">{fmtTokens(u().context)}</span>
                 </div>
                 <div class="cr2">
-                  <span class="lb">auto-compacts at</span>
+                  <span class="lb">{t("auto-compacts at")}</span>
                   <span class="bb rest">{"░".repeat(Math.round(agent().compactAt * 24))}</span>
-                  <span class="v">{Math.round(agent().compactAt * 100)}%</span>
+                  <span class="v">{t("{n}%", { n: Math.round(agent().compactAt * 100) })}</span>
                 </div>
               </>
             )}
@@ -725,7 +840,7 @@ export function Composer(props: { app: AppState; chat: Chat }): JSX.Element {
                 void chat.compact();
               }}
             >
-              compact now
+              {t("compact now")}
             </button>
             <button
               class="btn"
@@ -734,7 +849,7 @@ export function Composer(props: { app: AppState; chat: Chat }): JSX.Element {
                 void chat.clear();
               }}
             >
-              new conversation
+              {t("new conversation")}
             </button>
           </div>
         </div>

@@ -1,13 +1,6 @@
-//! GitHub's REST API for review and ship: sign-in (OAuth device flow or a
-//! fine-grained token), pull requests, check runs and their logs, review
-//! comments, merge and branch deletion.
-//!
-//! The token lives in the OS keychain under the API base URL it was saved for
-//! (`secrets::github_account`) and is only ever sent to that base. It never
-//! reaches the UI: the UI names the API base and gets results back. Every
-//! error and log text passes through `redact` first. NovaCode never reads gh,
-//! git-credential-manager or any other tool's stored login, or tokens from
-//! environment variables.
+//! GitHub REST API: sign-in, pull requests, checks, review comments, merge. The token is
+//! kept in the keychain per API base, sent only to that base and never to the UI; error
+//! and log text is redacted. Other tools' stored logins and token env vars are never read.
 
 use reqwest::{Method, StatusCode, Url};
 use serde::Serialize;
@@ -107,7 +100,6 @@ fn repo_path(owner: &str, repo: &str) -> Result<String, String> {
     Ok(format!("/repos/{}/{}", seg(owner)?, seg(repo)?))
 }
 
-// ── sign-in ──────────────────────────────────────────────────
 
 #[derive(Serialize)]
 pub struct Connected {
@@ -260,7 +252,6 @@ pub fn gh_device_cancel(flow: State<'_, DeviceFlow>) {
     *flow.0.lock().unwrap() = None;
 }
 
-// ── pull requests ────────────────────────────────────────────
 
 #[derive(Serialize, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]

@@ -6,9 +6,11 @@ import { createSignal } from "solid-js";
 import { finishDraft, scriptedDraft, type DraftInput, type DraftKind } from "../../sidecar/draftfmt.ts";
 import type { WalkStep } from "../../sidecar/hunks.ts";
 import type { ProviderRef } from "../../sidecar/protocol.ts";
-import { resolveModel, type AgentSettings } from "./agentcfg";
+import { providerRef, resolveModel, type AgentSettings } from "./agentcfg";
 import type { Chat } from "./chat";
 import type { GitSettings } from "./gitcfg";
+import { t, tn } from "./i18n";
+import { errText } from "./errtext";
 import { prLine, type SessionMeta, type SessionPr } from "./sessions";
 import type { BranchInfo, Check, Pr, RemoteRepo, ReviewComment, ShipApi } from "./shipapi";
 import type { Item as ThreadItem } from "./thread";
@@ -67,17 +69,17 @@ export function notPassingText(checks: Check[]): string {
   const st = checks.map(checkState);
   const fail = st.filter((s) => s === "fail").length;
   const run = st.filter((s) => s === "pending").length;
-  if (fail && run) return `${fail} failing, ${run} running`;
-  if (fail) return `${fail} check${fail === 1 ? "" : "s"} failing`;
-  if (run) return `${run} check${run === 1 ? "" : "s"} still running`;
-  return "all checks passed";
+  if (fail && run) return t("{fail} failing, {run} running", { fail, run });
+  if (fail) return tn(fail, "{n} check failing", "{n} checks failing");
+  if (run) return tn(run, "{n} check still running", "{n} checks still running");
+  return t("all checks passed");
 }
 
 export function duration(c: Check, now = Date.now()): string {
-  if (!c.startedAt) return c.status === "queued" ? "queued" : "";
+  if (!c.startedAt) return c.status === "queued" ? t("queued") : "";
   const end = c.completedAt ? Date.parse(c.completedAt) : now;
   const s = Math.max(0, Math.round((end - Date.parse(c.startedAt)) / 1000));
-  return s < 60 ? `${s} s` : `${Math.floor(s / 60)} m ${s % 60} s`;
+  return s < 60 ? t("{s} s", { s }) : t("{m} m {s} s", { m: Math.floor(s / 60), s: s % 60 });
 }
 
 /** The thread as plain text for a pull request's why and testing notes. */
@@ -247,7 +249,7 @@ export function createShip(d: ShipDeps) {
 
   function provider(): { provider: ProviderRef; model: string } | null {
     const r = resolveModel(d.agent());
-    return r ? { provider: { id: r.provider.id, kind: r.provider.kind, baseUrl: r.provider.baseUrl }, model: r.model.id } : null;
+    return r ? { provider: providerRef(r.provider), model: r.model.id } : null;
   }
 
   /** A draft from the session's model; NovaCode's own wording when there is none. */
@@ -268,7 +270,7 @@ export function createShip(d: ShipDeps) {
     if (!s) return;
     await guard("message", async () => {
       const diff = await d.api.fileDiff(s.folder, ".", true);
-      if (!diff.trim()) throw new Error("Stage at least one file.");
+      if (!diff.trim()) throw new Error(t("Stage at least one file."));
       setMessage(await draft("commit", { diff }));
     });
   }
@@ -298,7 +300,7 @@ export function createShip(d: ShipDeps) {
     }
     if (!r) return false;
     setMessage("");
-    d.toast(`Committed ${r.files} file${r.files === 1 ? "" : "s"}: ${r.summary}`);
+    d.toast(tn(r.files, "Committed {n} file: {summary}", "Committed {n} files: {summary}", { summary: r.summary }));
     await d.refreshStatus();
     setBranch(await d.api.branchInfo(s.folder, cmp()).catch(() => branch()));
     return true;
@@ -311,7 +313,7 @@ export function createShip(d: ShipDeps) {
     const out = await guard("push", () => d.api.push(s.folder, d.git().remote, b.branch!, login() ? api() : null));
     if (out === undefined) return false;
     setPushOut(out);
-    d.toast(`Pushed to ${d.git().remote}/${b.branch}`);
+    d.toast(t("Pushed to {remote}/{branch}", { remote: d.git().remote, branch: b.branch }));
     setBranch(await d.api.branchInfo(s.folder, cmp()).catch(() => b));
     if (pr()) {
       await refreshPr();
@@ -342,7 +344,7 @@ export function createShip(d: ShipDeps) {
     setPr(made);
     setPrDraft(null);
     d.patchMeta(s.id, { pr: summarize(made, [], r.owner, r.name) });
-    d.toast(`Pull request #${made.number} opened${made.draft ? " as a draft" : ""}`);
+    d.toast(made.draft ? t("Pull request #{n} opened as a draft", { n: String(made.number) }) : t("Pull request #{n} opened", { n: String(made.number) }));
     await refreshPr();
     kick();
     return true;
@@ -352,9 +354,9 @@ export function createShip(d: ShipDeps) {
     const r = remote();
     if (logs()[c.id] !== undefined) return logs()[c.id];
     if (!r?.owner || !r.name) return "";
-    const t = await d.api.checkLog(api(), r.owner, r.name, c.id).catch((e) => `Could not read the log: ${e instanceof Error ? e.message : e}`);
-    setLogs({ ...logs(), [c.id]: t });
-    return t;
+    const text = await d.api.checkLog(api(), r.owner, r.name, c.id).catch((e) => `Could not read the log: ${e instanceof Error ? e.message : e}`); // also goes to the agent: English
+    setLogs({ ...logs(), [c.id]: text });
+    return text;
   }
 
   async function sendCheck(c: Check) {
@@ -363,7 +365,7 @@ export function createShip(d: ShipDeps) {
     if (!s || !p) return;
     const log = await logOf(c);
     await d.chatOf(s.id)?.send(checkFollowUp(c, p.number, log));
-    d.toast(`Sent the ${c.name} check to the agent`);
+    d.toast(t("Sent the {name} check to the agent", { name: c.name }));
   }
 
   async function sendComment(c: ReviewComment) {
@@ -371,7 +373,7 @@ export function createShip(d: ShipDeps) {
     const p = pr();
     if (!s || !p) return;
     await d.chatOf(s.id)?.send(commentFollowUp(c, p.number));
-    d.toast("Sent the review comment to the agent");
+    d.toast(t("Sent the review comment to the agent"));
   }
 
   /**
@@ -390,14 +392,14 @@ export function createShip(d: ShipDeps) {
     if (notPassing.length && !confirmed) return "confirm";
     const res = await guard("merge", () => d.api.merge(api(), r.owner!, r.name!, p.number, d.git().mergeMethod, p.headSha));
     if (!res?.merged) {
-      if (res) setError(res.message || "GitHub did not merge the pull request.");
+      if (res) setError(res.message || t("GitHub did not merge the pull request."));
       return false;
     }
     stopPolling();
     const merged = { ...p, merged: true, state: "closed" };
     setPr(merged);
     d.patchMeta(s.id, { pr: { ...summarize(merged, checks(), r.owner, r.name) }, last: "done", note: `merged #${p.number}` });
-    d.toast(`Merged #${p.number} into ${p.baseRef || base()}`);
+    d.toast(t("Merged #{n} into {base}", { n: String(p.number), base: p.baseRef || base() }));
     if (d.git().cleanupAfterMerge) await cleanup(p);
     return true;
   }
@@ -409,7 +411,7 @@ export function createShip(d: ShipDeps) {
     try {
       await d.api.deleteRemoteBranch(api(), r.owner, r.name, p.headRef);
     } catch (e) {
-      d.toast(`The remote branch was kept: ${e instanceof Error ? e.message : e}`);
+      d.toast(t("The remote branch was kept: {error}", { error: errText(e) }));
     }
     if (s.worktree) await d.retire(s.id, p.headSha);
   }
@@ -419,9 +421,9 @@ export function createShip(d: ShipDeps) {
     if (!s) return;
     await guard("walk", async () => {
       const diff = await d.api.rangeDiff(s.folder, cmp(), true);
-      if (!diff.trim()) throw new Error("Nothing to walk through in this session yet.");
+      if (!diff.trim()) throw new Error(t("Nothing to walk through in this session yet."));
       const steps = JSON.parse(await draft("walkthrough", { diff })) as WalkStep[];
-      if (!steps.length) throw new Error("The agent could not point at the changes. Try again.");
+      if (!steps.length) throw new Error(t("The agent could not point at the changes. Try again."));
       setWalk({ steps, i: 0 });
       await go(0);
     });

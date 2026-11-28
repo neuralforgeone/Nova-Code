@@ -1,4 +1,4 @@
-// M3 sidecar pieces: memory store and redaction, environments (with fake
+// Sidecar pieces: memory store and redaction, environments (with fake
 // exec for containers and SSH), project approvals, and /remember.
 
 import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
@@ -14,7 +14,7 @@ import { Session } from "./session.ts";
 
 let dirs: string[] = [];
 const tmp = () => {
-  const d = mkdtempSync(path.join(tmpdir(), "nova-m3-"));
+  const d = mkdtempSync(path.join(tmpdir(), "nova-sess-"));
   dirs.push(d);
   return d;
 };

@@ -26,7 +26,7 @@
 .hk .hl .a{color:var(--add);background:var(--addbg)}
 .hk .hl .d{color:var(--del);background:var(--delbg)}
 .hk .hl .c{color:var(--mid)}
-.hk .hl .more{color:var(--faint);font-style:italic}
+.hk .hl .more{color:var(--dim);font-style:italic}
 
 /* Pull request card */
 .prc{margin:10px 8px;padding:10px 12px;border:1px solid var(--line);border-radius:var(--r2);background:var(--s1);display:flex;flex-direction:column;gap:6px;flex:none}
@@ -55,7 +55,7 @@
 .ck .ckh:hover{color:var(--fg)}
 .ck .ckn{color:var(--fg)}
 .ck .ckd{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--dim);font-size:11.5px}
-.ck .ckt{color:var(--faint);font-size:11px;font-variant-numeric:tabular-nums}
+.ck .ckt{color:var(--dim);font-size:11px;font-variant-numeric:tabular-nums}
 .ck .cklog{margin:0 0 6px;padding:6px 8px;max-height:220px;overflow:auto;background:var(--bg);border:1px solid var(--line);border-radius:var(--r2);font:11px/1.45 var(--ui);color:var(--mid);white-space:pre-wrap;word-break:break-word}
 .ck .ckact{padding:0 0 6px}
 
@@ -82,7 +82,7 @@
 .walk .wbar{color:var(--acc);letter-spacing:2px;white-space:nowrap}
 .walk .wt{font-family:var(--prose);font-size:13.5px;line-height:1.55;margin:4px 0 8px;color:var(--fg)}
 .walk .wa{display:flex;gap:6px;align-items:center}
-.walk .wk{margin-left:auto;color:var(--faint);font-size:10.5px}
+.walk .wk{margin-left:auto;color:var(--dim);font-size:10.5px}
 @keyframes rise{from{opacity:0;transform:translateY(4px)}}
 @media (prefers-reduced-motion: reduce){.walk{animation:none}}
 

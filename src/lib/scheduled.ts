@@ -1,12 +1,12 @@
-// Scheduled tasks (the sidebar's Scheduled page): a prompt that starts as a
-// normal session, tagged "scheduled", on a schedule. Tasks run only while
-// NovaCode runs: there are no OS scheduler entries. A run that came due while
-// the app was closed shows as "missed" with "run now"; it never starts by
-// itself later. One scheduler per app, in the main window.
+// Scheduled tasks: a prompt that starts as a normal session on a schedule. They run
+// only while NovaCode runs (no OS scheduler); a run that came due while it was closed
+// shows as "missed" and never starts by itself. One scheduler, in the main window.
 
 import { createSignal } from "solid-js";
 import { APPROVALS, type Approvals } from "../../sidecar/protocol.ts";
 import type { ModelRef } from "./agentcfg";
+import { fmtDate, lang, locale, t } from "./i18n";
+import { errText } from "./errtext";
 
 export type Schedule =
   | { kind: "once"; at: number }
@@ -35,7 +35,9 @@ export interface Task {
   missed?: number;
 }
 
-const DAYS = ["Sundays", "Mondays", "Tuesdays", "Wednesdays", "Thursdays", "Fridays", "Saturdays"];
+/** "Mondays" for a weekly task, in the UI language. */
+const daysWord = (d: number): string =>
+  [t("Sundays"), t("Mondays"), t("Tuesdays"), t("Wednesdays"), t("Thursdays"), t("Fridays"), t("Saturdays")][d] ?? t("Mondays");
 const TIME = /^([01]?\d|2[0-3]):([0-5]\d)$/;
 
 export const validTime = (t: string) => TIME.test(t.trim());
@@ -44,7 +46,7 @@ const hm = (t: string): [number, number] => {
   return m ? [+m[1], +m[2]] : [9, 0];
 };
 
-// ---- cron: minute hour day-of-month month day-of-week ----
+// Cron fields: minute, hour, day of month, month, day of week.
 
 export interface Cron {
   min: Set<number>;
@@ -56,21 +58,31 @@ export interface Cron {
   dowAll: boolean;
 }
 
+/** A cron field's name in the UI language (the English name is compared in code). */
+function fieldWord(name: string): string {
+  if (name === "minute") return t("minute");
+  if (name === "hour") return t("hour");
+  if (name === "day of month") return t("day of month");
+  if (name === "month") return t("month");
+  if (name === "day of week") return t("day of week");
+  return name;
+}
+
 function field(s: string, lo: number, hi: number, name: string): { set: Set<number>; all: boolean } {
   const set = new Set<number>();
   const all = s === "*" || s === "?";
   for (const part of s.split(",")) {
     const m = /^(\*|\?|\d+)(?:-(\d+))?(?:\/(\d+))?$/.exec(part.trim());
-    if (!m) throw new Error(`bad ${name} "${part}"`);
+    if (!m) throw new Error(t("bad {field} \"{part}\"", { field: fieldWord(name), part }));
     const step = m[3] ? +m[3] : 1;
-    if (step < 1) throw new Error(`bad ${name} step`);
+    if (step < 1) throw new Error(t("bad {field} step", { field: fieldWord(name) }));
     let a = m[1] === "*" || m[1] === "?" ? lo : +m[1];
     let b = m[2] ? +m[2] : m[1] === "*" || m[1] === "?" ? hi : m[3] ? hi : a;
     if (name === "day of week") {
       if (a === 7) a = 0;
       if (b === 7 && a !== 0) b = 6;
     }
-    if (a < lo || b > hi || a > b) throw new Error(`${name} out of range: ${part}`);
+    if (a < lo || b > hi || a > b) throw new Error(t("{field} out of range: {part}", { field: fieldWord(name), part }));
     for (let x = a; x <= b; x += step) set.add(x);
     if (name === "day of week" && m[2] && +m[2] === 7) set.add(0);
   }
@@ -80,7 +92,7 @@ function field(s: string, lo: number, hi: number, name: string): { set: Set<numb
 /** Parses a five-field cron expression; throws with what is wrong. */
 export function parseCron(expr: string): Cron {
   const f = expr.trim().split(/\s+/);
-  if (f.length !== 5) throw new Error("A cron schedule has five fields: minute hour day month weekday");
+  if (f.length !== 5) throw new Error(t("A cron schedule has five fields: minute hour day month weekday"));
   const min = field(f[0], 0, 59, "minute");
   const hour = field(f[1], 0, 23, "hour");
   const dom = field(f[2], 1, 31, "day of month");
@@ -154,26 +166,75 @@ export function nextRun(s: Schedule, from: number): number | null {
   return null;
 }
 
+/** Day and month names inside a sentence: lowercase in Turkish ("her pazartesi"), as written in English. */
+const inSentence = (x: string) => (lang() === "en" ? x : x.toLocaleLowerCase(locale()));
+const dayName = (d: number) =>
+  inSentence([t("Sunday"), t("Monday"), t("Tuesday"), t("Wednesday"), t("Thursday"), t("Friday"), t("Saturday")][d] ?? "");
+const monthName = (m: number) =>
+  inSentence(["", t("January"), t("February"), t("March"), t("April"), t("May"), t("June"), t("July"), t("August"), t("September"), t("October"), t("November"), t("December")][m] ?? "");
+const two = (n: number) => String(n).padStart(2, "0");
+const listWords = (xs: string[]) => (xs.length <= 1 ? (xs[0] ?? "") : t("{list} and {last}", { list: xs.slice(0, -1).join(", "), last: xs.at(-1)! }));
+/** 24-hour times in every language ("09:00", never "9:00 AM"). */
+const H23: Intl.DateTimeFormatOptions = { hour: "2-digit", minute: "2-digit", hourCycle: "h23" };
+
+/** A cron schedule in plain words ("every Monday at 09:00"), or why it does not parse. */
+export function cronWords(expr: string): string {
+  let c: Cron;
+  try {
+    c = parseCron(expr);
+  } catch (e) {
+    return t("does not parse: {error}", { error: e instanceof Error ? e.message : String(e) });
+  }
+  const f = expr.trim().split(/\s+/);
+  const mins = [...c.min].sort((a, b) => a - b);
+  const hours = [...c.hour].sort((a, b) => a - b);
+  let time: string;
+  // "every …" times stand alone; "at …" ones get "every day" in front.
+  let alone = true;
+  if (mins.length === 60 && hours.length === 24) time = t("every minute");
+  else if (hours.length === 24 && /^\*\/\d+$/.test(f[0])) time = t("every {n} minutes", { n: f[0].slice(2) });
+  else if (hours.length === 24) time = t("every hour at :{mins}", { mins: listWords(mins.map(two)) });
+  else if (mins.length === 60) time = t("every minute of {hours}", { hours: listWords(hours.map((h) => `${two(h)}:00`)) });
+  else {
+    alone = false;
+    if (mins.length * hours.length <= 6) time = t("at {times}", { times: listWords(hours.flatMap((h) => mins.map((m) => `${two(h)}:${two(m)}`))) });
+    else time = t("at minute {mins} of hours {hours}", { mins: listWords(mins.map(String)), hours: listWords(hours.map(String)) });
+  }
+  const dows = [...c.dow].sort((a, b) => a - b);
+  let day = "";
+  if (!c.dowAll) day = dows.join() === "1,2,3,4,5" ? t("on weekdays") : dows.join() === "0,6" ? t("on weekends") : t("every {days}", { days: listWords(dows.map(dayName)) });
+  if (!c.domAll) {
+    const dom = t("on day {days} of the month", { days: listWords([...c.dom].sort((a, b) => a - b).map(String)) });
+    day = day ? t("{a} or {b}", { a: day, b: dom }) : dom;
+  }
+  if (c.mon.size < 12) {
+    const months = listWords([...c.mon].sort((a, b) => a - b).map(monthName));
+    day = day ? t("{day} in {months}", { day, months }) : t("in {months}", { months });
+  }
+  const out = day ? t("{day} {time}", { day, time }) : alone ? time : t("every day {time}", { time });
+  return out.replace(/^every (\w+day) every/, "every $1,");
+}
+
 export function describe(s: Schedule): string {
-  if (s.kind === "once") return `once, ${new Date(s.at).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}`;
-  if (s.kind === "daily") return `every day ${s.time}`;
-  if (s.kind === "weekdays") return `weekdays ${s.time}`;
-  if (s.kind === "weekly") return `${DAYS[s.day] ?? "Mondays"} ${s.time}`;
-  return `cron ${s.expr}`;
+  if (s.kind === "once") return t("once, {date}", { date: fmtDate(s.at, { day: "numeric", month: "short", ...H23 }) });
+  if (s.kind === "daily") return t("every day {time}", { time: s.time });
+  if (s.kind === "weekdays") return t("weekdays {time}", { time: s.time });
+  if (s.kind === "weekly") return t("{day} {time}", { day: daysWord(s.day), time: s.time });
+  return t("cron {expr} · {words}", { expr: s.expr, words: cronWords(s.expr) });
 }
 
 /** Short local time for "next" and "last": "today 14:00", "Fri 09:00", "28 Nov 02:00". */
-export function when(t: number, now: number): string {
-  const d = new Date(t);
+export function when(at: number, now: number): string {
+  const d = new Date(at);
   const n = new Date(now);
-  const time = d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+  const time = fmtDate(d, H23);
   const day = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
   const diff = Math.round((day(d) - day(n)) / 86_400_000);
-  if (diff === 0) return `today ${time}`;
-  if (diff === 1) return `tomorrow ${time}`;
-  if (diff === -1) return `yesterday ${time}`;
-  if (Math.abs(diff) < 7) return `${d.toLocaleDateString(undefined, { weekday: "short" })} ${time}`;
-  return `${d.toLocaleDateString(undefined, { day: "numeric", month: "short" })} ${time}`;
+  if (diff === 0) return t("today {time}", { time });
+  if (diff === 1) return t("tomorrow {time}", { time });
+  if (diff === -1) return t("yesterday {time}", { time });
+  if (Math.abs(diff) < 7) return t("{day} {time}", { day: fmtDate(d, { weekday: "short" }), time });
+  return t("{day} {time}", { day: fmtDate(d, { day: "numeric", month: "short" }), time });
 }
 
 function restoreSchedule(v: unknown): Schedule | null {
@@ -257,14 +318,14 @@ export function createScheduler(d: SchedulerDeps) {
     );
   }
 
-  async function runTask(t: Task) {
+  async function runTask(task: Task) {
     const now = d.now();
-    const sid = await d.run(t).catch((e) => {
-      d.toast?.(`The scheduled task could not start: ${e instanceof Error ? e.message : e}`);
+    const sid = await d.run(task).catch((e) => {
+      d.toast?.(t("The scheduled task could not start: {error}", { error: errText(e) }));
       return null;
     });
-    const once = t.schedule.kind === "once";
-    put(t.id, { lastRun: now, ...(sid ? { lastSession: sid } : {}), missed: undefined, nextRun: once ? null : nextRun(t.schedule, now), ...(once ? { enabled: false } : {}) });
+    const once = task.schedule.kind === "once";
+    put(task.id, { lastRun: now, ...(sid ? { lastSession: sid } : {}), missed: undefined, nextRun: once ? null : nextRun(task.schedule, now), ...(once ? { enabled: false } : {}) });
   }
 
   /** Runs what is due. Called every 15 s while the app runs. */

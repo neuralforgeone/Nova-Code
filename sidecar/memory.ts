@@ -1,13 +1,6 @@
-// Agent memory: one Markdown file per memory, with frontmatter
-// (name, description, type). Global memories and per-project memories live in
-// the app data folder, never in the repo:
-//
-//   <data>/memory/global/<slug>.md
-//   <data>/memory/projects/<fnv64 of the repo root>/<slug>.md
-//
-// The Rust core uses the same layout for Settings › Memory
-// (src-tauri/src/sessions.rs: memory_dir). Nothing that looks like a key,
-// token or password is ever stored.
+// Agent memory: one Markdown file per memory, in app data and never the repo:
+// <data>/memory/global/ and <data>/memory/projects/<fnv64 of the repo root>/.
+// The Rust core uses the same layout (src-tauri/src/sessions.rs: memory_dir).
 
 import { mkdir, readFile, readdir, rename, writeFile } from "node:fs/promises";
 import os from "node:os";

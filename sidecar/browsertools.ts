@@ -1,8 +1,6 @@
-// The browser tools the agent drives NovaCode's built-in browser with. The
-// sidecar only asks: each call goes to the UI as a `browser_call` event, the
-// UI checks site permissions and take-over, runs it through the core's
-// DevTools bridge, and answers with `browser_result`. Page text comes back
-// marked as untrusted page content.
+// The tools the agent drives NovaCode's built-in browser with. The sidecar only
+// asks: each call goes to the UI as `browser_call`, the UI checks site permissions
+// and runs it, then answers with `browser_result`. Page text comes back untrusted.
 
 import { Waiters } from "./engine.ts";
 import type { AgentEvent, BrowserOp } from "./protocol.ts";

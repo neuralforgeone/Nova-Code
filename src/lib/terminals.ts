@@ -5,6 +5,7 @@
 import { createSignal } from "solid-js";
 import { FitAddon } from "@xterm/addon-fit";
 import { Terminal, type ITheme } from "@xterm/xterm";
+import { t } from "./i18n";
 import { inTauri } from "./platform";
 import { terminalFontFamily } from "./termfont";
 import type { ResolvedLook } from "./theme";
@@ -48,7 +49,7 @@ const ANSI: Record<"dark" | "paper", Partial<ITheme>> = {
   },
   paper: {
     black: "#1c1914", red: "#ab3b2a", green: "#2b7742", yellow: "#8a5508", blue: "#2f5fb3", magenta: "#8b3fa0", cyan: "#1d7470", white: "#625c51",
-    brightBlack: "#7c7568", brightRed: "#c24a37", brightGreen: "#348a4e", brightYellow: "#a65a0c", brightBlue: "#3b6fc7", brightMagenta: "#9c4db2", brightCyan: "#238682", brightWhite: "#1c1914",
+    brightBlack: "#7c7568", brightRed: "#a63b2b", brightGreen: "#348a4e", brightYellow: "#985208", brightBlue: "#3b6fc7", brightMagenta: "#9c4db2", brightCyan: "#1d716d", brightWhite: "#1c1914",
   },
 };
 
@@ -148,7 +149,7 @@ export function createTerminals(opts: TerminalOptions) {
     onExit.onmessage = (code) => {
       inst.ptyId = null;
       update(inst.tab.key, { exited: true });
-      inst.term.write(`\r\n\x1b[2m[process exited with code ${code}] press enter to start a new shell\x1b[0m\r\n`);
+      inst.term.write(`\r\n\x1b[2m${t("[process exited with code {code}] press enter to start a new shell", { code: String(code) })}\x1b[0m\r\n`);
     };
     try {
       const ctx = contexts.get(inst.tab.group) ?? {};
@@ -202,6 +203,12 @@ export function createTerminals(opts: TerminalOptions) {
     select(key);
     term.open(el);
     fitActive();
+    // The app's right-click menu (lib/textmenu.ts) reaches the terminal through these events:
+    // xterm draws its own selection, so the page's selection does not hold it.
+    el.addEventListener("nova-copy", () => void (term.hasSelection() && navigator.clipboard.writeText(term.getSelection())));
+    el.addEventListener("nova-paste", (e) => term.paste((e as CustomEvent<string>).detail));
+    el.addEventListener("nova-selectall", () => term.selectAll());
+    el.addEventListener("nova-hassel", (e) => void ((e as CustomEvent<{ v: boolean }>).detail.v = term.hasSelection()));
 
     term.attachCustomKeyEventHandler((e) => {
       if (e.type !== "keydown") return true;

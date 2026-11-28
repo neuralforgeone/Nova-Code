@@ -1,26 +1,26 @@
-// One session's chat: sends messages to the agent sidecar, folds its events
-// into the thread, queues follow-ups, runs slash commands, and saves the
-// thread, the draft and the queue to the session's chat file.
-//
-// Crash safety: the user's message is written before it goes to the agent
-// (write-ahead), partial replies are saved while they stream, files are
-// written atomically by the Rust core, and a run that was going when the app
-// died comes back marked interrupted with a "continue" action.
+// One session's chat: talks to the sidecar, folds its events into the thread, queues
+// follow-ups and saves it all to the chat file. Messages are saved before they are sent,
+// replies while they stream; a run cut off by a crash comes back with "continue".
 
 import { batch, createSignal } from "solid-js";
-import { SLASH } from "./slash";
-import { isWaiting, type AgentCommand, type AgentEvent, type Approvals, type Attachment, type Decision, type Effort, type Envelope, type StartOptions } from "../../sidecar/protocol.ts";
-import { resolveModel, windowOf, type AgentSettings, type ModelEntry, type ProviderConfig } from "./agentcfg";
+import { t as tr } from "./i18n";
+import { errText } from "./errtext";
+import { en, MUSE_INSTRUCTIONS, GOAL_LIMIT_NOTE, GOAL_MET_MANY, GOAL_MET_ONE, GOAL_TURN, NO_LEFT } from "./notes";
+import { isWaiting, type AgentCommand, type AgentEvent, type Approvals, type Attachment, type Decision, type Effort, type Envelope, type StartOptions, type StepDetail } from "../../sidecar/protocol.ts";
+import { providerRef, resolveModel, windowOf, type AgentSettings, type ModelEntry, type ProviderConfig } from "./agentcfg";
 import type { AgentApi } from "./agentapi";
 import { enqueue, editQueued, removeQueued, takeNext, type Queued } from "./queue";
 import { mentionedFiles, parseSlash } from "./slash";
-import { addNote, canResume, carryOver, emptyThread, persistable, reduce, restore, userSends, type ThreadState } from "./thread";
+import { imageApi, imageAttachment, rememberImage, type PendingImage } from "./images";
+import { addNote, canResume, carryOver, emptyThread, persistable, quietSends, reduce, restore, userSends, type ThreadState } from "./thread";
 
 export interface ChatHooks {
   /** Before the first message of a session: creates its worktree and shows the steps. False stops the send. */
   beforeSend?(text: string, chat: Chat): Promise<boolean>;
   /** Extra start options: environment, memory, project approvals, role, skills, MCP, hooks. */
   startExtras?(): Promise<Partial<StartOptions>> | Partial<StartOptions>;
+  /** Why this session takes no message right now (a multi-run waiting for a pick), or null. */
+  blocked?(): string | null;
   /** Attachments every message gets (the Review role's diff). */
   attachments?(): Promise<Attachment[]>;
   /** The user picked "always in this project". */
@@ -29,6 +29,10 @@ export interface ChatHooks {
   onEnvReady?(): void;
   /** Something visible changed (state, changes, title): the session list refreshes. */
   onActivity?(e: AgentEvent | null): void;
+  /** /fork and a message's fork button: a new session from this thread (up to `from`'s turn). */
+  fork?(from?: string): void;
+  /** /rewind, and edit or resend of the last message: undoes the last turn and its file changes. */
+  rewind?(mode: "rewind" | "edit" | "resend"): void;
 }
 
 export interface ChatDeps {
@@ -43,7 +47,16 @@ export interface ChatDeps {
   fileText: (rel: string) => Promise<string | null>;
   toast: (s: string) => void;
   /** Opens the model picker / settings (slash commands). */
-  ui: { openModelPicker(): void; openApprovals(): void; openHelp(): void; openProviders(): void; focusComposer?(): void; startReview?(): void };
+  ui: {
+    openModelPicker(): void;
+    openApprovals(): void;
+    openHelp(): void;
+    openProviders(): void;
+    focusComposer?(): void;
+    startReview?(): void;
+    /** App-level slash commands (/export, /usage, /status, /browse…); true when it ran one. */
+    slash?(name: string, arg: string, sid: string): Promise<boolean> | boolean;
+  };
   hooks?: ChatHooks;
   now?: () => number;
 }
@@ -93,9 +106,12 @@ export function createChat(d: ChatDeps) {
   const [attached, setAttached] = createSignal<string[]>([]);
   /** Chips that are not files: a picked element or a screenshot from the browser. */
   const [extras, setExtras] = createSignal<{ id: string; label: string; text: string; image?: string }[]>([]);
+  /** Images attached from + or pasted: saved under the session, sent by reference. */
+  const [images, setImages] = createSignal<PendingImage[]>([]);
   const [expanded, setExpanded] = createSignal<Record<string, boolean>>({});
   const [goal, setGoalRaw] = createSignal<Goal | null>(null);
   let started = ""; // what the sidecar session was started with
+  let sentWindow = 0; // the context window the engine was last given
   let saveTimer: ReturnType<typeof setTimeout> | undefined;
   let loaded = false;
 
@@ -240,12 +256,17 @@ export function createChat(d: ChatDeps) {
 
   /** Can a message go out at all (folder and model)? Says why not. */
   function canSend(): boolean {
+    const why = d.hooks?.blocked?.();
+    if (why) {
+      d.toast(why);
+      return false;
+    }
     if (!d.root()) {
-      d.toast("Open a folder first");
+      d.toast(tr("Open a folder first"));
       return false;
     }
     if (!current()) {
-      d.toast("Connect a model provider first");
+      d.toast(tr("Connect a model provider first"));
       d.ui.openProviders();
       return false;
     }
@@ -258,9 +279,18 @@ export function createChat(d: ChatDeps) {
     if (!cur || !root) return false;
     const extras = (await d.hooks?.startExtras?.()) ?? {};
     // A changed role, skill, MCP server or hook starts the engine again (the thread carries over).
-    const power = JSON.stringify([extras.role ?? null, extras.skills ?? [], extras.mcp ?? [], extras.hooks ?? [], !!extras.browser]);
+    // So do changed instructions and command lists (Settings › Agent).
+    const power = JSON.stringify([extras.role ?? null, extras.skills ?? [], extras.mcp ?? [], extras.hooks ?? [], !!extras.browser, extras.instructions ?? null, extras.commands ?? null]);
     const key = `${startKey(cur.provider, cur.model)}|${root}|${power}`;
-    if (started === key) return true;
+    if (started === key) {
+      // A window detected again on "refresh models" reaches the running engine (the ring and auto-compact use it).
+      const w = windowOf(cur.provider, cur.model);
+      if (w !== sentWindow) {
+        sentWindow = w;
+        void d.api.send({ sid, c: "set", window: w }).catch(() => {});
+      }
+      return true;
+    }
     const a = d.agent();
     // The new engine resumes its own state when it has some; otherwise it
     // gets the thread so far as text, so a provider switch keeps the context.
@@ -270,9 +300,9 @@ export function createChat(d: ChatDeps) {
     const cmd: Envelope<AgentCommand> = {
       sid,
       c: "start",
-      provider: { id: cur.provider.id, kind: cur.provider.kind, baseUrl: cur.provider.baseUrl },
+      provider: providerRef(cur.provider),
       model: cur.model.id,
-      window: windowOf(cur.provider, cur.model),
+      window: (sentWindow = windowOf(cur.provider, cur.model)),
       effort: a.effort,
       approvals: a.approvals,
       root,
@@ -283,7 +313,29 @@ export function createChat(d: ChatDeps) {
     };
     await d.api.send(cmd);
     started = key;
+    showInstructions(extras.instructions, cur.provider.kind);
     return true;
+  }
+
+  /** A quiet step naming the instructions a new engine got; once per set, not on every restart. */
+  let shownInstructions = "";
+  let localSeq = 0;
+  let museNoted = false;
+  function showInstructions(i: StartOptions["instructions"], kind: string) {
+    const names = [...(i?.files ?? []).map((f) => f.name), ...(i?.global.trim() ? ["global instructions"] : [])];
+    const k = JSON.stringify(i ?? null);
+    if (!names.length || k === shownInstructions) return;
+    shownInstructions = k;
+    const id = `in-${Date.now().toString(36)}-${(localSeq++).toString(36)}`;
+    const text = [...(i?.global.trim() ? [`Global instructions:\n${i.global.trim()}`] : []), ...(i?.files ?? []).map((f) => `${f.name}:\n${f.text.trim()}`)].join("\n\n");
+    // Stored in English, shown in the UI language (lib/stepmeta.ts).
+    inject({ t: "step", id, kind: "setup", target: `loaded instructions: ${names.join(", ")}` });
+    inject({ t: "step_end", id, ok: true, meta: "", detail: { kind: "text", text: text.length > 20_000 ? text.slice(0, 20_000) + "\n…" : text } });
+    if (kind === "muse" && !museNoted) {
+      museNoted = true;
+      // Stored in English, shown in the UI language (lib/notes.ts threadNote).
+      setThread(addNote(thread(), MUSE_INSTRUCTIONS));
+    }
   }
 
   async function attachmentsFor(text: string): Promise<Attachment[]> {
@@ -294,6 +346,7 @@ export function createChat(d: ChatDeps) {
       if (t !== null) out.push({ path: p, text: t.length > 200_000 ? t.slice(0, 200_000) + "\n…(cut at 200 kB)" : t });
     }
     for (const x of extras()) out.push({ path: x.label, text: x.text });
+    for (const im of images()) out.push(imageAttachment(im));
     if (d.hooks?.attachments) out.push(...(await d.hooks.attachments().catch(() => [])));
     return out;
   }
@@ -305,7 +358,7 @@ export function createChat(d: ChatDeps) {
   }
 
   /** Sends a message, runs a slash command, or queues while a run is going. */
-  async function send(text: string): Promise<boolean> {
+  async function send(text: string, opts: { quiet?: string } = {}): Promise<boolean> {
     const t = text.trim();
     if (!t) return false;
     // Never race the chat file: a send before it loaded would be overwritten.
@@ -314,16 +367,17 @@ export function createChat(d: ChatDeps) {
     if (slash) return runSlash(slash.name, slash.arg);
     if (thread().running) {
       setQueue(enqueue(queue(), t));
-      d.toast("Queued. NovaCode reads it after the current run");
+      d.toast(tr("Queued. NovaCode reads it after the current run"));
       return true;
     }
     if (!canSend()) return false;
     try {
       const atts = await attachmentsFor(t);
       batch(() => {
-        setThread({ ...userSends(thread(), t, atts.map((a) => a.path), now()), interrupted: false });
+        setThread({ ...(opts.quiet ? quietSends(thread(), opts.quiet, now()) : userSends(thread(), t, atts.filter((a) => !a.image).map((a) => a.path), now(), images().map((im) => (rememberImage(im.file, im.url), { file: im.file, name: im.name })))), interrupted: false });
         setAttached([]);
         setExtras([]);
+        setImages([]);
       });
       // Write-ahead: the message is on disk before it goes anywhere.
       await save();
@@ -366,19 +420,19 @@ export function createChat(d: ChatDeps) {
 
   async function compact() {
     if (thread().running) {
-      d.toast("Wait for the run to finish, or stop it first");
+      d.toast(tr("Wait for the run to finish, or stop it first"));
       return;
     }
     if (!thread().items.length) {
-      d.toast("Nothing to compact yet");
+      d.toast(tr("Nothing to compact yet"));
       return;
     }
     try {
       if (!canSend() || !(await ensureStarted())) return;
-      setThread({ ...thread(), running: true, status: { kind: "think", target: "compacting the conversation", since: now() } });
+      setThread({ ...thread(), running: true, status: { kind: "think", target: tr("compacting the conversation"), since: now() } });
       await d.api.send({ sid, c: "compact" });
     } catch (e) {
-      d.toast(e instanceof Error ? e.message : String(e));
+      d.toast(errText(e));
       setThread({ ...thread(), running: false, status: null });
     }
   }
@@ -413,14 +467,14 @@ export function createChat(d: ChatDeps) {
     if (!started || !cur) return;
     // Same provider: switch in place; another provider needs a new start.
     if (started.startsWith(`${cur.provider.id}|`)) {
-      void d.api.send({ sid, c: "set", model: cur.model.id, window: windowOf(cur.provider, cur.model) }).catch(() => {});
+      void d.api.send({ sid, c: "set", model: cur.model.id, window: (sentWindow = windowOf(cur.provider, cur.model)) }).catch(() => {});
       started = `${startKey(cur.provider, cur.model)}|${d.root()}`;
     } else started = "";
   }
 
   async function remember(text: string) {
     if (!text.trim()) {
-      d.toast("Say what to remember: /remember we deploy on Fridays");
+      d.toast(tr("Say what to remember: /remember we deploy on Fridays"));
       return;
     }
     if (!canSend()) return;
@@ -428,7 +482,7 @@ export function createChat(d: ChatDeps) {
       await ensureStarted();
       await d.api.send({ sid, c: "remember", text });
     } catch (e) {
-      d.toast(e instanceof Error ? e.message : String(e));
+      d.toast(errText(e));
     }
   }
 
@@ -439,7 +493,7 @@ export function createChat(d: ChatDeps) {
         return true;
       case "/clear":
         await clear();
-        d.toast("Cleared this session's conversation");
+        d.toast(tr("Cleared this session's conversation"));
         return true;
       case "/model":
         d.ui.openModelPicker();
@@ -448,7 +502,7 @@ export function createChat(d: ChatDeps) {
         const v = arg.toLowerCase() as Effort;
         if (["low", "medium", "high", "xhigh", "max"].includes(v)) {
           setEffort(v);
-          d.toast(`Effort: ${v}`);
+          d.toast(tr("Effort: {v}", { v: tr(v) }));
         } else d.ui.openModelPicker();
         return true;
       }
@@ -460,30 +514,60 @@ export function createChat(d: ChatDeps) {
         return true;
       case "/stop":
         if (thread().running) await interrupt();
-        else d.toast("Nothing is running");
+        else d.toast(tr("Nothing is running"));
         return true;
       case "/help":
         d.ui.openHelp();
         return true;
-      case "/review":
-        if (d.ui.startReview) d.ui.startReview();
-        else d.toast("Open the Changes view to review");
-        return true;
-      default: {
-        const later = SLASH.find((c) => c.name === name)?.later;
-        d.toast(later ? `${name} arrives in ${later}` : `${name} is not a command`);
+      case "/goal": {
+        if (!arg.trim()) {
+          d.toast(tr("Say the goal: /goal all tests pass"));
+          return true;
+        }
+        startGoal(arg);
+        d.toast(tr("Goal set. It starts with your next message"));
         return true;
       }
+      case "/review":
+        if (d.ui.startReview) d.ui.startReview();
+        else d.toast(tr("Open the Changes view to review"));
+        return true;
+      case "/fork":
+        if (d.hooks?.fork) d.hooks.fork();
+        else d.toast(tr("Open a session to fork it"));
+        return true;
+      case "/rewind":
+        if (d.hooks?.rewind) d.hooks.rewind("rewind");
+        else d.toast(tr("Open a session to rewind it"));
+        return true;
+      default:
+        if (d.ui.slash && (await d.ui.slash(name, arg, sid))) return true;
+        d.toast(tr("{name} is not a command", { name }));
+        return true;
     }
   }
 
+  /**
+   * Rewind: the thread goes back to just before item `id`. The engine starts
+   * again from the shorter thread with the next message (no resume state, so
+   * the undone turn is gone from its history too).
+   */
+  async function truncate(id: string) {
+    const i = thread().items.findIndex((x) => x.id === id);
+    if (i < 0 || thread().running) return;
+    if (started) await d.api.send({ sid, c: "clear" }).catch(() => {});
+    started = "";
+    setThread({ ...thread(), items: thread().items.slice(0, i), resume: undefined, usage: null, interrupted: false });
+    await save();
+  }
+
   function approve(id: string, decision: Decision) {
-    if (decision === "always") d.toast("Allowed for the rest of this session");
-    if (decision === "project") d.toast("Allowed in this project from now on");
-    void d.api.send({ sid, c: "approve", id, decision }).catch((e) => d.toast(String(e)));
+    if (decision === "always") d.toast(tr("Allowed for the rest of this session"));
+    if (decision === "project") d.toast(tr("Allowed in this project from now on"));
+    void d.api.send({ sid, c: "approve", id, decision }).catch((e) => d.toast(errText(e)));
   }
   function answer(id: string, a: string | null) {
-    void d.api.send({ sid, c: "answer", id, answer: a }).catch((e) => d.toast(String(e)));
+    void d.api.send({ sid, c: "answer", id, answer: a }).catch((e) => d.toast(errText(e)));
   }
 
   function setGoal(g: Goal | null) {
@@ -498,24 +582,25 @@ export function createChat(d: ChatDeps) {
     const turns = g.turns + 1;
     if (v?.met) {
       setGoal({ ...g, turns, state: "met" });
-      setThread(addNote(thread(), `**Goal met** after ${turns} turn${turns === 1 ? "" : "s"}: ${g.text}`));
+      // Notes are stored in English and shown translated (lib/notes.ts).
+      setThread(addNote(thread(), en(turns === 1 ? GOAL_MET_ONE : GOAL_MET_MANY, { n: turns, goal: g.text })));
       return;
     }
     if (turns >= g.limit) {
-      const left = v?.left || "The agent did not say what is left.";
+      const left = v?.left || NO_LEFT;
       setGoal({ ...g, turns, state: "limit", left });
-      setThread(addNote(thread(), `**Stopped at the turn limit** (${g.limit}) before the goal was met.\n\nWhat is left: ${left}`));
+      setThread(addNote(thread(), en(GOAL_LIMIT_NOTE, { limit: g.limit, left })));
       void save();
       return;
     }
     setGoal({ ...g, turns });
     setTimeout(() => {
-      if (goal()?.state === "active" && !thread().running) void send(`Continue toward the goal (turn ${turns + 1} of ${g.limit}).${v?.left ? ` Left last time: ${v.left}` : ""}`);
+      if (goal()?.state === "active" && !thread().running) void send(`Continue toward the goal (turn ${turns + 1} of ${g.limit}).${v?.left ? ` Left last time: ${v.left}` : ""}`, { quiet: en(GOAL_TURN, { turn: turns + 1, limit: g.limit }) });
     }, 400);
   }
 
   /** + › Set a goal. Starts with the next message (or right away when `now` and the thread is idle). */
-  function startGoal(text: string, limit = GOAL_LIMIT) {
+  function startGoal(text: string, limit = d.agent().goalLimit ?? GOAL_LIMIT) {
     const t = text.trim();
     if (!t) return;
     setGoal({ text: t, limit: Math.max(1, Math.min(100, Math.round(limit) || GOAL_LIMIT)), turns: 0, state: "active" });
@@ -578,8 +663,20 @@ export function createChat(d: ChatDeps) {
       if (g?.state === "active") setGoal({ ...g, state: "stopped" });
     },
     adopt,
+    truncate,
+    /** Fork from this thread (up to the end of `from`'s turn) into a new session. */
+    fork: (from?: string) => (d.hooks?.fork ? d.hooks.fork(from) : d.toast(tr("Open a session to fork it"))),
+    /** Undo the last turn: "edit" puts its message back in the box, "resend" sends it again. */
+    rewind: (mode: "rewind" | "edit" | "resend" = "rewind") => (d.hooks?.rewind ? d.hooks.rewind(mode) : d.toast(tr("Open a session to rewind it"))),
     addExtra: (x: { id: string; label: string; text: string; image?: string }) => setExtras([...extras().filter((y) => y.id !== x.id), x]),
     removeExtra: (id: string) => setExtras(extras().filter((x) => x.id !== id)),
+    images,
+    addImage: (im: PendingImage) => setImages([...images().filter((x) => x.file !== im.file), im]),
+    /** Takes an image off before sending; its copy under the session is deleted. */
+    removeImage: (file: string) => {
+      setImages(images().filter((x) => x.file !== file));
+      void imageApi.delete(file).catch(() => {});
+    },
     editQueued: (id: string, text: string) => setQueue(editQueued(queue(), id, text)),
     removeQueued: (id: string) => setQueue(removeQueued(queue(), id)),
     toggle: (id: string, def: boolean) => setExpanded({ ...expanded(), [id]: !(expanded()[id] ?? def) }),
@@ -593,6 +690,17 @@ export function createChat(d: ChatDeps) {
       fresh.forEach((e, i) => setTimeout(() => setThread(reduce(thread(), e, now())), (i + 1) * pace));
     },
     note: (t: string) => setThread(addNote(thread(), t)),
+    /** A file NovaCode drafted (/init): a diff card until the user approves or discards it. */
+    propose(p: { path: string; text: string; detail: StepDetail }): string {
+      const id = `pr-${Date.now().toString(36)}-${(localSeq++).toString(36)}`;
+      setThread({ ...thread(), items: [...thread().items, { k: "propose", id, path: p.path, text: p.text, detail: p.detail, state: "open" }] });
+      scheduleSave(200);
+      return id;
+    },
+    settleProposal(id: string, state: "written" | "discarded" | "open", error?: string) {
+      setThread({ ...thread(), items: thread().items.map((i) => (i.id === id && i.k === "propose" ? { ...i, state, ...(error ? { error } : { error: undefined }) } : i)) });
+      scheduleSave(200);
+    },
     save,
   };
   return api;

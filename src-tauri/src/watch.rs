@@ -1,8 +1,6 @@
-//! Live updates: one debounced recursive watch on the project root, plus the
-//! git directory when it lives elsewhere (a worktree keeps HEAD and index in
-//! the main repository's `.git/worktrees/<name>`). Ignored paths (target/,
-//! node_modules/ ...) are dropped here, so a build does not flood the UI.
-//! Idle cost is zero: the OS notifies, the debouncer thread blocks on a channel.
+//! One debounced recursive watch on the project root, plus the git dir when it lives
+//! elsewhere (a worktree keeps HEAD and index in `.git/worktrees/<name>`). Ignored
+//! paths are dropped here so a build does not flood the UI.
 
 use ignore::gitignore::{Gitignore, GitignoreBuilder};
 use notify::{RecommendedWatcher, RecursiveMode};

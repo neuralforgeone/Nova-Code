@@ -1,13 +1,6 @@
-//! Review and ship, git side: diffs for hunk staging, applying a hunk to the
-//! index or the work tree, discard, the repo's identity, commit, ahead counts
-//! and push. Every command takes the session's folder explicitly, so a
-//! session that is not on screen can still push and clean up.
-//!
-//! Push credentials: never in .git/config, a remote URL, argv, a log or an
-//! error. A token goes to git through `GIT_CONFIG_*` environment variables as
-//! an `http.<web base>.extraHeader`, scoped to the GitHub host it belongs to,
-//! for that one command. Credential helpers and prompts are switched off, so
-//! git never asks another tool for a stored login.
+//! Review and ship, git side. Every command takes the session folder explicitly. A push
+//! token never lands in config, a URL, argv or a log: it goes in `GIT_CONFIG_*` env vars
+//! as an extraHeader scoped to its GitHub host, with credential helpers switched off.
 
 use serde::Serialize;
 use std::io::Write;
@@ -426,7 +419,6 @@ pub fn delete_merged_branch(repo: &Path, branch: &str, merged_head: &str) -> Res
     run(c).map(|_| ())
 }
 
-// ── commands ─────────────────────────────────────────────────
 
 use crate::util::blocking;
 

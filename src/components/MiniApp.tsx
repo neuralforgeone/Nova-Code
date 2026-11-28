@@ -1,13 +1,17 @@
-// The mini chat window (mockup: .mini): a session picker, the live status
+// The mini chat window: a session picker, the live status
 // line and a composer, always on top. Its state comes from the main window.
 
 import { For, Show, createMemo, createSignal, onCleanup, onMount, type JSX } from "solid-js";
+import { lang, setLang, t } from "../lib/i18n";
 import { renderMarkdown } from "../lib/markdown";
 import { MINI_CMD, MINI_STATE, type MiniCmd, type MiniSnapshot } from "../lib/mini";
+import { localTitle } from "./chat/Cards";
 import { StatusLine } from "./chat/StatusLine";
+import { Tooltips } from "./Tooltips";
+import { Select } from "./Select";
 
 export function MiniApp(): JSX.Element {
-  const [snap, setSnap] = createSignal<MiniSnapshot>({ sessions: [], current: null });
+  const [snap, setSnap] = createSignal<MiniSnapshot>({ sessions: [], current: null, lang: lang() });
   const [picked, setPicked] = createSignal<string | null>(null);
   const [text, setText] = createSignal("");
   const [hint, setHint] = createSignal("Message this session");
@@ -35,7 +39,11 @@ export function MiniApp(): JSX.Element {
   onMount(async () => {
     const { emit, listen } = await import("@tauri-apps/api/event");
     emitFn = emit;
-    const un = await listen<MiniSnapshot>(MINI_STATE, (e) => setSnap(e.payload));
+    const un = await listen<MiniSnapshot>(MINI_STATE, (e) => {
+      // A language switch in the main window reaches this window with the next snapshot.
+      if (e.payload.lang && e.payload.lang !== lang()) setLang(e.payload.lang);
+      setSnap(e.payload);
+    });
     cmd({ type: "hello" });
     onCleanup(un);
   });
@@ -43,12 +51,20 @@ export function MiniApp(): JSX.Element {
   const send = (e: Event) => {
     e.preventDefault();
     const s = shown();
-    const t = text().trim();
-    if (!t) return setHint("Type a message first");
+    const msg = text().trim();
+    if (!msg) return setHint("Type a message first");
     if (!s) return setHint("No session to send to");
-    cmd({ type: "send", sid: s.id, text: t });
+    cmd({ type: "send", sid: s.id, text: msg });
     setText("");
     setHint(s.running ? "Queued as a follow-up" : "Message this session");
+  };
+  /** "New session" is stored in English. */
+  const title = (s: string) => (s === "New session" ? t("New session") : s);
+  /** Approval titles come in English; known shapes show translated, with the file or command as code. */
+  const approvalHtml = (s: string) => {
+    const esc = (x: string) => x.replace(/&/g, "&amp;").replace(/</g, "&lt;");
+    const l = localTitle(s);
+    return l === s ? esc(s).replace(/`([^`]+)`/g, "<code>$1</code>") : esc(l).replace(/\u0000([^\u0001]*)\u0001/g, "<code>$1</code>");
   };
   const close = async () => {
     const { getCurrentWindow } = await import("@tauri-apps/api/window");
@@ -57,25 +73,28 @@ export function MiniApp(): JSX.Element {
 
   return (
     <div class="miniwin">
+      <Tooltips />
       <div class="mh" data-tauri-drag-region>
         <span class={`st ${shown()?.state ?? "idle"}`} aria-hidden="true" />
-        {/* A <select> cannot ellipsize, so the title shows in a span and the select sits on top, invisible. */}
-        <span class="mpick" title={shown()?.title ?? ""}>
-          <span class="mlabel">{shown()?.title ?? "no session"}</span>
-          <span class="mchev" aria-hidden="true">▾</span>
-          <select class="msel" aria-label="session in mini chat" value={shown()?.id ?? ""} onChange={(e) => setPicked(e.currentTarget.value)}>
-            <For each={snap().sessions}>{(s) => <option value={s.id}>{s.title}</option>}</For>
-          </select>
+        <span class="mpick" data-tip={title(shown()?.title ?? "")}>
+          <Select
+            class="mpb"
+            aria-label={t("session in mini chat")}
+            value={shown()?.id ?? ""}
+            onChange={setPicked}
+            placeholder={t("no session")}
+            options={snap().sessions.map((s) => ({ value: s.id, label: title(s.title) }))}
+          />
         </span>
         <span class="s2" data-tauri-drag-region>
-          {shown() ? { working: "working", waiting: "needs you", failed: "failed", done: "finished", idle: "idle", draft: "draft" }[shown()!.state] : ""}
+          {shown() ? t(({ working: "working", waiting: "needs you", failed: "failed", done: "finished", idle: "idle", draft: "draft" } as Record<string, string>)[shown()!.state] ?? shown()!.state) : ""}
         </span>
-        <button class="ib" aria-label="close mini chat" onClick={() => void close()}>
+        <button class="ib" aria-label={t("close mini chat")} onClick={() => void close()}>
           ×
         </button>
       </div>
       <div class="mb">
-        <Show when={shown()} fallback={<div class="dim">No sessions yet. Start one in the main window.</div>}>
+        <Show when={shown()} fallback={<div class="dim">{t("No sessions yet. Start one in the main window.")}</div>}>
           {(s) => (
             <Show
               when={s().approval}
@@ -103,13 +122,13 @@ export function MiniApp(): JSX.Element {
             >
               {(ap) => (
                 <div>
-                  <div class="mq" innerHTML={ap().title.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/`([^`]+)`/g, "<code>$1</code>")} />
+                  <div class="mq" innerHTML={approvalHtml(ap().title)} />
                   <div class="mopts row">
                     <button class="btn pri" onClick={() => cmd({ type: "approve", sid: s().id, id: ap().id, decision: "once" })}>
-                      allow once
+                      {t("allow once")}
                     </button>
                     <button class="btn" onClick={() => cmd({ type: "approve", sid: s().id, id: ap().id, decision: "deny" })}>
-                      deny
+                      {t("deny")}
                     </button>
                   </div>
                 </div>
@@ -120,13 +139,13 @@ export function MiniApp(): JSX.Element {
       </div>
       <StatusLine status={status()} tokens={shown()?.tokens ?? 0} mine={!!shown()?.running} />
       <form onSubmit={send}>
-        <input placeholder={hint()} aria-label="message this session" value={text()} onInput={(e) => setText(e.currentTarget.value)} autocomplete="off" />
+        <input placeholder={t(hint())} aria-label={t("message this session")} value={text()} onInput={(e) => setText(e.currentTarget.value)} autocomplete="off" />
         <Show when={shown()?.running}>
-          <button type="button" class="btn stopb" aria-label="stop the run" onClick={() => cmd({ type: "stop", sid: shown()!.id })}>
-            stop
+          <button type="button" class="btn stopb" aria-label={t("stop the run")} onClick={() => cmd({ type: "stop", sid: shown()!.id })}>
+            {t("stop")}
           </button>
         </Show>
-        <button class="send" type="submit" aria-label="send">
+        <button class="send" type="submit" aria-label={t("send")}>
           ↑
         </button>
       </form>

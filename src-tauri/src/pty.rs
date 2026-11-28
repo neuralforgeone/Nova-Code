@@ -1,7 +1,6 @@
-//! Terminals: real PTYs through `portable-pty` (ConPTY on Windows). Output
-//! goes to the UI over a Tauri channel as raw bytes; xterm.js decodes UTF-8.
-//! Each session has a reader thread (blocks on the PTY, no polling) and a
-//! waiter thread that reports the exit code and frees the session.
+//! Terminals: real PTYs through `portable-pty` (ConPTY on Windows), raw bytes to the UI
+//! over a Tauri channel. Each session has a reader thread (blocks on the PTY, no polling)
+//! and a waiter thread that reports the exit code and frees the session.
 
 use portable_pty::{native_pty_system, ChildKiller, CommandBuilder, MasterPty, PtySize};
 use serde::Serialize;

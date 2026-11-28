@@ -1,10 +1,6 @@
-// Layout state for the four panes: left sidebar | editor (+ bottom panel) | right chat.
-//
-// Pure functions only, so the rules are unit-tested without a DOM.
-// Two kinds of size live here:
-// - desired sizes: what the user dragged to, persisted across restarts;
-// - effective sizes: what fits the current window, derived and never persisted.
-// A small window squeezes the effective sizes; it never rewrites the desired ones.
+// Layout state for the four panes (sidebar | editor + bottom panel | chat), as pure functions.
+// Desired sizes are what the user dragged to and persist; effective sizes fit the current
+// window and never persist, so a small window never rewrites the desired ones.
 
 export type Panel = "sidebar" | "bottom" | "chat";
 

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-crash-test-panic"
+description = "Enables the crash_test_panic command without any pre-configured scope."
+commands.allow = ["crash_test_panic"]
+
+[[permission]]
+identifier = "deny-crash-test-panic"
+description = "Denies the crash_test_panic command without any pre-configured scope."
+commands.deny = ["crash_test_panic"]

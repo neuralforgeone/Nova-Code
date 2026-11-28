@@ -1,13 +1,6 @@
-// The one event protocol between the agent sidecar and the UI.
-//
-// Both agent paths emit these events: the Claude Agent SDK path (Anthropic
-// models) and NovaCode's own tool loop (OpenAI-compatible, Ollama, Muse, the
-// scripted demo model). The Rust core forwards them unchanged, as one JSON
-// object per line, and routes them by `sid` (the chat session id).
-//
-// Secrets never appear here: API keys travel only inside `start` and
-// `listModels` commands, which the Rust core fills in from the OS keychain on
-// the way to the sidecar.
+// The event protocol between the agent sidecar and the UI, used by both agent paths.
+// The Rust core forwards each event unchanged as one JSON line, routed by `sid`.
+// API keys travel only in `start` and `listModels`, filled in by the core.
 
 /** What the status line shows. `ask`, `approve` and `pick` wait on the user. */
 export type StatusKind =
@@ -174,11 +167,27 @@ export interface ProviderRef {
   baseUrl?: string;
   /** Filled in by the Rust core from the keychain; never set by the UI. */
   key?: string;
+  /** Send the effort setting as `reasoning_effort` (OpenAI-compatible APIs that take it, e.g. Meta's). */
+  reasoning?: boolean;
 }
 
 export interface Attachment {
+  /** The file's project path; for an image, its name as shown. */
   path: string;
+  /** The file's text; "" for an image. */
   text: string;
+  /**
+   * An image, by reference: `file` is `<sid>/<n>.<ext>` under app data
+   * `chats/images/`, read by the sidecar when it builds a request. Never
+   * base64 here, so it stays out of the chat file and token estimates.
+   */
+  image?: ImageRef;
+}
+
+export interface ImageRef {
+  file: string;
+  mime: string;
+  name: string;
 }
 
 export interface StartOptions {
@@ -189,7 +198,7 @@ export interface StartOptions {
   approvals: Approvals;
   /** Absolute project folder. File tools never leave it. */
   root: string;
-  /** Auto-compact when the context passes this share (0.5–0.98). */
+  /** Auto-compact when the context passes this share (0.5 to 0.98). */
   compactAt: number;
   /** Resume state from an earlier `checkpoint`. */
   resume?: unknown;
@@ -212,6 +221,19 @@ export interface StartOptions {
   env?: EnvSpec;
   memory?: MemoryOpts | null;
   allow?: ProjectAllow;
+  /**
+   * AGENTS.md and NOVA.md from the repo root (only after the user trusted
+   * their exact text) and Settings › Agent global instructions. The UI reads
+   * the files; the sidecar never reads them from disk.
+   */
+  instructions?: Instructions;
+  /** Settings › Agent: always and never allowed commands. */
+  commands?: { allow: string[]; deny: string[] };
+}
+
+export interface Instructions {
+  files: { name: string; text: string }[];
+  global: string;
 }
 
 export type AgentCommand =

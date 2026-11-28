@@ -3,6 +3,7 @@
 // "new desired size" calls.
 
 import type { JSX } from "solid-js";
+import { t } from "../lib/i18n";
 import { LIMITS } from "../lib/layout";
 
 interface Props {
@@ -77,11 +78,11 @@ export function Resizer(props: Props): JSX.Element {
       tabIndex={props.hidden ? -1 : 0}
       hidden={props.hidden}
       aria-orientation={vertical() ? "horizontal" : "vertical"}
-      aria-label={`${props.label}: drag or use arrow keys, double-click to reset`}
+      aria-label={t("{label}: drag or use arrow keys, double-click to reset", { label: props.label })}
       aria-valuenow={Math.round(props.size())}
       aria-valuemin={props.min}
       aria-valuemax={Math.round(props.max())}
-      title="drag to resize · double-click to reset"
+      data-tip={t("drag to resize · double-click to reset")}
       onPointerDown={onPointerDown}
       onKeyDown={onKeyDown}
       onDblClick={() => props.onReset()}

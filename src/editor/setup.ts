@@ -7,6 +7,7 @@ import { bracketMatching, indentOnInput, indentUnit } from "@codemirror/language
 import { highlightSelectionMatches, search, searchKeymap } from "@codemirror/search";
 import { Compartment, EditorState, type Extension } from "@codemirror/state";
 import {
+  EditorView,
   crosshairCursor,
   drawSelection,
   dropCursor,
@@ -22,6 +23,26 @@ import { novaLook } from "./theme";
 
 /** Holds the file's language; filled in once its parser has loaded. */
 export const languageSlot = new Compartment();
+/** Settings › Editor: font size, tab size, word wrap, line numbers. */
+export const prefsSlot = new Compartment();
+export interface EditorLook {
+  fontSize: number;
+  tabSize: number;
+  wordWrap: boolean;
+  lineNumbers: boolean;
+}
+let look: EditorLook = { fontSize: 13, tabSize: 4, wordWrap: false, lineNumbers: true };
+export function setEditorLook(l: EditorLook) {
+  look = l;
+}
+export function prefsExtension(l: EditorLook = look): Extension[] {
+  return [
+    l.lineNumbers ? lineNumbers() : [],
+    l.wordWrap ? EditorView.lineWrapping : [],
+    EditorState.tabSize.of(l.tabSize),
+    EditorView.theme({ ".cm-content, .cm-gutters": { fontSize: `${l.fontSize}px` } }),
+  ];
+}
 
 /** Guesses the indent unit from the first indented lines: a tab, 2 or 4 spaces. */
 export function detectIndent(text: string): string {
@@ -46,7 +67,7 @@ export function detectIndent(text: string): string {
 
 export function editorExtensions(text: string): Extension[] {
   return [
-    lineNumbers(),
+    prefsSlot.of(prefsExtension()),
     changeBars,
     highlightActiveLineGutter(),
     history(),

@@ -1,19 +1,8 @@
-// Approval policy, shared by both agent paths.
-//
-//   ask        every edit and every command asks
-//   auto edits edits apply, commands ask
-//   full auto  nothing asks
-//
-// "always for this session" remembers a command (exact text) or all edits
-// until the chat is cleared. "always in this project" does the same and is
-// stored by the UI per project, so new sessions in the project start with it.
-//
-// Role limits come first (Settings › Agents). Plan cannot edit, Review is
-// read-only: `limit` refuses those calls whatever the approval mode, and no
-// "always" answer gets past it. Both engines call `limit` for every tool
-// call before anything else; dropping the tools from the model's list is
-// only a second line.
+// Approval policy, shared by both agent paths. Both engines call `limit` (role
+// limits) for every tool call first, then `blocked` (never-allowed commands),
+// then approvals. Dropping tools from the model's list is only a second line.
 
+import { allowedBy, deniedBy, type CommandLists } from "./cmdlist.ts";
 import type { Approvals, Decision, McpToolCfg, ProjectAllow, RoleSpec } from "./protocol.ts";
 
 export type ToolClass = "read" | "edit" | "command" | "question" | "browser" | "mcp" | "subagent" | "skill" | "comment" | "other";
@@ -28,10 +17,12 @@ export class Policy {
   readonly role: RoleSpec | undefined;
   /** MCP tools by their full name (mcp__server__tool): server id and settings. */
   private mcpTools = new Map<string, { server: string; cfg: McpToolCfg }>();
+  private lists: CommandLists;
 
-  constructor(mode: Approvals, allow?: ProjectAllow, role?: RoleSpec) {
+  constructor(mode: Approvals, allow?: ProjectAllow, role?: RoleSpec, commands?: CommandLists) {
     this.mode = mode;
     this.role = role;
+    this.lists = { allow: commands?.allow ?? [], deny: commands?.deny ?? [] };
     if (allow) {
       this.projectEdits = !!allow.edits;
       for (const c of allow.commands ?? []) this.projectCommands.add(norm(c));
@@ -73,13 +64,27 @@ export class Policy {
     return null;
   }
 
-  /** True when this call needs the user's approval first (after `limit` let it through). */
+  /**
+   * Why Settings › Agent "Never allowed commands" refuses this command, or
+   * null. Checked after `limit`, before hooks and approvals; no approval
+   * mode or "always" answer gets past it.
+   */
+  blocked(command: string): string | null {
+    const hit = deniedBy(command, this.lists.deny);
+    return hit ? `\`${hit}\` is never allowed (Settings › Agent › Never allowed commands), so NovaCode denied it. Do not run it or a variant of it; do the task another way or ask the user.` : null;
+  }
+
+  /**
+   * True when this call needs the user's approval first (after `limit` let it
+   * through). "ask": every edit and command asks; "auto edits": edits apply,
+   * commands ask; "full auto": nothing asks. An always-allowed command never asks.
+   */
   needsApproval(cls: ToolClass, command?: string): boolean {
     if (cls === "read" || cls === "question" || cls === "skill" || cls === "comment" || cls === "subagent" || this.mode === "full auto") return false;
     if (cls === "edit") return this.mode === "ask" && !this.editsAllowed && !this.projectEdits;
     if (cls === "command") {
       const c = norm(command ?? "");
-      return !this.commands.has(c) && !this.projectCommands.has(c);
+      return !this.commands.has(c) && !this.projectCommands.has(c) && !allowedBy(command ?? "", this.lists.allow);
     }
     if (cls === "mcp") {
       const t = command ? this.mcpTools.get(command) : undefined;
@@ -87,11 +92,15 @@ export class Policy {
     }
     // Browser calls are gated by site permissions and take over in the UI.
     if (cls === "browser") return false;
-    // Anything we do not know (an SDK tool outside our set) asks unless full auto.
+    // Anything else (an SDK tool outside NovaCode's set) asks unless full auto.
     return true;
   }
 
-  /** Records an "always" answer. True when the project list changed (the UI saves it). */
+  /**
+   * Records an "always" answer: a command (exact text) or all edits, until the
+   * chat is cleared. "Always in this project" answers are also stored by the UI
+   * per project, so new sessions start with them. True when that list changed.
+   */
   remember(decision: Decision, cls: ToolClass, command?: string): boolean {
     if (decision !== "always" && decision !== "project") return false;
     if (cls === "mcp" && command) {

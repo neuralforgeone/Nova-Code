@@ -1,7 +1,6 @@
-//! Git through the git CLI: status with per-file line counts, HEAD contents
-//! for the editor's change bars and the diff view, and stage / unstage.
-//! Renames are reported as a delete plus an add (`--no-renames`), which keeps
-//! the parsing and the counts simple.
+//! Git through the CLI: status with per-file line counts, HEAD contents for change bars
+//! and diffs, stage and unstage. Renames count as a delete plus an add (`--no-renames`)
+//! to keep parsing and counts simple.
 
 use serde::Serialize;
 use std::collections::HashMap;

@@ -45,6 +45,11 @@ export const windowControls = {
   async toggleMaximize() {
     if (inTauri()) await (await win()).toggleMaximize();
   },
+  async setMaximized(on: boolean) {
+    if (!inTauri()) return;
+    const w = await win();
+    await (on ? w.maximize() : w.unmaximize());
+  },
   async close() {
     if (inTauri()) await (await win()).close();
   },

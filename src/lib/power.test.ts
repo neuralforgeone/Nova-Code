@@ -1,4 +1,4 @@
-// M6 UI side: session goals in the chat store, roles and per-project
+// Power features, UI side: session goals in the chat store, roles and per-project
 // overrides, repo-file trust for MCP servers and hooks.
 
 import { createRoot } from "solid-js";
@@ -72,6 +72,9 @@ describe("session goals", () => {
     await wait(450);
     expect(h.sends()).toHaveLength(2);
     expect(h.sends()[1].text).toMatch(/^Continue toward the goal \(turn 2 of 3\)/);
+    // Shown as a quiet goal row, not as a message the user typed.
+    expect(h.chat.thread().items.filter((i) => i.k === "user")).toHaveLength(1);
+    expect(h.chat.thread().items.find((i) => i.k === "goalturn")).toMatchObject({ text: "goal · turn 2 of 3 · continuing" });
     expect(h.sends()[1].text).toContain("Session goal (turn 2 of 3)");
     h.reply("One more.\nGOAL: not met: the search page is slow");
     await wait(450);
@@ -153,7 +156,7 @@ describe("repo files need trust", () => {
     const asked: string[] = [];
     let answer = "trust";
     let agent: AgentSettings = { ...DEFAULT_AGENT, providers: [] };
-    const api: PowerApi = { skillsList: async () => [], skillsRead: async () => "", skillsImport: async () => "", skillsDir: async () => "", repoConfig: async (_p, k) => files[k], runBranchDelete: async () => {} };
+    const api: PowerApi = { skillsList: async () => [], skillsRead: async () => "", skillsImport: async () => "", skillsDir: async () => "", repoConfig: async (_p, k) => files[k], runBranchDelete: async () => {}, projectClone: async () => "", sampleProject: async () => "" };
     const pw = createRoot(() => createPower({ api, agentApi: { send: async () => {} }, agent: () => agent, setAgent: (a) => (agent = a), ask: async (t, body) => (asked.push(`${t}\n${body}`), answer) }));
     // Unattended (a scheduled run): skipped with a note, never asked.
     const notes: string[] = [];

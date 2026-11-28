@@ -1,4 +1,4 @@
-// M6 settings: agent roles (Settings › Agents), skills switches, MCP servers,
+// Settings for agent roles (Settings › Agents), skills switches, MCP servers,
 // hooks and the trust store for repo files. Stored with the agent settings;
 // never a secret value (MCP secrets live in the OS keychain).
 
@@ -273,8 +273,6 @@ export function newCfgId(base: string, taken: readonly { id: string }[]): string
   if (!taken.some((x) => x.id === b) && b !== "nova") return b;
   for (let i = 2; ; i++) if (!taken.some((x) => x.id === `${b}-${i}`)) return `${b}-${i}`;
 }
-
-// ---- Repo files: .nova/mcp.json and .nova/hooks.json ----
 
 export interface RepoMcp {
   name: string;

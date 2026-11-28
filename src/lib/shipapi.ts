@@ -4,6 +4,7 @@
 
 import type { AgentCommand, AgentEvent, Envelope, ProviderRef } from "../../sidecar/protocol.ts";
 import type { DraftInput, DraftKind } from "../../sidecar/draftfmt.ts";
+import { t } from "./i18n";
 import { inTauri } from "./platform";
 
 export interface Identity {
@@ -137,7 +138,7 @@ export const tauriShipApi: ShipApi = {
 };
 
 const desktopOnly = async (): Promise<never> => {
-  throw new Error("Review and ship needs the desktop app.");
+  throw new Error(t("Review and ship needs the desktop app."));
 };
 
 /** The browser preview has no git or keychain. */
@@ -169,12 +170,12 @@ export function createDrafts(send: (cmd: Envelope<AgentCommand>) => Promise<void
       return new Promise<string>((ok, fail) => {
         const timer = setTimeout(() => {
           pending.delete(id);
-          fail(new Error("The draft took too long."));
+          fail(new Error(t("The draft took too long.")));
         }, timeoutMs);
         pending.set(id, {
-          ok: (t) => {
+          ok: (text) => {
             clearTimeout(timer);
-            ok(t);
+            ok(text);
           },
           fail: (e) => {
             clearTimeout(timer);

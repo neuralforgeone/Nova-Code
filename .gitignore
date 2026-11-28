@@ -3,3 +3,5 @@ dist/
 *.log
 .DS_Store
 .vite/
+# Release-only files made by scripts/release-prep.mjs
+src-tauri/resources/

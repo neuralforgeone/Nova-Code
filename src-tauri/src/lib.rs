@@ -2,9 +2,13 @@ mod agent;
 mod browser;
 mod chats;
 mod commands;
+mod chrome;
+mod crash;
+mod wipe;
 mod devserver;
 mod envdetect;
 mod git;
+mod images;
 mod power;
 mod github;
 mod pty;
@@ -14,9 +18,14 @@ mod secrets;
 mod sessions;
 mod settings_guard;
 mod ship;
+mod snapshot;
+mod toasts;
+mod tray;
 mod tree;
+mod updates;
 mod util;
 mod watch;
+mod winstate;
 mod worktree;
 
 use tauri::Manager;
@@ -26,6 +35,8 @@ pub const SETTINGS_FILE: &str = "settings.json";
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // Windows: the id toasts and the taskbar use (see toasts.rs).
+    toasts::init_process();
     let builder = tauri::Builder::default();
 
     // One process per user: a second launch focuses the running window instead of
@@ -47,19 +58,42 @@ pub fn run() {
         .manage(github::DeviceFlow::default())
         .manage(browser::Browser::default())
         .manage(devserver::DevServers::default())
+        .manage(updates::Updates::default())
         .setup(|app| {
             // Move a corrupt settings file aside before the store plugin reads it,
             // so the UI starts on defaults instead of failing to load.
             if let Ok(dir) = app.path().app_data_dir() {
+                // Settings › Privacy › Delete all NovaCode data: the files go now, before anything reads them.
+                if wipe::run_pending(&dir) {
+                    eprintln!("novacode: all NovaCode data was deleted; starting as on first run");
+                }
+                // Opt-in reports of Rust panics: a local file, only while the setting is on.
+                crash::install(dir.clone());
                 if let Some(moved) = settings_guard::quarantine_if_corrupt(&dir.join(SETTINGS_FILE)) {
                     eprintln!("novacode: settings file was unreadable, moved to {}", moved.display());
                 }
             }
+            if let Some(main) = app.get_webview_window("main") {
+                chrome::harden(&main);
+            }
+            // The window starts hidden (tauri.conf.json): last size and place first, then shown.
+            winstate::restore(app.handle());
             Ok(())
         })
         // The mini chat window goes with the main window, so nothing keeps the
         // process (and its agent and shells) alive after the app is closed.
         .on_window_event(|window, event| {
+            if window.label() == "main" {
+                match event {
+                    tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_) => {
+                        if let Some(w) = window.app_handle().get_webview_window("main") {
+                            winstate::note(&w);
+                        }
+                    }
+                    tauri::WindowEvent::CloseRequested { .. } => winstate::flush(),
+                    _ => {}
+                }
+            }
             if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
                 if let Some(m) = window.app_handle().get_webview_window("mini") {
                     let _ = m.close();
@@ -68,15 +102,37 @@ pub fn run() {
         })
         .plugin(tauri_plugin_store::Builder::new().build())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
             commands::open_project,
+            crash::crash_optin,
+            crash::crash_take_pending,
+            crash::crash_test_panic,
+            toasts::notify_show,
+            tray::tray_set,
+            tray::window_hide,
+            tray::window_show,
+            tray::app_quit,
+            tray::agent_health,
             power::skills_list,
             power::skills_read,
             power::skills_import,
             power::skills_dir,
             power::repo_config,
             power::run_branch_delete,
+            power::project_clone,
+            power::sample_project,
+            updates::update_check,
+            updates::update_download,
+            updates::update_ready,
+            updates::update_install,
+            updates::crash_send,
+            updates::app_version,
             commands::close_project,
+            commands::dirs_exist,
+            chrome::devtools_open,
+            wipe::data_inventory,
+            wipe::data_wipe,
             commands::project_branch,
             commands::list_dir,
             commands::read_file,
@@ -103,6 +159,10 @@ pub fn run() {
             agent::secret_has,
             chats::chat_load,
             chats::chat_save,
+            images::image_import,
+            images::image_paste,
+            images::image_read,
+            images::image_delete,
             sessions::git_branches,
             sessions::is_repo,
             sessions::branch_name,
@@ -122,6 +182,13 @@ pub fn run() {
             sessions::memory_delete,
             sessions::mini_open,
             sessions::mini_close,
+            snapshot::snap_take,
+            snapshot::snap_restore,
+            snapshot::snap_drop,
+            snapshot::worktree_fork,
+            snapshot::export_markdown,
+            snapshot::session_images_copy,
+            snapshot::session_images_drop,
             ship::ship_file_diff,
             ship::ship_apply,
             ship::ship_discard,
@@ -169,10 +236,13 @@ pub fn run() {
         .run(|app, event| {
             // Shells and the agent die with the app, on every exit path.
             if let tauri::RunEvent::Exit = event {
+                winstate::flush();
                 app.state::<pty::Ptys>().kill_all();
                 app.state::<agent::Agent>().kill();
                 app.state::<devserver::DevServers>().kill_all();
                 browser::on_exit(app);
+                // A verified update waiting: install it now ("install on restart").
+                let _ = updates::install_pending(app);
             }
         });
 }

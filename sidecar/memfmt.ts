@@ -24,7 +24,6 @@ export function fnv64(s: string): string {
   return h.toString(16).padStart(16, "0");
 }
 
-/** The project key: forward slashes, no trailing slash, lower case on Windows and macOS. */
 /** The running platform, in Node or a webview. */
 const platformNow = (): string => {
   const p = (globalThis as { process?: { platform?: string } }).process?.platform;
@@ -33,13 +32,12 @@ const platformNow = (): string => {
   return ua.includes("Windows") ? "win32" : ua.includes("Mac") ? "darwin" : "linux";
 };
 
+/** The project key: forward slashes, no trailing slash, lower case on Windows and macOS. */
 export function projectKey(root: string, platform = platformNow()): string {
   let k = root.replace(/[\\/]+$/, "").replace(/\\/g, "/");
   if (platform === "win32" || platform === "darwin") k = k.toLowerCase();
   return k;
 }
-
-// ── secrets never go in ──────────────────────────────────────
 
 const SECRET_PATTERNS: [RegExp, string][] = [
   [/\bsk-(?:ant-|proj-)?[A-Za-z0-9_-]{16,}/, "an API key"],
@@ -63,8 +61,6 @@ export function findSecret(text: string): string | null {
   }
   return null;
 }
-
-// ── files ────────────────────────────────────────────────────
 
 export function slugName(name: string): string {
   const s = name

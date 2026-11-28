@@ -1,5 +1,5 @@
 // The "jump to code" highlight: openAt(path, line) marks the target line with
-// a soft background (jline) and a one-off flash (jump), as in the mockup.
+// a soft background (jline) and a one-off flash (jump).
 // Pure state, so it runs in tests without a DOM.
 
 import { StateEffect, StateField, type EditorState, type Extension } from "@codemirror/state";

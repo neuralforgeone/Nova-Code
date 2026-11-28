@@ -1,8 +1,6 @@
-// The scripted demo model. It stands in for a real model so the whole pipeline
-// can be checked without an API key: it answers with realistic text and tool
-// calls, and the native loop runs those tools for real (real reads, real
-// edits, a real `cargo test`). Its script fits the `nova-api` fixture in
-// test-fixtures/ and the task "add rate limiting to login".
+// The scripted demo model stands in for a real model, so the whole pipeline runs
+// without an API key. The native loop runs its tool calls for real (reads, edits,
+// `cargo test`). Its script fits test-fixtures/nova-api and "add rate limiting to login".
 
 import { estTokens } from "./engine.ts";
 import type { ChatModel, Chunk, ModelRequest, Msg, ToolCall } from "./native.ts";
@@ -224,7 +222,7 @@ function loginCheckStep(step: number, messages: Msg[]): Turn | null {
     case 0:
       return { text: "Starting the dev server to check the sign-in page in the browser.", calls: [{ name: "dev_server_start", args: {} }] };
     case 1: {
-      const base = /https?:\/\/[^\s"<>]+/.exec(last("dev_server_start"))?.[0]?.replace(/\/+$/, "");
+      const base = /https?:\/\/[^\s"<>()]+/.exec(last("dev_server_start"))?.[0]?.replace(/[.,;:]+$/, "").replace(/\/+$/, "");
       if (!base) return { text: "The dev server did not report an address, so I cannot open the page. Check the Dev server tab." };
       return { text: "Opening the sign-in page.", calls: [{ name: "browser_navigate", args: { url: `${base}/login` } }] };
     }
@@ -298,9 +296,8 @@ function constFixStep(step: number, file: string, read: string): Turn | null {
   }
 }
 
-/** Index of the assistant message being produced in the current user turn. */
 /**
- * M6 scripts: the Review role's comments, skills, MCP tools, and a role that
+ * Power-feature scripts: Review comments, skills, MCP tools, and a role that
  * may not edit. Returns undefined when none applies.
  */
 function powerStep(step: number, lastUser: string, messages: Msg[], tools: readonly { name: string }[]): Turn | null | undefined {
@@ -369,6 +366,7 @@ function diffLines(text: string): { path: string; line: number; text: string }[]
 /** Variant models give the same task different answers, for multi-run. */
 const VARIANT_MAX: Record<string, number> = { "scripted-strict": 3, "scripted-lenient": 10 };
 
+/** Index of the assistant message being produced in the current user turn. */
 function stepOf(messages: Msg[]): number {
   let n = 0;
   for (let i = messages.length - 1; i >= 0; i--) {
@@ -417,11 +415,16 @@ export class ScriptedModel implements ChatModel {
     let turn: Turn | null | undefined;
     const refused = step > 0 && /^Refused by NovaCode/.test([...messages].reverse().find((m) => m.role === "tool")?.content ?? "");
     const fusion = /^Fuse these runs/i.test(lastUser);
+    const pics = ([...messages].reverse().find((m) => m.role === "user") as { images?: { name: string; mime: string }[] } | undefined)?.images ?? [];
     if (refused) {
       // A role that may not edit or run commands: the plan, in words.
       turn = { text: "I cannot make that change in this role, so here is the plan instead:\n\n1. Add `src/limiter.rs` with a fixed-window limiter per IP.\n2. Keep it in `App` and check it first in `login`, returning `429` with the wait time.\n3. Add tests for the limit and for other IPs, then run `cargo test`.\n\nSwitch to Build to make the change." };
+    } else if (step === 0 && pics.length) {
+      // Images: the demo model cannot look at them, but says what reached it.
+      const list = pics.map((p) => `- ${p.name} (${p.mime})`).join("\n");
+      turn = { text: `I got ${pics.length === 1 ? "one image" : `${pics.length} images`} with your message:\n\n${list}\n\nThis is the scripted demo model, so it cannot see what is in them. Connect a provider with a vision model in Settings › Providers to have them read.` };
     } else if (!fusion && (turn = powerStep(step, lastUser, messages, req.tools)) !== undefined) {
-      /* an M6 script */
+      /* a power-feature script */
     } else if (/\b(check|test|verify|try)\b.*\b(login|sign-?in) page/i.test(lastUser) && req.tools.some((t) => t.name === "browser_navigate")) {
       turn = loginCheckStep(step, messages);
     } else if (/^\s*open (https?:\/\/\S+)/i.test(lastUser) && req.tools.some((t) => t.name === "browser_navigate")) {

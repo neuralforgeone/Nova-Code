@@ -1,14 +1,6 @@
-// Where a session's agent runs its commands and file tools.
-//
-//   local / worktree  commands in the local shell, files on disk
-//   container         commands through the devcontainer CLI, files on disk
-//                     (the workspace folder is mounted into the container)
-//   ssh               commands and files on the host over the system `ssh`,
-//                     with keys from the user's ssh agent (BatchMode: no
-//                     password prompts; NovaCode never stores SSH keys)
-//
-// Variables and secrets reach commands as environment variables. Over SSH
-// they go through stdin, never the command line.
+// Where a session's agent runs commands and file tools: the local shell (local,
+// worktree), the devcontainer CLI with files on disk (container), or the system
+// `ssh` with keys from the user's ssh agent (NovaCode never stores SSH keys).
 
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
@@ -54,7 +46,7 @@ export function envVars(e: EnvSpec | undefined): Record<string, string> {
   return out;
 }
 
-/** `export K='v'` lines, read by the remote shell from stdin. */
+/** `export K='v'` lines, read by the remote shell from stdin so values never reach the command line. */
 export const exportScript = (vars: Record<string, string>) =>
   Object.entries(vars)
     .map(([k, v]) => `export ${k}=${q(v)}`)
@@ -69,7 +61,7 @@ export function onPath(name: string, env = process.env): string | null {
   return null;
 }
 
-/** Commands and files over SSH. Paths are POSIX under the remote folder. */
+/** Commands and files over SSH (BatchMode: no password prompts). Paths are POSIX under the remote folder. */
 export function sshFs(host: string, folder: string, exec: Exec = realExec): Fs {
   const ssh = (cmd: string, input?: string) => exec("ssh", ["-o", "BatchMode=yes", "-o", "ConnectTimeout=15", host, cmd], { input });
   const abs = (rel: string) => path.posix.join(folder, rel);
@@ -122,6 +114,7 @@ export function makeEnvironment(root: string, spec: EnvSpec | undefined, base: N
   let fs: Fs = localFs(root);
   const steps: { label: string; go: (signal: AbortSignal) => Promise<string> }[] = [];
 
+  // The workspace folder is mounted into the container, so file tools stay on disk.
   if (type === "container") {
     const cli = which("devcontainer");
     const config = spec?.container;

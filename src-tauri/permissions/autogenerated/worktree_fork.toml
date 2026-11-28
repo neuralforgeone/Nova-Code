@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-worktree-fork"
+description = "Enables the worktree_fork command without any pre-configured scope."
+commands.allow = ["worktree_fork"]
+
+[[permission]]
+identifier = "deny-worktree-fork"
+description = "Denies the worktree_fork command without any pre-configured scope."
+commands.deny = ["worktree_fork"]

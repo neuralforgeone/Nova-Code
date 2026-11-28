@@ -1,9 +1,6 @@
-// Sessions: many agent sessions per project, each with its own thread,
-// environment, folder (a git worktree by default), branch, terminal and
-// agent run. Switching sessions never stops the others.
-//
-// The session list is a small state file written atomically on every change;
-// each session's thread lives in its own chat file (see chat.ts).
+// Sessions: many agent sessions per project, each with its own thread, environment,
+// folder (a git worktree by default), branch, terminal and run. Switching never stops the
+// others. The list is a small state file written atomically; threads live in chat files.
 
 import { batch, createMemo, createSignal } from "solid-js";
 import { isWaiting } from "../../sidecar/protocol.ts";
@@ -15,7 +12,11 @@ import type { AgentApi } from "./agentapi";
 import { chatKey, createChat, type Chat, type ChatDeps } from "./chat";
 import type { EnvConfig } from "./envcfg";
 import type { Providers } from "./providers";
-import { titleOf } from "./thread";
+import { titleOf, type Item } from "./thread";
+import { t as tr, tn } from "./i18n";
+import { errText } from "./errtext";
+import { mdName, saveMarkdownFile, snapApi, type Restored, type SnapApi } from "./snapapi";
+import { sessionMarkdown } from "./exportmd";
 
 export type SessionState = "working" | "waiting" | "failed" | "done" | "idle" | "draft";
 
@@ -70,7 +71,50 @@ export interface SessionMeta {
   taskId?: string;
   /** A run's branch, set before its worktree is made (nova/<slug>-r1). */
   wantBranch?: string;
+  /** Row menu › Pin to top: the session shows in the pinned group at the top of the list. */
+  pinned?: boolean;
+  /** Row menu › Add tag: chips on the row, matched by the session search. */
+  tags?: string[];
+  /** Turns with a file snapshot to rewind to, oldest first (the Rust core keeps the same few). */
+  snaps?: string[];
 }
+
+/** Snapshots kept per session; the same number as KEEP in src-tauri/src/snapshot.rs. */
+export const SNAP_KEEP = 5;
+export const MAX_TAGS = 8;
+
+/** A tag as typed in the row menu: no leading #, no spaces, at most 24 characters. */
+export function cleanTag(s: string): string {
+  return s.trim().replace(/^#+/, "").trim().replace(/\s+/g, "-").slice(0, 24);
+}
+
+/** A message the user sent, or a goal turn NovaCode sent: where a turn starts. */
+export const isTurn = (i: Item) => i.k === "user" || i.k === "goalturn";
+
+/** Where the last turn starts, or -1. */
+export function lastTurnIndex(items: Item[]): number {
+  for (let i = items.length - 1; i >= 0; i--) if (isTurn(items[i])) return i;
+  return -1;
+}
+
+/** Fork from an item: everything up to the end of its turn (the next message starts the next turn). */
+export function forkCut(items: Item[], from?: string): number {
+  const i = from ? items.findIndex((x) => x.id === from) : -1;
+  if (i < 0) return items.length;
+  const j = items.findIndex((x, k) => k > i && isTurn(x));
+  return j < 0 ? items.length : j;
+}
+
+/** What the toast says after a rewind (English, shown translated). */
+export function rewindNote(r: Restored | null): string {
+  if (!r) return "Rewound the last turn. There was no snapshot of the files for it, so they stay as they are";
+  if (r.commits === "undone") return "Rewound the last turn. Files were restored from the snapshot and the turn's commit was taken off the branch";
+  if (r.commits === "pushed") return "Rewound the last turn. Files were restored from the snapshot; the turn's commit stays because it was pushed";
+  if (r.commits === "moved") return "Rewound the last turn. Files were restored from the snapshot; the turn's commit stays because the branch moved on since";
+  return "Rewound the last turn. Files were restored from the snapshot";
+}
+
+export type RewindMode = "rewind" | "edit" | "resend";
 
 export interface MultiRun {
   text: string;
@@ -98,13 +142,14 @@ export interface SessionPr {
 
 /** "PR #12 · 2 checks failing", "PR #12 · ready to merge", "merged #12". */
 export function prLine(p: SessionPr): string {
-  if (p.state === "merged") return `merged #${p.number}`;
-  if (p.state === "closed") return `PR #${p.number} · closed`;
-  if (p.conflict) return `PR #${p.number} · merge conflicts`;
-  if (p.failing) return `PR #${p.number} · ${p.failing} check${p.failing === 1 ? "" : "s"} failing`;
-  if (p.pending) return `PR #${p.number} · checks running`;
-  if (p.draft) return `PR #${p.number} · draft`;
-  return `PR #${p.number} · ${p.total ? "ready to merge" : "open"}`;
+  const pr = String(p.number);
+  if (p.state === "merged") return tr("merged #{pr}", { pr });
+  if (p.state === "closed") return tr("PR #{pr} · closed", { pr });
+  if (p.conflict) return tr("PR #{pr} · merge conflicts", { pr });
+  if (p.failing) return tn(p.failing, "PR #{pr} · {n} check failing", "PR #{pr} · {n} checks failing", { pr });
+  if (p.pending) return tr("PR #{pr} · checks running", { pr });
+  if (p.draft) return tr("PR #{pr} · draft", { pr });
+  return p.total ? tr("PR #{pr} · ready to merge", { pr }) : tr("PR #{pr} · open", { pr });
 }
 
 function restorePr(v: unknown): SessionPr | undefined {
@@ -158,22 +203,53 @@ export interface SessionsDeps {
   browserEnabled?: () => boolean;
   /** Settings › Git & GitHub: fetch the base before a new session's worktree. */
   fetchBase?: () => { enabled: boolean; remote: string; api: string | null };
-  /** M6: roles, skills, MCP servers and hooks for each start. */
+  /** Roles, skills, MCP servers and hooks for each start. */
   power?: Power;
   /** Deletes a multi-run's runs (worktrees, branches) after a confirm; false when cancelled. */
   discardRuns?: (m: SessionMeta) => Promise<boolean>;
   /** The session's changes against its base, as a unified diff (the Review role reads it). */
   diffOf?: (m: SessionMeta) => Promise<string>;
+  /** Turn snapshots and forks (src-tauri/src/snapshot.rs); null rewinds the thread only. */
+  snap?: SnapApi | null;
+  /** Asks where to save a Markdown file and writes it; the path, or null when cancelled. */
+  saveMarkdown?: (name: string, text: string) => Promise<string | null>;
   now?: () => number;
 }
 
 const newId = () => `s${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 const STATE = "sessions";
 
+/** A run of a multi-run, for the parent's state and meta line. */
+export type RunOf = (id: string) => { chat?: Chat; meta?: SessionMeta } | undefined;
+
+/** One run's word for the list: r2 running, r3 fusion done. */
+export function runWord(m: SessionMeta | undefined, c: Chat | undefined): string {
+  return `r${m?.runNo ?? "?"}${m?.fusion ? ` ${tr("fusion")}` : ""} ${runState(m, c)}`;
+}
+
+/** The state part of runWord alone, in the UI language: running, needs you, done… */
+export function runState(m: SessionMeta | undefined, c: Chat | undefined): string {
+  const t = c?.thread();
+  const st = t?.running ? (t.status && isWaiting(t.status.kind) ? "needs you" : "running") : m?.last === "failed" ? "failed" : m?.last === "stopped" ? "stopped" : m?.last === "interrupted" ? "interrupted" : m?.last === "done" ? "done" : "starting";
+  return tr(st);
+}
+
+/** A session title for display: the "New session" placeholder is stored in English and shown translated. */
+export const titleText = (title: string | undefined) => (!title || title === "New session" ? tr("New session") : title);
+
+/** A stored note ("finished", "kept r2", "merged #12") in the UI language; the stored value stays English. */
+export function noteText(note: string): string {
+  const kept = /^kept r(\d+)$/.exec(note);
+  if (kept) return tr("kept r{run}", { run: kept[1] });
+  const merged = /^merged #(\d+)$/.exec(note);
+  if (merged) return tr("merged #{pr}", { pr: merged[1] });
+  return tr(note);
+}
+
 /** Status of a session for the list: live chat first, then how its last run ended. */
-export function stateOf(meta: SessionMeta, chat: Chat | undefined, runs?: (id: string) => Chat | undefined): SessionState {
+export function stateOf(meta: SessionMeta, chat: Chat | undefined, runs?: RunOf): SessionState {
   if (meta.multi && !meta.multi.picked) {
-    const rs = meta.multi.runs.map((r) => runs?.(r)?.thread());
+    const rs = meta.multi.runs.map((r) => runs?.(r)?.chat?.thread());
     if (rs.some((t) => t?.running && t.status && isWaiting(t.status.kind))) return "waiting";
     if (rs.some((t) => t?.running)) return "working";
     return "waiting";
@@ -187,39 +263,40 @@ export function stateOf(meta: SessionMeta, chat: Chat | undefined, runs?: (id: s
 }
 
 /** The meta line under a session's title: why it is in that state. */
-export function metaLine(meta: SessionMeta, chat: Chat | undefined, now = Date.now(), runs?: (id: string) => Chat | undefined): string {
+export function metaLine(meta: SessionMeta, chat: Chat | undefined, now = Date.now(), runs?: RunOf): string {
   if (meta.multi && !meta.multi.picked) {
-    const going = meta.multi.runs.filter((r) => runs?.(r)?.thread().running).length;
-    return going ? `${meta.multi.runs.length} runs · ${going} going` : `${meta.multi.runs.length} runs · pick a run`;
+    const words = meta.multi.runs.map((r) => runWord(runs?.(r)?.meta, runs?.(r)?.chat));
+    const going = meta.multi.runs.some((r) => runs?.(r)?.chat?.thread().running);
+    return going ? words.join(" · ") : `${tr("pick a run")} · ${words.join(" · ")}`;
   }
   const t = chat?.thread();
   if (t?.running) {
     const s = t.status;
-    if (!s) return "starting";
-    if (s.kind === "ask") return "question for you";
-    if (s.kind === "approve") return "needs approval";
-    if (s.kind === "hold") return s.target.replace(/^Waiting for you to /, "").replace(/^Browser /, "browser ");
-    const verb = { think: "thinking", read: "reading", search: "searching", write: "writing", edit: "editing", run: "running", skill: "loading a skill", agent: "subagent", agentread: "reading subagent output", browse: "browser", setup: "setting up", reply: "writing the reply", pick: "pick a run", multi: "running in parallel" }[s.kind];
-    return s.target ? `${verb} ${s.target.split("/").pop()}` : verb;
+    if (!s) return tr("starting");
+    if (s.kind === "ask") return tr("question for you");
+    if (s.kind === "approve") return tr("needs approval");
+    // The hold target is English (the key): shortened first, then shown translated.
+    if (s.kind === "hold") return tr(s.target.replace(/^Waiting for you to /, "").replace(/^Browser /, "browser "));
+    const verb = tr({ think: "thinking", read: "reading", search: "searching", write: "writing", edit: "editing", run: "running", skill: "loading a skill", agent: "subagent", agentread: "reading subagent output", browse: "browser", setup: "setting up", reply: "writing the reply", pick: "pick a run", multi: "running in parallel" }[s.kind]);
+    return s.target ? tr("{verb} {target}", { verb, target: s.target.split("/").pop() ?? "" }) : verb;
   }
-  if (meta.last === "interrupted") return `interrupted · ${ago(meta.updatedAt, now)}`;
-  if (meta.last === "none") return t?.items.length ? "idle" : "draft";
+  if (meta.last === "interrupted") return `${tr("interrupted")} · ${ago(meta.updatedAt, now)}`;
+  if (meta.last === "none") return t?.items.length ? tr("idle") : tr("draft");
   if (meta.pr) return `${prLine(meta.pr)} · ${ago(meta.updatedAt, now)}`;
-  return `${meta.note || meta.last} · ${ago(meta.updatedAt, now)}`;
+  return `${meta.note ? noteText(meta.note) : tr(meta.last)} · ${ago(meta.updatedAt, now)}`;
 }
 
 export function ago(t: number, now = Date.now()): string {
   const s = Math.max(0, Math.round((now - t) / 1000));
-  if (s < 60) return "just now";
-  if (s < 3600) return `${Math.round(s / 60)} min ago`;
-  if (s < 86400) return `${Math.round(s / 3600)} h ago`;
-  return `${Math.round(s / 86400)} d ago`;
+  if (s < 60) return tr("just now");
+  if (s < 3600) return tr("{n} min ago", { n: Math.round(s / 60) });
+  if (s < 86400) return tr("{n} h ago", { n: Math.round(s / 3600) });
+  return tr("{n} d ago", { n: Math.round(s / 86400) });
 }
 
-/** Sanitizes the stored list; runs that were going when the app died become interrupted. */
 /** A session nobody used yet: no message, no draft text, no setting changed from the defaults. */
 export function untouchedMeta(m: SessionMeta, defaultEnv: string): boolean {
-  return m.last === "none" && m.title === "New session" && !m.archived && !m.noMemory && !m.base && !m.worktree && m.envId === defaultEnv && !m.role && !m.multi && !m.runOf && !m.tag && !m.model;
+  return m.last === "none" && m.title === "New session" && !m.archived && !m.noMemory && !m.base && !m.worktree && m.envId === defaultEnv && !m.role && !m.multi && !m.runOf && !m.tag && !m.model && !m.pinned && !m.tags?.length;
 }
 
 /** The chat file of an untouched session holds no message, draft or queued follow-up. */
@@ -256,7 +333,7 @@ const ref = (v: unknown): ModelRef | undefined => {
   return r && typeof r.provider === "string" && typeof r.id === "string" ? { provider: r.provider, id: r.id } : undefined;
 };
 
-/** The M6 fields of a stored session (role, pinned settings, runs, tags). */
+/** The extra fields of a stored session (role, pinned settings, runs, tags). */
 function restorePower(r: Partial<SessionMeta>): Partial<SessionMeta> {
   const o: Partial<SessionMeta> = {};
   if (typeof r.role === "string" && /^[a-z0-9][a-z0-9_-]{0,47}$/.test(r.role)) o.role = r.role;
@@ -271,11 +348,21 @@ function restorePower(r: Partial<SessionMeta>): Partial<SessionMeta> {
   if (typeof r.taskId === "string") o.taskId = r.taskId;
   if (r.runStats && typeof r.runStats === "object") o.runStats = { tokens: Number(r.runStats.tokens) || 0, ms: Number(r.runStats.ms) || 0 };
   if (typeof r.wantBranch === "string") o.wantBranch = r.wantBranch;
+  if (r.pinned === true) o.pinned = true;
+  if (Array.isArray(r.tags)) {
+    const tags = [...new Set(r.tags.filter((x): x is string => typeof x === "string").map(cleanTag).filter(Boolean))].slice(0, MAX_TAGS);
+    if (tags.length) o.tags = tags;
+  }
+  if (Array.isArray(r.snaps)) {
+    const snaps = r.snaps.filter((x): x is string => typeof x === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(x)).slice(-SNAP_KEEP);
+    if (snaps.length) o.snaps = snaps;
+  }
   const mr = r.multi as MultiRun | undefined;
   if (mr && typeof mr === "object" && Array.isArray(mr.runs)) o.multi = { text: String(mr.text ?? ""), slug: String(mr.slug ?? ""), runs: mr.runs.filter((x) => typeof x === "string"), startedAt: Number(mr.startedAt) || 0, ...(typeof mr.picked === "string" ? { picked: mr.picked } : {}) };
   return o;
 }
 
+/** Sanitizes the stored list; runs that were going when the app died become interrupted. */
 export function restoreList(raw: unknown): SessionMeta[] {
   const arr = raw && typeof raw === "object" && Array.isArray((raw as { sessions?: unknown }).sessions) ? (raw as { sessions: unknown[] }).sessions : [];
   const out: SessionMeta[] = [];
@@ -392,7 +479,17 @@ export function createSessions(d: SessionsDeps) {
 
   function hooksFor(id: string): ChatDeps["hooks"] {
     return {
-      beforeSend: (text, chat) => prepareFolder(id, text, chat),
+      // The snapshot comes after the folder is ready: the first message makes the worktree.
+      beforeSend: async (text, chat) => (await prepareFolder(id, text, chat)) && (await snapshot(id, chat), true),
+      fork: (from) => void fork(id, from),
+      rewind: (mode) => void rewind(id, mode),
+      blocked: () => {
+        const m = meta(id);
+        if (m?.multi && !m.multi.picked) return tr("Compare the runs and keep one first; then this session takes messages");
+        // A run takes no messages of its own, except picking up a run NovaCode closed on.
+        if (m?.runOf && m.last !== "interrupted" && chats.get(id)?.thread().items.some((i) => i.k === "user")) return tr("A run takes no messages of its own. Keep it from the compare view to continue with it");
+        return null;
+      },
       attachments: async () => {
         const m = meta(id);
         if (!m || !d.diffOf || !roleOf(m).comments) return [] as Attachment[];
@@ -402,7 +499,9 @@ export function createSessions(d: SessionsDeps) {
       startExtras: async () => {
         const m = meta(id);
         if (!m) return {};
-        const pw = d.power ? await d.power.startPower(m.project, m.role, m.tag !== "scheduled", (t) => chats.get(id)?.note(t), (t) => chats.get(id)?.inject({ t: "status", kind: "hold", target: t })) : undefined;
+        // Unattended starts never ask: a scheduled task, or a run of a multi-run (it uses the
+        // project's stored decisions, the ones its parent session made).
+        const pw = d.power ? await d.power.startPower(m.project, m.role, !m.tag && !m.runOf, (t) => chats.get(id)?.note(t), (t) => chats.get(id)?.inject({ t: "status", kind: "hold", target: t })) : undefined;
         const e = envOf(m.envId);
         const env: EnvSpec = { id: e.id, name: e.name, type: e.type, setup: e.setup, dev: e.dev, vars: e.vars, secrets: e.secrets, container: e.container, ssh: e.ssh, firstRun: !m.setupDone };
         return {
@@ -467,7 +566,7 @@ export function createSessions(d: SessionsDeps) {
     if (!m) return false;
     // Never run in a folder that is gone: a merged session's worktree was removed.
     if (isRetired(m)) {
-      d.toast(`Merged #${m.pr!.number}. Start a new session to keep working`);
+      d.toast(tr("Merged #{pr}. Start a new session to keep working", { pr: String(m.pr!.number) }));
       return false;
     }
     if (m.title === "New session") {
@@ -476,7 +575,7 @@ export function createSessions(d: SessionsDeps) {
     }
     if (m.envType === "local" || m.envType === "ssh" || m.worktree) return true;
     if (!(await d.sapi.isRepo(m.project))) {
-      chat.inject({ t: "status", kind: "setup", target: "this folder" });
+      chat.inject({ t: "status", kind: "setup", target: tr("this folder") });
       chat.inject({ t: "step", id: `wt-${id}`, kind: "setup", target: "this folder (not a git repository, so no worktree)" });
       chat.inject({ t: "step_end", id: `wt-${id}`, ok: true, meta: "no isolation" });
       return true;
@@ -507,7 +606,7 @@ export function createSessions(d: SessionsDeps) {
     const t0 = performance.now();
     try {
       const w = await d.sapi.worktreeCreate(m.project, wanted, from);
-      chat.inject({ t: "step_end", id: stepId, ok: true, meta: `${((performance.now() - t0) / 1000).toFixed(1)} s`, detail: { kind: "text", text: `Created ${w.path} on branch ${w.branch}, from ${w.base}. The agent's files and commands stay in this folder.` } });
+      chat.inject({ t: "step_end", id: stepId, ok: true, meta: `${((performance.now() - t0) / 1000).toFixed(1)} s`, detail: { kind: "text", text: tr("Created {path} on branch {branch}, from {base}. The agent's files and commands stay in this folder.", { path: w.path, branch: w.branch, base: w.base }) } });
       patch(id, { folder: w.path, branch: w.branch, base, baseRef: from === base ? null : from, worktree: true }, true);
       if (currentId() === id) await d.showFolder(w.path);
       return true;
@@ -517,6 +616,251 @@ export function createSessions(d: SessionsDeps) {
       return false;
     }
   }
+
+  const snapOf = () => (d.snap === undefined ? snapApi() : d.snap);
+
+  /** Before each turn: the folder's files as they are now, for /rewind. Never stops the send. */
+  async function snapshot(id: string, chat: Chat) {
+    const m = meta(id);
+    const sa = snapOf();
+    // An ssh session's files are on the remote; the local folder is not what the turn changes.
+    if (!m || !sa || m.envType === "ssh") return;
+    const turn = [...chat.thread().items].reverse().find(isTurn);
+    if (!turn) return;
+    try {
+      await sa.take(m.folder, id, turn.id);
+      patch(id, { snaps: [...(meta(id)?.snaps ?? []).filter((x) => x !== turn.id), turn.id].slice(-SNAP_KEEP) });
+    } catch (e) {
+      console.warn("novacode: no snapshot for this turn", e);
+    }
+  }
+
+  /**
+   * /rewind: the last turn leaves the thread and its file changes are undone
+   * from the snapshot taken before it. "edit" puts the message back in the
+   * box; "resend" sends it again. Asks first.
+   */
+  async function rewind(id: string, mode: RewindMode = "rewind"): Promise<boolean> {
+    const m = meta(id);
+    const c = chats.get(id);
+    if (!m || !c) return false;
+    if (c.thread().running) {
+      d.toast(tr("Stop the run first"));
+      return false;
+    }
+    // A run is rewound from nowhere (its composer is hidden), and a merged session's worktree is gone.
+    if ((m.multi && !m.multi.picked) || m.runOf) {
+      d.toast(tr("Keep a run first, then rewind the session"));
+      return false;
+    }
+    if (isRetired(m)) {
+      d.toast(tr("Merged #{pr}. Start a new session to keep working", { pr: String(m.pr!.number) }));
+      return false;
+    }
+    const items = c.thread().items;
+    const at = lastTurnIndex(items);
+    if (at < 0) {
+      d.toast(tr("Nothing to rewind"));
+      return false;
+    }
+    const turn = items[at];
+    const text = turn.k === "user" ? turn.text : "";
+    if (mode !== "rewind" && turn.k !== "user") return false;
+    const sa = snapOf();
+    const has = !!sa && !!m.snaps?.includes(turn.id);
+    const what = has
+      ? tr("Your last message and everything after it leave the thread, and the files go back to how they were before it. Files the turn created are deleted.")
+      : tr("Your last message and everything after it leave the thread. There is no snapshot of the files for that turn, so they stay as they are.");
+    const [title, label, extra] =
+      mode === "edit"
+        ? [tr("Edit your last message?"), tr("rewind and edit"), tr("The message goes back into the box to change and send.")]
+        : mode === "resend"
+          ? [tr("Send your last message again?"), tr("rewind and resend"), tr("Then the message goes out again.")]
+          : [tr("Rewind the last turn?"), tr("rewind"), ""];
+    const choice = await d.ask(title, extra ? `${what} ${extra}` : what, [
+      { id: "cancel", label: tr("cancel") },
+      { id: "go", label, primary: true, danger: has },
+    ]);
+    if (choice !== "go") return false;
+    if (c.thread().running) {
+      d.toast(tr("Stop the run first"));
+      return false;
+    }
+    let done: Restored | null = null;
+    if (has) {
+      try {
+        done = await sa!.restore(m.folder, id, turn.id);
+      } catch (e) {
+        const raw = e instanceof Error ? e.message : String(e);
+        // A snapshot that is gone rewinds the thread only; any other failure changes nothing.
+        if (!/snapshot for that turn is gone/.test(raw)) {
+          d.toast(tr("Could not restore the files: {err}", { err: errText(e) }));
+          return false;
+        }
+      }
+      patch(id, { snaps: (meta(id)?.snaps ?? []).filter((x) => x !== turn.id) }, true);
+    }
+    c.stopGoal();
+    await c.truncate(turn.id);
+    void refreshChanges(id);
+    d.toast(tr(rewindNote(done)));
+    if (mode === "edit") {
+      c.setDraft(text);
+      d.ui.focusComposer?.();
+    }
+    if (mode === "resend") void c.send(text);
+    return true;
+  }
+
+  /**
+   * /fork and a message's fork: a new session with the thread so far (up to
+   * the end of `from`'s turn) that continues separately. A worktree session
+   * gets its own worktree on `<branch>-fork`, cut from its HEAD, with its files
+   * as they are (or as they were at that turn, while its snapshot is kept).
+   * Other sessions fork the thread only and share the folder.
+   */
+  async function fork(id: string, from?: string): Promise<SessionMeta | null> {
+    const m = meta(id);
+    if (!m) return null;
+    const c = chatFor(id);
+    await c.load();
+    if (c.thread().running) {
+      d.toast(tr("Stop the run first"));
+      return null;
+    }
+    if ((m.multi && !m.multi.picked) || m.runOf) {
+      d.toast(tr("Keep a run first, then fork the session"));
+      return null;
+    }
+    const items = c.thread().items;
+    const cut = forkCut(items, from);
+    const kept = items.slice(0, cut);
+    const next = cut < items.length ? items[cut] : undefined;
+    let place: Partial<SessionMeta>;
+    let exact = true;
+    if (m.worktree) {
+      const sa = snapOf();
+      if (!sa) {
+        d.toast(tr("Forking a worktree needs the NovaCode desktop app"));
+        return null;
+      }
+      try {
+        const f = await sa.fork(m.project, m.folder, `${m.branch ?? "nova/session"}-fork`, id, next?.id ?? null);
+        place = { folder: f.path, branch: f.branch, worktree: true, setupDone: false };
+        exact = f.exact;
+      } catch (e) {
+        d.toast(tr("Could not fork the worktree: {err}", { err: errText(e) }));
+        return null;
+      }
+    } else place = { folder: m.folder, branch: m.branch, worktree: false, setupDone: m.setupDone };
+    const s = create(m.project, m.envId, {
+      title: tr("Fork: {title}", { title: titleText(m.title) }).slice(0, 80),
+      ...pinnedSettings(m),
+      base: m.base,
+      baseRef: m.baseRef ?? null,
+      last: kept.some(isTurn) ? "done" : "none",
+      note: kept.some(isTurn) ? "forked" : "",
+      ...place,
+    });
+    // Attached images get copies of their own, so deleting the source keeps the fork's thread whole.
+    let items2 = kept;
+    if (kept.some((i) => i.k === "user" && i.imgs?.length)) {
+      const copied = await snapOf()
+        ?.copyImages?.(id, s.id)
+        .then(() => true)
+        .catch(() => false);
+      if (copied) items2 = kept.map((i) => (i.k === "user" && i.imgs ? { ...i, imgs: i.imgs.map((g) => (g.file.startsWith(`${id}/`) ? { ...g, file: `${s.id}/${g.file.slice(id.length + 1)}` } : g)) } : i));
+    }
+    // The new thread starts its own engine from the copied text (no shared resume state).
+    await d.api.chatSave(chatKey(s.id), JSON.stringify({ v: 2, sid: s.id, items: items2, usage: null, wasRunning: false, interrupted: false, draft: "", queue: [] })).catch(() => {});
+    await open(s.id);
+    d.toast(
+      !m.worktree
+        ? tr("Forked into a new session. It works in the same folder")
+        : exact
+          ? tr("Forked into a new session with its own worktree")
+          : tr("Forked into a new session with its own worktree. The files are as they are now: the snapshot for that point is gone"),
+    );
+    return s;
+  }
+
+  /** The settings a copy keeps: role, pinned model, approvals, effort, memory switch. */
+  function pinnedSettings(m: SessionMeta): Partial<SessionMeta> {
+    const o: Partial<SessionMeta> = { noMemory: m.noMemory };
+    if (m.role) o.role = m.role;
+    if (m.model) o.model = m.model;
+    if (m.approvals) o.approvals = m.approvals;
+    if (m.effort) o.effort = m.effort;
+    return o;
+  }
+
+  /** Row menu › Duplicate: a new draft with the same first message and settings. */
+  async function duplicate(id: string): Promise<SessionMeta | null> {
+    const m = meta(id);
+    if (!m) return null;
+    const c = chatFor(id);
+    await c.load();
+    const first = c.thread().items.find((i) => i.k === "user");
+    const text = first?.k === "user" ? first.text : c.draft();
+    const s = create(m.project, m.envId, {
+      title: m.title === "New session" ? "New session" : tr("{title} (copy)", { title: m.title }).slice(0, 80),
+      ...pinnedSettings(m),
+      ...(m.base ? { base: m.base } : {}),
+    });
+    await d.api.chatSave(chatKey(s.id), JSON.stringify({ v: 2, sid: s.id, items: [], draft: text, queue: [] })).catch(() => {});
+    await open(s.id);
+    d.ui.focusComposer?.();
+    d.toast(text ? tr("Duplicated. The first message is in the box") : tr("Duplicated"));
+    return s;
+  }
+
+  /** Row menu › Export as Markdown and /export: the thread as a .md file where the user picks. */
+  async function exportMarkdown(id: string): Promise<string | null> {
+    const m = meta(id);
+    if (!m) return null;
+    const c = chatFor(id);
+    await c.load();
+    if (!c.thread().items.length) {
+      d.toast(tr("Nothing to export yet"));
+      return null;
+    }
+    try {
+      const path = await (d.saveMarkdown ?? saveMarkdownFile)(mdName(titleText(m.title)), sessionMarkdown(m, c.thread().items));
+      if (path) d.toast(tr("Saved as {file}", { file: path.split(/[\\/]/).pop() ?? path }));
+      return path;
+    } catch (e) {
+      d.toast(tr("Could not save the file: {err}", { err: errText(e) }));
+      return null;
+    }
+  }
+
+  function setPinned(id: string, pinned: boolean) {
+    patch(id, { pinned: pinned || undefined }, true);
+    d.toast(pinned ? tr("Pinned to the top") : tr("Unpinned"));
+  }
+
+  /** Adds a tag; false when it is empty or the session has the most tags it can have. */
+  function addTag(id: string, raw: string): boolean {
+    const m = meta(id);
+    const tag = cleanTag(raw);
+    if (!m || !tag) return false;
+    const tags = m.tags ?? [];
+    if (tags.some((x) => x.toLowerCase() === tag.toLowerCase())) return true;
+    if (tags.length >= MAX_TAGS) {
+      d.toast(tr("A session keeps up to {n} tags", { n: MAX_TAGS }));
+      return false;
+    }
+    patch(id, { tags: [...tags, tag] }, true);
+    return true;
+  }
+
+  function removeTag(id: string, tag: string) {
+    const next = (meta(id)?.tags ?? []).filter((x) => x !== tag);
+    patch(id, { tags: next.length ? next : undefined }, true);
+  }
+
+  /** /rename with no name: the session list starts renaming the row. */
+  const [renameReq, setRenameReq] = createSignal<string | null>(null);
 
   /** Loads the list and the open project's sessions. */
   async function load() {
@@ -578,7 +922,7 @@ export function createSessions(d: SessionsDeps) {
   async function newSession(): Promise<SessionMeta | null> {
     const p = d.project();
     if (!p) {
-      d.toast("Open a folder first");
+      d.toast(tr("Open a folder first"));
       return null;
     }
     // One empty draft per project: ctrl n goes back to it instead of making another.
@@ -641,11 +985,11 @@ export function createSessions(d: SessionsDeps) {
   function setArchived(id: string, archived: boolean) {
     const mm = meta(id);
     if (archived && mm?.multi && !mm.multi.picked) {
-      d.toast("Keep a run first, or delete the session to discard its runs");
+      d.toast(tr("Keep a run first, or delete the session to discard its runs"));
       return;
     }
     if (archived && chats.get(id)?.thread().running) {
-      d.toast("Stop the run first");
+      d.toast(tr("Stop the run first"));
       return;
     }
     patch(id, { archived }, true);
@@ -659,7 +1003,6 @@ export function createSessions(d: SessionsDeps) {
     else setCurrentId(null);
   }
 
-  /** Deletes a session; its worktree goes too (asks first when it has uncommitted changes). */
   /**
    * After a merge: the session stays (finished, "merged #12") but its worktree
    * and local branch go. Asks first when the worktree has uncommitted changes.
@@ -670,9 +1013,9 @@ export function createSessions(d: SessionsDeps) {
     if (!m || !m.worktree) return false;
     const dirty = await d.sapi.worktreeDirty(m.folder).catch(() => false);
     if (dirty) {
-      const choice = await d.ask(`Remove the worktree of "${m.title}"?`, `It has uncommitted changes on ${m.branch}. The pull request is merged; removing the folder throws those changes away.`, [
-        { id: "keep", label: "keep the worktree", primary: true },
-        { id: "remove", label: "remove with changes", danger: true },
+      const choice = await d.ask(tr('Remove the worktree of "{title}"?', { title: titleText(m.title) }), tr("It has uncommitted changes on {branch}. The pull request is merged; removing the folder throws those changes away.", { branch: m.branch ?? "" }), [
+        { id: "keep", label: tr("keep the worktree"), primary: true },
+        { id: "remove", label: tr("remove with changes"), danger: true },
       ]);
       if (choice !== "remove") return false;
     }
@@ -688,22 +1031,26 @@ export function createSessions(d: SessionsDeps) {
       await d.sapi.worktreeRemove(m.project, m.folder, dirty);
     } catch (e) {
       patch(id, { folder: m.folder, worktree: true }, true);
-      d.toast(`Could not remove the worktree: ${e instanceof Error ? e.message : e}`);
+      d.toast(tr("Could not remove the worktree: {err}", { err: errText(e) }));
       return false;
     }
     if (m.branch && d.sapi.deleteMergedBranch) {
-      await d.sapi.deleteMergedBranch(m.project, m.branch, mergedHead).catch((e) => d.toast(`The local branch was kept: ${e instanceof Error ? e.message : e}`));
+      await d.sapi.deleteMergedBranch(m.project, m.branch, mergedHead).catch((e) => d.toast(tr("The local branch was kept: {err}", { err: errText(e) })));
     }
-    d.toast(`Removed the worktree${m.branch ? ` and ${m.branch}` : ""}`);
+    // Its snapshots were of the worktree that is gone: none is left to rewind to.
+    await snapOf()?.drop(m.project, id).catch(() => {});
+    patch(id, { snaps: undefined }, true);
+    d.toast(m.branch ? tr("Removed the worktree and {branch}", { branch: m.branch }) : tr("Removed the worktree"));
     return true;
   }
 
+  /** Deletes a session; its worktree goes too (asks first when it has uncommitted changes). */
   async function remove(id: string): Promise<boolean> {
     const m = meta(id);
     if (!m) return false;
     const c = chats.get(id);
     if (c?.thread().running) {
-      d.toast("Stop the run first");
+      d.toast(tr("Stop the run first"));
       return false;
     }
     let force = false;
@@ -713,27 +1060,29 @@ export function createSessions(d: SessionsDeps) {
     } else if (m.worktree) {
       const dirty = await d.sapi.worktreeDirty(m.folder).catch(() => false);
       const choice = await d.ask(
-        `Delete "${m.title}"?`,
+        tr('Delete "{title}"?', { title: titleText(m.title) }),
         dirty
-          ? `Its worktree has uncommitted changes on ${m.branch}. Deleting removes the folder and those changes. Commits on the branch are kept unless it is fully merged.`
-          : `Its worktree (${m.branch}) is removed. The thread is deleted.`,
+          ? tr("Its worktree has uncommitted changes on {branch}. Deleting removes the folder and those changes. Commits on the branch are kept unless it is fully merged.", { branch: m.branch ?? "" })
+          : tr("Its worktree ({branch}) is removed. The thread is deleted.", { branch: m.branch ?? "" }),
         [
-          { id: "cancel", label: "cancel" },
-          { id: "delete", label: dirty ? "delete with changes" : "delete", danger: true, primary: !dirty },
+          { id: "cancel", label: tr("cancel") },
+          { id: "delete", label: dirty ? tr("delete with changes") : tr("delete"), danger: true, primary: !dirty },
         ],
       );
       if (choice !== "delete") return false;
       force = dirty;
     } else {
-      const choice = await d.ask(`Delete "${m.title}"?`, "The thread is deleted. Files in the folder stay as they are.", [
-        { id: "cancel", label: "cancel" },
-        { id: "delete", label: "delete", danger: true, primary: true },
+      const choice = await d.ask(tr('Delete "{title}"?', { title: titleText(m.title) }), tr("The thread is deleted. Files in the folder stay as they are."), [
+        { id: "cancel", label: tr("cancel") },
+        { id: "delete", label: tr("delete"), danger: true, primary: true },
       ]);
       if (choice !== "delete") return false;
     }
     // Let go of the folder first: the engine, its shells and the workspace.
     await d.api.send({ sid: id, c: "close" }).catch(() => {});
     d.onRemove?.(id);
+    // Its turn snapshots go too (refs are shared by the repo and its worktrees).
+    await snapOf()?.drop(m.project, id).catch(() => {});
     if (currentId() === id) {
       await openNext(id);
       if (!currentId()) await d.showFolder(m.project).catch(() => {});
@@ -743,11 +1092,12 @@ export function createSessions(d: SessionsDeps) {
       try {
         await d.sapi.worktreeRemove(m.project, m.folder, force);
       } catch (e) {
-        d.toast(`Could not remove the worktree: ${e instanceof Error ? e.message : e}`);
+        d.toast(tr("Could not remove the worktree: {err}", { err: errText(e) }));
         return false;
       }
     }
     await d.api.chatSave(chatKey(id), "{}").catch(() => {});
+    await snapOf()?.dropImages?.(id).catch(() => {});
     chats.delete(id);
     const wasCurrent = !currentId();
     batch(() => {
@@ -775,7 +1125,7 @@ export function createSessions(d: SessionsDeps) {
     if (!m) return;
     patch(id, { noMemory: !m.noMemory }, true);
     chats.get(id)?.restart();
-    d.toast(m.noMemory ? "Memory is on for this session" : "No memory in this session: it neither reads nor saves memories");
+    d.toast(m.noMemory ? tr("Memory is on for this session") : tr("No memory in this session: it neither reads nor saves memories"));
   }
 
   /** Settings › Agents: the session's role (the next message starts the engine in it). */
@@ -788,7 +1138,10 @@ export function createSessions(d: SessionsDeps) {
 
   /** Drops a session record and its chat file; its folder is left as it is (the caller owns it). */
   async function forget(id: string) {
+    const project = meta(id)?.project;
     await d.api.send({ sid: id, c: "close" }).catch(() => {});
+    // Images stay: a kept run's thread moves to its parent and still points at them.
+    if (project) await snapOf()?.drop(project, id).catch(() => {});
     await d.api.chatSave(chatKey(id), "{}").catch(() => {});
     chats.delete(id);
     batch(() => {
@@ -845,10 +1198,20 @@ export function createSessions(d: SessionsDeps) {
     refreshChanges,
     dispatch,
     restartAll,
-    state: (m: SessionMeta) => stateOf(m, chats.get(m.id), (r) => chats.get(r)),
-    metaLine: (m: SessionMeta) => metaLine(m, chats.get(m.id), Date.now(), (r) => chats.get(r)),
+    state: (m: SessionMeta) => stateOf(m, chats.get(m.id), (r) => ({ chat: chats.get(r), meta: meta(r) })),
+    metaLine: (m: SessionMeta) => metaLine(m, chats.get(m.id), Date.now(), (r) => ({ chat: chats.get(r), meta: meta(r) })),
     create,
     forget,
+    fork,
+    rewind,
+    duplicate,
+    exportMarkdown,
+    setPinned,
+    addTag,
+    removeTag,
+    renameReq,
+    /** /rename with no name: asks the session list to start renaming `id` (null when it did). */
+    askRename: (id: string | null) => setRenameReq(id),
     setRole,
     roleOf,
     effectiveAgent,

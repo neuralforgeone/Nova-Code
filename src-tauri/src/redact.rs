@@ -1,7 +1,6 @@
-//! Removes tokens from text before it reaches the UI: git output, GitHub API
-//! errors and check logs. Two layers: the exact secrets NovaCode used for the
-//! command (and their encoded forms), and patterns that look like a token
-//! even when NovaCode never saw it.
+//! Removes tokens from git output, GitHub API errors and check logs before they reach
+//! the UI: the exact secrets used for the command (and their encoded forms), then
+//! anything shaped like a token.
 
 use regex::Regex;
 use std::sync::OnceLock;

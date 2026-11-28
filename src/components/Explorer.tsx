@@ -1,8 +1,10 @@
-// Explorer (left sidebar): the project's file tree in the mockup's ASCII style
+// Explorer (left sidebar): the project's file tree in an ASCII style
 // (├ │ └ guides), loaded folder by folder from Rust, with git markers
 // ("new", "M"). Arrow keys move, Enter opens, F2 renames, Delete trashes.
 
 import { For, Show, createMemo, createSignal, onCleanup, type JSX } from "solid-js";
+import { t } from "../lib/i18n";
+import { errText } from "../lib/errtext";
 import type { Entry } from "../lib/ipc";
 import { dirname, join } from "../lib/paths";
 import { toast } from "../lib/toast";
@@ -66,7 +68,7 @@ export function Explorer(props: { app: AppState }): JSX.Element {
   const activate = (e: Entry) => {
     select(e.path);
     if (e.dir) void ws.toggleDir(e.path);
-    else void ws.openFile(e.path).catch((err: Error) => toast(err.message));
+    else void ws.openFile(e.path).catch((err: unknown) => toast(errText(err)));
   };
 
   /** Where "new file" goes: inside the selected folder, else next to the selected file. */
@@ -175,8 +177,8 @@ export function Explorer(props: { app: AppState }): JSX.Element {
         })}
         value={p.initial}
         spellcheck={false}
-        aria-label={p.initial ? "new name" : "name"}
-        placeholder={p.dir ? "folder name" : "file name"}
+        aria-label={p.initial ? t("new name") : t("name")}
+        placeholder={p.dir ? t("folder name") : t("file name")}
         onKeyDown={(e) => {
           e.stopPropagation();
           if (e.key === "Enter") void commitEdit(e.currentTarget.value);
@@ -200,31 +202,31 @@ export function Explorer(props: { app: AppState }): JSX.Element {
       when={ws.project()}
       fallback={
         <div class="empty sm">
-          <b>No folder open</b>
-          Open a project folder to browse and edit its files.
+          <b>{t("No folder open")}</b>
+          {t("Open a project folder to browse and edit its files.")}
           <div style={{ "margin-top": "12px" }}>
             <button class="btn" onClick={() => void app.actions.openFolder()}>
-              open folder
+              {t("open folder")}
             </button>
           </div>
         </div>
       }
     >
       <div class="vhead vbar">
-        <span class="vt" title={ws.project()!.root}>
+        <span class="vt" data-tip={ws.project()!.root}>
           {ws.project()!.name}
         </span>
         <span class="sp" />
-        <button class="ibtn2" aria-label="new file" title="new file" onClick={() => void startNew(false)}>
+        <button class="ibtn2" aria-label={t("new file")} data-tip={t("new file")} onClick={() => void startNew(false)}>
           <Icon name="newfile" size={14} />
         </button>
-        <button class="ibtn2" aria-label="new folder" title="new folder" onClick={() => void startNew(true)}>
+        <button class="ibtn2" aria-label={t("new folder")} data-tip={t("new folder")} onClick={() => void startNew(true)}>
           <Icon name="newfolder" size={14} />
         </button>
         <button
           class="ibtn2"
-          aria-label="refresh"
-          title="refresh"
+          aria-label={t("refresh")}
+          data-tip={t("refresh")}
           onClick={() => {
             for (const d of Object.keys(ws.tree.children)) void ws.loadDir(d);
             void ws.refreshStatus();
@@ -232,7 +234,7 @@ export function Explorer(props: { app: AppState }): JSX.Element {
         >
           <Icon name="refresh" size={14} />
         </button>
-        <button class="ibtn2" aria-label="collapse folders" title="collapse folders" onClick={ws.collapseAll}>
+        <button class="ibtn2" aria-label={t("collapse folders")} data-tip={t("collapse folders")} onClick={ws.collapseAll}>
           <Icon name="collapse" size={14} />
         </button>
       </div>
@@ -240,7 +242,7 @@ export function Explorer(props: { app: AppState }): JSX.Element {
         class="ftree"
         ref={list}
         role="tree"
-        aria-label="files"
+        aria-label={t("files")}
         tabIndex={0}
         aria-activedescendant={ws.selected() ? `ft-${ws.selected()}` : undefined}
         onKeyDown={onKey}
@@ -285,7 +287,7 @@ export function Explorer(props: { app: AppState }): JSX.Element {
                     </Show>
                     <Show when={tag(r.entry)}>
                       <span class="ftag" classList={{ dim: r.entry.dir }}>
-                        {tag(r.entry)}
+                        {t(tag(r.entry))}
                       </span>
                     </Show>
                   </div>
@@ -304,24 +306,24 @@ export function Explorer(props: { app: AppState }): JSX.Element {
         {(m) => (
           <div class="pop menu ctxmenu" role="menu" style={{ left: `${m().x}px`, top: `${m().y}px` }}>
             <button class="it2" role="menuitem" onClick={menuAct(() => void startNew(false, m().entry ? (m().entry!.dir ? m().entry!.path : dirname(m().entry!.path)) : ""))}>
-              New file
+              {t("New file")}
             </button>
             <button class="it2" role="menuitem" onClick={menuAct(() => void startNew(true, m().entry ? (m().entry!.dir ? m().entry!.path : dirname(m().entry!.path)) : ""))}>
-              New folder
+              {t("New folder")}
             </button>
             <Show when={m().entry}>
               {(e) => (
                 <>
                   <hr />
                   <button class="it2" role="menuitem" onClick={menuAct(() => setEditing({ mode: "rename", path: e().path }))}>
-                    Rename<span class="k">F2</span>
+                    {t("Rename")}<span class="k">F2</span>
                   </button>
                   <button class="it2" role="menuitem" onClick={menuAct(() => void app.actions.deletePath(e().path, e().dir))}>
-                    Delete<span class="k">del</span>
+                    {t("Delete")}<span class="k">del</span>
                   </button>
                   <hr />
                   <button class="it2" role="menuitem" onClick={menuAct(() => void navigator.clipboard.writeText(e().path))}>
-                    Copy relative path
+                    {t("Copy relative path")}
                   </button>
                   <button
                     class="it2"
@@ -332,7 +334,7 @@ export function Explorer(props: { app: AppState }): JSX.Element {
                       void navigator.clipboard.writeText(join(root, e().path).replace(/\//g, sep));
                     })}
                   >
-                    Copy path
+                    {t("Copy path")}
                   </button>
                 </>
               )}

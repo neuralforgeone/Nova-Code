@@ -1,13 +1,14 @@
-// Settings › Git & GitHub: connect with the OAuth device flow (when a client
-// ID is set) or a fine-grained token, the API base URL, and how sessions
-// branch, open pull requests and merge. The token goes to the OS keychain
-// through the core and never comes back to the UI.
+// Settings › Git & GitHub: the OAuth device flow (when a client ID is set) or a
+// fine-grained token, the API base URL, and branch, pull request and merge options.
+// The token goes to the OS keychain through the core and never comes back to the UI.
 
 import { For, Show, createResource, createSignal, onCleanup, type JSX } from "solid-js";
 import { MERGE_METHODS, apiOk, prefixOk, webBase, type GitSettings as Git } from "../lib/gitcfg";
 import { inTauri } from "../lib/platform";
 import { shipApi, type DeviceStart } from "../lib/shipapi";
 import { toast } from "../lib/toast";
+import { t } from "../lib/i18n";
+import { errText } from "../lib/errtext";
 import type { AppState } from "../state";
 
 export function GitSettings(props: { app: AppState }): JSX.Element {
@@ -49,10 +50,10 @@ export function GitSettings(props: { app: AppState }): JSX.Element {
     try {
       const me = await api.ghTokenSet(g().api, token().trim());
       setToken("");
-      toast(`Connected to GitHub as @${me.login}`);
+      toast(t("Connected to GitHub as @{login}", { login: me.login }));
       void refetch();
     } catch (e) {
-      setErr(e instanceof Error ? e.message : String(e));
+      setErr(errText(e));
     } finally {
       setBusy(null);
     }
@@ -60,7 +61,7 @@ export function GitSettings(props: { app: AppState }): JSX.Element {
 
   const disconnect = async () => {
     await api.ghTokenDelete(g().api).catch(() => {});
-    toast("Disconnected. The token was removed from the keychain");
+    toast(t("Disconnected. The token was removed from the keychain"));
     void refetch();
   };
 
@@ -71,16 +72,16 @@ export function GitSettings(props: { app: AppState }): JSX.Element {
         const r = await api.ghDevicePoll();
         if (r.status === "done") {
           setDevice(null);
-          toast(`Connected to GitHub as @${r.login}`);
+          toast(t("Connected to GitHub as @{login}", { login: r.login ?? "" }));
           void refetch();
           return;
         }
         if (r.status === "pending" || r.status === "slow_down") return poll(r.interval ?? interval);
         setDevice(null);
-        setErr(r.message ?? "The sign-in did not finish.");
+        setErr(r.message ? errText(r.message) : t("The sign-in did not finish."));
       } catch (e) {
         setDevice(null);
-        setErr(e instanceof Error ? e.message : String(e));
+        setErr(errText(e));
       }
     }, interval * 1000);
   };
@@ -93,7 +94,7 @@ export function GitSettings(props: { app: AppState }): JSX.Element {
       setDevice(d);
       poll(d.interval);
     } catch (e) {
-      setErr(e instanceof Error ? e.message : String(e));
+      setErr(errText(e));
     } finally {
       setBusy(null);
     }
@@ -101,15 +102,17 @@ export function GitSettings(props: { app: AppState }): JSX.Element {
 
   const copyPage = async (url: string) => {
     await navigator.clipboard?.writeText(url).catch(() => {});
-    toast("Copied the sign-in page address. Open it in your browser");
+    toast(t("Copied the sign-in page address. Open it in your browser"));
   };
 
   return (
     <>
-      <h2>Git &amp; GitHub</h2>
+      <h2>{t("Git & GitHub")}</h2>
       <p class="sub">
-        How sessions commit, push and open pull requests. The GitHub token is kept in {navigator.userAgent.includes("Windows") ? "Windows Credential Manager" : "the system keychain"}, filed under the API
-        address it was saved for, and only ever sent there. NovaCode never reads the login of gh, Git Credential Manager or any other tool.
+        {t(
+          "How sessions commit, push and open pull requests. The GitHub token is kept in {keychain}, filed under the API address it was saved for, and only ever sent there. NovaCode never reads the login of gh, Git Credential Manager or any other tool.",
+          { keychain: t(navigator.userAgent.includes("Windows") ? "Windows Credential Manager" : "the system keychain") },
+        )}
       </p>
 
       <h3 class="memgh">GitHub</h3>
@@ -119,16 +122,18 @@ export function GitSettings(props: { app: AppState }): JSX.Element {
           fallback={
             <>
               <div class="ghs">
-                <span class="st idle" aria-hidden="true" /> not connected{statusError() ? ` · ${statusError()}` : ""}
+                <span class="st idle" aria-hidden="true" /> {t("not connected")}
+                {statusError() ? ` · ${errText(statusError())}` : ""}
               </div>
               <div class="ghblock">
-                <div class="l">Sign in with GitHub</div>
+                <div class="l">{t("Sign in with GitHub")}</div>
                 <Show
                   when={g().clientId}
                   fallback={
                     <div class="d">
-                      Signing in with a browser needs NovaCode's GitHub OAuth app. None is registered for this build yet, so there is no client ID to use. Paste the app's client ID
-                      below once it exists, or use a fine-grained token for now.
+                      {t(
+                        "Signing in with a browser needs NovaCode's GitHub OAuth app. None is registered for this build yet, so there is no client ID to use. Paste the app's client ID below once it exists, or use a fine-grained token for now.",
+                      )}
                     </div>
                   }
                 >
@@ -136,23 +141,23 @@ export function GitSettings(props: { app: AppState }): JSX.Element {
                     when={device()}
                     fallback={
                       <button class="btn pri" disabled={busy() === "device"} onClick={() => void startDevice()}>
-                        {busy() === "device" ? "starting…" : "sign in with GitHub"}
+                        {busy() === "device" ? t("starting…") : t("sign in with GitHub")}
                       </button>
                     }
                   >
                     {(d) => (
                       <div class="devc">
-                        <div class="d">Open this page in your browser and enter the code. NovaCode waits here.</div>
-                        <div class="code" aria-label="device code">
+                        <div class="d">{t("Open this page in your browser and enter the code. NovaCode waits here.")}</div>
+                        <div class="code" aria-label={t("device code")}>
                           {d().userCode}
                         </div>
                         <div class="row">
                           <span class="devurl">{d().verificationUri}</span>
                           <button class="btn pri" onClick={() => void copyPage(d().verificationUri)}>
-                            copy page address
+                            {t("copy page address")}
                           </button>
-                          <button class="btn" onClick={() => void navigator.clipboard?.writeText(d().userCode).then(() => toast("Code copied"))}>
-                            copy code
+                          <button class="btn" onClick={() => void navigator.clipboard?.writeText(d().userCode).then(() => toast(t("Code copied")))}>
+                            {t("copy code")}
                           </button>
                           <button
                             class="btn"
@@ -162,7 +167,7 @@ export function GitSettings(props: { app: AppState }): JSX.Element {
                               void api.ghDeviceCancel();
                             }}
                           >
-                            cancel
+                            {t("cancel")}
                           </button>
                         </div>
                       </div>
@@ -171,8 +176,8 @@ export function GitSettings(props: { app: AppState }): JSX.Element {
                 </Show>
               </div>
               <div class="ghblock">
-                <div class="l">Or a fine-grained personal access token</div>
-                <div class="d">Give it access to the repositories you work on, with Contents, Pull requests and Checks (read and write).</div>
+                <div class="l">{t("Or a fine-grained personal access token")}</div>
+                <div class="d">{t("Give it access to the repositories you work on, with Contents, Pull requests and Checks (read and write).")}</div>
                 <div class="keyw">
                   <input
                     class="sin"
@@ -180,16 +185,16 @@ export function GitSettings(props: { app: AppState }): JSX.Element {
                     placeholder="github_pat_…"
                     autocomplete="off"
                     spellcheck={false}
-                    aria-label="GitHub token"
+                    aria-label={t("GitHub token")}
                     value={token()}
                     onInput={(e) => setToken(e.currentTarget.value)}
                     onKeyDown={(e) => e.key === "Enter" && void saveToken()}
                   />
                   <button class="btn" type="button" onClick={() => setShowTok(!showTok())}>
-                    {showTok() ? "hide" : "show"}
+                    {showTok() ? t("hide") : t("show")}
                   </button>
                   <button class="btn pri" disabled={!token().trim() || busy() === "token"} onClick={() => void saveToken()}>
-                    {busy() === "token" ? "checking…" : "connect"}
+                    {busy() === "token" ? t("checking…") : t("connect")}
                   </button>
                 </div>
               </div>
@@ -197,10 +202,10 @@ export function GitSettings(props: { app: AppState }): JSX.Element {
           }
         >
           <div class="ghs">
-            <span class="st done" aria-hidden="true" /> connected as <b>@{login()}</b> · {webBase(g().api).replace(/^https?:\/\//, "")} · token in the keychain
+            <span class="st done" aria-hidden="true" /> {t("connected as")} <b>@{login()}</b> · {webBase(g().api).replace(/^https?:\/\//, "")} · {t("token in the keychain")}
             <span class="sp" />
             <button class="btn danger" onClick={() => void disconnect()}>
-              disconnect
+              {t("disconnect")}
             </button>
           </div>
         </Show>
@@ -213,21 +218,21 @@ export function GitSettings(props: { app: AppState }): JSX.Element {
 
       <div class="sr2">
         <div>
-          <div class="l">OAuth app client ID</div>
-          <div class="d">For "sign in with GitHub". It is public, not a secret.</div>
+          <div class="l">{t("OAuth app client ID")}</div>
+          <div class="d">{t('For "sign in with GitHub". It is public, not a secret.')}</div>
         </div>
-        <input class="sin" placeholder="Iv1.…" spellcheck={false} value={g().clientId} aria-label="OAuth client ID" onChange={(e) => set({ clientId: e.currentTarget.value.trim() })} />
+        <input class="sin" placeholder="Iv1.…" spellcheck={false} value={g().clientId} aria-label={t("OAuth client ID")} onChange={(e) => set({ clientId: e.currentTarget.value.trim() })} />
       </div>
       <div class="sr2">
         <div>
-          <div class="l">API base URL</div>
-          <div class="d">https://api.github.com, or your GitHub Enterprise address ending in /api/v3. A token is saved per address.</div>
+          <div class="l">{t("API base URL")}</div>
+          <div class="d">{t("https://api.github.com, or your GitHub Enterprise address ending in /api/v3. A token is saved per address.")}</div>
         </div>
         <div class="col2">
           <input
             class="sin"
             spellcheck={false}
-            aria-label="API base URL"
+            aria-label={t("API base URL")}
             value={apiText()}
             onInput={(e) => setApiText(e.currentTarget.value)}
             onChange={(e) => {
@@ -236,55 +241,55 @@ export function GitSettings(props: { app: AppState }): JSX.Element {
             }}
           />
           <Show when={apiText().trim() && !apiOk(apiText().trim().replace(/\/+$/, ""))}>
-            <span class="ce2">Use https (http only for this computer).</span>
+            <span class="ce2">{t("Use https (http only for this computer).")}</span>
           </Show>
         </div>
       </div>
 
-      <h3 class="memgh">Sessions and pull requests</h3>
+      <h3 class="memgh">{t("Sessions and pull requests")}</h3>
       <div class="sr2">
         <div>
-          <div class="l">Branch prefix</div>
-          <div class="d">New sessions name their branch from the first message, after this prefix.</div>
+          <div class="l">{t("Branch prefix")}</div>
+          <div class="d">{t("New sessions name their branch from the first message, after this prefix.")}</div>
         </div>
         <div class="col2">
           <input
             class="sin"
             spellcheck={false}
-            aria-label="branch prefix"
+            aria-label={t("branch prefix")}
             value={prefixText()}
             onInput={(e) => setPrefixText(e.currentTarget.value)}
             onChange={(e) => prefixOk(e.currentTarget.value.trim()) && set({ prefix: e.currentTarget.value.trim() })}
           />
           <Show when={!prefixOk(prefixText().trim())}>
-            <span class="ce2">Letters, digits, - _ . and /, ending in / or -.</span>
+            <span class="ce2">{t("Letters, digits, - _ . and /, ending in / or -.")}</span>
           </Show>
         </div>
       </div>
       <div class="sr2">
         <div>
-          <div class="l">Fetch the base before a new session</div>
-          <div class="d">A new session's branch starts from the remote's latest base. Offline, it starts from the local one and says so.</div>
+          <div class="l">{t("Fetch the base before a new session")}</div>
+          <div class="d">{t("A new session's branch starts from the remote's latest base. Offline, it starts from the local one and says so.")}</div>
         </div>
-        <button class="tg" role="switch" aria-checked={g().fetchBase} aria-label="fetch the base before a new session" onClick={() => set({ fetchBase: !g().fetchBase })} />
+        <button class="tg" role="switch" aria-checked={g().fetchBase} aria-label={t("fetch the base before a new session")} onClick={() => set({ fetchBase: !g().fetchBase })} />
       </div>
       <div class="sr2">
         <div>
-          <div class="l">Open pull requests as drafts</div>
-          <div class="d">Reviewers are not asked until you mark it ready on GitHub.</div>
+          <div class="l">{t("Open pull requests as drafts")}</div>
+          <div class="d">{t("Reviewers are not asked until you mark it ready on GitHub.")}</div>
         </div>
-        <button class="tg" role="switch" aria-checked={g().draftPrs} aria-label="open pull requests as drafts" onClick={() => set({ draftPrs: !g().draftPrs })} />
+        <button class="tg" role="switch" aria-checked={g().draftPrs} aria-label={t("open pull requests as drafts")} onClick={() => set({ draftPrs: !g().draftPrs })} />
       </div>
       <div class="sr2">
         <div>
-          <div class="l">Merge method</div>
-          <div class="d">How "merge" lands the pull request on its base branch.</div>
+          <div class="l">{t("Merge method")}</div>
+          <div class="d">{t('How "merge" lands the pull request on its base branch.')}</div>
         </div>
-        <div class="seg" role="group" aria-label="merge method">
+        <div class="seg" role="group" aria-label={t("merge method")}>
           <For each={[...MERGE_METHODS]}>
             {(m) => (
               <button aria-pressed={g().mergeMethod === m} onClick={() => set({ mergeMethod: m })}>
-                {m}
+                {t(m)}
               </button>
             )}
           </For>
@@ -292,17 +297,17 @@ export function GitSettings(props: { app: AppState }): JSX.Element {
       </div>
       <div class="sr2">
         <div>
-          <div class="l">Clean up after merge</div>
-          <div class="d">Delete the remote branch, the session's worktree and its local branch. NovaCode asks first if the worktree has uncommitted changes.</div>
+          <div class="l">{t("Clean up after merge")}</div>
+          <div class="d">{t("Delete the remote branch, the session's worktree and its local branch. NovaCode asks first if the worktree has uncommitted changes.")}</div>
         </div>
-        <button class="tg" role="switch" aria-checked={g().cleanupAfterMerge} aria-label="clean up after merge" onClick={() => set({ cleanupAfterMerge: !g().cleanupAfterMerge })} />
+        <button class="tg" role="switch" aria-checked={g().cleanupAfterMerge} aria-label={t("clean up after merge")} onClick={() => set({ cleanupAfterMerge: !g().cleanupAfterMerge })} />
       </div>
       <div class="sr2">
         <div>
-          <div class="l">Remote</div>
-          <div class="d">The remote sessions push to.</div>
+          <div class="l">{t("Remote")}</div>
+          <div class="d">{t("The remote sessions push to.")}</div>
         </div>
-        <input class="sin" spellcheck={false} aria-label="remote" value={g().remote} onChange={(e) => /^[A-Za-z0-9._-]{1,64}$/.test(e.currentTarget.value.trim()) && set({ remote: e.currentTarget.value.trim() })} />
+        <input class="sin" spellcheck={false} aria-label={t("remote")} value={g().remote} onChange={(e) => /^[A-Za-z0-9._-]{1,64}$/.test(e.currentTarget.value.trim()) && set({ remote: e.currentTarget.value.trim() })} />
       </div>
     </>
   );

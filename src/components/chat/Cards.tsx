@@ -1,12 +1,12 @@
-// Tool step rows and the cards they expand into (DESIGN.md "Tool steps in the
-// chat"): diff cards for edits and writes, read, search, file list and command
-// cards, plus the approval and question cards. Clicking a diff line, read line,
-// match or card path opens the real file at that line.
+// Tool step rows and the cards they expand into (DESIGN.md "Tool steps in the chat"),
+// plus the approval and question cards. Clicking a diff line, read line, match or card
+// path opens the real file at that line.
 
 import { For, Match, Show, Switch, createSignal, onMount, type JSX } from "solid-js";
 import type { DiffLine, QuestionOption, StepDetail } from "../../../sidecar/protocol.ts";
 import type { Decision } from "../../lib/thread";
 import { esc } from "../../lib/markdown";
+import { t } from "../../lib/i18n";
 
 /** Light syntax colors for code in cards: keywords, strings, comments. */
 const KW =
@@ -54,7 +54,7 @@ function Card(props: { head: JSX.Element; lines: number; children: JSX.Element }
             setFull(!full());
           }}
         >
-          {full() ? "show less" : `show all ${props.lines} lines`}
+          {full() ? t("show less") : t("show all {n} lines", { n: props.lines })}
         </button>
       </Show>
     </div>
@@ -64,7 +64,7 @@ function Card(props: { head: JSX.Element; lines: number; children: JSX.Element }
 const PathLink = (p: { path: string; line: number; jump: Jump }) => (
   <button
     class="plk"
-    title="open in the editor"
+    data-tip={t("open in the editor")}
     onClick={(e) => {
       e.stopPropagation();
       p.jump(p.path, p.line);
@@ -85,13 +85,13 @@ export function DiffCard(props: { d: Extract<StepDetail, { kind: "diff" }>; verb
           <PathLink path={d().path} line={firstChange(d().lines)} jump={props.jump} />
           <span class="st2">
             <Show when={d().added}>
-              <span class="a">{d().added} added</span>
+              <span class="a">{t("{n} added", { n: d().added })}</span>
             </Show>
             {d().added && d().removed ? ", " : ""}
             <Show when={d().removed}>
-              <span class="d">{d().removed} removed</span>
+              <span class="d">{t("{n} removed", { n: d().removed })}</span>
             </Show>
-            {!d().added && !d().removed ? "no change" : ""}
+            {!d().added && !d().removed ? t("no change") : ""}
           </span>
         </>
       }
@@ -103,7 +103,7 @@ export function DiffCard(props: { d: Extract<StepDetail, { kind: "diff" }>; verb
             <div
               class={`dl2 ${l[0] === "+" ? "a" : l[0] === "-" ? "d" : l[0] === "@" ? "h" : ""}`}
               classList={{ go: ln !== null }}
-              title={ln !== null ? `open ${d().path.split("/").pop()} at line ${ln}` : undefined}
+              data-tip={ln !== null ? t("open {file} at line {line}", { file: d().path.split("/").pop() ?? "", line: String(ln) }) : undefined}
               onClick={(e) => {
                 if (ln === null) return;
                 e.stopPropagation();
@@ -125,7 +125,7 @@ export function DetailCard(props: { d: StepDetail; kind: string; jump: Jump }): 
   return (
     <Switch>
       <Match when={props.d.kind === "diff" && (props.d as Extract<StepDetail, { kind: "diff" }>)}>
-        {(d) => <DiffCard d={d()} verb={props.kind === "write" || d().created ? "Write" : "Edit"} jump={props.jump} />}
+        {(d) => <DiffCard d={d()} verb={props.kind === "write" || d().created ? t("Write") : t("Edit")} jump={props.jump} />}
       </Match>
       <Match when={props.d.kind === "read" && (props.d as Extract<StepDetail, { kind: "read" }>)}>
         {(d) => (
@@ -133,9 +133,9 @@ export function DetailCard(props: { d: StepDetail; kind: string; jump: Jump }): 
             lines={d().lines.length}
             head={
               <>
-                <b>Read</b>
+                <b>{t("Read")}</b>
                 <PathLink path={d().path} line={d().start} jump={props.jump} />
-                <span class="st2">{d().lines.length ? `lines ${d().start}–${d().start + d().lines.length - 1}` : "empty"}</span>
+                <span class="st2">{d().lines.length ? t("lines {from}–{to}", { from: String(d().start), to: String(d().start + d().lines.length - 1) }) : t("empty")}</span>
               </>
             }
           >
@@ -143,7 +143,7 @@ export function DetailCard(props: { d: StepDetail; kind: string; jump: Jump }): 
               {(x, i) => (
                 <div
                   class="dl2 go"
-                  title={`open at line ${d().start + i()}`}
+                  data-tip={t("open at line {line}", { line: String(d().start + i()) })}
                   onClick={(e) => {
                     e.stopPropagation();
                     props.jump(d().path, d().start + i());
@@ -164,21 +164,18 @@ export function DetailCard(props: { d: StepDetail; kind: string; jump: Jump }): 
             lines={d().matches.length}
             head={
               <>
-                <b>Search</b>
+                <b>{t("Search")}</b>
                 <span class="pt">{d().pattern}</span>
-                <span class="st2">
-                  {d().matches.length}
-                  {d().truncated ? "+" : ""} matches
-                </span>
+                <span class="st2">{t(d().truncated ? "{n}+ matches" : "{n} matches", { n: d().matches.length })}</span>
               </>
             }
           >
-            <Show when={d().matches.length} fallback={<div class="txt">No matches in the project.</div>}>
+            <Show when={d().matches.length} fallback={<div class="txt">{t("No matches in the project.")}</div>}>
               <For each={d().matches}>
                 {(m) => (
                   <div
                     class="dl2 go"
-                    title={`open ${m.path} at line ${m.line}`}
+                    data-tip={t("open {file} at line {line}", { file: m.path, line: String(m.line) })}
                     onClick={(e) => {
                       e.stopPropagation();
                       props.jump(m.path, m.line);
@@ -204,9 +201,9 @@ export function DetailCard(props: { d: StepDetail; kind: string; jump: Jump }): 
             lines={d().paths.length}
             head={
               <>
-                <b>Files</b>
+                <b>{t("Files")}</b>
                 <span class="pt">{d().pattern}</span>
-                <span class="st2">{d().paths.length} files</span>
+                <span class="st2">{t("{n} files", { n: d().paths.length })}</span>
               </>
             }
           >
@@ -234,11 +231,11 @@ export function DetailCard(props: { d: StepDetail; kind: string; jump: Jump }): 
             lines={Math.max(1, d().output.split("\n").length)}
             head={
               <>
-                <b>Command</b>
+                <b>{t("Command")}</b>
                 <span class="pt">{d().command}</span>
                 <Show when={d().code !== null}>
                   <span class="st2" classList={{ a: d().code === 0, d: d().code !== 0 }}>
-                    exit {d().code}
+                    {t("exit {code}", { code: String(d().code) })}
                   </span>
                 </Show>
               </>
@@ -251,7 +248,7 @@ export function DetailCard(props: { d: StepDetail; kind: string; jump: Jump }): 
             <Show when={d().output || d().code !== null}>
               <div class="io2">
                 <b>OUT</b>
-                <span>{d().output || "(no output)"}</span>
+                <span>{d().output || t("(no output)")}</span>
               </div>
             </Show>
           </Card>
@@ -259,8 +256,8 @@ export function DetailCard(props: { d: StepDetail; kind: string; jump: Jump }): 
       </Match>
       <Match when={props.d.kind === "text" && (props.d as Extract<StepDetail, { kind: "text" }>)}>
         {(d) => (
-          <Card lines={1} head={<b>{props.kind === "agent" ? "Subagent" : props.kind === "skill" ? "Skill" : "Result"}</b>}>
-            <div class="txt">{d().text || "Done."}</div>
+          <Card lines={1} head={<b>{t(props.kind === "agent" ? "Subagent" : props.kind === "skill" ? "Skill" : "Result")}</b>}>
+            <div class="txt">{d().text || t("Done.")}</div>
           </Card>
         )}
       </Match>
@@ -269,13 +266,33 @@ export function DetailCard(props: { d: StepDetail; kind: string; jump: Jump }): 
 }
 
 /** Inline `code` in card titles. */
-const titleHtml = (t: string) => esc(t).replace(/`([^`]+)`/g, "<code>$1</code>");
+/** The sidecar writes approval titles in English; the known shapes are shown in the UI language. */
+const TITLE_SHAPES: [RegExp, string][] = [
+  [/^NovaCode wants to edit `([^`]+)`$/, "NovaCode wants to edit {x}"],
+  [/^NovaCode wants to create `([^`]+)`$/, "NovaCode wants to create {x}"],
+  [/^NovaCode wants to run `([^`]+)`$/, "NovaCode wants to run {x}"],
+  [/^NovaCode wants to use `([^`]+)` from the (.+) MCP server$/, "NovaCode wants to use {x} from the {y} MCP server"],
+  [/^NovaCode wants to start the dev server: `([^`]+)`$/, "NovaCode wants to start the dev server: {x}"],
+  [/^NovaCode wants to use (.+)$/, "NovaCode wants to use {x}"],
+];
+export function localTitle(title: string): string {
+  for (const [re, key] of TITLE_SHAPES) {
+    const m = re.exec(title);
+    if (m) return t(key, { x: "\u0000" + m[1] + "\u0001", y: m[2] ?? "" });
+  }
+  return title;
+}
+const titleHtml = (s: string) => {
+  const l = localTitle(s);
+  // Placeholders are marked so the file or command shows as code in any language.
+  return l === s ? esc(s).replace(/`([^`]+)`/g, "<code>$1</code>") : esc(l).replace(/\u0000([^\u0001]*)\u0001/g, "<code>$1</code>");
+};
 
 export function ApprovalCard(props: { title: string; tool: "edit" | "command" | "mcp"; detail?: StepDetail; jump: Jump; onDecide: (d: Decision) => void }): JSX.Element {
   let first!: HTMLButtonElement;
   onMount(() => first?.focus({ preventScroll: true }));
   return (
-    <div class="approve" role="group" aria-label="approval needed">
+    <div class="approve" data-wait="" role="group" aria-label={t("approval needed")}>
       <div class="q" innerHTML={titleHtml(props.title)} />
       <Show when={props.detail && props.detail.kind === "diff"}>
         <div class="apdiff">
@@ -287,39 +304,39 @@ export function ApprovalCard(props: { title: string; tool: "edit" | "command" | 
       </Show>
       <div class="acts">
         <button ref={first} class="btn pri" onClick={() => props.onDecide("once")}>
-          allow once
+          {t("allow once")}
         </button>
-        <button class="btn" onClick={() => props.onDecide("always")} title={props.tool === "command" ? "this exact command runs without asking until the chat is cleared" : "edits apply without asking until the chat is cleared"}>
-          always for this session
+        <button class="btn" onClick={() => props.onDecide("always")} data-tip={props.tool === "command" ? t("this exact command runs without asking until the chat is cleared") : t("edits apply without asking until the chat is cleared")}>
+          {t("always for this session")}
         </button>
         <Show when={props.tool !== "mcp"}>
-          <button class="btn" onClick={() => props.onDecide("project")} title={props.tool === "command" ? "this exact command runs without asking in this project, in every session" : "edits apply without asking in this project, in every session"}>
-            always in this project
+          <button class="btn" onClick={() => props.onDecide("project")} data-tip={props.tool === "command" ? t("this exact command runs without asking in this project, in every session") : t("edits apply without asking in this project, in every session")}>
+            {t("always in this project")}
           </button>
         </Show>
         <button class="btn" onClick={() => props.onDecide("deny")}>
-          deny
+          {t("deny")}
         </button>
       </div>
     </div>
   );
 }
 
-export function QuestionCard(props: { question: string; options: QuestionOption[]; done: boolean; answer?: string | null; onAnswer: (a: string | null) => void }): JSX.Element {
+export function QuestionCard(props: { question: string; options: QuestionOption[]; done: boolean; answer?: string | null; expired?: boolean; onAnswer: (a: string | null) => void }): JSX.Element {
   const [own, setOwn] = createSignal(false);
   const [text, setText] = createSignal("");
   let input!: HTMLInputElement;
   const sendOwn = () => {
     const v = text().trim();
     if (!v) {
-      input.placeholder = "Type an answer first";
+      input.placeholder = t("Type an answer first");
       input.focus();
       return;
     }
     props.onAnswer(v);
   };
   return (
-    <div class="ask" role="group" aria-label="question from the agent">
+    <div class="ask" classList={{ expired: !!props.expired }} data-wait={props.done ? undefined : ""} role="group" aria-label={t("question from the agent")}>
       <div class="q" style={props.done ? { "margin-bottom": "4px" } : undefined}>
         {props.question}
       </div>
@@ -327,11 +344,13 @@ export function QuestionCard(props: { question: string; options: QuestionOption[
         when={!props.done}
         fallback={
           <div class="ans">
-            {props.answer === null || props.answer === undefined ? (
-              "You declined; NovaCode picks the most common choice and says which."
+            {props.expired ? (
+              t("This question expired: NovaCode closed before you answered. Send a message to go on.")
+            ) : props.answer === null || props.answer === undefined ? (
+              t("You declined; NovaCode picks the most common choice and says which.")
             ) : (
               <>
-                You answered: <b>{props.answer}</b>
+                {t("You answered:")} <b>{props.answer}</b>
               </>
             )}
           </div>
@@ -340,10 +359,10 @@ export function QuestionCard(props: { question: string; options: QuestionOption[
         <div class="opts">
           <For each={props.options}>
             {(o) => (
-              <button class="opt2" onClick={() => props.onAnswer(o.label)} title={o.description}>
+              <button class="opt2" onClick={() => props.onAnswer(o.label)} data-tip={o.description}>
                 {o.label}
                 <Show when={o.recommended}>
-                  <span class="k">recommended</span>
+                  <span class="k">{t("recommended")}</span>
                 </Show>
                 <Show when={o.description}>
                   <span class="od">{o.description}</span>
@@ -358,7 +377,7 @@ export function QuestionCard(props: { question: string; options: QuestionOption[
               queueMicrotask(() => input?.focus());
             }}
           >
-            Write my own answer
+            {t("Write my own answer")}
           </button>
         </div>
         <Show when={own()}>
@@ -366,20 +385,50 @@ export function QuestionCard(props: { question: string; options: QuestionOption[
             <input
               ref={input}
               class="sin"
-              placeholder="Your answer"
-              aria-label="your answer"
+              placeholder={t("Your answer")}
+              aria-label={t("your answer")}
               value={text()}
               onInput={(e) => setText(e.currentTarget.value)}
               onKeyDown={(e) => e.key === "Enter" && sendOwn()}
             />
             <button class="btn pri" onClick={sendOwn}>
-              send answer
+              {t("send answer")}
             </button>
           </div>
         </Show>
         <button class="lnk" onClick={() => props.onAnswer(null)}>
-          decline to answer
+          {t("decline to answer")}
         </button>
+      </Show>
+    </div>
+  );
+}
+
+/** A file NovaCode drafted itself (/init): the diff, then Approve writes it or Discard drops it. */
+export function ProposalCard(props: { path: string; detail: StepDetail; state: "open" | "written" | "discarded"; error?: string; jump: Jump; onDecide: (approve: boolean) => void }): JSX.Element {
+  return (
+    <div class="approve" data-wait={props.state === "open" ? "" : undefined} role="group" aria-label={t("new file to approve")}>
+      <div class="q" innerHTML={esc(t("NovaCode drafted {x} from this repo", { x: "\u0000" })).replace("\u0000", `<code>${esc(props.path)}</code>`)} />
+      <div class="apdiff">
+        <DetailCard d={props.detail} kind="write" jump={props.jump} />
+      </div>
+      <Show when={props.error}>
+        <p class="d" role="alert">
+          {t(props.error!)}
+        </p>
+      </Show>
+      <Show
+        when={props.state === "open"}
+        fallback={<div class="d">{props.state === "written" ? t("Written to {path}.", { path: props.path }) : t("Discarded.")}</div>}
+      >
+        <div class="acts">
+          <button class="btn pri" onClick={() => props.onDecide(true)}>
+            {t("approve")}
+          </button>
+          <button class="btn" onClick={() => props.onDecide(false)}>
+            {t("discard")}
+          </button>
+        </div>
       </Show>
     </div>
   );

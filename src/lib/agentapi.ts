@@ -89,7 +89,7 @@ export const browserSessionApi: SessionApi = {
 
 export const sessionApi = (): SessionApi => (inTauri() ? tauriSessionApi : browserSessionApi);
 
-/** Other Rust calls the M3 settings pages use. */
+/** Other Rust calls the settings pages use. */
 export const envApi = {
   detect: (root: string) =>
     invoke<{ name: string; kind: string; setup: string; dev: string; vars: string[]; secrets: string[]; sources: string[]; target: string }>("env_detect", { root }),

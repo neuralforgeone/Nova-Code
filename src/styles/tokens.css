@@ -3,9 +3,9 @@
    in src/lib/theme.ts before it reaches the DOM. */
 
 :root[data-look="soft"]{--bg:#0c0c0e;--s1:#131316;--s2:#1b1b1f;--s3:#232328;--line:#26262c;--line2:#34343b;--fg:#edece7;--mid:#b8b6ae;--dim:#8e8c85;--faint:#4a4944;--acc:#f2b45c;--acc-ink:#1c1306;--accbg:rgba(242,180,92,.10);--add:#8ccb9b;--del:#ef8f83;--addbg:rgba(140,203,155,.08);--delbg:rgba(239,143,131,.08);--r:12px;--r2:8px;--gap:8px;--gridbg:transparent;--shadow:0 12px 40px rgba(0,0,0,.45)}
-/* Hard: square corners, 1px hairline gaps. */
+/* Hard: high contrast, square corners, 1px hairline gaps. */
 :root[data-look="hard"]{--bg:#000;--s1:#000;--s2:#0a0a09;--s3:#131312;--line:#1c1c1a;--line2:#2b2a28;--fg:#eceae4;--mid:#aeaca4;--dim:#8a8880;--faint:#3b3a37;--acc:#f2b45c;--acc-ink:#1c1306;--accbg:rgba(242,180,92,.09);--add:#8ccb9b;--del:#ef8f83;--addbg:rgba(140,203,155,.07);--delbg:rgba(239,143,131,.07);--r:0px;--r2:0px;--gap:1px;--gridbg:#1c1c1a;--shadow:none}
-:root[data-look="paper"]{--bg:#e8e2d5;--s1:#f3eee4;--s2:#faf7f0;--s3:#ece6da;--line:#d6cebd;--line2:#c4bba7;--fg:#1c1914;--mid:#423e36;--dim:#625c51;--faint:#b3aa97;--acc:#a65a0c;--acc-ink:#fff8ee;--accbg:rgba(166,90,12,.09);--add:#2b7742;--del:#ab3b2a;--addbg:rgba(43,119,66,.08);--delbg:rgba(171,59,42,.07);--r:12px;--r2:8px;--gap:8px;--gridbg:transparent;--shadow:0 12px 40px rgba(60,45,20,.16)}
+:root[data-look="paper"]{--bg:#e8e2d5;--s1:#f3eee4;--s2:#faf7f0;--s3:#ece6da;--line:#d6cebd;--line2:#c4bba7;--fg:#1c1914;--mid:#423e36;--dim:#625c51;--faint:#b3aa97;--acc:#985208;--acc-ink:#fff8ee;--accbg:rgba(152,82,8,.09);--add:#2b7742;--del:#ab3b2a;--addbg:rgba(43,119,66,.08);--delbg:rgba(171,59,42,.07);--r:12px;--r2:8px;--gap:8px;--gridbg:transparent;--shadow:0 12px 40px rgba(60,45,20,.16)}
 
 :root{
   --ui:"Geist Mono","Cascadia Code",Consolas,ui-monospace,monospace;

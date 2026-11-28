@@ -1,8 +1,6 @@
-//! Chat threads on disk, one file per project, so a conversation survives a
-//! restart (M3 builds sessions on top of this). Files live in the app data
-//! folder under `chats/`, named by a stable hash of the project path. They
-//! hold the thread as the UI draws it plus the agent's resume state; never a
-//! key (the UI never has one).
+//! Chat threads on disk, one file per project under app data `chats/`, named by a
+//! stable hash of the project path. A file holds the thread and the agent's resume
+//! state, never a key (the UI never has one).
 
 use std::path::{Path, PathBuf};
 use tauri::{AppHandle, Manager};

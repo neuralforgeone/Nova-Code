@@ -1,0 +1,5 @@
+/* The one tooltip (src/lib/tooltip.ts), in place of the native title tooltips.
+   Above menus, dialogs, the boot screen and the lightbox; never takes the pointer. */
+.ntip{position:fixed;left:0;top:0;z-index:300;width:max-content;max-width:min(360px,calc(100vw - 16px));padding:4px 8px;background:var(--s3);border:1px solid var(--line2);border-radius:var(--r2);color:var(--fg);font-family:var(--ui);font-size:11px;line-height:1.45;white-space:pre-line;overflow-wrap:anywhere;pointer-events:none;animation:ntipin .12s var(--ease)}
+.ntip[hidden]{display:none}
+@keyframes ntipin{from{opacity:0}to{opacity:1}}

@@ -1,19 +1,6 @@
-// Hooks (Settings › Hooks): commands that run around the agent's work.
-//
-//   session_start  before the first turn of an engine
-//   prompt_submit  before each message goes to the model (can block)
-//   before_tool    before a tool call, after role limits (can block)
-//   after_tool     after a tool call, with its result
-//   stop           after a turn ends
-//
-// A hook gets one JSON object on stdin (event, tool, input, result, root) and
-// runs in the session folder with the session's command environment. Exit
-// code 2 blocks the prompt or tool call; the hook's stderr (else stdout) is
-// the reason the agent sees. Any other non-zero exit is shown as a failed
-// hook step and does not block. Output is shown as a hook step either way.
-//
-// The UI only sends hooks that may run: global hooks the user turned on, and
-// repo hooks (.nova/hooks.json) whose exact commands the user trusted.
+// Hooks (Settings › Hooks): commands that run around the agent's work. The UI
+// only sends hooks that may run: global hooks the user turned on, and repo
+// hooks (.nova/hooks.json) whose exact commands the user trusted.
 
 import { spawn } from "node:child_process";
 import { newId, type Emit } from "./engine.ts";
@@ -59,7 +46,11 @@ export interface HookOutcome {
 
 const CAP = 20_000;
 
-/** Runs one hook command; resolves with its exit code and output. */
+/**
+ * Runs one hook command in the session folder with the session's command
+ * environment and one JSON object on stdin (event, tool, input, result, root).
+ * Resolves with its exit code and output.
+ */
 export function runHook(h: HookSpec, payload: unknown, root: string, env: NodeJS.ProcessEnv, signal?: AbortSignal): Promise<{ code: number | null; out: string; err: string; timedOut: boolean }> {
   const sh = shellFor();
   return new Promise((resolve) => {
@@ -97,7 +88,13 @@ if ($LASTEXITCODE) { exit $LASTEXITCODE }` : h.command;
 
 /**
  * Runs every hook for `event` (and tool, for tool events) in order, each as a
- * hook step in the thread. The first block stops the rest.
+ * hook step in the thread. Events: session_start (before an engine's first
+ * turn), prompt_submit (before each message goes to the model), before_tool
+ * (after role limits), after_tool (with the result) and stop (after a turn).
+ *
+ * Exit code 2 from a prompt_submit or before_tool hook blocks, with the hook's
+ * stderr (else stdout) as the reason the agent sees. Any other non-zero exit
+ * shows as a failed step and does not block. The first block stops the rest.
  */
 export async function runHooks(
   hooks: readonly HookSpec[] | undefined,

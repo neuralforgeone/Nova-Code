@@ -5,6 +5,8 @@ import { createSignal } from "solid-js";
 import type { AgentEvent, Envelope, ModelInfo } from "../../sidecar/protocol.ts";
 import { catalogEntry, newProviderId, type AgentSettings, type ProviderConfig } from "./agentcfg";
 import type { AgentApi } from "./agentapi";
+import { t } from "./i18n";
+import { errText } from "./errtext";
 
 export const SETTINGS_SID = "settings";
 
@@ -33,16 +35,16 @@ export function createProviders(d: ProvidersDeps) {
   /** Asks the sidecar for a provider's models (the core adds the key). */
   function fetchModels(p: ProviderConfig): Promise<{ models: ModelInfo[]; error?: string }> {
     return new Promise((res) => {
-      const t = setTimeout(() => {
+      const timer = setTimeout(() => {
         waiters.delete(p.id);
-        res({ models: [], error: "No answer from the provider in 30 s" });
+        res({ models: [], error: t("No answer from the provider in 30 s") });
       }, 30_000);
       waiters.set(p.id, (r) => {
-        clearTimeout(t);
+        clearTimeout(timer);
         res(r);
       });
       d.api.send({ sid: SETTINGS_SID, c: "listModels", provider: { id: p.id, kind: p.kind, baseUrl: p.baseUrl } }).catch((e) => {
-        clearTimeout(t);
+        clearTimeout(timer);
         waiters.delete(p.id);
         res({ models: [], error: e instanceof Error ? e.message : String(e) });
       });
@@ -52,13 +54,16 @@ export function createProviders(d: ProvidersDeps) {
   /** Loads (or reloads) a provider's model list; keeps the user's on/off picks. */
   async function loadModels(id: string): Promise<string | null> {
     const p = d.agent().providers.find((x) => x.id === id);
-    if (!p) return "provider not found";
+    if (!p) return t("provider not found");
     setLoading({ ...loading(), [id]: true });
     const r = await fetchModels(p);
     setLoading({ ...loading(), [id]: false });
     if (r.error) return r.error;
     const old = new Map(p.models.map((m) => [m.id, m]));
-    const models = r.models.map((m) => ({ id: m.id, name: m.name, window: m.window, on: old.get(m.id)?.on ?? true }));
+    const models = r.models.map((m) => {
+      const o = old.get(m.id);
+      return { id: m.id, name: m.name, window: m.window, on: o?.on ?? true };
+    });
     const a = d.agent();
     d.setAgent({ ...a, providers: a.providers.map((x) => (x.id === id ? { ...x, models } : x)) });
     return null;
@@ -67,18 +72,18 @@ export function createProviders(d: ProvidersDeps) {
   /** Adds a provider, stores its key in the keychain, loads its models. */
   async function addProvider(preset: string, o: { key?: string; baseUrl?: string; name?: string }): Promise<string | null> {
     const c = catalogEntry(preset);
-    if (!c) return "unknown provider";
+    if (!c) return t("unknown provider");
     const baseUrl = (o.baseUrl ?? c.baseUrl)?.trim();
-    if (c.auth === "url+key" && !baseUrl) return "Add the base URL first.";
-    if (baseUrl && !/^https?:\/\/\S+$/i.test(baseUrl)) return "The base URL must start with http:// or https://";
-    if (c.auth === "key" && !o.key?.trim()) return "Paste a key first.";
+    if (c.auth === "url+key" && !baseUrl) return t("Add the base URL first.");
+    if (baseUrl && !/^https?:\/\/\S+$/i.test(baseUrl)) return t("The base URL must start with http:// or https://");
+    if (c.auth === "key" && !o.key?.trim()) return t("Paste a key first.");
     const a = d.agent();
     const id = newProviderId(preset, a.providers);
     if (o.key?.trim()) {
       try {
         await d.api.secretSet(id, o.key.trim());
       } catch (e) {
-        return `Could not save the key in the keychain: ${e instanceof Error ? e.message : e}`;
+        return t("Could not save the key in the keychain: {err}", { err: errText(e) });
       }
     }
     const p: ProviderConfig = { id, preset, kind: c.kind, name: o.name?.trim() || c.name, baseUrl, hasKey: !!o.key?.trim(), models: [] };
@@ -95,11 +100,11 @@ export function createProviders(d: ProvidersDeps) {
   }
 
   async function replaceKey(id: string, key: string): Promise<string | null> {
-    if (!key.trim()) return "Paste a key first.";
+    if (!key.trim()) return t("Paste a key first.");
     try {
       await d.api.secretSet(id, key.trim());
     } catch (e) {
-      return `Could not save the key: ${e instanceof Error ? e.message : e}`;
+      return t("Could not save the key: {err}", { err: errText(e) });
     }
     const a = d.agent();
     d.setAgent({ ...a, providers: a.providers.map((x) => (x.id === id ? { ...x, hasKey: true } : x)) });
@@ -122,7 +127,7 @@ export function createProviders(d: ProvidersDeps) {
     });
   }
 
-  return { onEvent, loading, loadModels, addProvider, replaceKey, removeProvider, toggleModel };
+  return { onEvent, loading, fetchModels, loadModels, addProvider, replaceKey, removeProvider, toggleModel };
 }
 
 export type Providers = ReturnType<typeof createProviders>;

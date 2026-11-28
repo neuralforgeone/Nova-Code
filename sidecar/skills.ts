@@ -1,7 +1,6 @@
-// Skills (Settings › Skills): folders with a SKILL.md, from NovaCode's app
-// data (global) or a project's .nova/skills. The agent sees each enabled
-// skill's name and description in its prompt and loads one with load_skill
-// when it needs it; the step row says which skill and why.
+// Skills (Settings › Skills): folders with a SKILL.md, global (app data) or per
+// project (.nova/skills). The prompt lists each enabled skill's name and
+// description; the agent loads one with load_skill when it needs it.
 
 import { readFile } from "node:fs/promises";
 import path from "node:path";

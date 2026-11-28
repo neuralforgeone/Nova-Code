@@ -1,0 +1,155 @@
+// Settings › Agent command lists, checked by the approval layer (policy.ts).
+// Never-allowed entries err wide: a match anywhere blocks the call. Always-allowed
+// entries err narrow: every chained part must start with an allowed entry.
+
+export interface CommandLists {
+  allow: string[];
+  deny: string[];
+}
+
+type Tok = { w: string } | { op: string };
+
+// Longest first, so "&&" is never read as two "&".
+const OPS = ["&&", "||", "|&", "$(", "<(", ">(", ">>", "|", ";", "&", "\n", "`", "(", ")", "{", "}", ">", "<"];
+const OP_OF: Record<string, string> = { "\n": ";", "|&": "|", ">>": ">", "<(": "(", ">(": "(" };
+
+/** Words and operators. Quotes only split words: `sh -c 'rm -rf /'` reads as sh -c rm -rf /. */
+function tokens(cmd: string): Tok[] {
+  const s = cmd.replace(/\r\n?/g, "\n").replace(/\\\n/g, " ");
+  const out: Tok[] = [];
+  let w = "";
+  const flush = () => {
+    if (w) out.push({ w });
+    w = "";
+  };
+  for (let i = 0; i < s.length; ) {
+    const op = OPS.find((o) => s.startsWith(o, i));
+    if (op) {
+      flush();
+      out.push({ op: OP_OF[op] ?? op });
+      i += op.length;
+      continue;
+    }
+    const c = s[i];
+    if (c === " " || c === "\t" || c === "'" || c === '"') flush();
+    else w += c;
+    i++;
+  }
+  flush();
+  return out;
+}
+
+interface Seg {
+  words: string[];
+  /** The operator before this part ("" for the first). */
+  before: string;
+}
+
+function segments(toks: Tok[]): Seg[] {
+  const out: Seg[] = [{ words: [], before: "" }];
+  for (const t of toks) {
+    if ("op" in t) out.push({ words: [], before: t.op });
+    else out[out.length - 1].words.push(t.w);
+  }
+  return out;
+}
+
+/** A program word without its folder or Windows extension: /usr/bin/curl and curl.exe are both curl. */
+const bare = (w: string) => w.replace(/^.*[\\/]/, "").replace(/\.(exe|cmd|bat|com|ps1)$/, "");
+
+const FLAGS = /^-[a-z0-9]+$/;
+
+/** Do the entry's words appear in order in this part? Short flags may be split or reordered (-rf, -fr, -r -f). */
+function inSegment(entry: string[], seg: string[]): boolean {
+  let i = 0;
+  for (const e of entry) {
+    if (FLAGS.test(e)) {
+      // Every letter of the flag group in the single-dash words after the last match.
+      const have = new Set(seg.slice(i).filter((x) => FLAGS.test(x)).flatMap((x) => [...x.slice(1)]));
+      if (![...e.slice(1)].every((ch) => have.has(ch))) return false;
+      continue;
+    }
+    while (i < seg.length && seg[i] !== e && !(e.indexOf("/") < 0 && e.indexOf("\\") < 0 && bare(seg[i]) === e)) i++;
+    if (i >= seg.length) return false;
+    i++;
+  }
+  return true;
+}
+
+const collapse = (s: string) => s.toLowerCase().replace(/\s+/g, " ").trim();
+
+/** The text appears in the command with a break on both sides ("--force" is not in "--force-with-lease"). */
+function inText(entry: string, cmd: string): boolean {
+  const e = collapse(entry);
+  const c = collapse(cmd);
+  if (!e) return false;
+  const edge = (ch: string | undefined) => ch === undefined || !/[\w.\-/\\]/.test(ch);
+  for (let at = c.indexOf(e); at >= 0; at = c.indexOf(e, at + 1)) if (edge(c[at - 1]) && edge(c[at + e.length])) return true;
+  return false;
+}
+
+/**
+ * The never-allowed entry this command matches, or null. An entry matches
+ * when its text appears in the command, or its words appear in order inside
+ * one chained part; an entry with operators ("curl | sh") matches parts
+ * joined by the same operators, in order, with others allowed between.
+ */
+export function deniedBy(command: string, deny: readonly string[]): string | null {
+  const cmd = segments(tokens(command.toLowerCase())).filter((s) => s.words.length);
+  for (const raw of deny) {
+    const entry = raw.trim();
+    if (!entry) continue;
+    if (inText(entry, command)) return entry;
+    const parts = segments(tokens(entry.toLowerCase())).filter((s) => s.words.length);
+    if (!parts.length) continue;
+    let from = 0;
+    let ok = true;
+    for (let k = 0; k < parts.length && ok; k++) {
+      const p = parts[k];
+      let hit = -1;
+      for (let j = from; j < cmd.length; j++) {
+        if (k > 0 && cmd[j].before !== p.before) continue;
+        if (inSegment(p.words, cmd[j].words)) {
+          hit = j;
+          break;
+        }
+      }
+      if (hit < 0) ok = false;
+      else from = hit + 1;
+    }
+    if (ok) return entry;
+  }
+  return null;
+}
+
+// Anything that hides or redirects work never runs on the allow list alone.
+const RISKY = /\$\(|`|[<>]|(^|[^&])&($|[^&])|\(|\)/;
+
+const words = (s: string) => s.trim().split(/\s+/).filter(Boolean);
+
+/** True when every chained part of the command starts with an allowed entry, word by word. */
+export function allowedBy(command: string, allow: readonly string[]): boolean {
+  const c = command.trim();
+  if (!c || !allow.length) return false;
+  const whole = c.replace(/\s+/g, " ");
+  // An entry with operators allows only that exact command line.
+  if (allow.some((a) => a.trim().replace(/\s+/g, " ") === whole)) return true;
+  if (RISKY.test(c)) return false;
+  const parts = c.split(/&&|\|\||[|;\n]/).map(words).filter((p) => p.length);
+  if (!parts.length) return false;
+  const entries = allow.map(words).filter((e) => e.length);
+  return parts.every((p) => entries.some((e) => e.length <= p.length && e.every((w, i) => p[i] === w)));
+}
+
+/** Cleans a stored list: trimmed, no empties or repeats, at most 200 entries of 300 characters. */
+export function cleanList(v: unknown): string[] {
+  if (!Array.isArray(v)) return [];
+  const out: string[] = [];
+  for (const x of v) {
+    if (typeof x !== "string") continue;
+    const s = x.trim().replace(/\s+/g, " ").slice(0, 300);
+    if (s && !out.includes(s)) out.push(s);
+    if (out.length >= 200) break;
+  }
+  return out;
+}

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-crash-optin"
+description = "Enables the crash_optin command without any pre-configured scope."
+commands.allow = ["crash_optin"]
+
+[[permission]]
+identifier = "deny-crash-optin"
+description = "Denies the crash_optin command without any pre-configured scope."
+commands.deny = ["crash_optin"]

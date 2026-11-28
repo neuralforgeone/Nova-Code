@@ -4,20 +4,25 @@
 import type { AgentEvent, Decision, QuestionOption, StatusKind, StepDetail, StepKind, Usage } from "../../sidecar/protocol.ts";
 
 export type Item =
-  | { k: "user"; id: string; text: string; atts: string[] }
+  /** `imgs`: attached images by file name under app data `chats/images/` (never their bytes). */
+  | { k: "user"; id: string; text: string; atts: string[]; imgs?: { file: string; name: string }[] }
   | { k: "text"; id: string; text: string; narration: boolean; open: boolean }
   | { k: "think"; id: string; ms: number; summary: string }
   | { k: "step"; id: string; kind: StepKind; target: string; state: "run" | "ok" | "fail"; meta: string; detail?: StepDetail }
   | { k: "approval"; id: string; tool: "edit" | "command" | "mcp"; title: string; detail?: StepDetail }
-  | { k: "question"; id: string; question: string; options: QuestionOption[]; answer?: string | null; done: boolean }
+  | { k: "question"; id: string; question: string; options: QuestionOption[]; answer?: string | null; done: boolean; /** The run ended (NovaCode closed) before it was answered. */ expired?: boolean }
   | { k: "divider"; id: string; before: number; after: number; auto: boolean }
   | { k: "error"; id: string; kind: string; message: string }
   | { k: "note"; id: string; text: string }
   | { k: "memory"; id: string; name: string; scope: "global" | "project"; updated: boolean }
   | { k: "shot"; id: string; file: string; caption: string; url?: string }
-  | { k: "site"; id: string; origin: string; decision?: "once" | "always" | "block" }
+  | { k: "site"; id: string; origin: string; decision?: "once" | "always" | "block"; expired?: boolean }
   /** A Review-role comment on a line of the diff. */
-  | { k: "comment"; id: string; path: string; line: number; body: string };
+  | { k: "comment"; id: string; path: string; line: number; body: string }
+  /** A turn NovaCode sent by itself toward the session goal (shown quietly, not as a user bubble). */
+  | { k: "goalturn"; id: string; text: string }
+  /** A file NovaCode drafted itself (/init's AGENTS.md): a diff card the user approves or discards. */
+  | { k: "propose"; id: string; path: string; text: string; detail: StepDetail; state: "open" | "written" | "discarded"; error?: string };
 
 export interface Status {
   kind: StatusKind;
@@ -57,8 +62,13 @@ const replace = (items: Item[], id: string, f: (i: Item) => Item | null): Item[]
 };
 
 /** The user sends a message: it shows at once and the run starts. */
-export function userSends(s: ThreadState, text: string, atts: string[], now: number): ThreadState {
-  return { ...s, items: [...s.items, { k: "user", id: uid("u"), text, atts }], running: true, status: { kind: "think", target: "", since: now }, tokens: 0 };
+export function userSends(s: ThreadState, text: string, atts: string[], now: number, imgs?: { file: string; name: string }[]): ThreadState {
+  return { ...s, items: [...s.items, { k: "user", id: uid("u"), text, atts, ...(imgs?.length ? { imgs } : {}) }], running: true, status: { kind: "think", target: "", since: now }, tokens: 0 };
+}
+
+/** NovaCode sends a goal turn: a quiet row in the thread, and the run starts. */
+export function quietSends(s: ThreadState, label: string, now: number): ThreadState {
+  return { ...s, items: [...s.items, { k: "goalturn", id: uid("g"), text: label }], running: true, status: { kind: "think", target: "", since: now }, tokens: 0 };
 }
 
 export function addNote(s: ThreadState, text: string): ThreadState {
@@ -157,11 +167,14 @@ export function persistable(s: ThreadState) {
   };
 }
 
+/** A question or site prompt saved unanswered can never be answered: the run that asked is gone. */
+const expire = (i: Item): Item => (i.k === "question" && !i.done ? { ...i, done: true, answer: null, expired: true } : i.k === "site" && !i.decision ? { ...i, expired: true } : i);
+
 export function restore(raw: unknown): ThreadState {
   const t = emptyThread();
   if (!raw || typeof raw !== "object") return t;
   const r = raw as { items?: unknown; usage?: unknown; resume?: unknown };
-  const items = Array.isArray(r.items) ? (r.items.filter((i) => i && typeof i === "object" && typeof (i as Item).id === "string" && typeof (i as Item).k === "string") as Item[]) : [];
+  const items = (Array.isArray(r.items) ? (r.items.filter((i) => i && typeof i === "object" && typeof (i as Item).id === "string" && typeof (i as Item).k === "string") as Item[]) : []).map(expire);
   const u = r.usage as Usage | null;
   const usage = u && typeof u.context === "number" && typeof u.window === "number" ? u : null;
   if ((r as { wasRunning?: unknown }).wasRunning === true) {
@@ -176,7 +189,7 @@ export function restore(raw: unknown): ThreadState {
   return { ...t, items, usage, resume: r.resume, interrupted: (r as { interrupted?: unknown }).interrupted === true };
 }
 
-/** Context used, 0–100. */
+/** Context used, 0 to 100. */
 export const contextPct = (u: Usage | null) => (u && u.window ? Math.min(100, Math.round((u.context / u.window) * 100)) : 0);
 
 /** The title for the chat header: the first user message, shortened. */
@@ -209,9 +222,10 @@ const clip = (s: string, n: number) => (s.length > n ? s.slice(0, n) + " …" : 
 export function carryOver(items: Item[]): string {
   const out: string[] = [];
   for (const it of items) {
-    if (it.k === "user") out.push(`User: ${clip(it.text, 4000)}${it.atts.length ? ` (attached: ${it.atts.join(", ")})` : ""}`);
+    if (it.k === "user") out.push(`User: ${clip(it.text, 4000)}${it.atts.length ? ` (attached: ${it.atts.join(", ")})` : ""}${it.imgs?.length ? ` (images: ${it.imgs.map((i) => i.name).join(", ")})` : ""}`);
     else if (it.k === "text" && it.text.trim()) out.push(`${it.narration ? "NovaCode (step)" : "NovaCode"}: ${clip(it.text.trim(), 3000)}`);
     else if (it.k === "step") out.push(`  [${it.kind} ${clip(it.target, 160)}${it.meta ? `: ${it.meta}` : ""}${it.state === "fail" ? " (failed)" : ""}]`);
+    else if (it.k === "goalturn") out.push(`  [${it.text}]`);
     else if (it.k === "question") out.push(`  [asked "${clip(it.question, 300)}" → ${it.answer ?? "no answer"}]`);
     else if (it.k === "divider") out.push("  [older turns were compacted here]");
     else if (it.k === "error") out.push(`  [error: ${clip(it.message, 300)}]`);

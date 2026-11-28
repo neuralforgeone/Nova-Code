@@ -1,20 +1,26 @@
-import { Show, createEffect, createSignal, on, onCleanup, onMount, type JSX } from "solid-js";
+import { Show, createEffect, createSignal, lazy, on, onCleanup, onMount, type JSX } from "solid-js";
 import { BottomPanel, Editor } from "./components/Bench";
 import { Chat } from "./components/Chat";
-import { Dashboard } from "./components/Dashboard";
 import { Dialog } from "./components/Dialog";
-import { FindInFiles } from "./components/FindInFiles";
+import { Boot, BOOT_MS } from "./components/Boot";
 import { languageName } from "./editor/languages";
 import { Palette } from "./components/Palette";
 import { Resizer } from "./components/Resizer";
-import { SettingsPanel } from "./components/SettingsPanel";
 import { Sidebar } from "./components/Sidebar";
 import { TitleBar } from "./components/TitleBar";
+import { Tooltips } from "./components/Tooltips";
+import { t } from "./lib/i18n";
 import { LIMITS } from "./lib/layout";
 import { inTauri, isMac, windowControls } from "./lib/platform";
 import { applyTheme, watchOsScheme } from "./lib/theme";
 import { toastState } from "./lib/toast";
 import type { AppState } from "./state";
+
+// Screens that are not on the first frame load when first opened (smaller start bundle).
+const SettingsPanel = lazy(() => import("./components/SettingsPanel").then((m) => ({ default: m.SettingsPanel })));
+const Dashboard = lazy(() => import("./components/Dashboard").then((m) => ({ default: m.Dashboard })));
+const FindInFiles = lazy(() => import("./components/FindInFiles").then((m) => ({ default: m.FindInFiles })));
+const Onboarding = lazy(() => import("./components/Onboarding").then((m) => ({ default: m.Onboarding })));
 
 export function App(props: { app: AppState }): JSX.Element {
   const app = props.app;
@@ -39,7 +45,7 @@ export function App(props: { app: AppState }): JSX.Element {
     app.setAvail(Math.max(0, grid.clientWidth - pad - 2 * gap));
     app.setBenchH(bench.clientHeight);
   };
-  // Hard has 1px gaps and no padding, so a look change changes the room.
+  // Hard has 1px gaps and no padding, so a look change changes the free space: measure again.
   createEffect(on(app.look, () => requestAnimationFrame(measure), { defer: true }));
 
   const onKeyDown = (e: KeyboardEvent) => {
@@ -80,7 +86,7 @@ export function App(props: { app: AppState }): JSX.Element {
     syncMax();
     void windowControls.onResized(syncMax).then((u) => unlisten.push(u));
     void windowControls.onOsTheme(app.setOsLight).then((u) => unlisten.push(u));
-    void windowControls.onCloseRequested(() => app.store.flush(), app.actions.mayQuit).then((u) => unlisten.push(u));
+    void windowControls.onCloseRequested(() => app.store.flush(), app.tray.mayClose).then((u) => unlisten.push(u));
 
     // Live updates from the file watcher, then reopen the last project.
     void app.ws.listen().then(async () => {
@@ -107,6 +113,9 @@ export function App(props: { app: AppState }): JSX.Element {
     });
   });
 
+  const [bootDone, setBootDone] = createSignal(false);
+  setTimeout(() => setBootDone(true), app.settings().prefs.boot ? BOOT_MS + 600 : 0);
+
   return (
     <div class="app" classList={{ noanim: still() }}>
       <TitleBar app={app} />
@@ -116,11 +125,11 @@ export function App(props: { app: AppState }): JSX.Element {
         ref={grid}
         style={{ "--c1": `${app.columns().sidebar}px`, "--c3": `${app.columns().chat}px` }}
       >
-        <aside class="col sessions" classList={{ gone: !l().sidebarOpen || (app.chatFocus() && l().chatOpen) }} inert={!l().sidebarOpen || (app.chatFocus() && l().chatOpen)} aria-label="sidebar">
+        <aside class="col sessions" classList={{ gone: !l().sidebarOpen || (app.chatFocus() && l().chatOpen) }} inert={!l().sidebarOpen || (app.chatFocus() && l().chatOpen)} aria-label={t("sidebar")}>
           <Sidebar app={app} />
           <Resizer
             edge="r"
-            label="resize the sidebar"
+            label={t("resize the sidebar")}
             hidden={!l().sidebarOpen}
             size={() => app.columns().sidebar}
             min={LIMITS.sidebar.min}
@@ -130,15 +139,15 @@ export function App(props: { app: AppState }): JSX.Element {
             onDragging={setDragging}
           />
         </aside>
-        <section class="col bench" classList={{ gone: app.chatFocus() && l().chatOpen }} ref={bench} style={{ "--bh": `${app.bottom()}px` }} aria-label="editor">
+        <section class="col bench" classList={{ gone: app.chatFocus() && l().chatOpen }} ref={bench} style={{ "--bh": `${app.bottom()}px` }} aria-label={t("editor")}>
           <Editor app={app} />
           <BottomPanel app={app} onDragging={setDragging} />
         </section>
-        <section class="col convo" classList={{ gone: !l().chatOpen }} inert={!l().chatOpen} aria-label="chat">
+        <section class="col convo" classList={{ gone: !l().chatOpen }} inert={!l().chatOpen} aria-label={t("chat")}>
           <Chat app={app} />
           <Resizer
             edge="l"
-            label="resize the chat"
+            label={t("resize the chat")}
             hidden={!l().chatOpen}
             size={() => app.columns().chat}
             min={LIMITS.chat.min}
@@ -152,20 +161,20 @@ export function App(props: { app: AppState }): JSX.Element {
       <footer class="status">
         <span classList={{ wk: app.sessions.list().some((m) => app.sessions.state(m) === "working") }}>
           {app.sessions.list().filter((m) => app.sessions.state(m) === "working").length
-            ? `${app.sessions.list().filter((m) => app.sessions.state(m) === "working").length} working`
+            ? t("{n} working", { n: app.sessions.list().filter((m) => app.sessions.state(m) === "working").length })
             : app.sessions.running().length
               ? ""
-              : "no sessions running"}
+              : t("no sessions running")}
         </span>
-        <Show when={app.sessions.list().filter((m) => app.sessions.state(m) === "waiting").length}>
-          {(n) => <span class="wk">{n()} waiting on you</span>}
+        <Show when={app.waitingOn().length}>
+          {(n) => <span class="wk">{t("{n} waiting on you", { n: n() })}</span>}
         </Show>
         <span class="fill" />
         <Show when={app.ws.tabs().active?.startsWith("file:") && app.ws.cursor()}>
           {(c) => (
             <>
-              <button class="sbtn" title="go to line" onClick={() => app.commands.run("editor.gotoLine")}>
-                ln {c().line}, col {c().col}
+              <button class="sbtn" data-tip={t("go to line")} onClick={() => app.commands.run("editor.gotoLine")}>
+                {t("ln {line}, col {col}", { line: String(c().line), col: String(c().col) })}
               </button>
               <span>{languageName(app.ws.tabs().active!.slice(5))}</span>
               <span>{app.ws.doc(app.ws.tabs().active!.slice(5))?.eol === "\r\n" ? "CRLF" : "LF"}</span>
@@ -173,10 +182,10 @@ export function App(props: { app: AppState }): JSX.Element {
             </>
           )}
         </Show>
-        <span>telemetry off</span>
+        <span>{t("telemetry off")}</span>
         <span>·</span>
         <span classList={{ err: app.saveState() === "error" }}>
-          {app.saveState() === "error" ? "settings not saved" : app.saveState()}
+          {app.saveState() === "error" ? t("settings not saved") : t(app.saveState())}
         </span>
       </footer>
       <Show when={app.paletteOpen()}>
@@ -192,16 +201,28 @@ export function App(props: { app: AppState }): JSX.Element {
         <FindInFiles app={app} />
       </Show>
       <Dialog />
+      <Show when={app.onboardingOpen() || (bootDone() && app.started() && !app.settings().prefs.onboarded)}>
+        <Onboarding app={app} onDone={() => app.setOnboardingOpen(false)} />
+      </Show>
+      <Boot enabled={app.settings().prefs.boot} />
       <Show when={app.browser.lightbox()}>
         {(src) => (
-          <div class="lightbox" role="dialog" aria-label="screenshot" onClick={() => app.browser.setLightbox(null)} onKeyDown={(e) => e.key === "Escape" && app.browser.setLightbox(null)} tabindex="-1" ref={(el) => queueMicrotask(() => el.focus())}>
-            <img src={src()} alt="screenshot, full size" />
-            <span class="lbh">click or Escape to close</span>
+          <div class="lightbox" role="dialog" aria-label={t("screenshot")} onClick={() => app.browser.setLightbox(null)} onKeyDown={(e) => e.key === "Escape" && app.browser.setLightbox(null)} tabindex="-1" ref={(el) => queueMicrotask(() => el.focus())}>
+            <img src={src()} alt={t("screenshot, full size")} />
+            <span class="lbh">{t("click or Escape to close")}</span>
           </div>
         )}
       </Show>
-      <div class="toast" classList={{ on: toastState.visible() }} role="status">
+      <Tooltips />
+      <div class="toast" classList={{ on: toastState.visible(), act: !!toastState.action() }} role="status">
         {toastState.message()}
+        <Show when={toastState.action()}>
+          {(a) => (
+            <button class="tact" onClick={() => toastState.runAction()}>
+              {a().label}
+            </button>
+          )}
+        </Show>
       </div>
     </div>
   );

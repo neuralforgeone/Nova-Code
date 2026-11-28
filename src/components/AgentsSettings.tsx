@@ -1,26 +1,37 @@
-// Settings › Agents: the roles the composer's "Agent ▾" picks. Each role has a
-// system prompt addition, default model, effort and approvals, the tools it
-// may use and whether it can start subagents. Built-in roles can be edited,
-// custom ones added. "This project" saves an override for the open project.
+// Settings › Agents: the roles the composer's "Agent ▾" picks. Built-in roles can be
+// edited, custom ones added; "This project" saves an override for the open project.
 // Plan and Review limits are enforced by NovaCode, not only by the prompt.
 
 import { For, Show, createSignal, type JSX } from "solid-js";
 import { APPROVALS, EFFORTS, type Approvals, type Effort, type RoleTools } from "../../sidecar/protocol.ts";
-import type { ModelRef } from "../lib/agentcfg";
+import { offered, type ModelRef } from "../lib/agentcfg";
 import { LOCKED, effectiveRole, newCfgId, type RoleCfg, type RoleOverride } from "../lib/powercfg";
 import { folderName } from "../lib/paths";
 import { toast } from "../lib/toast";
+import { t } from "../lib/i18n";
 import type { AppState } from "../state";
+import { providerModel } from "../lib/labels";
+import { Select } from "./Select";
 
 export function modelOptions(app: AppState): { ref: ModelRef; label: string }[] {
-  return app.settings().agent.providers.flatMap((p) => p.models.filter((m) => m.on).map((m) => ({ ref: { provider: p.id, id: m.id }, label: `${p.name} · ${m.name}` })));
+  return app.settings().agent.providers.flatMap((p) => p.models.filter(offered).map((m) => ({ ref: { provider: p.id, id: m.id }, label: providerModel(p.name, m.name) })));
 }
 const refKey = (r: ModelRef | null | undefined) => (r ? `${r.provider}|${r.id}` : "");
 
+/** A built-in role's name and line in the UI language; a user's own role as typed. */
+export const roleName = (r: RoleCfg) => (r.builtin ? t(r.name) : r.name);
+export const roleDesc = (r: RoleCfg) => (r.desc ? t(r.desc) : "");
+
 function toolsText(r: RoleCfg): string {
-  const t = r.tools;
-  const can = [t.read && "read", t.edit && "edit", t.shell && "shell", t.browser && "browser", t.mcp === "all" ? "all MCP" : t.mcp.length ? `MCP: ${t.mcp.join(", ")}` : ""].filter(Boolean);
-  return `${can.join(", ") || "no tools"}${r.subagents ? " · subagents" : ""}${r.comments ? " · comments" : ""}`;
+  const tl = r.tools;
+  const can = [
+    tl.read && t("read"),
+    tl.edit && t("edit"),
+    tl.shell && t("shell"),
+    tl.browser && t("browser"),
+    tl.mcp === "all" ? t("all MCP") : tl.mcp.length ? t("MCP: {servers}", { servers: tl.mcp.join(", ") }) : "",
+  ].filter(Boolean);
+  return `${can.join(", ") || t("no tools")}${r.subagents ? ` · ${t("subagents")}` : ""}${r.comments ? ` · ${t("comments")}` : ""}`;
 }
 
 function RoleForm(props: { app: AppState; role: RoleCfg; project: string | null; onDone: () => void }): JSX.Element {
@@ -44,8 +55,8 @@ function RoleForm(props: { app: AppState; role: RoleCfg; project: string | null;
   const pick = (k: string) => models.find((m) => refKey(m.ref) === k)?.ref ?? null;
   const tg = (k: keyof Omit<RoleTools, "mcp">) => (
     <label class="rtool">
-      <button class="tg" role="switch" aria-checked={tools()[k]} aria-label={`${r.name} may use ${k}`} disabled={!!lock && (k === "edit" || k === "shell")} onClick={() => setTools({ ...tools(), [k]: !tools()[k] })} />
-      {k}
+      <button class="tg" role="switch" aria-checked={tools()[k]} aria-label={t("{role} may use {tool}", { role: roleName(r), tool: t(k) })} disabled={!!lock && (k === "edit" || k === "shell")} onClick={() => setTools({ ...tools(), [k]: !tools()[k] })} />
+      {t(k)}
     </label>
   );
 
@@ -54,12 +65,12 @@ function RoleForm(props: { app: AppState; role: RoleCfg; project: string | null;
     if (props.project) {
       const o: RoleOverride = { prompt: prompt().trim() || undefined, model: pick(model()), effort: (effort() || null) as Effort | null, approvals: (appr() || null) as Approvals | null, tools: tools(), subagents: sub() };
       app.power.setPower({ roleProjects: { ...cur.roleProjects, [props.project]: { ...(cur.roleProjects[props.project] ?? {}), [r.id]: o } } });
-      toast(`${r.name} saved for ${folderName(props.project)}`);
+      toast(t("{role} saved for {project}", { role: roleName(r), project: folderName(props.project) }));
     } else {
-      if (!name().trim()) return toast("A role needs a name");
+      if (!name().trim()) return toast(t("A role needs a name"));
       const next: RoleCfg = { ...r, name: name().trim(), desc: desc().trim(), prompt: prompt(), model: pick(model()), effort: (effort() || null) as Effort | null, approvals: (appr() || null) as Approvals | null, tools: tools(), subagents: sub(), comments: comments() };
       app.power.setPower({ roles: cur.roles.map((x) => (x.id === r.id ? next : x)) });
-      toast(`${next.name} saved`);
+      toast(t("{role} saved", { role: roleName(next) }));
     }
     props.onDone();
   };
@@ -67,48 +78,39 @@ function RoleForm(props: { app: AppState; role: RoleCfg; project: string | null;
   return (
     <div class="agf envf">
       <Show when={!props.project}>
-        <span>name</span>
-        <input class="sin" value={name()} aria-label="role name" onInput={(e) => setName(e.currentTarget.value)} disabled={r.builtin} />
-        <span>description</span>
-        <input class="sin" value={desc()} aria-label="role description" onInput={(e) => setDesc(e.currentTarget.value)} />
+        <span>{t("name")}</span>
+        <input class="sin" value={r.builtin ? t(name()) : name()} aria-label={t("role name")} onInput={(e) => setName(e.currentTarget.value)} disabled={r.builtin} />
+        <span>{t("description")}</span>
+        <input class="sin" value={desc()} aria-label={t("role description")} onInput={(e) => setDesc(e.currentTarget.value)} />
       </Show>
-      <span>{props.project ? "prompt addition for this project" : "system prompt addition"}</span>
-      <textarea class="sin" rows={4} aria-label="system prompt addition" value={prompt()} onInput={(e) => setPrompt(e.currentTarget.value)} placeholder={props.project ? "Added after the role's own prompt in this project" : "What this role should do and how"} />
-      <span>default model</span>
-      <select class="sin" aria-label="default model" value={model()} onChange={(e) => setModel(e.currentTarget.value)}>
-        <option value="">the session's model</option>
-        <For each={models}>{(m) => <option value={refKey(m.ref)}>{m.label}</option>}</For>
-      </select>
-      <span>effort</span>
-      <select class="sin" aria-label="default effort" value={effort()} onChange={(e) => setEffort(e.currentTarget.value)}>
-        <option value="">the app's effort</option>
-        <For each={[...EFFORTS]}>{(x) => <option value={x}>{x}</option>}</For>
-      </select>
-      <span>approvals</span>
-      <select class="sin" aria-label="default approvals" value={appr()} onChange={(e) => setAppr(e.currentTarget.value)}>
-        <option value="">the app's approvals</option>
-        <For each={[...APPROVALS]}>{(x) => <option value={x}>{x}</option>}</For>
-      </select>
-      <span>allowed tools</span>
+      <span>{props.project ? t("prompt addition for this project") : t("system prompt addition")}</span>
+      <textarea class="sin" rows={4} aria-label={t("system prompt addition")} value={prompt()} onInput={(e) => setPrompt(e.currentTarget.value)} placeholder={props.project ? t("Added after the role's own prompt in this project") : t("What this role should do and how")} />
+      <span>{t("default model")}</span>
+      <Select aria-label={t("default model")} value={model()} onChange={setModel} options={[{ value: "", label: t("the session's model") }, ...models.map((m) => ({ value: refKey(m.ref), label: m.label }))]} />
+      <span>{t("effort")}</span>
+      <Select aria-label={t("default effort")} value={effort()} onChange={setEffort} options={[{ value: "", label: t("the app's effort") }, ...EFFORTS.map((x) => ({ value: x, label: t(x) }))]} />
+      <span>{t("approvals")}</span>
+      <Select aria-label={t("default approvals")} value={appr()} onChange={setAppr} options={[{ value: "", label: t("the app's approvals") }, ...APPROVALS.map((x) => ({ value: x, label: t(x) }))]} />
+      <span>{t("allowed tools")}</span>
       <div class="rtools">
         {tg("read")}
         {tg("edit")}
         {tg("shell")}
         {tg("browser")}
         <Show when={lock}>
-          <div class="d lockd">{lock}</div>
+          <div class="d lockd">{t(lock!)}</div>
         </Show>
       </div>
-      <span>MCP servers</span>
+      <span>{t("MCP servers")}</span>
       <div class="rtools">
         <label class="rtool">
-          <input type="radio" name={`mcp-${r.id}`} checked={tools().mcp === "all"} onChange={() => setTools({ ...tools(), mcp: "all" })} /> all enabled
+          <input type="radio" name={`mcp-${r.id}`} checked={tools().mcp === "all"} onChange={() => setTools({ ...tools(), mcp: "all" })} /> {t("all enabled")}
         </label>
         <label class="rtool">
-          <input type="radio" name={`mcp-${r.id}`} checked={tools().mcp !== "all"} onChange={() => setTools({ ...tools(), mcp: [] })} /> only these
+          <input type="radio" name={`mcp-${r.id}`} checked={tools().mcp !== "all"} onChange={() => setTools({ ...tools(), mcp: [] })} /> {t("only these")}
         </label>
         <Show when={tools().mcp !== "all"}>
-          <For each={servers()} fallback={<span class="d">no servers yet (Settings › MCP)</span>}>
+          <For each={servers()} fallback={<span class="d">{t("no servers yet (Settings › MCP)")}</span>}>
             {(s) => (
               <label class="rtool">
                 <input
@@ -125,26 +127,26 @@ function RoleForm(props: { app: AppState; role: RoleCfg; project: string | null;
           </For>
         </Show>
       </div>
-      <span>subagents</span>
+      <span>{t("subagents")}</span>
       <div class="rtools">
         <label class="rtool">
-          <button class="tg" role="switch" aria-checked={sub()} aria-label={`${r.name} may start subagents`} onClick={() => setSub(!sub())} />
-          may start subagents <span class="d">(Anthropic models; NovaCode's own loop has none)</span>
+          <button class="tg" role="switch" aria-checked={sub()} aria-label={t("{role} may start subagents", { role: roleName(r) })} onClick={() => setSub(!sub())} />
+          {t("may start subagents")} <span class="d">{t("(Anthropic models; NovaCode's own loop has none)")}</span>
         </label>
         <Show when={!props.project && !r.builtin}>
           <label class="rtool">
-            <button class="tg" role="switch" aria-checked={comments()} aria-label={`${r.name} comments on the diff`} onClick={() => setComments(!comments())} />
-            comments on the diff
+            <button class="tg" role="switch" aria-checked={comments()} aria-label={t("{role} comments on the diff", { role: roleName(r) })} onClick={() => setComments(!comments())} />
+            {t("comments on the diff")}
           </label>
         </Show>
       </div>
       <span />
       <div class="acts">
         <button class="btn pri" onClick={save}>
-          save
+          {t("save")}
         </button>
         <button class="btn" onClick={props.onDone}>
-          cancel
+          {t("cancel")}
         </button>
         <Show when={props.project && p().roleProjects[props.project!]?.[r.id]}>
           <button
@@ -154,11 +156,11 @@ function RoleForm(props: { app: AppState; role: RoleCfg; project: string | null;
               const o = { ...(cur.roleProjects[props.project!] ?? {}) };
               delete o[r.id];
               app.power.setPower({ roleProjects: { ...cur.roleProjects, [props.project!]: o } });
-              toast("Back to the role's own settings in this project");
+              toast(t("Back to the role's own settings in this project"));
               props.onDone();
             }}
           >
-            reset for this project
+            {t("reset for this project")}
           </button>
         </Show>
       </div>
@@ -173,13 +175,18 @@ export function AgentsSettings(props: { app: AppState }): JSX.Element {
   const [open, setOpen] = createSignal<string | null>(null);
   const project = () => (scope() === "project" ? app.projectRoot() : null);
   const shown = (r: RoleCfg) => (project() ? effectiveRole(p(), r.id, project()!) : r);
-  const defaults = (r: RoleCfg) => `model ${r.model ? app.modelName(r.model) : "default"} · effort ${r.effort ?? "default"} · ${r.approvals ?? "default"} approvals`;
+  const defaults = (r: RoleCfg) =>
+    t("model {model} · effort {effort} · {approvals} approvals", {
+      model: r.model ? app.modelName(r.model) : t("default"),
+      effort: t(r.effort ?? "default"),
+      approvals: t(r.approvals ?? "default"),
+    });
 
   const add = () => {
     const cur = p();
     const build = cur.roles.find((r) => r.id === "build")!;
     const id = newCfgId("custom", cur.roles);
-    const role: RoleCfg = { ...build, id, name: "New role", desc: "", prompt: "", builtin: false, tools: { ...build.tools }, comments: false };
+    const role: RoleCfg = { ...build, id, name: t("New role"), desc: "", prompt: "", builtin: false, tools: { ...build.tools }, comments: false };
     app.power.setPower({ roles: [...cur.roles, role] });
     setScope("all");
     setOpen(id);
@@ -187,28 +194,26 @@ export function AgentsSettings(props: { app: AppState }): JSX.Element {
 
   return (
     <>
-      <h2>Agents</h2>
-      <p class="sub">Roles for the composer's Agent menu. Plan and Review limits are enforced in NovaCode's approval layer: a refused call shows in the thread, whatever the approval mode.</p>
+      <h2>{t("Agents")}</h2>
+      <p class="sub">{t("Roles for the composer's Agent menu. Plan and Review limits are enforced in NovaCode's approval layer: a refused call shows in the thread, whatever the approval mode.")}</p>
       <div class="sr2">
         <div>
-          <div class="l">Default role</div>
-          <div class="d">New sessions start in this role. Switch any time from Agent ▾ in the composer.</div>
+          <div class="l">{t("Default role")}</div>
+          <div class="d">{t("New sessions start in this role. Switch any time from Agent ▾ in the composer.")}</div>
         </div>
-        <select class="sin" aria-label="default role" value={p().defaultRole} onChange={(e) => app.power.setPower({ defaultRole: e.currentTarget.value })}>
-          <For each={p().roles}>{(r) => <option value={r.id}>{r.name}</option>}</For>
-        </select>
+        <Select aria-label={t("default role")} value={p().defaultRole} onChange={(v) => app.power.setPower({ defaultRole: v })} options={p().roles.map((r) => ({ value: r.id, label: roleName(r) }))} />
       </div>
       <div class="sr2">
         <div>
-          <div class="l">Settings for</div>
-          <div class="d">{scope() === "project" ? `Overrides saved for ${folderName(app.projectRoot() ?? "")} only.` : "Every project, unless a project overrides a role."}</div>
+          <div class="l">{t("Settings for")}</div>
+          <div class="d">{scope() === "project" ? t("Overrides saved for {project} only.", { project: folderName(app.projectRoot() ?? "") }) : t("Every project, unless a project overrides a role.")}</div>
         </div>
-        <div class="seg" role="group" aria-label="scope">
+        <div class="seg" role="group" aria-label={t("scope")}>
           <button aria-pressed={scope() === "all"} onClick={() => (setScope("all"), setOpen(null))}>
-            all projects
+            {t("all projects")}
           </button>
-          <button aria-pressed={scope() === "project"} disabled={!app.projectRoot()} title={app.projectRoot() ? "" : "open a folder first"} onClick={() => (setScope("project"), setOpen(null))}>
-            this project
+          <button aria-pressed={scope() === "project"} disabled={!app.projectRoot()} data-tip={app.projectRoot() ? "" : t("open a folder first")} onClick={() => (setScope("project"), setOpen(null))}>
+            {t("this project")}
           </button>
         </div>
       </div>
@@ -218,10 +223,10 @@ export function AgentsSettings(props: { app: AppState }): JSX.Element {
             <>
               <div class="tr2 rolerow">
                 <span class="a1">
-                  {shown(r).name}
-                  {p().defaultRole === r.id ? <span class="tag2">default</span> : null}
-                  {project() && p().roleProjects[project()!]?.[r.id] ? <span class="tag2">this project</span> : null}
-                  <small>{r.desc || "custom role"}</small>
+                  {roleName(shown(r))}
+                  {p().defaultRole === r.id ? <span class="tag2">{t("default")}</span> : null}
+                  {project() && p().roleProjects[project()!]?.[r.id] ? <span class="tag2">{t("this project")}</span> : null}
+                  <small>{roleDesc(r) || t("custom role")}</small>
                 </span>
                 <span class="rmeta">
                   {defaults(shown(r))}
@@ -230,7 +235,7 @@ export function AgentsSettings(props: { app: AppState }): JSX.Element {
                 </span>
                 <span class="racts">
                   <button class="btn" aria-expanded={open() === r.id} onClick={() => setOpen(open() === r.id ? null : r.id)}>
-                    edit
+                    {t("edit")}
                   </button>
                   <Show when={!project()}>
                     <button
@@ -238,11 +243,11 @@ export function AgentsSettings(props: { app: AppState }): JSX.Element {
                       onClick={() => {
                         const cur = p();
                         const id = newCfgId(`${r.id}-copy`, cur.roles);
-                        app.power.setPower({ roles: [...cur.roles, { ...r, id, name: `${r.name} copy`, builtin: false, tools: { ...r.tools } }] });
-                        toast(`${r.name} duplicated`);
+                        app.power.setPower({ roles: [...cur.roles, { ...r, id, name: t("{role} copy", { role: roleName(r) }), desc: roleDesc(r), builtin: false, tools: { ...r.tools } }] });
+                        toast(t("{role} duplicated", { role: roleName(r) }));
                       }}
                     >
-                      duplicate
+                      {t("duplicate")}
                     </button>
                   </Show>
                   <Show when={!r.builtin && !project()}>
@@ -251,10 +256,10 @@ export function AgentsSettings(props: { app: AppState }): JSX.Element {
                       onClick={() => {
                         const cur = p();
                         app.power.setPower({ roles: cur.roles.filter((x) => x.id !== r.id), defaultRole: cur.defaultRole === r.id ? "build" : cur.defaultRole });
-                        toast("Role deleted");
+                        toast(t("Role deleted"));
                       }}
                     >
-                      delete
+                      {t("delete")}
                     </button>
                   </Show>
                 </span>
@@ -268,7 +273,7 @@ export function AgentsSettings(props: { app: AppState }): JSX.Element {
       </div>
       <div class="acts" style={{ "margin-top": "10px" }}>
         <button class="btn" onClick={add}>
-          add role
+          {t("add role")}
         </button>
       </div>
     </>

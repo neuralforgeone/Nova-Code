@@ -2,12 +2,15 @@
 // view shows every file tab by swapping EditorStates (undo history stays with
 // each file); diff tabs render their own merge view.
 
-import { For, Match, Show, Switch, createEffect, createMemo, on, onCleanup, onMount, type JSX } from "solid-js";
+import { prefsExtension, prefsSlot } from "../editor/setup";
+import { For, Match, Show, Switch, createEffect, createMemo, createResource, on, onCleanup, onMount, type JSX } from "solid-js";
 import { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
+import { t } from "../lib/i18n";
 import { displayCombo } from "../lib/keybindings";
 import { basename, dirname, folderName } from "../lib/paths";
 import { activeTab, type Tab } from "../lib/tabs";
+import { missingPaths } from "../lib/recent";
 import type { AppState } from "../state";
 import { DiffView } from "./DiffView";
 import { BrowserView } from "./BrowserView";
@@ -17,6 +20,8 @@ export function EditorArea(props: { app: AppState }): JSX.Element {
   const app = props.app;
   const ws = app.ws;
   const active = createMemo(() => activeTab(ws.tabs()));
+  // Recent folders that no longer exist, checked each time the empty screen shows.
+  const [missing] = createResource(() => (app.projectRoot() ? null : app.settings().recentProjects.slice(0, 5)), missingPaths);
   let host!: HTMLDivElement;
   let view: EditorView | undefined;
   let shown: string | null = null;
@@ -28,7 +33,7 @@ export function EditorArea(props: { app: AppState }): JSX.Element {
       state: EditorState.create({ doc: "" }),
       dispatchTransactions(trs, v) {
         v.update(trs);
-        if (shown) ws.viewUpdated(shown, v.state, trs.some((t) => t.docChanged));
+        if (shown) ws.viewUpdated(shown, v.state, trs.some((tr) => tr.docChanged));
       },
     });
     app.actions.setEditorView(view);
@@ -63,6 +68,8 @@ export function EditorArea(props: { app: AppState }): JSX.Element {
       }
       shown = path;
       view.setState(d.state);
+      // A state made before an editor setting changed gets the current settings.
+      view.dispatch({ effects: prefsSlot.reconfigure(prefsExtension()) });
       const top = scroll.get(path);
       const head = view.state.selection.main.head;
       if (top !== undefined) {
@@ -87,11 +94,11 @@ export function EditorArea(props: { app: AppState }): JSX.Element {
   );
 
   // Two open files with the same name show their folder too.
-  const label = (t: Tab) => {
-    const name = basename(t.path);
-    if (t.kind === "browser") return { name: "Browser", hint: "" };
-    const twins = ws.tabs().tabs.filter((x) => x.kind === t.kind && x.path !== t.path && basename(x.path) === name);
-    return { name, hint: t.kind === "diff" ? "changes" : twins.length ? dirname(t.path) || "./" : "" };
+  const label = (tab: Tab) => {
+    const name = basename(tab.path);
+    if (tab.kind === "browser") return { name: t("Browser"), hint: "" };
+    const twins = ws.tabs().tabs.filter((x) => x.kind === tab.kind && x.path !== tab.path && basename(x.path) === name);
+    return { name, hint: tab.kind === "diff" ? t("changes") : twins.length ? dirname(tab.path) || "./" : "" };
   };
 
   const onTabKey = (e: KeyboardEvent) => {
@@ -103,30 +110,30 @@ export function EditorArea(props: { app: AppState }): JSX.Element {
 
   const row = (id: string, text: string) => (
     <button onClick={() => app.commands.run(id)}>
-      <span>{text}</span>
+      <span>{t(text)}</span>
       <kbd>{displayCombo(app.keys.comboFor(id) ?? "")}</kbd>
     </button>
   );
 
   return (
     <>
-      <div class="etabs" role="tablist" aria-label="open editors" onKeyDown={onTabKey}>
+      <div class="etabs" role="tablist" aria-label={t("open editors")} onKeyDown={onTabKey}>
         <For each={ws.tabs().tabs}>
-          {(t) => (
-            <div class="etab" role="tab" aria-selected={ws.tabs().active === t.id} classList={{ dirty: t.dirty }}>
+          {(tab) => (
+            <div class="etab" role="tab" aria-selected={ws.tabs().active === tab.id} classList={{ dirty: tab.dirty }}>
               <button
                 class="et"
-                tabIndex={ws.tabs().active === t.id ? 0 : -1}
-                title={t.path}
-                onClick={() => ws.activate(t.id)}
-                onAuxClick={(e) => e.button === 1 && void app.actions.closeTab(t.id)}
+                tabIndex={ws.tabs().active === tab.id ? 0 : -1}
+                data-tip={tab.path}
+                onClick={() => ws.activate(tab.id)}
+                onAuxClick={(e) => e.button === 1 && void app.actions.closeTab(tab.id)}
               >
-                {label(t).name}
-                <Show when={label(t).hint}>
-                  <span class="eb">{label(t).hint}</span>
+                {label(tab).name}
+                <Show when={label(tab).hint}>
+                  <span class="eb">{label(tab).hint}</span>
                 </Show>
               </button>
-              <button class="ex" tabIndex={-1} aria-label={`close ${label(t).name}`} title={t.dirty ? "unsaved · close" : "close"} onClick={() => void app.actions.closeTab(t.id)}>
+              <button class="ex" tabIndex={-1} aria-label={t("close {name}", { name: label(tab).name })} data-tip={tab.dirty ? t("unsaved · close") : t("close")} onClick={() => void app.actions.closeTab(tab.id)}>
                 <span class="dot" aria-hidden="true">●</span>
                 <Icon name="close" size={12} />
               </button>
@@ -134,10 +141,10 @@ export function EditorArea(props: { app: AppState }): JSX.Element {
           )}
         </For>
       </div>
-      <div class="editor" role="tabpanel" aria-label={active()?.path ?? "welcome"}>
+      <div class="editor" role="tabpanel" aria-label={active()?.path ?? t("welcome")}>
         <div class="cmhost" ref={host} hidden={active()?.kind !== "file"} />
         <Switch>
-          <Match when={active()?.kind === "diff" && active()}>{(t) => <DiffView app={app} path={t().path} />}</Match>
+          <Match when={active()?.kind === "diff" && active()}>{(d) => <DiffView app={app} path={d().path} />}</Match>
           <Match when={active()?.kind === "browser"}>
             <BrowserView app={app} />
           </Match>
@@ -145,7 +152,9 @@ export function EditorArea(props: { app: AppState }): JSX.Element {
             <div class="welcome">
               <h2>{app.projectRoot() ? folderName(app.projectRoot()!) : ws.project()!.name}</h2>
               <p>
-                {app.sessions.currentMeta()?.worktree ? `This session works in its own worktree on ${app.sessions.currentMeta()!.branch}. ` : ""}Pick a file in the Explorer, or jump straight to text with find in files.
+                {app.sessions.currentMeta()?.worktree
+                  ? t("This session works in its own worktree on {branch}. Pick a file in the Explorer, or jump straight to text with find in files.", { branch: app.sessions.currentMeta()!.branch ?? "" })
+                  : t("Pick a file in the Explorer, or jump straight to text with find in files.")}
               </p>
               <div class="keys">
                 {row("sidebar.explorer", "Show Explorer")}
@@ -157,8 +166,8 @@ export function EditorArea(props: { app: AppState }): JSX.Element {
           </Match>
           <Match when={!active()}>
             <div class="welcome">
-              <h2>No project open</h2>
-              <p>Open a folder to browse its files, edit, see git changes and run a terminal in it.</p>
+              <h2>{t("No project open")}</h2>
+              <p>{t("Open a folder to browse its files, edit, see git changes and run a terminal in it.")}</p>
               <div class="keys">
                 {row("project.open", "Open folder…")}
                 {row("palette.open", "Search commands")}
@@ -166,13 +175,26 @@ export function EditorArea(props: { app: AppState }): JSX.Element {
               </div>
               <Show when={app.settings().recentProjects.length}>
                 <div class="recent">
-                  <div class="rh">recent</div>
+                  <div class="rh">{t("recent")}</div>
                   <For each={app.settings().recentProjects.slice(0, 5)}>
                     {(p) => (
-                      <button class="rp" title={p} onClick={() => void app.actions.openProjectPath(p)}>
-                        <span>{folderName(p)}</span>
-                        <span class="rd">{p}</span>
-                      </button>
+                      <Show
+                        when={!missing()?.has(p)}
+                        fallback={
+                          <div class="rp gone" data-tip={p}>
+                            <span>{folderName(p)}</span>
+                            <span class="rd">{t("missing: the folder was moved or deleted")}</span>
+                            <button class="lnk" aria-label={t("remove {name} from recent", { name: folderName(p) })} onClick={() => app.actions.forgetRecent(p)}>
+                              {t("remove")}
+                            </button>
+                          </div>
+                        }
+                      >
+                        <button class="rp" data-tip={p} onClick={() => void app.actions.openProjectPath(p)}>
+                          <span>{folderName(p)}</span>
+                          <span class="rd">{p}</span>
+                        </button>
+                      </Show>
                     )}
                   </For>
                 </div>

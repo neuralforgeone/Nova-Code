@@ -254,7 +254,8 @@ describe("chat store", () => {
     expect(toasts).toContain("picker");
     await chat.send("/effort xhigh");
     await chat.send("/rewind");
-    expect(toasts).toContain("/rewind arrives in a later milestone");
+    // A chat outside a session store has nothing to rewind with; it says so.
+    expect(toasts).toContain("Open a session to rewind it");
     f.emit({ t: "text", id: "x", delta: "not mine" }, "other-session");
     expect(chat.thread().items).toEqual([]);
     expect(f.sent.some((c) => c.c === "send")).toBe(false);

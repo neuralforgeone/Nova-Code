@@ -3,8 +3,23 @@
 
 import { For, Show, createMemo, createSignal, onCleanup, onMount, type JSX } from "solid-js";
 import { filterCommands, type Command } from "../lib/commands";
+import { t } from "../lib/i18n";
 import { displayCombo } from "../lib/keybindings";
 import type { AppState } from "../state";
+
+/**
+ * A command title in the UI language. Titles come in English from the
+ * registry; the composed ones ("Settings: Appearance", "Look: soft") are
+ * translated by their parts so each part needs one dictionary entry.
+ */
+export function commandTitle(title: string): string {
+  const m = /^(Settings|Look|Accent): (.+)$/.exec(title);
+  if (!m) return t(title);
+  const part = t(m[2]);
+  if (m[1] === "Settings") return t("Settings: {section}", { section: part });
+  if (m[1] === "Look") return t("Look: {look}", { look: part });
+  return t("Accent: {accent}", { accent: part });
+}
 
 export function Palette(props: { app: AppState }): JSX.Element {
   const app = props.app;
@@ -15,7 +30,14 @@ export function Palette(props: { app: AppState }): JSX.Element {
   let list!: HTMLDivElement;
 
   const all = app.commands.all().filter((c) => c.id !== "palette.open");
-  const results = createMemo(() => filterCommands(q(), all).slice(0, 12));
+  // Shown and matched in the UI language; the English title stays matchable as a keyword.
+  const results = createMemo(() => {
+    const shown = all.map((c) => {
+      const title = commandTitle(c.title);
+      return title === c.title ? c : { ...c, title, keywords: [c.keywords, c.title].filter(Boolean).join(" ") };
+    });
+    return filterCommands(q(), shown).slice(0, 12);
+  });
 
   onMount(() => input.focus());
   onCleanup(() => prevFocus?.focus?.());
@@ -45,7 +67,7 @@ export function Palette(props: { app: AppState }): JSX.Element {
 
   return (
     <div class="scrim" onMouseDown={(e) => e.target === e.currentTarget && app.actions.closePalette()}>
-      <div class="pal" role="dialog" aria-label="commands">
+      <div class="pal" role="dialog" aria-label={t("commands")}>
         <input
           ref={input}
           value={q()}
@@ -54,17 +76,17 @@ export function Palette(props: { app: AppState }): JSX.Element {
             setSel(0);
           }}
           onKeyDown={onKey}
-          placeholder="Type a command"
+          placeholder={t("Type a command")}
           autocomplete="off"
           spellcheck={false}
-          aria-label="command"
+          aria-label={t("command")}
           role="combobox"
           aria-expanded="true"
           aria-controls="palres"
           aria-activedescendant={results().length ? `pal-${sel()}` : undefined}
         />
         <div class="res" id="palres" role="listbox" ref={list}>
-          <Show when={results().length} fallback={<div class="none">No command matches. Try "look" or "panel".</div>}>
+          <Show when={results().length} fallback={<div class="none">{t("No command matches. Try \"look\" or \"panel\".")}</div>}>
             <For each={results()}>
               {(c, i) => {
                 const combo = app.keys.comboFor(c.id);
@@ -82,7 +104,7 @@ export function Palette(props: { app: AppState }): JSX.Element {
                     <span>{c.title}</span>
                     <span class="k">
                       <Show when={c.checked?.()}>
-                        <span class="on">● current</span>
+                        <span class="on">● {t("current")}</span>
                       </Show>
                       {combo ? displayCombo(combo) : ""}
                     </span>

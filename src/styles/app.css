@@ -1,7 +1,24 @@
-/* App styles. Values are the final cascade of docs/design/novacode-v10.html
-   (the mockup layers v2..v10 overrides; this file keeps only what wins). */
+/* App styles. Values are the final cascade of docs/design/novacode-v10.html,
+   which layers v2..v10 overrides; only the winning values are kept here. */
 
 *{box-sizing:border-box}
+/* One scrollbar everywhere, as in the design: 8px, transparent track, no arrow buttons.
+   ::-webkit-scrollbar is used and the standard scrollbar-width/scrollbar-color are not:
+   in Chromium those override it, and their thin bar still draws arrows on Windows.
+   Hard and Paper need the stronger line to stay visible. */
+:root{--sb:var(--line);--sb-hover:var(--line2)}
+:root[data-look="hard"],:root[data-look="paper"]{--sb:var(--line2);--sb-hover:var(--faint)}
+::-webkit-scrollbar{width:8px;height:8px}
+::-webkit-scrollbar-track,::-webkit-scrollbar-corner{background:transparent}
+::-webkit-scrollbar-thumb{background:var(--sb);border-radius:8px}
+::-webkit-scrollbar-thumb:hover,::-webkit-scrollbar-thumb:active{background:var(--sb-hover)}
+::-webkit-scrollbar-button{display:none;width:0;height:0}
+@media (forced-colors:active){::-webkit-scrollbar-thumb{background:CanvasText}::-webkit-scrollbar-thumb:hover{background:Highlight}}
+/* Selection, caret and drag follow the app, not the browser. */
+::selection{background:color-mix(in srgb,var(--acc) 32%,transparent);color:inherit}
+input,textarea,[contenteditable]{caret-color:var(--acc);user-select:text}
+img,a,svg{-webkit-user-drag:none}
+.textmenu{position:fixed;z-index:120;padding:4px}
 [hidden]{display:none!important}
 html,body,#root{height:100%;margin:0}
 body{background:var(--bg);color:var(--fg);font:12.5px/1.6 var(--ui);-webkit-font-smoothing:antialiased;overflow:hidden;transition:background .45s,color .45s;user-select:none;cursor:default}
@@ -15,7 +32,6 @@ kbd{font:inherit}
 
 .app{height:100%;display:grid;grid-template-rows:auto minmax(0,1fr) auto}
 
-/* ── title bar ─────────────────────────────────────────── */
 /* Three tracks with equal sides, so the search sits at the true center. */
 .bar{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;gap:10px;height:var(--bar-h);padding:0 12px;white-space:nowrap}
 .bar .side{display:flex;align-items:center;gap:10px;min-width:0;align-self:stretch}
@@ -27,7 +43,7 @@ kbd{font:inherit}
 .cmdc{display:flex;align-items:center;gap:8px;width:min(440px,34vw);padding:5px 10px;border:1px solid var(--line);border-radius:var(--r2);background:var(--s1);color:var(--dim);font-family:var(--prose);font-size:12.5px;transition:border-color .2s,color .2s}
 .cmdc:hover{border-color:var(--line2);color:var(--fg)}
 .cmdc span{flex:1;text-align:left}
-.cmdc kbd{font:11px var(--ui);color:var(--faint)}
+.cmdc kbd{font:11px var(--ui);color:var(--dim)}
 .win{display:inline-flex;align-items:center;gap:0}
 .win button{width:32px;height:28px;display:grid;place-items:center;border-radius:var(--r2);color:var(--dim);transition:color .15s,background .15s}
 .win button:hover{color:var(--fg);background:var(--s2)}
@@ -36,7 +52,6 @@ kbd{font:inherit}
 .win button[aria-pressed="true"]{color:var(--fg)}
 .win.view{margin-right:6px;padding-right:6px;border-right:1px solid var(--line)}
 
-/* ── columns ───────────────────────────────────────────── */
 .grid{display:grid;grid-template-columns:var(--c1) minmax(0,1fr) var(--c3);gap:var(--gap);padding:0 var(--gap) var(--gap);background:var(--gridbg);min-height:0;transition:grid-template-columns var(--slide) var(--ease)}
 :root[data-look="hard"] .grid{padding:0;border-top:1px solid var(--line)}
 .col{position:relative;background:var(--s1);border:1px solid var(--line);border-radius:var(--r);min-width:0;min-height:0;display:flex;flex-direction:column;overflow:hidden;transition:background .45s,border-color .45s,border-radius .45s,opacity .25s}
@@ -45,13 +60,12 @@ kbd{font:inherit}
 /* No slide on first paint, while dragging, or while the window resizes. */
 .noanim .grid,.noanim .bench,.noanim .bpanel{transition:none!important}
 
-/* ── left sidebar ──────────────────────────────────────── */
 .sidetop{display:flex;flex-direction:column;gap:8px;padding:10px 10px 6px;position:relative}
 .newbtn{display:flex;align-items:center;gap:8px;padding:7px 10px;border:1px solid var(--line2);border-radius:var(--r2);color:var(--fg);font-family:var(--prose);font-size:13px;transition:background .2s,border-color .2s}
 .newbtn:not(:disabled):hover{background:var(--s2);border-color:var(--dim)}
 .newbtn:disabled{color:var(--dim)}
 .newbtn .tx{flex:1;text-align:left}
-.newbtn kbd{font:10.5px var(--ui);color:var(--faint)}
+.newbtn kbd{font:10.5px var(--ui);color:var(--dim)}
 .vsw{display:grid;grid-template-columns:repeat(3,1fr);gap:2px;background:var(--bg);border:1px solid var(--line);border-radius:calc(var(--r2) + 2px);padding:2px}
 .vsw button{display:flex;align-items:center;justify-content:center;gap:5px;padding:5px 4px;border-radius:var(--r2);color:var(--dim);font-family:var(--prose);font-size:12px;transition:background .25s var(--ease),color .2s}
 .vsw button:hover{color:var(--fg)}
@@ -66,15 +80,14 @@ kbd{font:inherit}
 .empty{padding:28px 20px;color:var(--dim);font-family:var(--prose);font-size:14px;line-height:1.6;max-width:420px}
 .empty b{color:var(--fg);font-weight:500;display:block;margin-bottom:4px}
 .empty.sm{padding:14px 18px;font-size:13px}
-.ms{font-family:var(--ui);font-size:11px;color:var(--faint)}
+.ms{font-family:var(--ui);font-size:11px;color:var(--dim)}
 
-/* ── editor + bottom panel ─────────────────────────────── */
 .bench{display:grid!important;grid-template-rows:auto minmax(0,1fr) var(--bh);transition:grid-template-rows var(--slide) var(--ease),background .45s,border-color .45s,border-radius .45s,opacity .25s}
 .etabs{display:flex;align-items:stretch;border-bottom:1px solid var(--line);min-height:38px;padding:0 6px;flex:none}
 .etab{display:flex;align-items:center;gap:6px;padding:0 12px;color:var(--dim);font-size:12px;border-bottom:2px solid transparent;margin-bottom:-1px;transition:color .2s,border-color .3s var(--ease)}
 .etab:hover{color:var(--fg)}
 .etab[aria-selected="true"]{color:var(--fg);border-bottom-color:var(--acc)}
-.etab .eb{color:var(--faint);font-size:10.5px}
+.etab .eb{color:var(--dim);font-size:10.5px}
 .editor{min-height:0;overflow:auto;display:flex;flex-direction:column}
 .welcome{margin:auto;padding:28px;max-width:460px;width:100%}
 .welcome h2{margin:0 0 4px;font-family:var(--display);font-variation-settings:"wdth" 92;font-weight:300;font-size:24px;line-height:1.2;color:var(--fg)}
@@ -100,7 +113,6 @@ kbd{font:inherit}
 .diag dt{color:var(--dim)}
 .diag dd{margin:0}
 
-/* ── chat ──────────────────────────────────────────────── */
 .convo{container-type:inline-size}
 .sky{position:relative;flex:none;height:116px;border-bottom:1px solid var(--line);overflow:hidden}
 .skytext{position:absolute;left:22px;bottom:12px;right:96px}
@@ -123,14 +135,12 @@ kbd{font:inherit}
 .ctxr{display:inline-flex;align-items:center;gap:5px;color:var(--dim);font-size:11px;padding:4px 6px;margin-left:auto}
 .send{width:32px;height:32px;display:grid;place-items:center;border-radius:50%;background:var(--acc);color:var(--acc-ink);transition:transform .12s,filter .2s,opacity .2s}
 .composer.shell .cbtn,.composer.shell .csel,.composer.shell .send{opacity:.55}
-@container (max-width:520px){.ctxr{display:none}.chips .send{margin-left:auto}}
+@container (max-width:520px){.ctxr>span{display:none}}
 
-/* ── status bar ────────────────────────────────────────── */
 .status{display:flex;align-items:center;gap:14px;padding:6px 14px;color:var(--dim);font-size:11px;white-space:nowrap}
 .status .fill{flex:1}
 .status .err{color:var(--del)}
 
-/* ── resize handles ────────────────────────────────────── */
 .rz{position:absolute;top:0;bottom:0;width:7px;cursor:col-resize;z-index:6;touch-action:none;outline:none}
 .rz.r{right:0}.rz.l{left:0}
 .rz::after{content:"";position:absolute;top:18%;bottom:18%;width:2px;border-radius:2px;background:var(--acc);opacity:0;transform:scaleY(.4);transition:opacity .2s,transform .3s var(--ease)}
@@ -144,7 +154,6 @@ kbd{font:inherit}
 body.resizing,body.resizing *{cursor:col-resize!important}
 body.resizing-v,body.resizing-v *{cursor:row-resize!important}
 
-/* ── popovers, palette, toast ──────────────────────────── */
 @keyframes fade{from{opacity:0}}
 @keyframes popin{from{opacity:0;transform:translateY(4px) scale(.98)}}
 /* Stacking: settings 70 < menus 75 < palette 80 < toast 90. */
@@ -170,8 +179,8 @@ body.resizing-v,body.resizing-v *{cursor:row-resize!important}
 
 .toast{position:fixed;left:50%;bottom:44px;transform:translate(-50%,10px);opacity:0;z-index:90;background:var(--s3);border:1px solid var(--line2);color:var(--fg);padding:7px 14px;border-radius:var(--r2);pointer-events:none;transition:opacity .25s,transform .35s var(--ease)}
 .toast.on{opacity:1;transform:translate(-50%,0)}
+.toast.act.on{pointer-events:auto}.toast .tact{margin-left:10px;color:var(--acc);text-decoration:underline;text-underline-offset:3px}
 
-/* ── settings (stub: appearance and keyboard) ──────────── */
 /* Below the title bar, so the window can still be moved, resized and closed. */
 .set{position:fixed;inset:var(--bar-h) 0 0 0;z-index:70;border-top:1px solid var(--line);background:var(--bg);display:grid;grid-template-columns:250px minmax(0,1fr);animation:fade .22s var(--ease)}
 .setnav{border-right:1px solid var(--line);padding:16px 10px;overflow:auto;display:flex;flex-direction:column;gap:2px}
@@ -207,6 +216,12 @@ body.resizing-v,body.resizing-v *{cursor:row-resize!important}
 .tr2 kbd{color:var(--mid);background:var(--s2);border:1px solid var(--line);border-radius:5px;padding:2px 7px}
 
 /* Reduced motion: no slides, fades or transitions anywhere. */
-@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+@media (prefers-reduced-motion:reduce){html:not([data-motion="full"]) *,html:not([data-motion="full"]) *::before,html:not([data-motion="full"]) *::after{animation:none!important;transition:none!important}}
+html[data-motion="reduce"] *,html[data-motion="reduce"] *::before,html[data-motion="reduce"] *::after{animation:none!important;transition:none!important}
+/* Compact density: the whole UI a little smaller. */
+html[data-density="compact"] body{zoom:.92}
+/* Visible focus for keyboard users on every control. */
+:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.sin:focus-visible,textarea:focus-visible{outline-offset:0}
 .setnav .setq{margin:0 4px 6px;font-size:12.5px}
 .setnav .noresult{color:var(--dim);font-size:12.5px;padding:8px 10px}

@@ -25,7 +25,6 @@ fn folder(p: &str) -> Result<PathBuf, String> {
     Ok(pb)
 }
 
-// ── worktrees ────────────────────────────────────────────────
 
 #[tauri::command]
 pub async fn is_repo(path: String) -> Result<bool, String> {
@@ -75,7 +74,6 @@ pub async fn worktree_remove(app: AppHandle, repo: String, path: String, force: 
     blocking(move || if p.exists() { worktree::remove(&r, &p, force) } else { Ok(()) }).await
 }
 
-// ── detection and tools ──────────────────────────────────────
 
 #[tauri::command]
 pub async fn env_detect(root: String) -> Result<envdetect::Detected, String> {
@@ -171,7 +169,6 @@ pub fn branch_changes(root: &Path, base: &str) -> BranchChanges {
     out
 }
 
-// ── environment secrets (keychain only; never read back) ─────
 
 #[tauri::command]
 pub async fn env_secret_set(env: String, name: String, value: String) -> Result<(), String> {
@@ -205,7 +202,6 @@ pub fn valid_var(k: &str) -> bool {
     !k.is_empty() && k.len() <= 128 && !k.starts_with(|c: char| c.is_ascii_digit()) && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
-// ── state files ──────────────────────────────────────────────
 
 fn state_file(app: &AppHandle, name: &str) -> Result<PathBuf, String> {
     if name.is_empty() || name.len() > 64 || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
@@ -232,7 +228,6 @@ pub async fn state_save(app: AppHandle, name: String, data: String) -> Result<()
     blocking(move || write_atomic(&p, &data)).await
 }
 
-// ── memory files ─────────────────────────────────────────────
 
 /// `<data>/memory/global` or `<data>/memory/projects/<hash of the repo root>`.
 /// The sidecar uses the same layout (sidecar/memory.ts).
@@ -306,7 +301,6 @@ pub async fn memory_delete(app: AppHandle, project: Option<String>, file: String
     .await
 }
 
-// ── mini chat window ─────────────────────────────────────────
 
 #[tauri::command]
 pub async fn mini_open(app: AppHandle) -> Result<(), String> {
@@ -323,7 +317,7 @@ pub async fn mini_open(app: AppHandle) -> Result<(), String> {
         .decorations(false)
         .skip_taskbar(false)
         .build()
-        .map(|_| ())
+        .map(|w| crate::chrome::harden(&w))
         .map_err(|e| e.to_string())
 }
 

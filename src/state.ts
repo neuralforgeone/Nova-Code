@@ -5,7 +5,12 @@ import { createEffect, createMemo, createSignal, on } from "solid-js";
 import { gotoLine } from "@codemirror/search";
 import type { EditorView } from "@codemirror/view";
 import { loadLanguage } from "./editor/languages";
-import { createEditorState } from "./editor/setup";
+import { createEditorState, prefsExtension, prefsSlot, setEditorLook } from "./editor/setup";
+import { setLang, t as tx } from "./lib/i18n";
+import { errText } from "./lib/errtext";
+import { HELP_TAIL } from "./lib/notes";
+import { applyMotion } from "./lib/motion";
+import type { Prefs } from "./lib/prefs";
 import { CommandRegistry } from "./lib/commands";
 import { ask, confirmAction } from "./lib/dialog";
 import { workspaceApi } from "./lib/ipc";
@@ -14,11 +19,17 @@ import type { AgentSettings, MemorySettings } from "./lib/agentcfg";
 import type { EnvConfig } from "./lib/envcfg";
 import type { Approvals, Effort } from "../sidecar/protocol.ts";
 import { createProviders } from "./lib/providers";
-import { createSessions } from "./lib/sessions";
+import { createSessions, metaLine, titleText } from "./lib/sessions";
 import { SECTIONS } from "./lib/setreg";
 import { createPower, tauriPowerApi } from "./lib/power";
-import { createMultiRun } from "./lib/multirun";
+import { bindInit } from "./lib/instructions";
+import { createMultiRun, needsYou } from "./lib/multirun";
 import { createScheduler, type Task } from "./lib/scheduled";
+import { createCrash } from "./lib/crash";
+import { createUsage } from "./lib/usage";
+import { createUpdates, tauriUpdateApi } from "./lib/updates";
+import { createNotify, onNotifyOpen, snapState, systemNotify } from "./lib/notify";
+import { createTray } from "./lib/tray";
 import type { ModelRef } from "./lib/agentcfg";
 import { createShip } from "./lib/ship";
 import { createBrowser } from "./lib/browser";
@@ -28,13 +39,16 @@ import { dialogState } from "./lib/dialog";
 import { createDrafts, shipApi } from "./lib/shipapi";
 import type { GitSettings } from "./lib/gitcfg";
 import { SLASH } from "./lib/slash";
+import { appSlash, type SlashAppDeps } from "./lib/slashapp";
+import { saveMarkdownFile } from "./lib/snapapi";
+import { osLine } from "./lib/crash";
 import { STATUS_REPLAY } from "./lib/replay";
 import { basename } from "./lib/paths";
 import { sameSession, snapshot, withSession } from "./lib/restore";
 import { activeTab } from "./lib/tabs";
 import { createTerminals } from "./lib/terminals";
 import { createWorkspace } from "./lib/workspace";
-import { DEFAULT_BINDINGS, KeybindingRegistry } from "./lib/keybindings";
+import { KeybindingRegistry, effectiveBindings } from "./lib/keybindings";
 import {
   effectiveBottom,
   effectiveColumns,
@@ -59,6 +73,7 @@ import {
 } from "./lib/settings";
 import { ACCENTS, LOOKS, resolveLook, type Accent, type Look } from "./lib/theme";
 import { toast } from "./lib/toast";
+import { providerModel } from "./lib/labels";
 
 export type AppState = ReturnType<typeof createAppState>;
 
@@ -73,7 +88,6 @@ export function createAppState(store: SettingsStore) {
   const [benchH, setBenchH] = createSignal(0);
   const [maximized, setMaximized] = createSignal(false);
 
-  // Overlays.
   const [paletteOpen, setPaletteOpen] = createSignal(false);
   const [settingsOpen, setSettingsOpen] = createSignal(false);
   const [findOpen, setFindOpen] = createSignal(false);
@@ -83,8 +97,9 @@ export function createAppState(store: SettingsStore) {
   const [chatMenu, setChatMenu] = createSignal<null | "model" | "agent" | "plus" | "ctx" | "goal" | "runs">(null);
   /** Chat takes the whole window (the expand button in the chat header). */
   const [chatFocus, setChatFocus] = createSignal(false);
-  /** The dashboard overlay. */
   const [dashOpen, setDashOpen] = createSignal(false);
+  /** Settings › General › Show the welcome steps. */
+  const [onboardingOpen, setOnboardingOpen] = createSignal(false);
   // True once startup has reopened the last project (or found none), so the
   // first terminal starts in the project folder rather than the home folder.
   const [started, setStarted] = createSignal(false);
@@ -176,17 +191,39 @@ export function createAppState(store: SettingsStore) {
         setSettingsOpen(true);
       },
       openHelp: () =>
-        chat()?.note(
-          "**Commands**\n" +
-            SLASH.map((c) => `- \`${c.name}\` ${c.desc}${c.later ? ` (arrives in ${c.later})` : ""}`).join("\n") +
-            "\n\nType **@** to attach a project file. **Enter** sends, **shift enter** adds a line, **esc** stops a run.",
-        ),
+        // Stored in English, shown in the UI language (lib/notes.ts threadNote).
+        chat()?.note(`**Commands**\n` + SLASH.map((c) => `- \`${c.name}\` ${c.desc}`).join("\n") + "\n\n" + HELP_TAIL),
+      // Late-bound: the app-level commands need the browser, panels and settings made below.
+      slash: (name, arg, sid) => appSlash(slashDeps, name, arg, sid),
     },
   });
 
   /** The current session's chat (the chat column shows it). */
   const chat = () => sessions.current();
   const sessionsLoaded = sessions.load();
+
+  // /init: drafts AGENTS.md from the open folder; the card in the thread writes it.
+  bindInit({
+    chat,
+    project: () => projectRoot(),
+    folder: () => ws.project()?.root ?? null,
+    listDir: (rel) => ws.api.listDir(rel),
+    readFile: async (rel) => {
+      const open = ws.docText(rel);
+      if (open !== undefined) return open;
+      try {
+        return (await ws.api.readFile(rel)).text;
+      } catch {
+        return null;
+      }
+    },
+    writeFile: (rel, text) => ws.api.writeFile(rel, text, "\n", false),
+    toast,
+    trustWritten: async (project, text) => {
+      const f = await power.loadInstructions(project);
+      if (f && f.files.length === 1 && f.files[0].name === "AGENTS.md" && f.files[0].text === text) power.trustInstructions(project, true, f);
+    },
+  });
 
   /** A model's display name ("Opus 5.5"), for runs and tasks. */
   const modelName = (r: ModelRef | null | undefined) => {
@@ -210,10 +247,81 @@ export function createAppState(store: SettingsStore) {
     const title = t.name.trim() || (t.prompt.length > 60 ? t.prompt.slice(0, 58) + "…" : t.prompt);
     const m = sessions.create(t.project, t.envId, { title, tag: "scheduled", taskId: t.id, model: t.model ?? undefined, approvals: t.approvals, role: t.role });
     const ok = await sessions.chatFor(m.id).send(t.prompt);
-    toast(ok ? "Scheduled task started: " + title : 'The scheduled task "' + title + '" could not start; its session says why');
+    toast(ok ? tx("Scheduled task started: {title}", { title }) : tx('The scheduled task "{title}" could not start; its session says why', { title }));
     return m.id;
   }
   const scheduler = createScheduler({ now: () => Date.now(), load: () => sessionApi().stateLoad("scheduled"), save: (d) => sessionApi().stateSave("scheduled", d), run: runTask, toast });
+
+  // Settings › Usage: output tokens per model, from finished runs.
+  const usage = createUsage({ load: () => sessionApi().stateLoad("usage"), save: (d) => sessionApi().stateSave("usage", d) });
+  void usage.load();
+  // Settings › About: updates (no endpoint or key ships).
+  const updates = createUpdates({
+    api: tauriUpdateApi,
+    endpoint: () => settings().prefs.updates.endpoint,
+    channel: () => settings().prefs.updates.channel,
+    ask: async (title, body) => (await ask({ title, body, cancelId: "no", options: [{ id: "no", label: tx("not now"), primary: true }, { id: "yes", label: tx("restart") }] })) === "yes",
+  });
+  // Settings › Privacy: opt-in crash reports, previewed before sending.
+  const crash = createCrash({
+    enabled: () => settings().prefs.crash.enabled,
+    endpoint: () => settings().prefs.crash.endpoint,
+    version: () => updates.version() || "dev",
+    home: () => [homeDir],
+    roots: () => [projectRoot() ?? "", ...sessions.list().flatMap((m) => [m.project, m.folder])],
+    send: async (endpoint, body) => {
+      const { invoke } = await import("@tauri-apps/api/core");
+      await invoke("crash_send", { endpoint, body });
+    },
+  });
+  let homeDir = "";
+  void import("@tauri-apps/api/path").then((p) => p.homeDir()).then((h) => (homeDir = h), () => {});
+  if (typeof window !== "undefined" && !location.hash.includes("mini")) {
+    crash.install();
+    // Rust-core panics: the core writes a local report only while this is on; a waiting
+    // one (from this run or the last) joins the others for the user's decision.
+    createEffect(
+      on(
+        () => settings().prefs.crash.enabled,
+        async (on) => {
+          const { invoke } = await import("@tauri-apps/api/core").catch(() => ({ invoke: null }));
+          if (!invoke) return;
+          await invoke("crash_optin", { enabled: on }).catch(() => {});
+          if (on) await crash.takeCore(() => invoke("crash_take_pending"));
+        },
+      ),
+    );
+    // Check for updates a little after start, when an endpoint is set.
+    setTimeout(() => {
+      const u = settings().prefs.updates;
+      if (u.checkOnStart && u.endpoint) void updates.check();
+    }, 15_000);
+  }
+  // Settings › Notifications: a session needs you, finished or failed while NovaCode is in the background.
+  const running = (id: string) => !!sessions.chat(id)?.thread().running;
+  const waitingOn = createMemo(() => needsYou(sessions.list(), sessions.state, running));
+  const notify = createNotify({
+    prefs: () => settings().prefs.notify,
+    show: (kind, id) => {
+      const m = sessions.meta(id);
+      if (!m) return Promise.resolve(false);
+      const parent = m.runOf ? sessions.meta(m.runOf) : undefined;
+      const title = parent ? `${titleText(parent.title)} · ${m.title}` : titleText(m.title);
+      const body = kind === "needs" ? metaLine(m, sessions.chat(id), Date.now(), (r) => ({ chat: sessions.chat(r), meta: sessions.meta(r) })) : kind === "finished" ? tx("Finished") : tx("Failed");
+      return systemNotify(id, title, body);
+    },
+  });
+  createEffect(() => {
+    const need = new Set(waitingOn().map((m) => m.id));
+    notify.update(sessions.list().map((m) => ({ id: m.id, run: !!m.runOf, state: snapState(sessions.state(m), need.has(m.id)) })));
+  });
+  const tray = createTray({ on: () => settings().prefs.notify.tray, dirty: () => ws.dirtyPaths().length > 0, mayQuit: () => actions.mayQuit(), flush: () => store.flush() });
+  if (typeof window !== "undefined" && !location.hash.includes("mini")) {
+    createEffect(on([() => settings().prefs.notify.tray, () => settings().prefs.language], ([v]) => void tray.sync(v)));
+    void tray.listen();
+    // A clicked notification: Rust already brought the window back.
+    void onNotifyOpen((id) => void sessions.open(id));
+  }
 
   const terms = createTerminals({
     scrollback: () => settings().terminal.scrollback,
@@ -224,8 +332,6 @@ export function createAppState(store: SettingsStore) {
   });
 
   const termFolders = new Map<string, string>();
-  // Terminals follow the current session: its own tabs, started in its folder
-  // with its environment's variables (secrets are added by the Rust core).
   // Review and ship for the session on screen. Drafts come back on their own channel.
   const drafts = createDrafts((cmd) => aapi.send(cmd));
   const ship = createShip({
@@ -264,7 +370,7 @@ export function createAppState(store: SettingsStore) {
         const { envApi } = await import("./lib/agentapi");
         command = (await envApi.detect(m.folder).catch(() => null))?.dev ?? "";
       }
-      return { cwd: m.folder, command, vars: env?.vars ?? {}, envId: env?.id, secrets: env?.secrets ?? [] };
+      return { cwd: m.folder, command, vars: env?.vars ?? {}, envId: env?.id, secrets: env?.secrets ?? [], project: m.project };
     },
     showTab: () => ws.openBrowser(),
     showDevLogs: () => {
@@ -276,7 +382,21 @@ export function createAppState(store: SettingsStore) {
   });
   createEffect(on(() => [settingsOpen(), paletteOpen(), dashOpen(), dialogState.current(), chatMenu()], () => void browser.sync(), { defer: true }));
   createEffect(on(() => sessions.currentId(), () => void ship.refresh()));
+  // Preferences take effect at once: language, motion, density, editor.
+  createEffect(() => {
+    const p = settings().prefs;
+    setLang(p.language);
+    applyMotion(p.motion);
+    document.documentElement.dataset.density = p.density;
+  });
+  createEffect(() => {
+    const e = settings().prefs.editor;
+    setEditorLook(e);
+    editorView?.dispatch({ effects: prefsSlot.reconfigure(prefsExtension(e)) });
+  });
 
+  // Terminals follow the current session: its own tabs, started in its folder
+  // with its environment's variables (secrets are added by the Rust core).
   createEffect(
     on(
       () => {
@@ -302,13 +422,13 @@ export function createAppState(store: SettingsStore) {
     if (!paths.length) return true;
     const one = paths.length === 1;
     const id = await ask({
-      title: one ? `Save changes to ${basename(paths[0])}?` : `Save changes to ${paths.length} files?`,
-      body: `${one ? "It has" : "They have"} unsaved edits. ${verb} without saving loses them.`,
+      title: one ? tx("Save changes to {file}?", { file: basename(paths[0]) }) : tx("Save changes to {n} files?", { n: paths.length }),
+      body: tx(one ? "It has unsaved edits. {verb} without saving loses them." : "They have unsaved edits. {verb} without saving loses them.", { verb: tx(verb) }),
       cancelId: "cancel",
       options: [
-        { id: "cancel", label: "cancel" },
-        { id: "discard", label: "don't save", danger: true },
-        { id: "save", label: one ? "save" : "save all", primary: true },
+        { id: "cancel", label: tx("cancel") },
+        { id: "discard", label: tx("don't save"), danger: true },
+        { id: "save", label: one ? tx("save") : tx("save all"), primary: true },
       ],
     });
     if (id === "cancel") return false;
@@ -339,14 +459,17 @@ export function createAppState(store: SettingsStore) {
       const info = await ws.openProject(path);
       setProjectRoot(info.root);
       update({ recentProjects: pushRecent(settings().recentProjects, info.root) });
-      if (!info.watching) toast("Live updates are off for this folder; use refresh in the Explorer");
+      if (!info.watching) toast(tx("Live updates are off for this folder; use refresh in the Explorer"));
       const saved = settings().sessions[info.root];
       if (saved) await ws.restoreSession(saved).catch((e) => console.error("novacode: could not restore tabs", e));
       saveTabs = true;
       await sessions.openProject(info.root);
+      // AGENTS.md / NOVA.md: asked about on open (the first message asks too, if this was skipped).
+      // Onboarding asks on its own Trust step instead.
+      if (!onboardingOpen() && settings().prefs.onboarded) void power.askOnOpen(info.root);
       return true;
     } catch (e) {
-      toast(e instanceof Error ? e.message : String(e));
+      toast(errText(e));
       return false;
     } finally {
       // No save here: a restore that failed half way must not overwrite the
@@ -359,6 +482,8 @@ export function createAppState(store: SettingsStore) {
 
   const actions = {
     setLook: (v: Look) => update({ look: v }),
+    /** Settings › General and the other preference pages. */
+    setPrefs: (p: Partial<Prefs>) => update({ prefs: { ...settings().prefs, ...p } }),
     setAccent: (v: Accent) => update({ accent: v }),
     setSidebarView: (v: SidebarView) => update({ sidebarView: v }),
     setBottomTab: (v: BottomTab) => update({ bottomTab: v }),
@@ -369,11 +494,11 @@ export function createAppState(store: SettingsStore) {
     commitLayout: () => store.set(settings()),
     resetPanel: (p: Panel) => {
       setLayout(resetPanelSize(layout(), p));
-      toast(p === "chat" ? "Chat width reset" : p === "sidebar" ? "Sidebar width reset" : "Panel height reset");
+      toast(tx(p === "chat" ? "Chat width reset" : p === "sidebar" ? "Sidebar width reset" : "Panel height reset"));
     },
     resetSizes: () => {
       setLayout(resetSizes(layout()));
-      toast("Panel sizes reset");
+      toast(tx("Panel sizes reset"));
     },
     openPalette: () => setPaletteOpen(true),
     closePalette: () => setPaletteOpen(false),
@@ -415,7 +540,7 @@ export function createAppState(store: SettingsStore) {
         const path = await ws.api.pickFolder();
         if (path) await openProjectPath(path);
       } catch (e) {
-        toast(e instanceof Error ? e.message : String(e));
+        toast(errText(e));
       }
     },
     openProjectPath,
@@ -441,20 +566,21 @@ export function createAppState(store: SettingsStore) {
     },
     saveActive: async () => {
       const t = activeTab(ws.tabs());
-      if (t?.kind === "file" && (await ws.save(t.path))) toast(`Saved ${basename(t.path)}`);
+      if (t?.kind === "file" && (await ws.save(t.path))) toast(tx("Saved {file}", { file: basename(t.path) }));
     },
     deletePath: async (path: string, dir: boolean) => {
       const loses = ws.dirtyPaths().some((p) => p === path || p.startsWith(`${path}/`));
       const ok = await confirmAction(
-        `Delete ${basename(path)}?`,
-        `${dir ? "The folder and everything in it moves" : "The file moves"} to the ${isWindows ? "Recycle Bin" : "trash"}.${loses ? " Unsaved edits in it are lost." : ""}`,
-        "move to trash",
+        tx("Delete {file}?", { file: basename(path) }),
+        tx(dir ? (isWindows ? "The folder and everything in it moves to the Recycle Bin." : "The folder and everything in it moves to the trash.") : isWindows ? "The file moves to the Recycle Bin." : "The file moves to the trash.") + (loses ? " " + tx("Unsaved edits in it are lost.") : ""),
+        tx("move to trash"),
         true,
       );
-      if (ok && (await ws.deletePath(path))) toast(`Moved ${basename(path)} to the ${isWindows ? "Recycle Bin" : "trash"}`);
+      if (ok && (await ws.deletePath(path))) toast(tx(isWindows ? "Moved {file} to the Recycle Bin" : "Moved {file} to the trash", { file: basename(path) }));
     },
     setEditorView: (v: EditorView | null) => {
       editorView = v;
+      v?.dispatch({ effects: prefsSlot.reconfigure(prefsExtension(settings().prefs.editor)) });
     },
     openFind: () => {
       setPaletteOpen(false);
@@ -467,10 +593,59 @@ export function createAppState(store: SettingsStore) {
     },
   };
 
-  // Commands and keybindings.
+  // Slash commands that act on the app (lib/slashapp.ts).
+  const slashDeps: SlashAppDeps = {
+    openSettings: (s) => actions.openSettings(s),
+    showBottom: (tab) => {
+      actions.setBottomTab(tab);
+      actions.show("bottom", true);
+    },
+    showSessions: () => {
+      actions.setSidebarView("sessions");
+      actions.show("sidebar", true);
+    },
+    rename: (sid, name) => sessions.rename(sid, name),
+    askRename: (sid) => sessions.askRename(sid),
+    exportMarkdown: (sid) => sessions.exportMarkdown(sid),
+    browse: async (url) => {
+      if (url) await browser.go(url).catch((e) => toast(errText(e)));
+      else ws.openBrowser();
+    },
+    saveMarkdown: (name, text, folder) => saveMarkdownFile(name, text, folder),
+    folderOf: (sid) => sessions.meta(sid)?.folder ?? null,
+    openFile: async (path) => {
+      const root = ws.project()?.root;
+      if (!root || !dirKey(path).startsWith(dirKey(root) + "/")) return false;
+      return ws.openAt(path.replace(/\\/g, "/").slice(root.replace(/[\\/]+$/, "").length + 1), 1);
+    },
+    bugFacts: (sid) => {
+      const m = sessions.meta(sid);
+      const c = sessions.chat(sid);
+      const cur = c?.current();
+      const items = c?.thread().items ?? [];
+      return {
+        version: updates.version() || "dev",
+        os: osLine(navigator.userAgent),
+        provider: cur ? `${cur.provider.kind} · ${cur.model.name}` : "none",
+        env: m ? `${m.envType}${m.worktree ? " (worktree)" : ""}` : "none",
+        last: m?.last ?? "none",
+        messages: items.filter((i) => i.k === "user").length,
+        errors: [...items.flatMap((i) => (i.k === "error" ? [`${i.kind}: ${i.message}`] : [])), ...crash.pending().map((r) => `${r.kind}: ${r.message}`)],
+        home: [homeDir],
+        roots: [projectRoot() ?? "", ...sessions.list().flatMap((x) => [x.project, x.folder])],
+      };
+    },
+    toast,
+  };
+
   const commands = new CommandRegistry();
-  const keys = new KeybindingRegistry();
-  DEFAULT_BINDINGS.forEach(([c, id]) => keys.bind(c, id));
+  // The defaults with Settings › Keyboard shortcuts on top, applied at once;
+  // hints next to commands (title bar, palette) redraw through `keysVer`.
+  const [keysVer, setKeysVer] = createSignal(0);
+  const keys = new KeybindingRegistry({ track: () => void keysVer(), changed: () => setKeysVer((v) => v + 1) });
+  const keyOver = createMemo(() => settings().prefs.keys ?? {});
+  createEffect(on(keyOver, (o) => keys.load(effectiveBindings(o)), { defer: true }));
+  keys.load(effectiveBindings(keyOver()));
   const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
 
   commands.register(
@@ -489,7 +664,7 @@ export function createAppState(store: SettingsStore) {
       checked: () => settings().look === l,
       run: () => {
         actions.setLook(l);
-        toast(`Look: ${l}`);
+        toast(tx("Look: {look}", { look: tx(l) }));
       },
     })),
     ...ACCENTS.map((a) => ({
@@ -499,7 +674,7 @@ export function createAppState(store: SettingsStore) {
       checked: () => settings().accent === a,
       run: () => {
         actions.setAccent(a);
-        toast(`Accent: ${a}`);
+        toast(tx("Accent: {accent}", { accent: tx(a) }));
       },
     })),
     { id: "project.open", title: "Open folder…", keywords: "project workspace", run: () => void actions.openFolder() },
@@ -524,7 +699,7 @@ export function createAppState(store: SettingsStore) {
         if (t?.kind === "file" && editorView) {
           editorView.focus();
           gotoLine(editorView);
-        } else toast("Open a file first");
+        } else toast(tx("Open a file first"));
       },
     },
     { id: "editor.nextTab", title: "Next editor tab", scope: "editor", run: () => ws.cycleTab(1) },
@@ -533,7 +708,7 @@ export function createAppState(store: SettingsStore) {
       id: "search.findInFiles",
       title: "Find in files",
       keywords: "search grep text regex",
-      run: () => (ws.project() ? actions.openFind() : toast("Open a folder first")),
+      run: () => (ws.project() ? actions.openFind() : toast(tx("Open a folder first"))),
     },
     {
       id: "terminal.new",
@@ -555,7 +730,7 @@ export function createAppState(store: SettingsStore) {
         ]
       : []),
     { id: "browser.open", title: "Open the Browser tab", keywords: "preview web page dev server", run: () => ws.openBrowser() },
-    { id: "browser.devserver", title: "Start the dev server", keywords: "browser run serve", run: () => { const id = sessions.currentId(); if (id) void browser.startDev(id, false).then((r) => !r.ok && toast(r.text)); } },
+    { id: "browser.devserver", title: "Start the dev server", keywords: "browser run serve", run: () => { const id = sessions.currentId(); if (id) void browser.startDevFromUser(id); else toast(tx("Open a session first")); } },
     { id: "walkthrough.start", title: "Walk me through the changes", keywords: "review explain diff", run: () => void ship.startWalk() },
     { id: "walkthrough.next", title: "Walkthrough: next step", keywords: "review", run: () => void (ship.walk() ? ship.next() : undefined) },
     { id: "walkthrough.prev", title: "Walkthrough: previous step", keywords: "review", run: () => void (ship.walk() ? ship.prev() : undefined) },
@@ -613,20 +788,31 @@ export function createAppState(store: SettingsStore) {
     chat,
     dashOpen,
     setDashOpen,
+    onboardingOpen,
+    setOnboardingOpen,
     /** Opens the always-on-top mini chat window. */
     openMini: async () => {
       try {
         const { envApi } = await import("./lib/agentapi");
         await envApi.miniOpen();
       } catch (e) {
-        toast(e instanceof Error ? e.message : String(e));
+        toast(errText(e));
       }
     },
     providers,
+    /** The app-wide agent settings (onboarding sets the default approvals). */
+    setAgent,
     sessions,
     power,
     multi,
     scheduler,
+    usage,
+    updates,
+    crash,
+    notify,
+    tray,
+    /** Sessions waiting on the user (the footer count and "needs you" notifications). */
+    waitingOn,
     modelName,
     projectRoot,
     /** Starts receiving agent events for every session. */
@@ -637,6 +823,13 @@ export function createAppState(store: SettingsStore) {
         if (e.t === "browser_call") return void browser.handle(e);
         if (e.t === "done") browser.runEnded(e.sid);
         sessions.dispatch(e);
+        if (e.t === "done") {
+          const c = sessions.chat(e.sid);
+          const cur = c?.current();
+          if (c && cur) usage.add(providerModel(cur.provider.name, cur.model.name), c.thread().usage?.output ?? 0);
+        }
+        // The agent process died with an error while runs were going: a crash-report candidate.
+        if (e.sid === "*" && e.t === "error") crash.capture("agent-exit", e.message);
       }),
     browser,
     ship,

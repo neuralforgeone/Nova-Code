@@ -1,4 +1,4 @@
-// M6 flows over the session store with fake core APIs: multi-run (start,
+// Power-feature flows over the session store with fake core APIs: multi-run (start,
 // compare data, keep with the dirty-tree confirm, fusion), session roles
 // and pinned settings, and the scheduler (due runs, missed runs, cron).
 
@@ -10,7 +10,7 @@ import type { AgentApi } from "./agentapi";
 import { sanitizeEnvs } from "./envcfg";
 import { createMultiRun, fusionPrompt } from "./multirun";
 import { createProviders } from "./providers";
-import { GRACE, createScheduler, cronError, cronNext, describe as describeSchedule, nextRun, parseCron, type Task } from "./scheduled";
+import { GRACE, createScheduler, cronError, cronNext, cronWords, describe as describeSchedule, nextRun, parseCron, type Task } from "./scheduled";
 import { createSessions, type SessionApi } from "./sessions";
 
 function harness(o: { dirty?: boolean; files?: Record<string, string> } = {}) {
@@ -111,7 +111,7 @@ describe("multi-run", () => {
       h.emit(r.meta.id, { t: "done", reason: "end" });
     }
     expect(h.s.state(h.s.meta(p.id)!)).toBe("waiting");
-    expect(h.s.metaLine(h.s.meta(p.id)!)).toBe("2 runs · pick a run");
+    expect(h.s.metaLine(h.s.meta(p.id)!)).toBe("pick a run · r1 done · r2 done");
     expect(h.mr.runs(p.id)[0]).toMatchObject({ test: { ok: true, meta: "9 passed" }, tokens: 1200, running: false });
   });
 
@@ -242,7 +242,7 @@ describe("roles and pinned settings per session", () => {
     h.s.setRole(m.id, "review");
     await h.s.chatFor(m.id).send("Review the changes");
     const start = h.sent.find((c) => c.c === "start") as Extract<AgentCommand, { c: "start" }>;
-    // No power store in this harness: the role comes with the next commit's wiring; the diff attaches.
+    // No power store in this harness, so the role is not checked here; the diff still attaches.
     const send = h.sent.find((c) => c.c === "send") as Extract<AgentCommand, { c: "send" }>;
     expect(start).toBeTruthy();
     expect(send.attachments.find((x) => x.path === "changes.diff")?.text).toContain("attempts per minute");
@@ -265,6 +265,13 @@ describe("scheduler", () => {
     expect(cronError("61 * * * *")).toMatch(/minute out of range/);
     expect(cronError("* * *")).toMatch(/five fields/);
     expect(describeSchedule({ kind: "weekly", day: 1, time: "09:00" })).toBe("Mondays 09:00");
+    expect(cronWords("0 9 * * 1")).toBe("every Monday at 09:00");
+    expect(cronWords("0 2 * * *")).toBe("every day at 02:00");
+    expect(cronWords("30 8 * * 1-5")).toBe("on weekdays at 08:30");
+    expect(cronWords("*/15 * * * *")).toBe("every 15 minutes");
+    expect(cronWords("0 2 1 * *")).toBe("on day 1 of the month at 02:00");
+    expect(cronWords("61 * * * *")).toMatch(/^does not parse: minute out of range/);
+    expect(describeSchedule({ kind: "cron", expr: "0 9 * * 1" })).toBe("cron 0 9 * * 1 · every Monday at 09:00");
   });
 
   it("runs what is due, marks what came due while closed as missed, and never runs it by itself", async () => {

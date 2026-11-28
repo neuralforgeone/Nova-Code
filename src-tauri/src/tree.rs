@@ -49,7 +49,7 @@ pub fn list_dir(root: &Path, rel: &str) -> Result<Vec<Entry>, String> {
     Ok(out)
 }
 
-/// Text files only, up to this size. Bigger files open read-only elsewhere later.
+/// Text files only, up to this size.
 pub const MAX_TEXT_BYTES: usize = 8 * 1024 * 1024;
 
 #[derive(Debug, Serialize, PartialEq, Eq)]

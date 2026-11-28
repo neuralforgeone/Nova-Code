@@ -1,7 +1,6 @@
-// Scripts NovaCode evaluates inside the browser page through the DevTools
-// protocol: the text snapshot with element refs, element centers for real
-// mouse input, the visible agent cursor, the element picker and text waits.
-// They run in the page's own context and return JSON strings.
+// Scripts run in the browser page over the DevTools protocol: the text snapshot with
+// element refs, element centers for mouse input, the agent cursor, the picker and text
+// waits. They run in the page's own context and return JSON strings.
 
 /** Accessibility-style snapshot: roles, names, text; interactive elements get refs (e1, e2…). */
 export const SNAPSHOT_JS = `(() => {

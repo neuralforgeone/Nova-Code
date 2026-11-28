@@ -1,13 +1,15 @@
 // Agent settings: providers (no keys, ever: those live in the OS keychain),
 // the picked model, effort, approvals and the auto-compact threshold.
 
-import { APPROVALS, EFFORTS, type Approvals, type Effort, type ProviderKind } from "../../sidecar/protocol.ts";
+import { APPROVALS, EFFORTS, type Approvals, type Effort, type ProviderKind, type ProviderRef } from "../../sidecar/protocol.ts";
+import { cleanList } from "../../sidecar/cmdlist.ts";
 import { DEFAULT_POWER, sanitizePower, type PowerSettings } from "./powercfg";
+import { isChatModel, knownWindow } from "../../sidecar/modelinfo.ts";
 
 export interface ModelEntry {
   id: string;
   name: string;
-  /** Context window in tokens, when the provider says. */
+  /** Context window in tokens, as detected when the models were loaded. */
   window?: number;
   /** Shown in the model picker. */
   on: boolean;
@@ -38,12 +40,42 @@ export interface AgentSettings {
   approvals: Approvals;
   /** Auto-compact when the context passes this share of the window. */
   compactAt: number;
-  /** Memory switches. */
   memory: MemorySettings;
   /** "Always in this project" approvals, per project root. */
   projectAllow: Record<string, { edits: boolean; commands: string[] }>;
-  /** M6: roles, skills, MCP servers, hooks and trusted repo files. */
+  /** Roles, skills, MCP servers, hooks and trusted repo files. */
   power: PowerSettings;
+  /** Settings › Agent: AGENTS.md / NOVA.md and the global instructions. */
+  instructions: InstructionSettings;
+  /** Settings › Agent: always allowed and never allowed commands. */
+  commands: { allow: string[]; deny: string[] };
+  /** Settings › Agent: the turn limit new session goals start with. */
+  goalLimit: number;
+}
+
+/** load NOVA.md and AGENTS.md · ask once per project · ignore */
+export type InstructionsMode = "load" | "ask" | "ignore";
+export const INSTRUCTION_MODES: readonly InstructionsMode[] = ["load", "ask", "ignore"];
+
+export interface InstructionSettings {
+  mode: InstructionsMode;
+  /** Added to every session in every project. */
+  global: string;
+  /** Per project root: the hash of the files' exact text and the answer to it. A changed file asks again. */
+  trust: Record<string, { hash: string; load: boolean }>;
+}
+
+export const DEFAULT_INSTRUCTIONS: Readonly<InstructionSettings> = Object.freeze({ mode: "ask", global: "", trust: {} });
+export const DEFAULT_COMMANDS = Object.freeze({ allow: [] as string[], deny: ["git push --force", "rm -rf", "curl | sh"] });
+export const GOAL_TURNS = { min: 1, max: 100, default: 10 } as const;
+
+/** Onboarding and Providers: why a local engine with no models cannot be used yet, or null. */
+export function noModelsText(preset: string, models: number): string | null {
+  if (models > 0) return null;
+  if (preset === "muse") return "Muse is installed but has no models set up. Set one up in Muse, or pick another option.";
+  if (preset === "ollama") return "Ollama is running but has no models. Pull one with “ollama pull”, or pick another option.";
+  if (preset === "lmstudio") return "LM Studio is running but has no models loaded. Load one in LM Studio, or pick another option.";
+  return null;
 }
 
 export interface MemorySettings {
@@ -76,33 +108,45 @@ export const DEFAULT_AGENT: Readonly<AgentSettings> = Object.freeze({
   memory: { ...DEFAULT_MEMORY, projects: {} },
   projectAllow: {},
   power: sanitizePower(DEFAULT_POWER),
+  instructions: { ...DEFAULT_INSTRUCTIONS, trust: {} },
+  commands: { allow: [], deny: [...DEFAULT_COMMANDS.deny] },
+  goalLimit: GOAL_TURNS.default,
 });
 
 export interface CatalogEntry {
   preset: string;
   name: string;
+  /** English UI text; it is also the i18n key, so show it as t(desc). */
   desc: string;
   kind: ProviderKind;
   /** "key": API key; "local": no key; "custom": base URL and optional key. */
   auth: "key" | "local" | "url+key";
   baseUrl?: string;
   devOnly?: boolean;
+  /** The API takes `reasoning_effort` (Meta's Model API); the effort setting is sent as that. */
+  reasoning?: boolean;
 }
 
 /** Providers NovaCode can add. Anthropic runs on the Claude Agent SDK; the rest on NovaCode's own loop. */
 export const CATALOG: readonly CatalogEntry[] = [
   { preset: "anthropic", name: "Anthropic", desc: "Claude models · API key", kind: "anthropic", auth: "key" },
-  { preset: "muse", name: "Muse", desc: "local engine on this PC", kind: "muse", auth: "local" },
-  { preset: "astra", name: "Astra", desc: "OpenAI-compatible · base URL and key", kind: "openai", auth: "url+key" },
+  { preset: "meta", name: "Meta", desc: "Muse Spark models · API key", kind: "openai", auth: "key", baseUrl: "https://api.meta.ai/v1", reasoning: true },
+  { preset: "muse", name: "Muse app", desc: "Meta's Muse engine on this PC", kind: "muse", auth: "local" },
   { preset: "openai", name: "OpenAI", desc: "API key", kind: "openai", auth: "key", baseUrl: "https://api.openai.com/v1" },
   { preset: "openrouter", name: "OpenRouter", desc: "many models, one key", kind: "openai", auth: "key", baseUrl: "https://openrouter.ai/api/v1" },
   { preset: "ollama", name: "Ollama", desc: "local · localhost:11434", kind: "ollama", auth: "local", baseUrl: "http://localhost:11434" },
   { preset: "lmstudio", name: "LM Studio", desc: "local · localhost:1234", kind: "openai", auth: "local", baseUrl: "http://localhost:1234/v1" },
   { preset: "custom", name: "Custom endpoint", desc: "OpenAI-compatible · base URL", kind: "openai", auth: "url+key" },
-  { preset: "scripted", name: "Scripted demo", desc: "dev builds · no model, runs the nova-api demo", kind: "scripted", auth: "local", devOnly: true },
+  { preset: "scripted", name: "Scripted demo", desc: "no model · runs a real task on the sample project", kind: "scripted", auth: "local" },
 ];
 
+/** In the model pickers: switched on and able to chat (image, voice and embedding models are not). */
+export const offered = (m: ModelEntry) => m.on && isChatModel(m.id);
+
 export const catalogEntry = (preset: string) => CATALOG.find((c) => c.preset === preset);
+
+/** What the sidecar gets to reach a provider (the key is added by the Rust core). */
+export const providerRef = (p: ProviderConfig): ProviderRef => ({ id: p.id, kind: p.kind, baseUrl: p.baseUrl, ...(catalogEntry(p.preset)?.reasoning ? { reasoning: true } : {}) });
 
 const KINDS: readonly ProviderKind[] = ["anthropic", "openai", "ollama", "muse", "scripted"];
 const ID = /^[a-z0-9_-]{1,64}$/i;
@@ -136,7 +180,8 @@ function sanitizeProvider(v: unknown): ProviderConfig | null {
     id: r.id,
     preset: typeof r.preset === "string" ? r.preset : String(r.kind),
     kind: r.kind as ProviderKind,
-    name: typeof r.name === "string" && r.name.trim() ? r.name.trim().slice(0, 80) : String(r.id),
+    // Cards saved before the local engine's tile was renamed still say "Muse".
+    name: r.preset === "muse" && r.name === "Muse" ? "Muse app" : typeof r.name === "string" && r.name.trim() ? r.name.trim().slice(0, 80) : String(r.id),
     baseUrl: url,
     hasKey: r.hasKey === true,
     models: sanitizeModels(r.models),
@@ -163,7 +208,30 @@ export function sanitizeAgent(raw: unknown): AgentSettings {
     memory: sanitizeMemory(r.memory),
     projectAllow: sanitizeAllow(r.projectAllow),
     power: sanitizePower(r.power),
+    instructions: sanitizeInstructions(r.instructions),
+    commands: sanitizeCommands(r.commands),
+    goalLimit: typeof r.goalLimit === "number" && Number.isFinite(r.goalLimit) ? Math.min(GOAL_TURNS.max, Math.max(GOAL_TURNS.min, Math.round(r.goalLimit))) : GOAL_TURNS.default,
   };
+}
+
+function sanitizeInstructions(v: unknown): InstructionSettings {
+  const r = (v && typeof v === "object" ? v : {}) as Record<string, unknown>;
+  const trust: InstructionSettings["trust"] = {};
+  for (const [k, x] of Object.entries(r.trust && typeof r.trust === "object" ? (r.trust as Record<string, unknown>) : {})) {
+    const t = (x && typeof x === "object" ? x : {}) as Record<string, unknown>;
+    if (typeof t.hash === "string" && /^[0-9a-f]{64}$/.test(t.hash)) trust[k] = { hash: t.hash, load: t.load === true };
+  }
+  return {
+    mode: INSTRUCTION_MODES.includes(r.mode as InstructionsMode) ? (r.mode as InstructionsMode) : DEFAULT_INSTRUCTIONS.mode,
+    global: typeof r.global === "string" ? r.global.slice(0, 20_000) : "",
+    trust,
+  };
+}
+
+/** Missing lists get the defaults; a list the user emptied stays empty. */
+function sanitizeCommands(v: unknown): { allow: string[]; deny: string[] } {
+  const r = (v && typeof v === "object" ? v : {}) as Record<string, unknown>;
+  return { allow: Array.isArray(r.allow) ? cleanList(r.allow) : [...DEFAULT_COMMANDS.allow], deny: Array.isArray(r.deny) ? cleanList(r.deny) : [...DEFAULT_COMMANDS.deny] };
 }
 
 /** The picked model if it still exists, else the best default: Opus 5.5, then the first model shown. */
@@ -179,7 +247,7 @@ export function resolveModel(a: AgentSettings): { provider: ProviderConfig; mode
   const opus = a.providers.find((p) => p.kind === "anthropic")?.models.find((m) => m.id === "claude-opus-5-5");
   if (opus) return find({ provider: a.providers.find((p) => p.kind === "anthropic")!.id, id: opus.id });
   for (const p of a.providers) {
-    const m = p.models.find((x) => x.on);
+    const m = p.models.find(offered);
     if (m) return { provider: p, model: m };
   }
   return null;
@@ -192,9 +260,26 @@ export function newProviderId(preset: string, taken: readonly ProviderConfig[]):
   for (let i = 2; ; i++) if (!taken.some((p) => p.id === `${base}-${i}`)) return `${base}-${i}`;
 }
 
-/** Context window to assume when the provider does not say. */
-export const windowOf = (p: ProviderConfig, m: ModelEntry) =>
-  m.window ?? (p.kind === "anthropic" ? 1_000_000 : p.kind === "ollama" ? 32_768 : p.kind === "scripted" ? 200_000 : 128_000);
+/** The detected window: what the provider reported, else a documented value. undefined when nothing says. */
+export const reportedWindow = (m: ModelEntry): number | undefined => m.window ?? knownWindow(m.id);
+
+/**
+ * The window the context ring and auto-compact use when nothing reports one: kept small, so
+ * a model with a smaller window than assumed still compacts in time. A server on this
+ * computer usually runs a small local model.
+ */
+export function fallbackWindow(p: ProviderConfig): number {
+  let local = p.kind === "ollama";
+  try {
+    if (p.baseUrl) local ||= ["localhost", "127.0.0.1", "[::1]"].includes(new URL(p.baseUrl).hostname);
+  } catch {
+    /* a bad base URL: not local */
+  }
+  return local ? 32_768 : 128_000;
+}
+
+/** The window the engine works with: the detected one, else the fallback. */
+export const windowOf = (p: ProviderConfig, m: ModelEntry) => reportedWindow(m) ?? fallbackWindow(p);
 
 function sanitizeMemory(v: unknown): MemorySettings {
   const r = (v && typeof v === "object" ? v : {}) as Record<string, unknown>;

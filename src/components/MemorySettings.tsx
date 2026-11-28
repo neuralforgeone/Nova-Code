@@ -8,6 +8,8 @@ import { envApi } from "../lib/agentapi";
 import { folderName as basename } from "../lib/paths";
 import { inTauri } from "../lib/platform";
 import { toast } from "../lib/toast";
+import { t } from "../lib/i18n";
+import { errText } from "../lib/errtext";
 import type { AppState } from "../state";
 
 function MemoryCard(props: { m: Memory; project: string | null; onChange: () => void }): JSX.Element {
@@ -22,8 +24,8 @@ function MemoryCard(props: { m: Memory; project: string | null; onChange: () => 
 
   const save = async () => {
     const secret = findSecret(`${name()}\n${desc()}\n${body()}`);
-    if (secret) return setMsg(`Not saved: it looks like it contains ${secret}. Memories never hold secrets.`);
-    if (!name().trim()) return setMsg("A memory needs a name");
+    if (secret) return setMsg(t("Not saved: it looks like it contains {what}. Memories never hold secrets.", { what: t(secret) }));
+    if (!name().trim()) return setMsg(t("A memory needs a name"));
     const file = `${slugName(name())}.md`;
     try {
       await envApi.memoryWrite(proj(), file, format({ name: name(), description: desc(), type: type(), body: body() }));
@@ -31,7 +33,7 @@ function MemoryCard(props: { m: Memory; project: string | null; onChange: () => 
       setEdit(false);
       props.onChange();
     } catch (e) {
-      setMsg(String(e instanceof Error ? e.message : e));
+      setMsg(errText(e));
     }
   };
 
@@ -42,11 +44,11 @@ function MemoryCard(props: { m: Memory; project: string | null; onChange: () => 
         fallback={
           <>
             <div class="memh">
-              <b title={props.m.name}>{shortTitle(props.m.name, props.m.body)}</b>
-              <span class="envtype">{props.m.type}</span>
+              <b data-tip={props.m.name}>{shortTitle(props.m.name, props.m.body)}</b>
+              <span class="envtype">{t(props.m.type)}</span>
               <span class="sp" />
               <button class="btn" onClick={() => setEdit(true)}>
-                edit
+                {t("edit")}
               </button>
               <button
                 class="btn danger"
@@ -58,11 +60,11 @@ function MemoryCard(props: { m: Memory; project: string | null; onChange: () => 
                     return;
                   }
                   await envApi.memoryDelete(proj(), props.m.file).catch(() => {});
-                  toast("Memory deleted");
+                  toast(t("Memory deleted"));
                   props.onChange();
                 }}
               >
-                {armed() ? "click again to delete" : "delete"}
+                {armed() ? t("click again to delete") : t("delete")}
               </button>
             </div>
             <div class="memb">{props.m.body || props.m.description}</div>
@@ -70,30 +72,30 @@ function MemoryCard(props: { m: Memory; project: string | null; onChange: () => 
         }
       >
         <div class="envf memf">
-          <span>name</span>
+          <span>{t("name")}</span>
           <input class="sin" value={name()} onInput={(e) => setName(e.currentTarget.value)} />
-          <span>type</span>
+          <span>{t("type")}</span>
           <div class="seg">
             <For each={[...MEMORY_TYPES]}>
-              {(t) => (
-                <button aria-pressed={type() === t} onClick={() => setType(t)}>
-                  {t}
+              {(mt) => (
+                <button aria-pressed={type() === mt} onClick={() => setType(mt)}>
+                  {t(mt)}
                 </button>
               )}
             </For>
           </div>
-          <span>description</span>
+          <span>{t("description")}</span>
           <input class="sin" value={desc()} onInput={(e) => setDesc(e.currentTarget.value)} />
-          <span>memory</span>
+          <span>{t("memory")}</span>
           <textarea value={body()} onInput={(e) => setBody(e.currentTarget.value)} />
           <div class="row3">
             <span class="stt err">{msg()}</span>
             <span style={{ display: "flex", gap: "6px" }}>
               <button class="btn" onClick={() => setEdit(false)}>
-                cancel
+                {t("cancel")}
               </button>
               <button class="btn pri" onClick={() => void save()}>
-                save
+                {t("save")}
               </button>
             </span>
           </div>
@@ -118,32 +120,33 @@ export function MemorySettings(props: { app: AppState }): JSX.Element {
 
   return (
     <>
-      <h2>Memory</h2>
+      <h2>{t("Memory")}</h2>
       <p class="sub">
-        What the agent remembers between sessions: who you are, how you like to work, and facts about a project that are not in the code. Stored on this computer in NovaCode's
-        data folder, never in the repo. Anything that looks like a key, token or password is refused.
+        {t(
+          "What the agent remembers between sessions: who you are, how you like to work, and facts about a project that are not in the code. Stored on this computer in NovaCode's data folder, never in the repo. Anything that looks like a key, token or password is refused.",
+        )}
       </p>
       <div class="sr2">
         <div>
-          <div class="l">Use memory</div>
-          <div class="d">Sessions load the memory index when they start. Off: no session reads or saves memories.</div>
+          <div class="l">{t("Use memory")}</div>
+          <div class="d">{t("Sessions load the memory index when they start. Off: no session reads or saves memories.")}</div>
         </div>
-        <button class="tg" role="switch" aria-checked={mem().enabled} aria-label="use memory" onClick={() => app.actions.setMemory({ ...mem(), enabled: !mem().enabled })} />
+        <button class="tg" role="switch" aria-checked={mem().enabled} aria-label={t("use memory")} onClick={() => app.actions.setMemory({ ...mem(), enabled: !mem().enabled })} />
       </div>
       <div class="sr2">
         <div>
-          <div class="l">Let the agent save new memories</div>
-          <div class="d">Off: memory is read-only. You can still edit entries here.</div>
+          <div class="l">{t("Let the agent save new memories")}</div>
+          <div class="d">{t("Off: memory is read-only. You can still edit entries here.")}</div>
         </div>
-        <button class="tg" role="switch" aria-checked={mem().write} aria-label="let the agent save new memories" disabled={!mem().enabled} onClick={() => app.actions.setMemory({ ...mem(), write: !mem().write })} />
+        <button class="tg" role="switch" aria-checked={mem().write} aria-label={t("let the agent save new memories")} disabled={!mem().enabled} onClick={() => app.actions.setMemory({ ...mem(), write: !mem().write })} />
       </div>
       <Show when={project()}>
         <div class="sr2">
           <div>
-            <div class="l">This project ({basename(project()!)})</div>
-            <div class="d">Overrides the master switch for {basename(project()!)}. A session can also turn memory off for itself from the + menu.</div>
+            <div class="l">{t("This project ({project})", { project: basename(project()!) })}</div>
+            <div class="d">{t("Overrides the master switch for {project}. A session can also turn memory off for itself from the + menu.", { project: basename(project()!) })}</div>
           </div>
-          <div class="seg" role="group" aria-label="memory in this project">
+          <div class="seg" role="group" aria-label={t("memory in this project")}>
             <For each={["inherit", "on", "off"] as const}>
               {(v) => (
                 <button
@@ -155,7 +158,7 @@ export function MemorySettings(props: { app: AppState }): JSX.Element {
                     app.actions.setMemory({ ...mem(), projects });
                   }}
                 >
-                  {v}
+                  {t(v)}
                 </button>
               )}
             </For>
@@ -163,13 +166,13 @@ export function MemorySettings(props: { app: AppState }): JSX.Element {
         </div>
       </Show>
       <Show when={project()}>
-        <h3 class="memgh">Project memories · {basename(project()!)}</h3>
-        <For each={list()?.project ?? []} fallback={<div class="noresult">No memories for this project yet. The agent saves them when you tell it something worth keeping, or use /remember.</div>}>
+        <h3 class="memgh">{t("Project memories · {project}", { project: basename(project()!) })}</h3>
+        <For each={list()?.project ?? []} fallback={<div class="noresult">{t("No memories for this project yet. The agent saves them when you tell it something worth keeping, or use /remember.")}</div>}>
           {(m) => <MemoryCard m={m} project={project()} onChange={() => void refetch()} />}
         </For>
       </Show>
-      <h3 class="memgh">Global memories</h3>
-      <For each={list()?.global ?? []} fallback={<div class="noresult">No global memories yet.</div>}>
+      <h3 class="memgh">{t("Global memories")}</h3>
+      <For each={list()?.global ?? []} fallback={<div class="noresult">{t("No global memories yet.")}</div>}>
         {(m) => <MemoryCard m={m} project={null} onChange={() => void refetch()} />}
       </For>
     </>

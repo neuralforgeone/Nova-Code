@@ -1,6 +1,6 @@
-// What both engines add for M6: the role's prompt, the skills index and the
-// Review role's comment tool. Kept in one place so the SDK path and the
-// native loop say the same thing.
+// What both engines add for roles and skills: the role's prompt, the skills
+// index and the Review role's comment tool. Kept in one place so the SDK path
+// and the native loop say the same thing.
 
 import type { RoleSpec, StartOptions } from "./protocol.ts";
 import { skillsPrompt } from "./skills.ts";

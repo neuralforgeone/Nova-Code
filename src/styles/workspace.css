@@ -1,13 +1,12 @@
-/* M1 workspace: editor tabs, CodeMirror host, diff, Explorer, Changes,
+/* Workspace: editor tabs, CodeMirror host, diff, Explorer, Changes,
    terminal, find in files, dialogs. Visuals follow docs/design/novacode-v10.html
    (.ft, .frow, .readout, .dl, .cl.chg-*, .cl.jump, .edbar, .term). */
 
-/* ── editor tabs ───────────────────────────────────────── */
-.etabs{overflow-x:auto;overflow-y:hidden;scrollbar-width:none}
+.etabs{overflow-x:auto;overflow-y:hidden}
 .etabs::-webkit-scrollbar{display:none}
 .etab{display:flex;align-items:center;gap:0;padding:0 4px 0 0;flex:none;max-width:260px}
 .etab .et{display:flex;align-items:center;gap:6px;height:100%;padding:0 4px 0 12px;color:inherit;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.etab .ex{width:20px;height:20px;display:grid;place-items:center;border-radius:5px;color:var(--faint);opacity:0;transition:opacity .15s,color .15s,background .15s}
+.etab .ex{width:20px;height:20px;display:grid;place-items:center;border-radius:5px;color:var(--dim);opacity:0;transition:opacity .15s,color .15s,background .15s}
 .etab .ex .ic{grid-area:1/1}
 .etab .ex .dot{grid-area:1/1;font-size:9px;line-height:1;color:var(--mid);display:none}
 .etab:hover .ex,.etab[aria-selected="true"] .ex{opacity:1}
@@ -22,14 +21,13 @@
 .editor{position:relative}
 .cmhost{flex:1;min-height:0;display:flex;flex-direction:column}
 .cmhost .cm-editor{flex:1;min-height:0}
-.cmhost .cm-scroller,.dbody .cm-scroller{scrollbar-width:thin;scrollbar-color:var(--line) transparent}
 
-/* Gutter change bars (mockup .cl.chg-a / .cl.chg-d: a 3px edge on the line). */
+/* Gutter change bars: a 3px edge on the line (design .cl.chg-a / .cl.chg-d). */
 .cm-chg{height:100%;width:3px;border-radius:1px}
 .cm-chg.a{background:var(--add)}
 .cm-chg.d{background:var(--del)}
 
-/* Jump to code (mockup .cl.jline / .cl.jump). */
+/* Jump to code (design .cl.jline / .cl.jump). */
 .cm-jline{background:rgba(127,127,127,.07)}
 .cm-jump-a{animation:jumpa 1.6s var(--ease)}
 .cm-jump-b{animation:jumpb 1.6s var(--ease)}
@@ -40,13 +38,14 @@
 .welcome .rh{color:var(--dim);font-size:11px;margin-bottom:4px}
 .welcome .rp{display:flex;justify-content:space-between;gap:16px;width:100%;text-align:left;padding:4px 0;border-bottom:1px solid var(--line);color:var(--mid);font-family:var(--prose);font-size:13px;transition:color .2s}
 .welcome .rp:hover{color:var(--fg)}
-.welcome .rp .rd{color:var(--faint);font:11px var(--ui);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;direction:rtl;text-align:right;min-width:0}
+.welcome .rp.gone{color:var(--dim);align-items:baseline}.welcome .rp.gone:hover{color:var(--dim)}.welcome .rp.gone .rd{direction:ltr;flex:1;text-align:right}.welcome .rp.gone .lnk{color:var(--mid);font:11px var(--ui);text-decoration:underline;text-underline-offset:3px}
+.projpop .it2.gone{opacity:.6;cursor:default}
+.welcome .rp .rd{color:var(--dim);font:11px var(--ui);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;direction:rtl;text-align:right;min-width:0}
 
-/* ── editor bar (diff tabs) ────────────────────────────── */
 .edbar{display:flex;align-items:center;gap:10px;padding:7px 14px;border-bottom:1px solid var(--line);color:var(--mid);font-size:12px;background:var(--s1);flex:none;white-space:nowrap;min-width:0}
 .edbar .p{overflow:hidden;text-overflow:ellipsis;min-width:0}
 .edbar .sp{flex:1}
-.edbar .hint{color:var(--faint);font-size:11px}
+.edbar .hint{color:var(--dim);font-size:11px}
 .edbar .c{font-variant-numeric:tabular-nums}
 .edbar .c .a{color:var(--add)}.edbar .c .d{color:var(--del)}
 .edbar .seg button{font-size:11.5px}
@@ -61,9 +60,8 @@
 .bench{container-type:inline-size}
 .edbar .p{flex:0 1 auto}
 @container (max-width:820px){.edbar .hint{display:none}}
-.sview,.ftree{scrollbar-width:thin;scrollbar-color:var(--line) transparent}
 
-/* ── diff view (@codemirror/merge restyled to the mockup's .dl rows) ── */
+/* Diff view: @codemirror/merge restyled to the design's .dl rows. */
 .diffv{flex:1;min-height:0;display:flex;flex-direction:column}
 .dbody{flex:1;min-height:0;display:flex;flex-direction:column}
 .dbody>.cm-editor{flex:1;min-height:0}
@@ -84,14 +82,13 @@
 .dbody .cm-collapsedLines:hover{color:var(--fg)!important}
 .dbody .cm-collapsedLines::before,.dbody .cm-collapsedLines::after{display:none}
 .dbody .cm-lineNumbers .cm-gutterElement{cursor:pointer}
-/* Old (HEAD) numbers left of the new ones, like the mockup's two .dl number columns. */
+/* Old (HEAD) numbers left of the new ones, like the design's two .dl number columns. */
 .dbody .cm-oldNumbers .cm-gutterElement{cursor:default;padding-right:2px}
 .dbody .cm-oldNumbers .cm-gutterElement:hover{color:var(--faint)}
-.dbody .cm-oldNums{color:var(--faint)}
+.dbody .cm-oldNums{color:var(--dim)}
 .dbody .cm-lineNumbers .cm-gutterElement:hover{color:var(--dim)}
 .diffv>.empty{flex:none}
 
-/* ── Explorer ──────────────────────────────────────────── */
 .vbar{display:flex;align-items:center;gap:2px;padding:8px 10px 0 18px;min-height:26px}
 .vbar .vt{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
 .vbar .sp{flex:1}
@@ -108,7 +105,7 @@
 .ft .g{color:var(--faint);flex:none}
 .ft .nm{overflow:hidden;text-overflow:ellipsis;min-width:0}
 .ft .ftag{color:var(--acc);margin-left:1ch;flex:none}
-.ft .ftag.dim{color:var(--faint)}
+.ft .ftag.dim{color:var(--dim)}
 .ft.root{cursor:default;color:var(--mid)}
 .ft.root:hover{background:none;color:var(--mid)}
 .ft.fted{cursor:default}
@@ -116,10 +113,9 @@
 .ft.fted input{flex:1;min-width:0;background:var(--s1);border:1px solid var(--acc);border-radius:4px;color:var(--fg);font:inherit;padding:0 4px;outline:0}
 .ctxmenu{min-width:200px}
 
-/* Changes count on the sidebar switch (mockup "Changes 2"). */
+/* Changes count on the sidebar switch. */
 .vsw button .n{color:var(--acc);font-family:var(--ui);font-size:11px}
 
-/* ── Changes ───────────────────────────────────────────── */
 .readout{display:flex;align-items:flex-end;gap:18px;padding:12px 14px;border-bottom:1px solid var(--line);flex:none}
 .big{font-family:var(--display);font-variation-settings:"wdth" 80;font-weight:200;font-size:30px;line-height:.9;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
 .big.a{color:var(--add)}.big.d{color:var(--del)}
@@ -135,7 +131,7 @@
 .frow .tag.del{color:var(--del)}
 .frow .c{font-variant-numeric:tabular-nums;font-size:11.5px;white-space:nowrap}
 .frow .c .a{color:var(--add)}.frow .c .d{color:var(--del)}
-.frow .c .bin{color:var(--faint)}
+.frow .c .bin{color:var(--dim)}
 .sview .commit{margin-top:auto}
 .commit{position:sticky;bottom:0;background:var(--s1);border-top:1px solid var(--line);padding:10px 12px;flex:none}
 .commit .ch2{display:flex;justify-content:space-between;gap:10px;color:var(--dim);font-size:11px;margin-bottom:6px}
@@ -146,28 +142,34 @@
 .commit .ca .sp{flex:1}
 .commit .ca .ms{font-size:10.5px}
 
-/* ── terminal ──────────────────────────────────────────── */
 .bbody{position:relative;display:flex;flex-direction:column}
 .bbody>.diag,.bbody>.empty{overflow:auto}
+/* Status tab: health rows, then the app facts */
+.statusp{flex:1;min-height:0;overflow:auto}
+.hrow{display:grid;grid-template-columns:14px minmax(0,1fr) auto;gap:10px;padding:7px 16px;border-bottom:1px solid var(--line);font-size:12px;align-items:center}
+.hrow .hn{color:var(--fg);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hrow .hd{color:var(--dim);text-align:right;overflow-wrap:anywhere}
+.hrow .hd.bad{color:var(--del)}
+.hacts{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:10px 16px}
+.hacts .hnote{font-size:11.5px;color:var(--dim)}
 .terms{flex:1;min-height:0;position:relative;padding:8px 0 4px 14px}
 .terms[hidden]{display:none!important}
 .terms .xt{position:absolute;inset:8px 4px 4px 14px}
 .terms .xt[hidden]{display:none}
 .terms .xterm{height:100%}
-.terms .xterm .xterm-viewport{background:transparent!important;scrollbar-width:thin;scrollbar-color:var(--line) transparent}
+.terms .xterm .xterm-viewport{background:transparent!important}
 .terms .xterm .xterm-screen{user-select:text}
 .ttabs{display:flex;align-items:center;gap:2px;margin-right:4px;min-width:0;overflow:hidden}
 .ttab{display:flex;align-items:center;border-radius:var(--r2);color:var(--dim);font-size:11.5px;transition:background .2s,color .2s;flex:none}
 .ttab:hover{color:var(--fg)}
 .ttab[aria-selected="true"]{background:var(--s2);color:var(--fg)}
 .ttab .tt{padding:3px 4px 3px 8px;display:flex;gap:5px;align-items:baseline}
-.ttab .tt .n{color:var(--faint);font-size:10.5px}
-.ttab.exited .tt{color:var(--faint);text-decoration:line-through;text-decoration-color:var(--faint)}
-.ttab .tx{padding:3px 6px 3px 2px;color:var(--faint);display:grid;place-items:center}
+.ttab .tt .n{color:var(--dim);font-size:10.5px}
+.ttab.exited .tt{color:var(--dim);text-decoration:line-through;text-decoration-color:var(--dim)}
+.ttab .tx{padding:3px 6px 3px 2px;color:var(--dim);display:grid;place-items:center}
 .ttab .tx:hover{color:var(--fg)}
 .shellpop{min-width:200px}
 
-/* ── find in files ─────────────────────────────────────── */
 .pal.fif{width:min(760px,94vw)}
 .fifq{display:flex;align-items:center;gap:4px;border-bottom:1px solid var(--line);padding-right:10px}
 .fifq input{flex:1;border-bottom:0!important}
@@ -180,21 +182,19 @@
 .fg+.fg{margin-top:4px}
 .fgh{display:flex;gap:8px;align-items:baseline;padding:5px 10px 2px;color:var(--fg);font-size:12px;min-width:0}
 .fgh .fd{color:var(--dim);font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;flex:1}
-.fgh .n{color:var(--faint);font-size:11px}
+.fgh .n{color:var(--dim);font-size:11px}
 .fh{display:grid;grid-template-columns:42px minmax(0,1fr);gap:8px;width:100%;text-align:left;padding:2px 10px;border-radius:var(--r2);color:var(--mid);font-size:12px}
 .fh.sel,.fh:hover{background:var(--s3);color:var(--fg)}
-.fh .ln{color:var(--faint);text-align:right;font-variant-numeric:tabular-nums}
+.fh .ln{color:var(--dim);text-align:right;font-variant-numeric:tabular-nums}
 .fh .pv{white-space:pre;overflow:hidden;text-overflow:ellipsis}
 .fh mark{background:var(--accbg);color:var(--acc);border-radius:2px;outline:1px solid color-mix(in srgb,var(--acc) 40%,transparent)}
 
-/* ── dialog ────────────────────────────────────────────── */
 .scrim.dlgs{z-index:85;align-items:flex-start;padding-top:22vh}
 .dlg{width:min(420px,92vw);background:var(--s2);border:1px solid var(--line2);border-radius:var(--r);box-shadow:var(--shadow);padding:16px 18px 14px;animation:popin .26s var(--ease)}
 .dlg h3{margin:0 0 6px;font:500 15px/1.35 var(--prose);color:var(--fg)}
 .dlg p{margin:0 0 14px;color:var(--mid);font:13.5px/1.55 var(--prose);white-space:pre-line;overflow-wrap:anywhere;max-height:50vh;overflow:auto}
 .dlg .da{display:flex;justify-content:flex-end;gap:6px}
 
-/* ── title bar project switcher ────────────────────────── */
 .proj .pn{color:var(--fg)}
 .proj .br{color:var(--dim);max-width:220px;overflow:hidden;text-overflow:ellipsis}
 .projpop{min-width:300px;max-width:440px}
@@ -203,11 +203,10 @@
 .projpop .rrow .it2[aria-current="true"] .rn{color:var(--fg)}
 .projpop .rn{white-space:nowrap}
 .projpop .rp{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
-.projpop .rx{color:var(--faint);padding:5px;border-radius:5px;opacity:0;transition:opacity .15s}
+.projpop .rx{color:var(--dim);padding:5px;border-radius:5px;opacity:0;transition:opacity .15s}
 .projpop .rrow:hover .rx,.projpop .rx:focus-visible{opacity:1}
 .projpop .rx:hover{color:var(--fg);background:var(--s3)}
 
-/* ── status bar, settings inputs ───────────────────────── */
 .status .sbtn{color:inherit}
 .status .sbtn:hover{color:var(--fg)}
 .sin{background:var(--s1);border:1px solid var(--line);border-radius:var(--r2);color:var(--fg);padding:5px 9px;font:12.5px var(--ui);min-width:200px;outline:0}

@@ -45,7 +45,7 @@ export function makeEngine(o: StartOptions, emit: (e: AgentEvent) => void): Prom
       return native(new ScriptedModel({ pace: Number(process.env.NOVA_SCRIPT_PACE ?? 35) }));
     case "openai":
       if (!o.provider.baseUrl) throw new Error("This provider has no base URL. Set one in Settings › Providers.");
-      return native(new OpenAIModel(o.provider.baseUrl, o.provider.key));
+      return native(new OpenAIModel(o.provider.baseUrl, o.provider.key, fetch, { reasoning: o.provider.reasoning }));
     case "ollama":
       return native(new OllamaModel(o.provider.baseUrl ?? "http://localhost:11434", o.window));
     case "muse":

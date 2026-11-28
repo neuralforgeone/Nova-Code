@@ -1,7 +1,6 @@
-// A "changes" tab: HEAD against the work tree for one file, with
-// @codemirror/merge. Unified by default, side by side on toggle. It reloads
-// when the file, its open editor buffer or HEAD changes. Clicking a line
-// number opens the file at that line.
+// A "changes" tab: HEAD against the work tree for one file, with @codemirror/merge.
+// Unified by default, side by side on toggle. It reloads when the file, its open
+// editor buffer or HEAD changes.
 
 import { Show, createEffect, createSignal, on, onCleanup, type JSX } from "solid-js";
 import { MergeView, unifiedMergeView } from "@codemirror/merge";
@@ -11,6 +10,8 @@ import { loadLanguage } from "../editor/languages";
 import { oldLineNumberGutter } from "../editor/oldNumbers";
 import { novaLook } from "../editor/theme";
 import { lineCounts, textOf } from "../lib/diffmodel";
+import { t } from "../lib/i18n";
+import { errText } from "../lib/errtext";
 import { DIFF_LAYOUTS } from "../lib/settings";
 import type { AppState } from "../state";
 
@@ -51,7 +52,7 @@ export function DiffView(props: { app: AppState; path: string }): JSX.Element {
       setError(null);
       setSides({ head, work, missing });
     } catch (e) {
-      if (seq === loadSeq) setError(e instanceof Error ? e.message : String(e));
+      if (seq === loadSeq) setError(errText(e));
     }
   }
 
@@ -137,31 +138,31 @@ export function DiffView(props: { app: AppState; path: string }): JSX.Element {
           </span>
         </Show>
         <Show when={sides()?.missing}>
-          <span class="hint">deleted in the work tree</span>
+          <span class="hint">{t("deleted in the work tree")}</span>
         </Show>
         <span class="sp" />
-        <span class="hint">click a line number to open it</span>
-        <div class="seg" role="group" aria-label="diff layout">
+        <span class="hint">{t("click a line number to open it")}</span>
+        <div class="seg" role="group" aria-label={t("diff layout")}>
           {DIFF_LAYOUTS.map((l) => (
             <button aria-pressed={app.settings().diffLayout === l} onClick={() => app.actions.setDiffLayout(l)}>
-              {l === "split" ? "side by side" : l}
+              {l === "split" ? t("side by side") : t("unified")}
             </button>
           ))}
         </div>
         <button class="btn" disabled={sides()?.missing} onClick={() => void ws.openAt(props.path, 1)}>
-          open file
+          {t("open file")}
         </button>
       </div>
       <Show when={error()}>
         <div class="empty sm">
-          <b>No text diff</b>
+          <b>{t("No text diff")}</b>
           {error()}
         </div>
       </Show>
       <Show when={sides() && sides()!.head === sides()!.work.replace(/\r\n?/g, "\n") && !sides()!.missing}>
         <div class="empty sm">
-          <b>No changes</b>
-          This file matches HEAD.
+          <b>{t("No changes")}</b>
+          {t("This file matches HEAD.")}
         </div>
       </Show>
       <div class="dbody" ref={body} />

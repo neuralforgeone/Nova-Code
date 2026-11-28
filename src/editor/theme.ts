@@ -1,8 +1,6 @@
 // Editor look, from the design tokens in src/styles/tokens.css. Every color is
 // a CSS variable, so one theme serves soft, hard and paper and follows a look
-// change without rebuilding the editor. Matches the mockup's code view:
-// mid-gray text, faint line numbers, keywords in fg, strings in green,
-// comments dim italic.
+// change without rebuilding the editor.
 
 import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
 import type { Extension } from "@codemirror/state";

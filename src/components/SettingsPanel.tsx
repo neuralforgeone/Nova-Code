@@ -1,26 +1,30 @@
-// Settings (ctrl ,): the sections in lib/setreg.ts, with search. The mockup's
-// sections that are not here yet are listed in docs/POWER.md.
+// Settings (ctrl ,): the sections in lib/setreg.ts, with search.
 
 import { For, Show, createMemo, createSignal, onCleanup, onMount, type JSX } from "solid-js";
 import { searchSections, type SettingsSection } from "../lib/setreg";
 import { AgentsSettings } from "./AgentsSettings";
+import { AgentExtras } from "./AgentExtras";
 import { SkillsSettings } from "./SkillsSettings";
 import { McpSettings } from "./McpSettings";
 import { HooksSettings } from "./HooksSettings";
 import { ScheduledSettings } from "./ScheduledSettings";
-import { displayCombo } from "../lib/keybindings";
+import { KeysSettings } from "./KeysSettings";
 import { SCROLLBACK } from "../lib/settings";
 import { APPROVALS, EFFORTS } from "../../sidecar/protocol.ts";
 import { COMPACT } from "../lib/agentcfg";
 import { Environments } from "./Environments";
+import { Select } from "./Select";
+import { Range, Stepper } from "./Controls";
 import { GitSettings } from "./GitSettings";
 import { BrowserSettings } from "./BrowserSettings";
 import { MemorySettings } from "./MemorySettings";
 import { Providers } from "./Providers";
 import { ACCENTS, LOOKS, type Look } from "../lib/theme";
+import { fmtNumber, t } from "../lib/i18n";
 import type { AppState } from "../state";
+import { AboutSettings, EditorSettings, GeneralSettings, NetworkSettings, NotifySettings, PrivacySettings, RemoteSettings, UsageSettings } from "./MoreSettings";
 
-// Swatches from the mockup's Appearance section: background, panel, surface.
+// Swatches from the design's Appearance section: background, panel, surface.
 const SW: Record<Look, [string, string, string]> = {
   soft: ["#0c0c0e", "#18181b", "#232328"],
   hard: ["#000", "#0a0a09", "#1c1c1a"],
@@ -50,7 +54,15 @@ export function SettingsPanel(props: { app: AppState }): JSX.Element {
   // Capture phase: runs before the palette's own Esc handler, so an Esc meant
   // for the palette (open on top of settings) leaves settings open.
   const onKey = (e: KeyboardEvent) => {
-    if (e.key === "Escape" && !app.paletteOpen()) app.actions.closeSettings();
+    if (e.key !== "Escape" || app.paletteOpen()) return;
+    // Esc in a search box that has text clears it first; the next Esc closes.
+    const el = e.target as HTMLElement | null;
+    if (el?.classList?.contains("setq") && q()) {
+      e.stopPropagation();
+      setQ("");
+      return;
+    }
+    app.actions.closeSettings();
   };
   onMount(() => {
     document.addEventListener("keydown", onKey, true);
@@ -62,13 +74,13 @@ export function SettingsPanel(props: { app: AppState }): JSX.Element {
   });
 
   return (
-    <div class="set" role="dialog" aria-label="settings">
-      <nav class="setnav" aria-label="settings sections">
-        <div class="sh">settings</div>
+    <div class="set" role="dialog" aria-label={t("settings")}>
+      <nav class="setnav" aria-label={t("settings sections")}>
+        <div class="sh">{t("settings")}</div>
         <input
           class="sin setq"
-          placeholder="search settings"
-          aria-label="search settings"
+          placeholder={t("search settings")}
+          aria-label={t("search settings")}
           value={q()}
           onInput={(e) => setQ(e.currentTarget.value)}
           onKeyDown={(e) => {
@@ -82,11 +94,11 @@ export function SettingsPanel(props: { app: AppState }): JSX.Element {
         <For each={groups()}>
           {(g) => (
             <>
-              <div class="sgh">{g.name}</div>
+              <div class="sgh">{t(g.name)}</div>
               <For each={g.items}>
                 {(it) => (
                   <button aria-current={section() === it.id} onClick={() => setSection(it.id)}>
-                    {it.title}
+                    {t(it.title)}
                   </button>
                 )}
               </For>
@@ -94,19 +106,19 @@ export function SettingsPanel(props: { app: AppState }): JSX.Element {
           )}
         </For>
         <Show when={!found().length}>
-          <div class="noresult">No setting matches “{q()}”.</div>
+          <div class="noresult">{t("No setting matches “{q}”.", { q: q() })}</div>
         </Show>
       </nav>
       <div class="setbody">
         <Show when={section() === "appearance"}>
-          <h2>Appearance</h2>
-          <p class="sub">Saved on this computer and applied right away.</p>
+          <h2>{t("Appearance")}</h2>
+          <p class="sub">{t("Saved on this computer and applied right away.")}</p>
           <div class="sr2">
             <div>
-              <div class="l">Look</div>
-              <div class="d">System follows your OS: paper in light mode, soft in dark mode.</div>
+              <div class="l">{t("Look")}</div>
+              <div class="d">{t("System follows your OS: paper in light mode, soft in dark mode.")}</div>
             </div>
-            <div class="looks" role="group" aria-label="look">
+            <div class="looks" role="group" aria-label={t("look")}>
               <For each={[...LOOKS]}>
                 {(n) => (
                   <button class="lk" aria-pressed={app.settings().look === n} onClick={() => app.actions.setLook(n)}>
@@ -116,7 +128,7 @@ export function SettingsPanel(props: { app: AppState }): JSX.Element {
                       <i style={{ background: SW[n][1] }} />
                     </div>
                     <span class="nm">
-                      {n}
+                      {t(n)}
                     </span>
                   </button>
                 )}
@@ -125,14 +137,14 @@ export function SettingsPanel(props: { app: AppState }): JSX.Element {
           </div>
           <div class="sr2">
             <div>
-              <div class="l">Accent</div>
-              <div class="d">Used only where the agent is active or where you need to act.</div>
+              <div class="l">{t("Accent")}</div>
+              <div class="d">{t("Used only where the agent is active or where you need to act.")}</div>
             </div>
-            <div class="seg" role="group" aria-label="accent">
+            <div class="seg" role="group" aria-label={t("accent")}>
               <For each={[...ACCENTS]}>
                 {(a) => (
                   <button aria-pressed={app.settings().accent === a} onClick={() => app.actions.setAccent(a)}>
-                    {a}
+                    {t(a)}
                   </button>
                 )}
               </For>
@@ -140,20 +152,20 @@ export function SettingsPanel(props: { app: AppState }): JSX.Element {
           </div>
           <div class="sr2">
             <div>
-              <div class="l">Motion</div>
+              <div class="l">{t("Motion")}</div>
               <div class="d">
-                Panel slides use one 0.52 s ease-out. Turn on "reduce motion" in your OS to switch every animation off.
+                {t("Panel slides use one 0.52 s ease-out. To switch every animation off, set Motion to reduce in General.")}
               </div>
             </div>
-            <span class="d">follows the OS</span>
+            <button class="btn" onClick={() => setSection("general")}>{t("open General")}</button>
           </div>
           <div class="sr2">
             <div>
-              <div class="l">Panel sizes</div>
-              <div class="d">Double-click any resize handle to reset just that panel.</div>
+              <div class="l">{t("Panel sizes")}</div>
+              <div class="d">{t("Double-click any resize handle to reset just that panel.")}</div>
             </div>
             <button class="btn" onClick={app.actions.resetSizes}>
-              reset all
+              {t("reset all")}
             </button>
           </div>
         </Show>
@@ -173,18 +185,18 @@ export function SettingsPanel(props: { app: AppState }): JSX.Element {
           <Providers app={app} />
         </Show>
         <Show when={section() === "agent"}>
-          <h2>Agent</h2>
-          <p class="sub">Applies to the open chat right away and to new ones.</p>
+          <h2>{t("Agent")}</h2>
+          <p class="sub">{t("Applies to the open chat right away and to new ones.")}</p>
           <div class="sr2">
             <div>
-              <div class="l">Approvals</div>
-              <div class="d">Ask approves every edit and command; auto edits lets edits apply and asks for commands; full auto asks nothing.</div>
+              <div class="l">{t("Approvals")}</div>
+              <div class="d">{t("Ask approves every edit and command; auto edits lets edits apply and asks for commands; full auto asks nothing.")}</div>
             </div>
-            <div class="seg" role="group" aria-label="approvals">
+            <div class="seg" role="group" aria-label={t("approvals")}>
               <For each={[...APPROVALS]}>
                 {(m) => (
                   <button aria-pressed={app.settings().agent.approvals === m} onClick={() => app.actions.setApprovals(m)}>
-                    {m}
+                    {t(m)}
                   </button>
                 )}
               </For>
@@ -192,14 +204,14 @@ export function SettingsPanel(props: { app: AppState }): JSX.Element {
           </div>
           <div class="sr2">
             <div>
-              <div class="l">Effort</div>
-              <div class="d">How much the model thinks before it acts. NovaCode defaults to high.</div>
+              <div class="l">{t("Effort")}</div>
+              <div class="d">{t("How much the model thinks before it acts. NovaCode defaults to high.")}</div>
             </div>
-            <div class="seg" role="group" aria-label="effort">
+            <div class="seg" role="group" aria-label={t("effort")}>
               <For each={[...EFFORTS]}>
                 {(e) => (
                   <button aria-pressed={app.settings().agent.effort === e} onClick={() => app.actions.setEffort(e)}>
-                    {e}
+                    {t(e)}
                   </button>
                 )}
               </For>
@@ -207,22 +219,22 @@ export function SettingsPanel(props: { app: AppState }): JSX.Element {
           </div>
           <div class="sr2">
             <div>
-              <div class="l">Auto-compact at</div>
-              <div class="d">When the context passes this share of the model's window, older turns are summarized after the run ends. A divider marks it in the chat. /compact does it now.</div>
+              <div class="l">{t("Auto-compact at")}</div>
+              <div class="d">{t("When the context passes this share of the model's window, older turns are summarized after the run ends. A divider marks it in the chat. /compact does it now.")}</div>
             </div>
             <div class="rng">
-              <input
-                type="range"
-                aria-label="auto-compact threshold"
+              <Range
+                aria-label={t("auto-compact threshold")}
                 min={COMPACT.min * 100}
                 max={COMPACT.max * 100}
                 step={1}
                 value={Math.round(app.settings().agent.compactAt * 100)}
-                onChange={(e) => app.actions.setCompactAt(Number(e.currentTarget.value) / 100)}
+                onChange={(v) => app.actions.setCompactAt(v / 100)}
               />
-              <span>{Math.round(app.settings().agent.compactAt * 100)}%</span>
+              <span>{t("{n}%", { n: Math.round(app.settings().agent.compactAt * 100) })}</span>
             </div>
           </div>
+          <AgentExtras app={app} />
         </Show>
         <Show when={section() === "agents"}>
           <AgentsSettings app={app} />
@@ -239,35 +251,59 @@ export function SettingsPanel(props: { app: AppState }): JSX.Element {
         <Show when={section() === "scheduled"}>
           <ScheduledSettings app={app} />
         </Show>
+        <Show when={section() === "general"}>
+          <GeneralSettings app={app} />
+        </Show>
+        <Show when={section() === "editor"}>
+          <EditorSettings app={app} />
+        </Show>
+        <Show when={section() === "notify"}>
+          <NotifySettings app={app} />
+        </Show>
+        <Show when={section() === "remote"}>
+          <RemoteSettings />
+        </Show>
+        <Show when={section() === "network"}>
+          <NetworkSettings app={app} />
+        </Show>
+        <Show when={section() === "usage"}>
+          <UsageSettings app={app} />
+        </Show>
+        <Show when={section() === "privacy"}>
+          <PrivacySettings app={app} />
+        </Show>
+        <Show when={section() === "about"}>
+          <AboutSettings app={app} />
+        </Show>
         <Show when={section() === "terminal"}>
-          <h2>Terminal</h2>
-          <p class="sub">The shell applies to new terminals; font and scrollback change open ones too.</p>
+          <h2>{t("Terminal")}</h2>
+          <p class="sub">{t("The shell applies to new terminals; font and scrollback change open ones too.")}</p>
           <div class="sr2">
             <div>
-              <div class="l">Shell</div>
-              <div class="d">Detected on this computer. Automatic picks PowerShell 7 when it is installed, else Windows PowerShell; zsh or bash on macOS and Linux.</div>
+              <div class="l">{t("Shell")}</div>
+              <div class="d">{t("Detected on this computer. Automatic picks PowerShell 7 when it is installed, else Windows PowerShell; zsh or bash on macOS and Linux.")}</div>
             </div>
-            <select
-              class="sin"
-              aria-label="shell"
+            <Select
+              aria-label={t("shell")}
               value={app.settings().terminal.shell ?? ""}
-              onChange={(e) => app.actions.setTerminal({ shell: e.currentTarget.value || null })}
-            >
-              <option value="">automatic{app.terms.shells()[0] ? ` (${app.terms.shells()[0].name})` : ""}</option>
-              <For each={app.terms.shells()}>{(s) => <option value={s.id}>{s.name}</option>}</For>
-            </select>
+              onChange={(v) => app.actions.setTerminal({ shell: v || null })}
+              options={[
+                { value: "", label: app.terms.shells()[0] ? t("automatic ({shell})", { shell: app.terms.shells()[0].name }) : t("automatic") },
+                ...app.terms.shells().map((s) => ({ value: s.id, label: s.name })),
+              ]}
+            />
           </div>
           <div class="sr2">
             <div>
-              <div class="l">Font family</div>
+              <div class="l">{t("Font family")}</div>
               <div class="d">
-                Tried first, then Geist Mono, then installed Nerd and Powerline fonts (Caskaydia, JetBrains Mono, Meslo, FiraCode…) for prompt icons. A comma list works too. Leave empty for the default.
+                {t("Tried first, then Geist Mono, then installed Nerd and Powerline fonts (Caskaydia, JetBrains Mono, Meslo, FiraCode…) for prompt icons. A comma list works too. Leave empty for the default.")}
               </div>
             </div>
             <input
               class="sin"
               type="text"
-              aria-label="terminal font family"
+              aria-label={t("terminal font family")}
               placeholder="Geist Mono"
               spellcheck={false}
               value={app.settings().terminal.fontFamily}
@@ -276,47 +312,31 @@ export function SettingsPanel(props: { app: AppState }): JSX.Element {
           </div>
           <div class="sr2">
             <div>
-              <div class="l">Scrollback</div>
+              <div class="l">{t("Scrollback")}</div>
               <div class="d">
-                Lines each terminal keeps above the screen, {SCROLLBACK.min.toLocaleString("en")} to {SCROLLBACK.max.toLocaleString("en")}.
+                {t("Lines each terminal keeps above the screen, {min} to {max}.", { min: fmtNumber(SCROLLBACK.min), max: fmtNumber(SCROLLBACK.max) })}
               </div>
             </div>
-            <input
-              class="sin num"
-              type="number"
-              aria-label="scrollback lines"
+            <Stepper
+              label={t("scrollback lines")}
+              less={t("fewer lines")}
+              more={t("more lines")}
               min={SCROLLBACK.min}
               max={SCROLLBACK.max}
               step={500}
+              fallback={SCROLLBACK.default}
               value={app.settings().terminal.scrollback}
-              onChange={(e) => {
-                const n = Math.round(Number(e.currentTarget.value));
-                const v = Number.isFinite(n) ? Math.min(SCROLLBACK.max, Math.max(SCROLLBACK.min, n)) : SCROLLBACK.default;
-                e.currentTarget.value = String(v);
-                app.actions.setTerminal({ scrollback: v });
-              }}
+              onChange={(v) => app.actions.setTerminal({ scrollback: v })}
             />
           </div>
         </Show>
         <Show when={section() === "keys"}>
-          <h2>Keyboard shortcuts</h2>
-          <p class="sub">On macOS, ctrl means ⌘. Changing shortcuts comes in a later milestone.</p>
-          <div class="tbl">
-            <For each={app.keys.list()}>
-              {([combo, id]) => (
-                <div class="tr2">
-                  <span class="a1">{app.commands.get(id)?.title ?? id}</span>
-                  <span>
-                    <kbd>{displayCombo(combo)}</kbd>
-                  </span>
-                </div>
-              )}
-            </For>
-          </div>
+          <h2>{t("Keyboard shortcuts")}</h2>
+          <KeysSettings app={app} />
         </Show>
       </div>
       <button ref={done} class="btn setclose" onClick={app.actions.closeSettings}>
-        done
+        {t("done")}
       </button>
     </div>
   );

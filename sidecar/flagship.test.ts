@@ -1,7 +1,6 @@
-// The flagship flow, headless: "add rate limiting to login" on a fresh copy of
-// the nova-api fixture, through the real native loop and real tools. The
-// scripted model stands in for the model; everything else is real, including
-// the file edits and `cargo test`.
+// The flagship flow, headless: "add rate limiting to login" on a fresh nova-api
+// copy, through the real native loop and tools. Only the model is scripted; the
+// file edits and `cargo test` are real.
 
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";

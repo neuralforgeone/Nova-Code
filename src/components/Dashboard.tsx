@@ -1,7 +1,8 @@
-// Dashboard v1: everything that needs you, across all projects, from the
-// real session list (mockup: renderDash).
+// Dashboard: everything that needs you, across all projects, from the real
+// session list.
 
 import { For, Show, createMemo, onCleanup, onMount, type JSX } from "solid-js";
+import { fmtNumber, t, tn } from "../lib/i18n";
 import { folderName as basename } from "../lib/paths";
 import { ago, type SessionMeta, changesText } from "../lib/sessions";
 import type { AppState } from "../state";
@@ -11,7 +12,8 @@ export function Dashboard(props: { app: AppState }): JSX.Element {
   const s = app.sessions;
   let done!: HTMLButtonElement;
   const live = createMemo(() => s.list().filter((m) => !m.archived && !m.runOf));
-  const need = () => live().filter((m) => s.state(m) === "waiting");
+  // What the user has to act on: each waiting run of a multi-run, not its parent too (same count as the footer).
+  const need = () => app.waitingOn().filter((m) => !m.archived);
   const work = () => live().filter((m) => s.state(m) === "working");
   const interrupted = () => live().filter((m) => m.last === "interrupted" && s.state(m) !== "working" && s.state(m) !== "waiting");
   const failed = () => live().filter((m) => s.state(m) === "failed");
@@ -56,7 +58,7 @@ export function Dashboard(props: { app: AppState }): JSX.Element {
         <Show when={p.m.changes.added || p.m.changes.removed}>
           <span class="da">+{p.m.changes.added}</span> <span class="dr">−{p.m.changes.removed}</span>
           <Show when={changesText(p.m.changes).uncommitted}>
-            <span class="unc"> · {changesText(p.m.changes).uncommitted} uncommitted</span>
+            <span class="unc"> · {t("{n} uncommitted", { n: changesText(p.m.changes).uncommitted })}</span>
           </Show>
         </Show>
       </span>
@@ -64,75 +66,79 @@ export function Dashboard(props: { app: AppState }): JSX.Element {
         <Show when={p.m.last === "interrupted"}>
           <button
             class="btn pri"
-            title="Pick the interrupted run back up"
+            data-tip={t("Pick the interrupted run back up")}
             onClick={async () => {
               await openS(p.m);
               await s.chatFor(p.m.id).continueRun();
             }}
           >
-            continue
+            {t("continue")}
           </button>
         </Show>
         <button class="btn" onClick={() => void openS(p.m)}>
-          open
+          {t("open")}
         </button>
       </span>
     </div>
   );
 
   return (
-    <div class="set dash" role="dialog" aria-label="dashboard">
+    <div class="set dash" role="dialog" aria-label={t("dashboard")}>
       <div class="setbody" style={{ "grid-column": "1/-1" }}>
-        <h2>Dashboard</h2>
+        <h2>{t("Dashboard")}</h2>
         <p class="sub">
-          Everything that needs you, across {projects()} project{projects() === 1 ? "" : "s"}.
+          {tn(projects(), "Everything that needs you, across {n} project.", "Everything that needs you, across {n} projects.")}
         </p>
         <div class="dgrid">
           <div class="dcard">
-            <div class="big">{need().length}</div>
-            <div class="lab">waiting on you</div>
+            <div class="big">{fmtNumber(need().length)}</div>
+            <div class="lab">{t("waiting on you")}</div>
           </div>
           <div class="dcard">
-            <div class="big">{work().length}</div>
-            <div class="lab">working now</div>
+            <div class="big">{fmtNumber(work().length)}</div>
+            <div class="lab">{t("working now")}</div>
           </div>
           <div class="dcard">
-            <div class="big">{today().length}</div>
-            <div class="lab">sessions active today</div>
+            <div class="big">{fmtNumber(today().length)}</div>
+            <div class="lab">{t("sessions active today")}</div>
           </div>
           <div class="dcard">
-            <div class="big">{lines()}</div>
-            <div class="lab">lines changed today · {tokens() >= 1000 ? `${(tokens() / 1000).toFixed(1)}k` : tokens()} output tokens</div>
+            <div class="big">{fmtNumber(lines())}</div>
+            <div class="lab">
+              {t("lines changed today · {tokens} output tokens", {
+                tokens: tokens() >= 1000 ? `${fmtNumber(tokens() / 1000, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}k` : tokens(),
+              })}
+            </div>
           </div>
         </div>
         <div class="dsec">
-          <h3>Needs you</h3>
-          <For each={need()} fallback={<div class="drow"><span /><span class="dd2">Nothing is waiting on you.</span></div>}>
+          <h3>{t("Needs you")}</h3>
+          <For each={need()} fallback={<div class="drow"><span /><span class="dd2">{t("Nothing is waiting on you.")}</span></div>}>
             {(m) => <Row m={m} cls="waiting" />}
           </For>
         </div>
         <div class="dsec">
-          <h3>Working</h3>
-          <For each={work()} fallback={<div class="drow"><span /><span class="dd2">No session is running.</span></div>}>
+          <h3>{t("Working")}</h3>
+          <For each={work()} fallback={<div class="drow"><span /><span class="dd2">{t("No session is running.")}</span></div>}>
             {(m) => <Row m={m} cls="working" />}
           </For>
         </div>
         <Show when={interrupted().length || failed().length}>
           <div class="dsec">
-            <h3>Stopped</h3>
+            <h3>{t("Stopped")}</h3>
             <For each={[...interrupted(), ...failed()]}>{(m) => <Row m={m} cls={s.state(m) === "failed" ? "failed" : "idle"} />}</For>
           </div>
         </Show>
         <div class="dsec">
-          <h3>Recently finished</h3>
-          <For each={finished()} fallback={<div class="drow"><span /><span class="dd2">Nothing finished yet.</span></div>}>
+          <h3>{t("Recently finished")}</h3>
+          <For each={finished()} fallback={<div class="drow"><span /><span class="dd2">{t("Nothing finished yet.")}</span></div>}>
             {(m) => <Row m={m} cls="done" />}
           </For>
         </div>
-        <p class="sub dnote">Costs arrive with usage tracking in a later milestone; token counts come from the providers. Updated {ago(Date.now())}.</p>
+        <p class="sub dnote">{t("Token counts come from the providers; NovaCode shows no prices. Updated {when}.", { when: ago(Date.now()) })}</p>
       </div>
       <button ref={done} class="btn setclose" onClick={() => app.setDashOpen(false)}>
-        done
+        {t("done")}
       </button>
     </div>
   );

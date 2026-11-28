@@ -1,15 +1,15 @@
-// Custom title bar (decorations are off). Left to right: wordmark and project
-// switcher, centered search, the three panel toggles, a separator, then the
-// window controls. Empty stretches carry data-tauri-drag-region so the window
-// drags from them; Tauri only drags from the element that has the attribute.
+// Custom title bar (decorations are off). Empty stretches carry data-tauri-drag-region
+// so the window drags from them; Tauri only drags from the element that has the attribute.
 
-import { For, Show, createSignal, onCleanup, type JSX } from "solid-js";
+import { For, Show, createResource, createSignal, onCleanup, type JSX } from "solid-js";
 import { displayCombo } from "../lib/keybindings";
 import { folderName } from "../lib/paths";
 import { windowControls } from "../lib/platform";
+import { t } from "../lib/i18n";
 import type { AppState } from "../state";
 import { folderName as basename } from "../lib/paths";
 import { Icon } from "./Icon";
+import { missingPaths } from "../lib/recent";
 
 /** "C:\Users\me\code\nova-api" → "…\code\nova-api": enough to tell two same-named folders apart. */
 function shortPath(p: string): string {
@@ -22,6 +22,8 @@ export function TitleBar(props: { app: AppState }): JSX.Element {
   const app = props.app;
   const l = () => app.layout();
   const [projOpen, setProjOpen] = createSignal(false);
+  // Checked when the project menu opens: a deleted folder shows as missing, with "remove".
+  const [missing] = createResource(() => (projOpen() ? app.settings().recentProjects : null), missingPaths);
   let projBtn!: HTMLButtonElement;
   const hint = (id: string) => {
     const c = app.keys.comboFor(id);
@@ -49,8 +51,28 @@ export function TitleBar(props: { app: AppState }): JSX.Element {
     return r ? { left: `${r.left}px`, top: `${r.bottom + 6}px` } : {};
   };
 
+  // Double-click on an empty stretch maximizes or restores (Windows convention).
+  // Tauri's drag handler starts a window drag on the first press, and the system
+  // then loses the click count, so the second press is counted here. This runs on
+  // the bar, before Tauri's document handler; buttons never carry the attribute.
+  // The state at the first press decides, so a second toggle from elsewhere cannot undo it.
+  let lastDown = { t: 0, x: 0, y: 0, max: false };
+  const onBarDown = (e: MouseEvent) => {
+    if (e.button !== 0 || !(e.target as HTMLElement).hasAttribute?.("data-tauri-drag-region")) return;
+    const now = performance.now();
+    if (now - lastDown.t < 500 && Math.abs(e.clientX - lastDown.x) < 6 && Math.abs(e.clientY - lastDown.y) < 6) {
+      const wasMax = lastDown.max;
+      lastDown = { t: 0, x: 0, y: 0, max: false };
+      e.preventDefault();
+      e.stopPropagation();
+      void windowControls.setMaximized(!wasMax);
+      return;
+    }
+    lastDown = { t: now, x: e.clientX, y: e.clientY, max: app.maximized() };
+  };
+
   return (
-    <header class="bar" data-tauri-drag-region>
+    <header class="bar" data-tauri-drag-region ref={(el) => el.addEventListener("mousedown", onBarDown)}>
       <div class="side" data-tauri-drag-region>
         <span class="word" data-tauri-drag-region>
           novacode
@@ -58,38 +80,39 @@ export function TitleBar(props: { app: AppState }): JSX.Element {
         <button
           ref={projBtn}
           class="proj"
-          aria-label="switch project"
           aria-haspopup="menu"
           aria-expanded={projOpen()}
           onClick={() => setProjOpen(!projOpen())}
         >
-          <span class="pn">{app.projectRoot() ? basename(app.projectRoot()!) : "no project"}</span>
+          <span class="pn">{app.projectRoot() ? basename(app.projectRoot()!) : t("no project")}</span>
           <Show when={app.ws.branch()}>
             <span class="br">{app.ws.branch()}</span>
           </Show>
           <span aria-hidden="true">▾</span>
         </button>
         <Show when={projOpen()}>
-          <div class="pop menu projpop" role="menu" aria-label="projects" style={projPos()}>
+          <div class="pop menu projpop" role="menu" aria-label={t("projects")} style={projPos()}>
             <Show when={app.settings().recentProjects.length}>
-              <div class="h">recent</div>
+              <div class="h">{t("recent")}</div>
               <For each={app.settings().recentProjects}>
                 {(p) => (
                   <div class="rrow">
                     <button
                       class="it2"
+                      classList={{ gone: !!missing()?.has(p) }}
                       role="menuitem"
-                      title={p}
+                      data-tip={p}
                       aria-current={app.projectRoot() === p}
+                      disabled={!!missing()?.has(p)}
                       onClick={() => {
                         setProjOpen(false);
                         if (app.projectRoot() !== p) void app.actions.openProjectPath(p);
                       }}
                     >
                       <span class="rn">{folderName(p)}</span>
-                      <span class="k rp">{app.projectRoot() === p ? "open" : shortPath(p)}</span>
+                      <span class="k rp">{missing()?.has(p) ? t("missing") : app.projectRoot() === p ? t("open") : shortPath(p)}</span>
                     </button>
-                    <button class="rx" aria-label={`remove ${folderName(p)} from recent`} title="remove from recent" onClick={() => app.actions.forgetRecent(p)}>
+                    <button class="rx" aria-label={t("remove {name} from recent", { name: folderName(p) })} data-tip={t("remove from recent")} onClick={() => app.actions.forgetRecent(p)}>
                       <Icon name="close" size={12} />
                     </button>
                   </div>
@@ -105,7 +128,7 @@ export function TitleBar(props: { app: AppState }): JSX.Element {
                 void app.actions.openFolder();
               }}
             >
-              Open folder…<span class="k">{displayCombo(app.keys.comboFor("project.open") ?? "")}</span>
+              {t("Open folder…")}<span class="k">{displayCombo(app.keys.comboFor("project.open") ?? "")}</span>
             </button>
             <Show when={app.ws.project()}>
               <button
@@ -116,54 +139,54 @@ export function TitleBar(props: { app: AppState }): JSX.Element {
                   void app.actions.closeProject();
                 }}
               >
-                Close project
+                {t("Close project")}
               </button>
             </Show>
             <button class="it2" role="menuitem" disabled>
-              Clone from GitHub…<span class="k">arrives later</span>
+              {t("Clone from GitHub…")}<span class="k">{t("arrives later")}</span>
             </button>
           </div>
         </Show>
       </div>
-      <button class="cmdc" onClick={app.actions.openPalette} aria-label="search commands">
+      <button class="cmdc" onClick={app.actions.openPalette}>
         <Icon name="search" size={14} />
-        <span>Search commands</span>
+        <span>{t("Search commands")}</span>
         <kbd>{displayCombo(app.keys.comboFor("palette.open") ?? "ctrl+k")}</kbd>
       </button>
       <div class="side end" data-tauri-drag-region>
-        <div class="win view" role="group" aria-label="view">
+        <div class="win view" role="group" aria-label={t("view")}>
           <button
-            aria-label="toggle sidebar"
-            title={`sessions and explorer${hint("view.toggleSidebar")}`}
+            aria-label={t("toggle sidebar")}
+            data-tip={`${t("sessions and explorer")}${hint("view.toggleSidebar")}`}
             aria-pressed={l().sidebarOpen}
             onClick={() => app.actions.toggle("sidebar")}
           >
             <Icon name="pleft" />
           </button>
           <button
-            aria-label="toggle bottom panel"
-            title={`terminal panel${hint("view.toggleBottom")}`}
+            aria-label={t("toggle bottom panel")}
+            data-tip={`${t("terminal panel")}${hint("view.toggleBottom")}`}
             aria-pressed={l().bottomOpen}
             onClick={() => app.actions.toggle("bottom")}
           >
             <Icon name="pbottom" />
           </button>
-          <button aria-label="toggle chat" title="chat" aria-pressed={l().chatOpen} onClick={() => app.actions.toggle("chat")}>
+          <button aria-label={t("toggle chat")} data-tip={t("chat")} aria-pressed={l().chatOpen} onClick={() => app.actions.toggle("chat")}>
             <Icon name="pright" />
           </button>
         </div>
-        <div class="win" role="group" aria-label="window">
-          <button aria-label="minimize" title="minimize" onClick={() => void windowControls.minimize()}>
+        <div class="win" role="group" aria-label={t("window")}>
+          <button aria-label={t("minimize")} data-tip={t("minimize")} onClick={() => void windowControls.minimize()}>
             <Icon name="min" size={14} />
           </button>
           <button
-            aria-label={app.maximized() ? "restore" : "maximize"}
-            title={app.maximized() ? "restore" : "maximize"}
+            aria-label={app.maximized() ? t("restore") : t("maximize")}
+            data-tip={app.maximized() ? t("restore") : t("maximize")}
             onClick={() => void windowControls.toggleMaximize()}
           >
             <Icon name={app.maximized() ? "restore" : "max"} size={14} />
           </button>
-          <button class="close" aria-label="close" title="close" onClick={() => void windowControls.close()}>
+          <button class="close" aria-label={t("close")} data-tip={t("close")} onClick={() => void windowControls.close()}>
             <Icon name="close" size={14} />
           </button>
         </div>

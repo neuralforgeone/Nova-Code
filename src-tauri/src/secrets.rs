@@ -1,9 +1,6 @@
-//! API keys live only in the OS keychain (Windows Credential Manager, macOS
-//! Keychain, the Secret Service on Linux) through the `keyring` crate.
-//!
-//! The UI can store, check and delete a key, but never read one back: keys
-//! leave the keychain only inside commands the core writes to the agent
-//! sidecar's stdin (see `agent.rs`).
+//! API keys live only in the OS keychain (`keyring` crate). The UI can store, check
+//! and delete a key but never read one back: keys leave the keychain only in commands
+//! the core writes to the sidecar's stdin (see `agent.rs`).
 
 #[cfg(test)]
 use std::collections::HashMap;
@@ -36,6 +33,11 @@ pub fn env_account(env: &str, name: &str) -> Result<String, String> {
     } else {
         Err(format!("not a secret variable: {env:?} / {name:?}"))
     }
+}
+
+/// A well-formed NovaCode account (provider:*, env:*:*, github:*); the data wipe removes only these.
+pub fn is_novacode_account(account: &str) -> bool {
+    check(account).is_ok()
 }
 
 /// Only account names this module makes reach the keychain.

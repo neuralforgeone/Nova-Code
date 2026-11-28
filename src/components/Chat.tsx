@@ -2,8 +2,9 @@
 // environment bar (new sessions) and the composer, for the current session.
 // The agent itself runs in the sidecar (src/lib/chat.ts).
 
-import { For, Show, createEffect, createSignal, on, onCleanup, onMount, type JSX } from "solid-js";
-import { RunsPanel } from "./Runs";
+import { For, Show, createEffect, createSignal, on, onCleanup, onMount, type JSX, lazy } from "solid-js";
+// The compare view loads when a multi-run first shows.
+const RunsPanel = lazy(() => import("./Runs").then((m) => ({ default: m.RunsPanel })));
 import { isRetired, prLine } from "../lib/sessions";
 import type { Chat as ChatStore } from "../lib/chat";
 import { ENV_TYPES } from "../lib/envcfg";
@@ -12,7 +13,12 @@ import type { AppState } from "../state";
 import { Composer } from "./chat/Composer";
 import { StatusLine } from "./chat/StatusLine";
 import { Thread } from "./chat/Thread";
+import { FindBar, type FindApi } from "./chat/FindBar";
 import { Icon } from "./Icon";
+import { fill } from "./chat/Thread";
+import { titleText } from "../lib/sessions";
+import { t } from "../lib/i18n";
+import { displayCombo } from "../lib/keybindings";
 
 export function Chat(props: { app: AppState }): JSX.Element {
   const app = props.app;
@@ -23,12 +29,12 @@ export function Chat(props: { app: AppState }): JSX.Element {
       fallback={
         <div class="chatcol">
           <div class="empty">
-            <b>{app.projectRoot() ? "No session" : "No project open"}</b>
-            {app.projectRoot() ? "Start a session with New session (ctrl n)." : "Open a folder to start a session."}
+            <b>{app.projectRoot() ? t("No session") : t("No project open")}</b>
+            {app.projectRoot() ? (app.keys.comboFor("session.new") ? t("Start a session with New session ({keys}).", { keys: displayCombo(app.keys.comboFor("session.new")!) }) : t("Start a session with New session.")) : t("Open a folder to start a session.")}
             <Show when={app.projectRoot()}>
               <div style={{ "margin-top": "10px" }}>
                 <button class="btn pri" onClick={() => void app.sessions.newSession()}>
-                  new session
+                  {t("new session")}
                 </button>
               </div>
             </Show>
@@ -59,12 +65,41 @@ function ChatView(props: { app: AppState; chat: ChatStore }): JSX.Element {
     const t = thread();
     if (t) stick = t.scrollHeight - t.scrollTop - t.clientHeight < 80;
   };
+  // A card that waits on the user (approval, question, site) is always brought fully
+  // into view, even when the user had scrolled up, and kept there while the thread
+  // shrinks (the wait line appearing, the window narrowing).
+  let shown: Element | null = null;
+  const reveal = (force: boolean) => {
+    const t = thread();
+    // Only cards still waiting: an answered question or decided site stays in the thread,
+    // and jumping back to it when the run ends would leave the user far from the reply.
+    const cards = t?.querySelectorAll("[data-wait]");
+    const card = cards && cards.length ? cards[cards.length - 1] : null;
+    if (!t || !card) return (shown = null), false;
+    if (!force && card === shown && !stick) return true;
+    shown = card;
+    const tr = t.getBoundingClientRect();
+    const cr = card.getBoundingClientRect();
+    const pad = 8;
+    // Taller than the view: show its top (the question); otherwise its bottom (the buttons).
+    if (cr.height > tr.height - pad * 2) t.scrollTop += cr.top - tr.top - pad;
+    else if (cr.bottom > tr.bottom - pad) t.scrollTop += cr.bottom - tr.bottom + pad;
+    else if (cr.top < tr.top) t.scrollTop += cr.top - tr.top - pad;
+    stick = t.scrollHeight - t.scrollTop - t.clientHeight < 80;
+    return true;
+  };
   createEffect(
     on(
       () => chat.thread().items,
       () => {
-        const t = thread();
-        if (t && stick) requestAnimationFrame(() => (t.scrollTop = t.scrollHeight));
+        requestAnimationFrame(() => {
+          const t = thread();
+          if (!t) return;
+          const card = t.querySelectorAll("[data-wait]");
+          const last = card.length ? card[card.length - 1] : null;
+          if (last && last !== shown) return void reveal(true);
+          if (stick) t.scrollTop = t.scrollHeight;
+        });
       },
     ),
   );
@@ -83,14 +118,54 @@ function ChatView(props: { app: AppState; chat: ChatStore }): JSX.Element {
     requestAnimationFrame(() => {
       const t = thread();
       if (t) t.scrollTop = t.scrollHeight;
+      reveal(true);
     });
+    const t = thread();
+    if (t) {
+      // The thread shrinks when the wait line shows or the window narrows: keep a waiting card visible.
+      const ro = new ResizeObserver(() => {
+        if (shown && shown.isConnected && shown.hasAttribute("data-wait")) reveal(true);
+      });
+      ro.observe(t);
+      onCleanup(() => ro.disconnect());
+    }
   });
   onCleanup(() => document.removeEventListener("keydown", onKey));
+
+  // Find in this conversation: ctrl f while the chat has focus.
+  // A click on the thread leaves focus on the page, so the last click counts too.
+  // The editor keeps its own ctrl f (CodeMirror search), Find in Files is ctrl shift f.
+  const [finding, setFinding] = createSignal(false);
+  let findApi: FindApi | undefined;
+  let lastIn = false;
+  const onDownAny = (e: PointerEvent) => void (lastIn = !!host?.contains(e.target as Node));
+  const onFindKey = (e: KeyboardEvent) => {
+    if (e.defaultPrevented || !(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || e.key.toLowerCase() !== "f") return;
+    const a = document.activeElement;
+    const inChat = a && a !== document.body ? host.contains(a) : lastIn;
+    if (!inChat || (e.target as HTMLElement)?.closest?.(".cm-editor, .xterm, [role=dialog]")) return;
+    e.preventDefault();
+    if (finding()) findApi?.focus();
+    else setFinding(true);
+  };
+  const closeFind = () => {
+    setFinding(false);
+    (host?.querySelector("#q") as HTMLElement | null)?.focus();
+  };
+  onMount(() => {
+    document.addEventListener("keydown", onFindKey);
+    document.addEventListener("pointerdown", onDownAny, true);
+  });
+  onCleanup(() => {
+    document.removeEventListener("keydown", onFindKey);
+    document.removeEventListener("pointerdown", onDownAny, true);
+  });
 
   const cur = () => chat.current();
   const fresh = () => !chat.thread().items.some((i) => i.k === "user") && !meta()?.multi;
   const eff = () => app.sessions.effectiveAgent(chat.sid);
   const role = () => (meta() ? app.sessions.roleOf(meta()!) : null);
+  const roleLabel = () => { const r = role(); return r ? (r.builtin ? t(r.name) : r.name) : t("Build"); };
   /** A multi-run waiting for a pick shows the compare view instead of a thread. */
   const comparing = () => !!meta()?.multi && !meta()!.multi!.picked;
   const parent = () => (meta()?.runOf ? app.sessions.meta(meta()!.runOf!) : undefined);
@@ -98,54 +173,52 @@ function ChatView(props: { app: AppState; chat: ChatStore }): JSX.Element {
     <div class="chatcol" ref={host}>
       <div class="sky">
         <div class="chath">
-          <button class="ib" aria-label="pop out as mini chat" title="pop out as mini chat" onClick={() => void app.openMini()}>
+          <button class="ib" aria-label={t("pop out as mini chat")} data-tip={t("pop out as mini chat")} onClick={() => void app.openMini()}>
             <Icon name="popout" />
           </button>
           <button
             class="ib"
-            aria-label="expand chat"
+            aria-label={t("expand chat")}
             aria-pressed={app.chatFocus()}
-            title={app.chatFocus() ? "back to the editor" : "expand chat"}
+            data-tip={app.chatFocus() ? t("back to the editor") : t("expand chat")}
             onClick={() => app.setChatFocus(!app.chatFocus())}
           >
             <Icon name="expand" />
           </button>
         </div>
         <div class="skytext">
-          <h1>{meta()?.title ?? "New session"}</h1>
+          <h1>{titleText(meta()?.title)}</h1>
           <Show when={chat.goal()}>
             {(g) => (
-              <div class="goalbar" role="status" aria-label="session goal">
-                <b>{g().state === "met" ? "goal met" : g().state === "limit" ? "goal · stopped at the limit" : g().state === "stopped" ? "goal · paused" : "goal"}</b>
-                <span title={g().text}>{g().text}</span>
-                <b>
-                  turn {Math.min(g().turns + (g().state === "active" && chat.thread().running ? 1 : 0), g().limit)} of {g().limit}
-                </b>
+              <div class="goalbar" role="status" aria-label={t("session goal")}>
+                <b>{t(g().state === "met" ? "goal met" : g().state === "limit" ? "goal · stopped at the limit" : g().state === "stopped" ? "goal · paused" : "goal")}</b>
+                <span data-tip={g().text}>{g().text}</span>
+                <b>{t("turn {turn} of {limit}", { turn: String(Math.min(g().turns + (g().state === "active" && chat.thread().running ? 1 : 0), g().limit)), limit: String(g().limit) })}</b>
               </div>
             )}
           </Show>
           <Show when={parent()}>
             {(p) => (
               <div class="goalbar" role="status">
-                <b>{meta()!.fusion ? "fusion run" : `run r${meta()!.runNo}`}</b>
-                <span>of “{p().title}”</span>
+                <b>{meta()!.fusion ? t("fusion run") : t("run r{run}", { run: String(meta()!.runNo) })}</b>
+                <span>{t("of “{title}”", { title: titleText(p().title) })}</span>
                 <button class="lnk2" onClick={() => void app.sessions.open(p().id)}>
-                  back to compare
+                  {t("back to compare")}
                 </button>
               </div>
             )}
           </Show>
           <Show when={meta()?.tag === "scheduled"}>
             <div class="goalbar" role="status">
-              <b>scheduled</b>
-              <span>started by a scheduled task</span>
+              <b>{t("scheduled")}</b>
+              <span>{t("started by a scheduled task")}</span>
             </div>
           </Show>
           {/* One row that truncates: model, effort, approvals, environment, branch. */}
           <div class="meta one">
             <Show when={meta()?.pr}>
               {(p) => (
-                <span class="prm" classList={{ bad: p().failing > 0 && p().state === "open" }} title={prLine(p())}>
+                <span class="prm" classList={{ bad: p().failing > 0 && p().state === "open" }} data-tip={prLine(p())}>
                   <b>{prLine(p())}</b>
                 </span>
               )}
@@ -154,47 +227,40 @@ function ChatView(props: { app: AppState; chat: ChatStore }): JSX.Element {
               when={cur()}
               fallback={
                 <span>
-                  agent <b>not connected</b> ·{" "}
+                  {fill(t("agent {state}"), { state: <b>{t("not connected")}</b> })} ·{" "}
                   <button class="lnk2" onClick={() => app.actions.openSettings("providers")}>
-                    add a provider
+                    {t("add a provider")}
                   </button>
                 </span>
               }
             >
               {(c) => (
                 <>
-                  <span title={`model ${c().model.name}`}>
-                    model <b>{c().model.name}</b>
-                  </span>
-                  <span title={`agent role ${role()?.name ?? "Build"}`}>
-                    agent <b>{role()?.name ?? "Build"}</b>
-                  </span>
-                  <span title={`effort ${eff().effort}`}>
-                    effort <b>{eff().effort}</b>
-                  </span>
-                  <span title={`approvals ${eff().approvals}`}>
-                    approvals <b>{eff().approvals}</b>
-                  </span>
+                  <span data-tip={t("model {v}", { v: c().model.name })}>{fill(t("model {v}"), { v: <b>{c().model.name}</b> })}</span>
+                  <span data-tip={t("agent role {v}", { v: roleLabel() })}>{fill(t("agent {v}"), { v: <b>{roleLabel()}</b> })}</span>
+                  <span data-tip={t("effort {v}", { v: t(eff().effort) })}>{fill(t("effort {v}"), { v: <b>{t(eff().effort)}</b> })}</span>
+                  <span data-tip={t("approvals {v}", { v: t(eff().approvals) })}>{fill(t("approvals {v}"), { v: <b>{t(eff().approvals)}</b> })}</span>
                 </>
               )}
             </Show>
             <Show when={meta()}>
               {(m) => {
+                // Lowercased before t(): Turkish casing (i/İ) must come from the dictionary.
                 const label = () => {
-                  const t = ENV_TYPES[m().envType][0].toLowerCase();
-                  return m().envName === ENV_TYPES[m().envType][0] ? t : `${t} ${m().envName}`;
+                  const type = t(ENV_TYPES[m().envType][0].toLowerCase());
+                  return m().envName === ENV_TYPES[m().envType][0] ? type : `${type} ${m().envName}`;
                 };
                 return (
-                  <span class="shr" title={`runs in ${label()}`}>
-                    runs in <b>{label()}</b>
+                  <span class="shr" data-tip={t("runs in {v}", { v: label() })}>
+                    {fill(t("runs in {v}"), { v: <b>{label()}</b> })}
                   </span>
                 );
               }}
             </Show>
             <Show when={meta()?.branch ?? app.ws.branch()}>
               {(b) => (
-                <span class="shr" title={`branch ${b()}`}>
-                  branch <b>{b()}</b>
+                <span class="shr" data-tip={t("branch {v}", { v: b() })}>
+                  {fill(t("branch {v}"), { v: <b>{b()}</b> })}
                 </span>
               )}
             </Show>
@@ -205,6 +271,9 @@ function ChatView(props: { app: AppState; chat: ChatStore }): JSX.Element {
         <RunsPanel app={app} parentId={chat.sid} />
       </Show>
       <Show when={!comparing()}>
+      <Show when={finding()}>
+        <FindBar root={thread} watch={() => chat.thread().items} onClose={closeFind} api={(a) => (findApi = a)} />
+      </Show>
       <Thread
         chat={chat}
         jump={jump}
@@ -222,14 +291,12 @@ function ChatView(props: { app: AppState; chat: ChatStore }): JSX.Element {
       >
         <Show when={comparing() || meta()?.runOf}>
           <div class="retired" role="status">
-            <span>{comparing() ? "Compare the runs, then keep one to continue in this session." : "A run takes no messages of its own. Keep it from the compare view to continue with it."}</span>
+            <span>{comparing() ? t("Compare the runs, then keep one to continue in this session.") : t("A run takes no messages of its own. Keep it from the compare view to continue with it.")}</span>
           </div>
         </Show>
         <Show when={isRetired(meta())}>
         <div class="retired" role="status">
-          <span>
-            Merged #{meta()!.pr!.number}. Its worktree was removed.
-          </span>
+          <span>{t("Merged #{pr}. Its worktree was removed.", { pr: String(meta()!.pr!.number) })}</span>
           <button
             class="btn pri"
             onClick={async () => {
@@ -237,7 +304,7 @@ function ChatView(props: { app: AppState; chat: ChatStore }): JSX.Element {
               if (s && meta()?.base && s.base !== meta()!.base) app.sessions.setBase(s.id, meta()!.base!);
             }}
           >
-            new session from {meta()?.base ?? "main"}
+            {t("new session from {base}", { base: meta()?.base ?? "main" })}
           </button>
         </div>
         </Show>
@@ -276,24 +343,24 @@ function EnvBar(props: { app: AppState; meta: SessionMeta }): JSX.Element {
   onCleanup(() => document.removeEventListener("mousedown", close, true));
   return (
     <>
-      <div class="envbar" role="group" aria-label="environment for this session">
-        <span class="k">run in</span>
+      <div class="envbar" role="group" aria-label={t("environment for this session")}>
+        <span class="k">{t("run in")}</span>
         <button type="button" class="csel" ref={envBtn} aria-haspopup="true" aria-expanded={menu() === "env"} onClick={() => setMenu(menu() === "env" ? null : "env")}>
-          <span>{m().envName}</span>
+          <span>{m().envName === ENV_TYPES[m().envType][0] ? t(m().envName) : m().envName}</span>
           <Icon name="chev" size={12} />
         </button>
         <Show when={!local()}>
-          <span class="k">from</span>
+          <span class="k">{t("from")}</span>
           <button type="button" class="csel" ref={baseBtn} aria-haspopup="true" aria-expanded={menu() === "base"} onClick={() => setMenu(menu() === "base" ? null : "base")}>
             <span>{base()}</span>
             <Icon name="chev" size={12} />
           </button>
         </Show>
-        <span class="k envbr">{local() ? (m().envType === "ssh" ? "runs on the SSH host" : "works on your current branch") : "branch named from your first message"}</span>
+        <span class="k envbr">{local() ? (m().envType === "ssh" ? t("runs on the SSH host") : t("works on your current branch")) : t("branch named from your first message")}</span>
       </div>
       <Show when={menu() === "env"}>
-        <div class="pop menu envpop" ref={(el) => requestAnimationFrame(() => place(el, envBtn))} role="menu" aria-label="environment">
-          <div class="h">run this session in</div>
+        <div class="pop menu envpop" ref={(el) => requestAnimationFrame(() => place(el, envBtn))} role="menu" aria-label={t("environment")}>
+          <div class="h">{t("run this session in")}</div>
           <For each={app.settings().environments}>
             {(e) => (
               <button
@@ -306,10 +373,10 @@ function EnvBar(props: { app: AppState; meta: SessionMeta }): JSX.Element {
                 }}
               >
                 <span>
-                  {e.name}
-                  <span class="envtype">{ENV_TYPES[e.type][0]}</span>
+                  {e.name === ENV_TYPES[e.type][0] ? t(e.name) : e.name}
+                  <span class="envtype">{t(ENV_TYPES[e.type][0])}</span>
                 </span>
-                <span class="k">{ENV_TYPES[e.type][1]}</span>
+                <span class="k">{t(ENV_TYPES[e.type][1])}</span>
               </button>
             )}
           </For>
@@ -321,14 +388,14 @@ function EnvBar(props: { app: AppState; meta: SessionMeta }): JSX.Element {
               app.actions.openSettings("envs");
             }}
           >
-            Manage environments…
+            {t("Manage environments…")}
           </button>
         </div>
       </Show>
       <Show when={menu() === "base"}>
-        <div class="pop menu envpop" ref={(el) => requestAnimationFrame(() => place(el, baseBtn))} role="menu" aria-label="base branch">
-          <div class="h">start from</div>
-          <For each={branches()?.branches ?? []} fallback={<div class="h">No branches found.</div>}>
+        <div class="pop menu envpop" ref={(el) => requestAnimationFrame(() => place(el, baseBtn))} role="menu" aria-label={t("base branch")}>
+          <div class="h">{t("start from")}</div>
+          <For each={branches()?.branches ?? []} fallback={<div class="h">{t("No branches found.")}</div>}>
             {(b) => (
               <button
                 class="it2"
@@ -340,7 +407,7 @@ function EnvBar(props: { app: AppState; meta: SessionMeta }): JSX.Element {
                 }}
               >
                 {b}
-                <span class="k">{b === branches()?.default ? "default branch" : b === branches()?.current ? "the project's current branch" : ""}</span>
+                <span class="k">{b === branches()?.default ? t("default branch") : b === branches()?.current ? t("the project's current branch") : ""}</span>
               </button>
             )}
           </For>

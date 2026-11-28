@@ -1,6 +1,7 @@
 // The core's browser and dev-server commands (src-tauri/src/browser.rs, devserver.rs).
 
 import type { BrowserApi } from "./browser";
+import { t } from "./i18n";
 import { inTauri } from "./platform";
 
 async function invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
@@ -35,7 +36,7 @@ export const tauriBrowserApi: BrowserApi = {
 };
 
 const desktopOnly = async (): Promise<never> => {
-  throw new Error("The browser needs the desktop app.");
+  throw new Error(t("The browser needs the desktop app."));
 };
 
 export const browserBrowserApi: BrowserApi = new Proxy({} as BrowserApi, { get: (_t, k) => (k === "testExternal" ? async () => null : desktopOnly) });

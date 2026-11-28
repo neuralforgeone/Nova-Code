@@ -1,16 +1,6 @@
-//! The built-in browser: a child webview ("browser") inside the main window,
-//! with its own profile folder, driven through the DevTools protocol.
-//!
-//! Isolation: the app's capability is granted to the `main` and `mini`
-//! webviews only, and the app has an ACL manifest, so no page loaded here can
-//! call any NovaCode command (see `build.rs` and `capabilities/default.json`).
-//! Navigation to the app's own URLs (the dev server, tauri://, *.tauri.localhost
-//! hosts) is refused here as well.
-//!
-//! The UI composes page actions from DevTools calls (`browser_cdp`); console
-//! messages and page errors stream back on a channel. Windows drives WebView2
-//! through `CallDevToolsProtocolMethod`; macOS and Linux are planned in
-//! docs/BROWSER.md and return an error here.
+//! The built-in browser: a child webview with its own profile, driven over the DevTools
+//! protocol (WebView2 only; other systems return an error, see docs/dev/browser.md). Pages
+//! here cannot call any command (see `build.rs`), and the app's own URLs are refused.
 
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -278,7 +268,6 @@ pub fn on_exit(app: &AppHandle) {
     }
 }
 
-// ── DevTools protocol (WebView2) ─────────────────────────────
 
 #[cfg(windows)]
 async fn cdp(w: &tauri::Webview, method: &str, params: &Value) -> Result<Value, String> {
@@ -314,7 +303,7 @@ async fn cdp(w: &tauri::Webview, method: &str, params: &Value) -> Result<Value, 
 
 #[cfg(not(windows))]
 async fn cdp(_w: &tauri::Webview, _method: &str, _params: &Value) -> Result<Value, String> {
-    Err("Driving the browser is built for Windows first; see docs/BROWSER.md.".into())
+    Err("Driving the browser is built for Windows first; see docs/dev/browser.md.".into())
 }
 
 /// Streams console messages, page errors and loads to the UI.

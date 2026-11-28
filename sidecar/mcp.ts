@@ -1,10 +1,6 @@
-// A small MCP client for NovaCode's own loop and for Settings › MCP's status
-// check: JSON-RPC 2.0 over stdio (one JSON object per line) or over
-// Streamable HTTP (POST, answered with JSON or an event stream). Only what
-// NovaCode needs: initialize, tools/list, tools/call.
-//
-// Secret values (from the OS keychain, filled in by the Rust core) are passed
-// to the server's environment or headers and removed from every error text.
+// A small MCP client (initialize, tools/list, tools/call) for the native loop and
+// Settings › MCP's status check, over stdio or Streamable HTTP. Secret values go to
+// the server's environment or headers and are removed from every error text.
 
 import { spawn, type ChildProcess } from "node:child_process";
 import type { McpServerSpec } from "./protocol.ts";

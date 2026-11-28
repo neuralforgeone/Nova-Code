@@ -1,14 +1,14 @@
-// The Anthropic path: the Claude Agent SDK runs the agent loop and its tools;
-// NovaCode supplies approvals (canUseTool), the project-folder guard (a
-// PreToolUse hook, which also sees calls that need no approval), the key, and
-// an isolated config folder so no other login on this machine is ever used.
+// The Anthropic path: the Claude Agent SDK runs the loop and its tools. NovaCode
+// supplies approvals, the project-folder guard (a PreToolUse hook), the key, and an
+// isolated config folder so no other login on this machine is ever used.
 
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import type { CanUseTool, HookCallback, Options, Query, SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { Interrupted, Waiters, carryIntro, errorKind, fitCarry, newId, withAttachments, type Emit, type Engine } from "./engine.ts";
 import { Policy, type ToolClass } from "./policy.ts";
-import type { Approvals, Attachment, Decision, Effort, StartOptions, StepDetail } from "./protocol.ts";
+import type { Approvals, Attachment, Decision, Effort, ImageRef, StartOptions, StepDetail } from "./protocol.ts";
+import { anthropicContent, imagesOf, readImage, type ImageLoader } from "./images.ts";
 import { SdkMapper } from "./sdkmap.ts";
 import { envVars, makeEnvironment } from "./env.ts";
 import { MEMORY_TOOL, MEMORY_TYPES, memoryFor, memoryPrompt } from "./memory.ts";
@@ -18,10 +18,11 @@ import { diffDetail, projectPath, ToolError } from "./tools.ts";
 import { runHooks } from "./hooks.ts";
 import { SKILL_TOOL, loadSkill } from "./skills.ts";
 import { COMMENT_TOOL, lineOf, powerPrompt } from "./power.ts";
+import { instructionsPrompt } from "./instructions.ts";
 import { commandEnv } from "./session.ts";
 import type { McpServerSpec } from "./protocol.ts";
 
-/** Built-in tools NovaCode allows. Nothing web-facing until the browser milestone. */
+/** Built-in tools NovaCode allows. No web tools: the agent browses only through NovaCode's browser tools. */
 export const SDK_TOOLSET = ["Read", "Edit", "Write", "Glob", "Grep", "Bash", ...(process.platform === "win32" ? ["PowerShell"] : []), "AskUserQuestion", "Agent", "TodoWrite"];
 
 const FILE_FIELDS: Record<string, string> = { Read: "file_path", Edit: "file_path", Write: "file_path", NotebookEdit: "notebook_path", Glob: "path", Grep: "path" };
@@ -55,7 +56,7 @@ const envVarsBase = (): Record<string, string> => Object.fromEntries(Object.entr
  * (unit-tested: this path cannot run without an API key): the built-in tools
  * the role allows, the user's MCP servers, switched-off tools and the prompt.
  */
-export function sdkPlan(o: Pick<StartOptions, "role" | "skills" | "mcp" | "browser" | "memory">, memWrite: boolean) {
+export function sdkPlan(o: Pick<StartOptions, "role" | "skills" | "mcp" | "browser" | "memory" | "instructions">, memWrite: boolean) {
   const r = o.role;
   const tools = SDK_TOOLSET.filter((t) => {
     if (!r) return true;
@@ -76,7 +77,7 @@ export function sdkPlan(o: Pick<StartOptions, "role" | "skills" | "mcp" | "brows
     ...(o.skills?.length ? [`mcp__nova__${SKILL_TOOL.name}`] : []),
     ...(r?.comments ? [`mcp__nova__${COMMENT_TOOL.name}`] : []),
   ];
-  return { tools, browser, servers, disallowed, novaAllowed, prompt: powerPrompt(o) };
+  return { tools, browser, servers, disallowed, novaAllowed, prompt: [powerPrompt(o), instructionsPrompt(o.instructions)].filter(Boolean).join("\n\n") };
 }
 
 /** The guard: a file tool's path must stay in the project folder. */
@@ -93,10 +94,10 @@ export function guardPath(root: string, tool: string, input: Record<string, unkn
   }
 }
 
-/** The environment for the SDK's process: nothing inherited that could log in. */
 /** Replaces the SDK engine's product name in messages shown to the user. */
 export const unbrand = (s: string) => s.replace(/Claude Code/g, "the agent engine");
 
+/** The environment for the SDK's process: nothing inherited that could log in. */
 export function sdkEnv(base: NodeJS.ProcessEnv, key: string, configDir: string): Record<string, string> {
   const env: Record<string, string> = {};
   for (const [k, v] of Object.entries(base)) {
@@ -111,13 +112,19 @@ export function sdkEnv(base: NodeJS.ProcessEnv, key: string, configDir: string):
   return env;
 }
 
+/** The SDK user message for a turn: plain text, or image blocks and the text. */
+export function sdkUserMessage(text: string, images: ImageRef[] = [], load: ImageLoader = readImage): SDKUserMessage {
+  const content = images.length ? anthropicContent(text, images, load) : text;
+  return { type: "user", message: { role: "user", content }, parent_tool_use_id: null, origin: { kind: "human" } } as SDKUserMessage;
+}
+
 /** A queue the SDK reads user messages from (streaming input mode). */
 class Inbox implements AsyncIterable<SDKUserMessage> {
   private items: SDKUserMessage[] = [];
   private wake: (() => void) | null = null;
   private closed = false;
-  push(text: string) {
-    this.items.push({ type: "user", message: { role: "user", content: text }, parent_tool_use_id: null, origin: { kind: "human" } } as SDKUserMessage);
+  push(text: string, images: ImageRef[] = []) {
+    this.items.push(sdkUserMessage(text, images));
     this.wake?.();
   }
   close() {
@@ -154,7 +161,7 @@ export class SdkEngine implements Engine {
     this.o = o;
     // SDK error text names the engine it bundles; NovaCode never shows that name.
     this.emit = (e) => emit(e.t === "error" || e.t === "log" ? { ...e, message: unbrand(e.message) } : e);
-    this.policy = new Policy(o.approvals, o.allow, o.role);
+    this.policy = new Policy(o.approvals, o.allow, o.role, o.commands);
     const r = o.resume as { sdk?: string } | undefined;
     this.session = r?.sdk ?? null;
     if (!this.session && o.carry) this.carry = o.carry;
@@ -184,9 +191,11 @@ export class SdkEngine implements Engine {
     const bad = guardPath(this.o.root, tool, input);
     if (bad) return { ok: false, reason: bad };
     const cls = classOf(tool);
-    const why = this.limit(tool);
+    const why = this.limit(tool, input);
     if (why) return { ok: false, reason: `Refused by NovaCode: ${why}` };
     const cmd = cls === "command" ? String(input.command ?? "") : cls === "mcp" ? tool : undefined;
+    // A dev server already serving this folder is reused without asking.
+    if (tool === "mcp__nova__dev_server_start" && (await this.bridge.call("dev_server_start", { check: true }, signal)).ok) return { ok: true };
     if (!this.policy.needsApproval(cls, cmd)) return { ok: true };
     const id = newId("ap");
     let title = `NovaCode wants to use ${tool}`;
@@ -226,15 +235,21 @@ export class SdkEngine implements Engine {
     return { ok: true };
   }
 
-  /** Role limits and switched-off MCP tools: why this tool call is refused, or null. */
-  limit(tool: string): string | null {
+  /**
+   * Role limits, switched-off MCP tools and never-allowed commands: why this
+   * tool call is refused, or null.
+   */
+  limit(tool: string, input?: Record<string, unknown>): string | null {
     const cls = classOf(tool);
     if (cls === "mcp") {
       const m = /^mcp__(.+?)__(.+)$/.exec(tool);
       const spec = (this.o.mcp ?? []).find((s) => s.id === m?.[1]);
       if (spec && m) this.policy.addMcpTool(tool, spec.id, spec.tools[m[2]] ?? { on: true, approval: "ask" });
     }
-    return this.policy.limit(cls, tool) ?? (tool === "mcp__nova__dev_server_start" ? this.policy.limit("command") : null);
+    const role = this.policy.limit(cls, tool) ?? (tool === "mcp__nova__dev_server_start" ? this.policy.limit("command") : null);
+    if (role) return role;
+    const cmd = tool === "mcp__nova__dev_server_start" ? (this.o.env?.dev ?? "") : cls === "command" ? String(input?.command ?? "") : "";
+    return cmd ? this.policy.blocked(cmd) : null;
   }
 
   private hookCtx(signal?: AbortSignal) {
@@ -290,7 +305,7 @@ export class SdkEngine implements Engine {
     if (bad) return deny(bad);
     const cls = classOf(input.tool_name);
     // Role limits first, for every tool: no approval mode or "always" answer gets past them.
-    const why = this.limit(input.tool_name);
+    const why = this.limit(input.tool_name, ti);
     if (why) return deny(`Refused by NovaCode: ${why}`);
     if (cls !== "question" && this.o.hooks?.length) {
       const h = await runHooks(this.o.hooks, "before_tool", { tool: input.tool_name, input: ti }, this.hookCtx(this.turn?.ctl.signal ?? opts.signal));
@@ -313,7 +328,6 @@ export class SdkEngine implements Engine {
     const { query, createSdkMcpServer, tool } = await import("@anthropic-ai/claude-agent-sdk");
     const mem = memoryFor(this.o);
     const memIndex = mem ? memoryPrompt(mem.read ? await mem.store.index().catch(() => "") : "", mem.write) : "";
-    // The memory tool runs in this process; the SDK sees it as an MCP tool.
     // Memory and browser tools run in this process; the SDK sees them as MCP tools.
     const memTools = mem?.write
       ? [
@@ -434,7 +448,7 @@ export class SdkEngine implements Engine {
     }
   }
 
-  private async runTurn(text: string) {
+  private async runTurn(text: string, images: ImageRef[] = []) {
     if (this.restart && this.q) {
       this.inbox?.close();
       this.q.close?.();
@@ -445,7 +459,7 @@ export class SdkEngine implements Engine {
     const ctl = new AbortController();
     const finished = new Promise<void>((done) => (this.turn = { done, ctl }));
     this.emit({ t: "status", kind: "think" });
-    this.inbox!.push(text);
+    this.inbox!.push(text, images);
     await finished;
     this.turn = null;
     return ctl.signal.aborted;
@@ -496,7 +510,7 @@ export class SdkEngine implements Engine {
       this.turn = null;
     }
     try {
-      if (await this.runTurn(this.withCarry(withAttachments(text, atts)))) reason = "interrupted";
+      if (await this.runTurn(this.withCarry(withAttachments(text, atts)), imagesOf(atts))) reason = "interrupted";
       else if (this.turnFailed) reason = "error";
       await this.refreshUsage();
     } catch (e) {

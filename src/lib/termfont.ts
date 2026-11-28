@@ -1,7 +1,6 @@
-// Terminal font stack. Geist Mono (bundled) draws the text; Nerd Font and
-// Powerline fonts that are already installed fill in prompt glyphs
-// (oh-my-posh, starship, powerlevel10k). Nothing extra is bundled: a font in
-// the list that is not installed is simply skipped by the browser.
+// Terminal font stack: Geist Mono (bundled) draws the text, and installed Nerd Font or
+// Powerline fonts fill in prompt glyphs (oh-my-posh, starship, powerlevel10k). A listed
+// font that is not installed is skipped by the browser.
 
 export const NERD_FALLBACKS = [
   "CaskaydiaCove Nerd Font",

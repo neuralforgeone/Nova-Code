@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-crash-take-pending"
+description = "Enables the crash_take_pending command without any pre-configured scope."
+commands.allow = ["crash_take_pending"]
+
+[[permission]]
+identifier = "deny-crash-take-pending"
+description = "Denies the crash_take_pending command without any pre-configured scope."
+commands.deny = ["crash_take_pending"]

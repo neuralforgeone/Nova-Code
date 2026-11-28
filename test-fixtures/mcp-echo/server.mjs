@@ -1,15 +1,7 @@
 #!/usr/bin/env node
-// A tiny MCP server for NovaCode's tests and live checks. No dependencies.
-//
-//   node test-fixtures/mcp-echo/server.mjs              stdio (one JSON object per line)
-//   node test-fixtures/mcp-echo/server.mjs --http 4319  Streamable HTTP on 127.0.0.1
-//
-// Tools:
-//   echo         returns its text
-//   add          adds two numbers
-//   token_check  says whether ECHO_TOKEN (stdio env) or the X-Echo-Token header
-//                is set and how long it is; never prints the value
-//   fail         always returns a tool error
+// A tiny MCP server for tests: stdio by default, `--http <port>` for Streamable HTTP on
+// 127.0.0.1. Tools: echo, add, fail, and token_check (whether ECHO_TOKEN or the
+// X-Echo-Token header is set, never its value).
 
 import http from "node:http";
 

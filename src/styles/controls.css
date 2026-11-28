@@ -1,0 +1,73 @@
+/* Form controls in the app's own style: no system select popups, checkboxes,
+   radios, sliders or spin arrows. Loaded last so these win over older rules. */
+
+/* Select (components/Select.tsx): the trigger keeps the look of its class (.sin). */
+.ssel{display:inline-flex;align-items:center;justify-content:space-between;gap:8px;text-align:left;cursor:pointer;max-width:100%}
+.ssel .sv{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ssel .ic{flex:none;color:var(--dim);transition:transform .2s var(--ease)}
+.ssel[aria-expanded="true"]{border-color:var(--dim)}
+.ssel[aria-expanded="true"] .ic{transform:rotate(180deg)}
+.ssel:disabled{opacity:.55;cursor:default}
+.selpop{min-width:160px;max-width:calc(100vw - 16px);overflow:auto;outline:0;z-index:95}
+.pop.selpop:focus-visible{outline:0;border-radius:var(--r)}
+.selpop .it2{cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block;padding-right:24px;position:relative}
+.selpop .it2.act{background:var(--s3);color:var(--fg)}
+.selpop .it2[aria-selected="true"]{color:var(--fg)}
+.selpop .it2[aria-selected="true"]::after{content:"";position:absolute;right:9px;top:50%;width:6px;height:6px;margin-top:-3px;border-radius:50%;background:var(--acc)}
+.selpop .it2.dis{color:var(--dim);cursor:default}
+.selpop .it2.dis:hover{background:none;color:var(--dim)}
+:root[data-look="hard"] .selpop .it2[aria-selected="true"]::after{border-radius:0}
+
+/* Mini window: the session picker reads as the title, not as a field. */
+.miniwin .mpick .ssel{flex:1;min-width:0;background:none;border:0;padding:2px 0;color:var(--fg);font:13px var(--prose);justify-content:flex-start;gap:4px}
+
+/* Checkbox and radio: the real input, redrawn. */
+input[type="checkbox"],input[type="radio"]{-webkit-appearance:none;appearance:none;flex:none;width:15px;height:15px;margin:0;display:inline-grid;place-content:center;vertical-align:-3px;background:var(--s1);border:1px solid var(--line2);cursor:pointer;transition:background .15s,border-color .15s}
+input[type="checkbox"]{border-radius:min(4px,var(--r2))}
+input[type="radio"],input[type="radio"]:focus-visible{border-radius:50%}
+input[type="checkbox"]:focus-visible{border-radius:min(4px,var(--r2))}
+input[type="checkbox"]:not(:disabled):hover,input[type="radio"]:not(:disabled):hover{border-color:var(--dim)}
+input[type="checkbox"]::after{content:"";width:4px;height:8px;margin-top:-2px;border:solid var(--acc-ink);border-width:0 1.6px 1.6px 0;transform:rotate(45deg) scale(0);transition:transform .14s var(--ease)}
+input[type="checkbox"]:checked,input[type="checkbox"]:indeterminate{background:var(--acc);border-color:var(--acc)}
+input[type="checkbox"]:checked::after{transform:rotate(45deg) scale(1)}
+input[type="checkbox"]:indeterminate::after{width:8px;height:0;margin-top:0;border-width:0 0 1.6px;transform:none}
+input[type="radio"]::after{content:"";width:7px;height:7px;border-radius:50%;background:var(--acc);transform:scale(0);transition:transform .14s var(--ease)}
+input[type="radio"]:checked{border-color:var(--acc)}
+input[type="radio"]:checked::after{transform:scale(1)}
+input[type="checkbox"]:focus-visible,input[type="radio"]:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+input[type="checkbox"]:disabled,input[type="radio"]:disabled{opacity:.45;cursor:default}
+
+/* Range: track, filled part (--fill, set from the value) and thumb. */
+input[type="range"]{-webkit-appearance:none;appearance:none;--fill:50%;height:18px;margin:0;padding:0;background:transparent;cursor:pointer;accent-color:auto}
+input[type="range"]::-webkit-slider-runnable-track{height:4px;border-radius:4px;background:linear-gradient(to right,var(--acc) 0 var(--fill),var(--line2) var(--fill) 100%)}
+input[type="range"]::-webkit-slider-thumb{-webkit-appearance:none;appearance:none;width:14px;height:14px;margin-top:-5px;border-radius:50%;background:var(--fg);border:2px solid var(--acc);transition:transform .15s var(--ease),box-shadow .15s}
+input[type="range"]:not(:disabled):hover::-webkit-slider-thumb{transform:scale(1.1)}
+input[type="range"]::-moz-range-track{height:4px;border-radius:4px;background:var(--line2)}
+input[type="range"]::-moz-range-progress{height:4px;border-radius:4px;background:var(--acc)}
+input[type="range"]::-moz-range-thumb{width:10px;height:10px;border-radius:50%;background:var(--fg);border:2px solid var(--acc)}
+input[type="range"]:focus-visible{outline:none}
+input[type="range"]:focus-visible::-webkit-slider-thumb{box-shadow:0 0 0 2px var(--bg),0 0 0 4px var(--acc)}
+input[type="range"]:focus-visible::-moz-range-thumb{box-shadow:0 0 0 2px var(--bg),0 0 0 4px var(--acc)}
+input[type="range"]:disabled{opacity:.5;cursor:default}
+:root[data-look="hard"] input[type="range"]::-webkit-slider-runnable-track{border-radius:0}
+
+/* −/+ stepper (components/Controls.tsx and the editor's font size). */
+.stepper{display:inline-flex;align-items:center;gap:6px}
+.stepper > span{min-width:56px;text-align:center;color:var(--fg);font-variant-numeric:tabular-nums}
+.stepper .btn{min-width:30px;padding:4px 8px;text-align:center}
+.stepper .sin.num{width:96px;min-width:0;text-align:center}
+
+/* Date and time typed as text (ScheduledSettings). */
+.dtf{display:inline-flex;gap:6px;align-items:center}
+.dtf .sin{min-width:0;font-variant-numeric:tabular-nums}
+.dtf .sin.d8{width:120px}
+.dtf .sin.t5{width:72px}
+.dtf .sin[aria-invalid="true"]{border-color:var(--del)}
+
+/* Disclosure with the app's chevron instead of the system triangle. */
+details.pout > summary{list-style:none;display:inline-flex;align-items:center;gap:4px;cursor:pointer;border-radius:var(--r2)}
+details.pout > summary::-webkit-details-marker{display:none}
+details.pout > summary::marker{content:""}
+details.pout > summary .ic{transform:rotate(-90deg);transition:transform .2s var(--ease)}
+details.pout[open] > summary .ic{transform:none}
+details.pout > summary:hover{color:var(--mid)}

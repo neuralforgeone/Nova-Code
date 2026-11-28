@@ -11,7 +11,6 @@ export interface EnvConfig {
   setup: string;
   /** The dev-server command ("npm run dev"), started per session from the browser. */
   dev?: string;
-  /** Plain variables. */
   vars: Record<string, string>;
   /** Names of secret variables (values in the keychain). */
   secrets: string[];

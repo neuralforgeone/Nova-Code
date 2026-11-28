@@ -8,9 +8,14 @@ import { envApi } from "../lib/agentapi";
 import { ENV_TYPES, describeVars, looksSecret, newEnvId, type EnvConfig } from "../lib/envcfg";
 import { inTauri, isMac } from "../lib/platform";
 import { toast } from "../lib/toast";
+import { t } from "../lib/i18n";
+import { errText } from "../lib/errtext";
 import type { AppState } from "../state";
+import { Select } from "./Select";
 
-const keychainName = () => (navigator.userAgent.includes("Windows") ? "Windows Credential Manager" : isMac() ? "the macOS Keychain" : "the system keyring");
+const keychainName = () => t(navigator.userAgent.includes("Windows") ? "Windows Credential Manager" : isMac() ? "the macOS Keychain" : "the system keyring");
+/** A built-in environment's name in the UI language; a user's own name as typed. */
+const envName = (e: EnvConfig) => (e.builtin ? t(e.name) : e.name);
 type Tools = { git: boolean; docker: boolean; devcontainer: boolean; ssh: boolean };
 
 function EnvForm(props: { app: AppState; env: EnvConfig; isNew: boolean; tools: Tools | null; onDone: () => void }): JSX.Element {
@@ -34,11 +39,11 @@ function EnvForm(props: { app: AppState; env: EnvConfig; isNew: boolean; tools: 
 
   const addVar = () => {
     const m = /^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/.exec(entry().trim());
-    if (!m) return setMsg("Use KEY=value");
+    if (!m) return setMsg(t("Use KEY=value"));
     const [, k, v] = m;
     setMsg("");
     if (asSecret() || looksSecret(k)) {
-      if (!v) return setMsg(`Type the value for ${k}; it goes to ${keychainName()}`);
+      if (!v) return setMsg(t("Type the value for {key}; it goes to {keychain}", { key: k, keychain: keychainName() }));
       pending.set(k, v);
       removed.delete(k);
       setSecrets((s) => (s.includes(k) ? s : [...s, k]));
@@ -57,15 +62,15 @@ function EnvForm(props: { app: AppState; env: EnvConfig; isNew: boolean; tools: 
 
   const save = async () => {
     const n = name().trim();
-    if (!n) return setMsg("Give the environment a name");
-    if (type() === "ssh" && !/^[A-Za-z0-9_.@-]+$/.test(host().trim())) return setMsg("Name an SSH host from your ssh config, like devbox or user@host");
+    if (!n) return setMsg(t("Give the environment a name"));
+    if (type() === "ssh" && !/^[A-Za-z0-9_.@-]+$/.test(host().trim())) return setMsg(t("Name an SSH host from your ssh config, like devbox or user@host"));
     const all = app.settings().environments;
     const id = props.isNew ? newEnvId(n, all) : e0.id;
     try {
       for (const [k, v] of pending) await envApi.secretSet(id, k, v);
       for (const k of removed) await envApi.secretDelete(id, k).catch(() => {});
     } catch (e) {
-      return setMsg(`Could not save a secret in the keychain: ${e instanceof Error ? e.message : e}`);
+      return setMsg(t("Could not save a secret in the keychain: {error}", { error: errText(e) }));
     }
     const next: EnvConfig = {
       id,
@@ -80,50 +85,51 @@ function EnvForm(props: { app: AppState; env: EnvConfig; isNew: boolean; tools: 
       builtin: e0.builtin,
     };
     app.actions.setEnvironments(props.isNew ? [...all, next] : all.map((x) => (x.id === id ? next : x)));
-    toast("Environment saved");
+    toast(t("Environment saved"));
     props.onDone();
   };
 
   return (
     <div class="envf">
-      <span>name</span>
-      <input class="sin" value={name()} onInput={(e) => setName(e.currentTarget.value)} disabled={e0.builtin} />
-      <span>runs in</span>
-      <select class="sin" value={type()} onChange={(e) => setType(e.currentTarget.value as EnvType)} disabled={e0.builtin}>
-        <For each={Object.entries(ENV_TYPES)}>{([k, v]) => <option value={k}>{`${v[0]} · ${v[1]}`}</option>}</For>
-      </select>
+      <span>{t("name")}</span>
+      <input class="sin" value={e0.builtin ? t(name()) : name()} onInput={(e) => setName(e.currentTarget.value)} disabled={e0.builtin} />
+      <span>{t("runs in")}</span>
+      <Select aria-label={t("runs in")} value={type()} onChange={(v) => setType(v as EnvType)} disabled={e0.builtin} options={Object.entries(ENV_TYPES).map(([k, v]) => ({ value: k, label: `${t(v[0])} · ${t(v[1])}` }))} />
       <Show when={type() === "container"}>
-        <span>container config</span>
+        <span>{t("container config")}</span>
         <div>
           <input class="sin" value={container()} onInput={(e) => setContainer(e.currentTarget.value)} placeholder=".devcontainer/devcontainer.json" />
           <div class="envnote">
             {props.tools === null
               ? ""
               : props.tools.devcontainer
-                ? "devcontainer CLI found. Sessions build the container on their first message, in their own worktree."
+                ? t("devcontainer CLI found. Sessions build the container on their first message, in their own worktree.")
                 : props.tools.docker
-                  ? "Docker is installed, but the devcontainer CLI is not; sessions in this environment will say so when they start."
-                  : "Neither Docker nor the devcontainer CLI was found on this computer; sessions in this environment cannot start here."}
+                  ? t("Docker is installed, but the devcontainer CLI is not; sessions in this environment will say so when they start.")
+                  : t("Neither Docker nor the devcontainer CLI was found on this computer; sessions in this environment cannot start here.")}
           </div>
         </div>
       </Show>
       <Show when={type() === "ssh"}>
-        <span>SSH host</span>
+        <span>{t("SSH host")}</span>
         <div>
-          <input class="sin" value={host()} onInput={(e) => setHost(e.currentTarget.value)} placeholder="devbox, or user@host" spellcheck={false} />
-          <div class="envnote">Uses your system ssh and the keys in your ssh agent. NovaCode never stores SSH keys or passwords.{props.tools && !props.tools.ssh ? " ssh was not found on this computer." : ""}</div>
+          <input class="sin" value={host()} onInput={(e) => setHost(e.currentTarget.value)} placeholder={t("devbox, or user@host")} spellcheck={false} />
+          <div class="envnote">
+            {t("Uses your system ssh and the keys in your ssh agent. NovaCode never stores SSH keys or passwords.")}
+            {props.tools && !props.tools.ssh ? ` ${t("ssh was not found on this computer.")}` : ""}
+          </div>
         </div>
-        <span>folder on the host</span>
+        <span>{t("folder on the host")}</span>
         <input class="sin" value={folder()} onInput={(e) => setFolder(e.currentTarget.value)} placeholder="/home/you/code/nova-api" spellcheck={false} />
       </Show>
-      <span>setup script</span>
+      <span>{t("setup script")}</span>
       <textarea value={setup()} onInput={(e) => setSetup(e.currentTarget.value)} placeholder="cargo fetch" spellcheck={false} />
-      <span>dev server</span>
+      <span>{t("dev server")}</span>
       <div>
-        <input class="sin" value={dev()} onInput={(e) => setDev(e.currentTarget.value)} placeholder="npm run dev" spellcheck={false} aria-label="dev-server command" />
-        <div class="envnote">Started per session from the Browser tab, in the session's folder. Its output goes to the Dev server tab.</div>
+        <input class="sin" value={dev()} onInput={(e) => setDev(e.currentTarget.value)} placeholder="npm run dev" spellcheck={false} aria-label={t("dev-server command")} />
+        <div class="envnote">{t("Started per session from the Browser tab, in the session's folder. Its output goes to the Dev server tab.")}</div>
       </div>
-      <span>variables</span>
+      <span>{t("variables")}</span>
       <div>
         <div class="lc">
           <For each={Object.keys(vars())}>
@@ -131,7 +137,7 @@ function EnvForm(props: { app: AppState; env: EnvConfig; isNew: boolean; tools: 
               <button
                 type="button"
                 class="chip"
-                aria-label={`remove ${k}`}
+                aria-label={t("remove {name}", { name: k })}
                 onClick={() =>
                   setVars((x) => {
                     const n = { ...x };
@@ -149,14 +155,14 @@ function EnvForm(props: { app: AppState; env: EnvConfig; isNew: boolean; tools: 
               <button
                 type="button"
                 class="chip secret"
-                aria-label={`remove secret ${k}`}
+                aria-label={t("remove secret {name}", { name: k })}
                 onClick={() => {
                   pending.delete(k);
                   removed.add(k);
                   setSecrets((s) => s.filter((n) => n !== k));
                 }}
               >
-                {k}=•••• <span class="kk">keychain</span> <span class="k">×</span>
+                {k}=•••• <span class="kk">{t("keychain")}</span> <span class="k">×</span>
               </button>
             )}
           </For>
@@ -165,8 +171,8 @@ function EnvForm(props: { app: AppState; env: EnvConfig; isNew: boolean; tools: 
           <input
             class="sin"
             value={entry()}
-            placeholder="KEY=value, then enter"
-            aria-label="add variable"
+            placeholder={t("KEY=value, then enter")}
+            aria-label={t("add variable")}
             spellcheck={false}
             autocomplete="off"
             type={asSecret() || looksSecret(entry().split("=")[0] ?? "") ? "password" : "text"}
@@ -179,19 +185,19 @@ function EnvForm(props: { app: AppState; env: EnvConfig; isNew: boolean; tools: 
             }}
           />
           <label class="secretbox">
-            <input type="checkbox" checked={asSecret()} onChange={(e) => setAsSecret(e.currentTarget.checked)} /> secret
+            <input type="checkbox" checked={asSecret()} onChange={(e) => setAsSecret(e.currentTarget.checked)} /> {t("secret")}
           </label>
         </div>
       </div>
       <div class="row3">
-        <span class="envnote">Secret values go to {keychainName()}, never into files; commands and terminals get them as environment variables.</span>
+        <span class="envnote">{t("Secret values go to {keychain}, never into files; commands and terminals get them as environment variables.", { keychain: keychainName() })}</span>
         <span style={{ display: "flex", gap: "6px", "align-items": "center" }}>
           <span class="stt err">{msg()}</span>
           <button class="btn" onClick={props.onDone}>
-            cancel
+            {t("cancel")}
           </button>
           <button class="btn pri" onClick={() => void save()}>
-            save environment
+            {t("save environment")}
           </button>
         </span>
       </div>
@@ -212,7 +218,7 @@ export function Environments(props: { app: AppState }): JSX.Element {
 
   const detect = async () => {
     const root = app.projectRoot();
-    if (!root) return toast("Open a folder first");
+    if (!root) return toast(t("Open a folder first"));
     setDetecting(true);
     try {
       const d = await envApi.detect(root);
@@ -222,11 +228,13 @@ export function Environments(props: { app: AppState }): JSX.Element {
       setEditing("new");
       toast(
         d.sources.length
-          ? `Read ${d.sources.join(", ")}.${d.secrets.length ? ` Add values for ${d.secrets.join(", ")} as secrets.` : ""}`
-          : "Found nothing to detect; fill the environment in by hand",
+          ? d.secrets.length
+            ? t("Read {files}. Add values for {names} as secrets.", { files: d.sources.join(", "), names: d.secrets.join(", ") })
+            : t("Read {files}.", { files: d.sources.join(", ") })
+          : t("Found nothing to detect; fill the environment in by hand"),
       );
     } catch (e) {
-      toast(e instanceof Error ? e.message : String(e));
+      toast(errText(e));
     } finally {
       setDetecting(false);
     }
@@ -234,8 +242,8 @@ export function Environments(props: { app: AppState }): JSX.Element {
 
   return (
     <>
-      <h2>Environments</h2>
-      <p class="sub">Where sessions run and how they get ready. Every new session picks one; the default is used when you do not.</p>
+      <h2>{t("Environments")}</h2>
+      <p class="sub">{t("Where sessions run and how they get ready. Every new session picks one; the default is used when you do not.")}</p>
       <div class="tbl">
         <For each={envs()}>
           {(e) => (
@@ -243,30 +251,30 @@ export function Environments(props: { app: AppState }): JSX.Element {
               <div class="tr2 envrow">
                 <span class="a1">
                   <span class="envn">
-                    {e.name}
+                    {envName(e)}
                     {/* The type chip only when the name does not already say it. */}
                     <Show when={e.name.trim().toLowerCase() !== ENV_TYPES[e.type][0].toLowerCase()}>
-                      <span class="envtype">{ENV_TYPES[e.type][0]}</span>
+                      <span class="envtype">{t(ENV_TYPES[e.type][0])}</span>
                     </Show>
                     <Show when={e.id === app.settings().defaultEnv}>
-                      <span class="tag2">default</span>
+                      <span class="tag2">{t("default")}</span>
                     </Show>
                   </span>
-                  <small class="envdesc">{ENV_TYPES[e.type][1]}</small>
+                  <small class="envdesc">{t(ENV_TYPES[e.type][1])}</small>
                 </span>
                 <span class="envsum">
-                  {e.setup ? `setup: ${e.setup}` : "no setup script"}
-                  {describeVars(e).length ? ` · ${describeVars(e).join(", ")}` : ""}
+                  {e.setup ? t("setup: {script}", { script: e.setup }) : t("no setup script")}
+                  {describeVars(e).length ? ` · ${describeVars(e).map((v) => v.replace(" (keychain)", ` (${t("keychain")})`)).join(", ")}` : ""}
                   {e.type === "ssh" && e.ssh ? ` · ${e.ssh.host}:${e.ssh.folder}` : ""}
                 </span>
                 <span class="envacts">
                   <Show when={e.id !== app.settings().defaultEnv}>
                     <button class="btn" onClick={() => app.actions.setDefaultEnv(e.id)}>
-                      set default
+                      {t("set default")}
                     </button>
                   </Show>
                   <button class="btn" onClick={() => setEditing(editing() === e.id ? null : e.id)}>
-                    edit
+                    {t("edit")}
                   </button>
                   <Show when={!e.builtin}>
                     <button
@@ -274,10 +282,10 @@ export function Environments(props: { app: AppState }): JSX.Element {
                       onClick={() => {
                         for (const s of e.secrets) void envApi.secretDelete(e.id, s).catch(() => {});
                         app.actions.setEnvironments(envs().filter((x) => x.id !== e.id));
-                        toast("Environment deleted; its secrets were removed from the keychain");
+                        toast(t("Environment deleted; its secrets were removed from the keychain"));
                       }}
                     >
-                      delete
+                      {t("delete")}
                     </button>
                   </Show>
                 </span>
@@ -307,14 +315,14 @@ export function Environments(props: { app: AppState }): JSX.Element {
         <button
           class="btn pri"
           onClick={() => {
-            setDraft({ id: "", name: "New environment", type: "worktree", setup: "", vars: {}, secrets: [] });
+            setDraft({ id: "", name: t("New environment"), type: "worktree", setup: "", vars: {}, secrets: [] });
             setEditing("new");
           }}
         >
-          + new environment
+          {t("+ new environment")}
         </button>
         <button class="btn" disabled={detecting()} onClick={() => void detect()}>
-          {detecting() ? "reading the repo…" : "detect from repo"}
+          {detecting() ? t("reading the repo…") : t("detect from repo")}
         </button>
       </div>
     </>

@@ -7,8 +7,24 @@ import type { Chat } from "../../lib/chat";
 import { renderMarkdown } from "../../lib/markdown";
 import { createTicker } from "../../lib/motion";
 import type { Item } from "../../lib/thread";
-import { ApprovalCard, DetailCard, QuestionCard } from "./Cards";
+import { lastTurnIndex } from "../../lib/sessions";
+import { ApprovalCard, DetailCard, ProposalCard, QuestionCard } from "./Cards";
+import { decideInit } from "../../lib/instructions";
+import { UserImages } from "./Images";
 import { fmtTokens } from "./StatusLine";
+import { t } from "../../lib/i18n";
+import { errText } from "../../lib/errtext";
+import { toast } from "../../lib/toast";
+import { goalLabel, threadNote } from "../../lib/notes";
+import { stepMeta, stepTarget } from "../../lib/stepmeta";
+
+/** t under another name, for blocks where a callback names its item t. */
+const tr = t;
+
+/** Splits translated text at {name} markers and puts elements there (bold names, code). */
+export function fill(text: string, el: Record<string, JSX.Element>): (string | JSX.Element)[] {
+  return text.split(/\{(\w+)\}/).map((part, i) => (i % 2 ? (el[part] ?? `{${part}}`) : part));
+}
 
 /** Where an item sits: steps and narration lines form a trace block. */
 export interface Pos {
@@ -41,6 +57,8 @@ export function layout(items: Item[]): Map<string, Pos> {
 
 const SPIN = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏";
 const ENV_FAIL = "Setting up the environment failed:";
+const WT_FAIL = "Could not create the worktree: ";
+/** English titles (i18n keys), shown with t(). */
 const ERR_TITLE: Record<string, string> = {
   auth: "The provider rejected the key",
   rate: "Rate limited",
@@ -50,20 +68,21 @@ const ERR_TITLE: Record<string, string> = {
 };
 
 function Meta(props: { it: Extract<Item, { k: "step" }>; frame: number }): JSX.Element {
+  // The stored result is English (the key); the class tests read it, the text shows translated.
   const m = () => props.it.meta;
   return (
-    <Switch fallback={<span>{m()}</span>}>
+    <Switch fallback={<span>{stepMeta(m())}</span>}>
       <Match when={props.it.state === "run"}>
         <span class="spin">{SPIN[props.frame % SPIN.length]}</span>
       </Match>
       <Match when={props.it.state === "fail"}>
-        <span class="no">{m()}</span>
+        <span class="no">{stepMeta(m())}</span>
       </Match>
       <Match when={/^[+−]/.test(m())}>
         <span innerHTML={m().replace(/(\+\d+)/, '<span class="a">$1</span>').replace(/(−\d+)/, '<span class="d">$1</span>')} />
       </Match>
       <Match when={/passed$/.test(m())}>
-        <span class="ok">{m()}</span>
+        <span class="ok">{stepMeta(m())}</span>
       </Match>
     </Switch>
   );
@@ -74,8 +93,8 @@ function ShotCard(props: { file: string; caption: string; url?: string; read: (f
   const [src] = createResource(() => props.file, (f) => props.read(f).catch(() => ""));
   return (
     <figure class="shotc">
-      <button class="shotb" aria-label={`open the screenshot: ${props.caption}`} disabled={!src()} onClick={() => src() && props.open(src()!)}>
-        <Show when={src()} fallback={<span class="shotph">{src.loading ? "loading…" : "screenshot not found"}</span>}>
+      <button class="shotb" aria-label={t("open the screenshot: {caption}", { caption: props.caption })} disabled={!src()} onClick={() => src() && props.open(src()!)}>
+        <Show when={src()} fallback={<span class="shotph">{src.loading ? t("loading…") : t("screenshot not found")}</span>}>
           <img src={src()} alt={props.caption} />
         </Show>
       </button>
@@ -90,30 +109,63 @@ function ShotCard(props: { file: string; caption: string; url?: string; read: (f
 }
 
 /** The agent asks to open a site that is not on this computer. */
-function SiteCard(props: { id: string; origin: string; decision?: "once" | "always" | "block"; decide?: (id: string, d: "once" | "always" | "block") => void }): JSX.Element {
+function SiteCard(props: { id: string; origin: string; decision?: "once" | "always" | "block"; expired?: boolean; decide?: (id: string, d: "once" | "always" | "block") => void }): JSX.Element {
   const label = { once: "allowed once", always: "always allowed", block: "blocked" } as const;
   return (
-    <div class="sitec" role="group" aria-label="site permission">
-      <div class="sitet">
-        NovaCode wants to open <b>{props.origin}</b>
-      </div>
+    <div class="sitec" classList={{ expired: !!props.expired }} data-wait={props.decision || props.expired ? undefined : ""} role="group" aria-label={t("site permission")}>
+      <div class="sitet">{fill(t("NovaCode wants to open {origin}"), { origin: <b>{props.origin}</b> })}</div>
+      <Show when={props.expired && !props.decision}>
+        <div class="sited">{t("This request expired: NovaCode closed before you answered.")}</div>
+      </Show>
       <Show
-        when={props.decision}
+        when={props.decision || props.expired}
         fallback={
           <div class="sitea">
             <button class="btn pri" onClick={() => props.decide?.(props.id, "once")}>
-              allow once
+              {t("allow once")}
             </button>
             <button class="btn" onClick={() => props.decide?.(props.id, "always")}>
-              always allow
+              {t("always allow")}
             </button>
             <button class="btn danger" onClick={() => props.decide?.(props.id, "block")}>
-              block
+              {t("block")}
             </button>
           </div>
         }
       >
-        <div class="sited">{label[props.decision!]}</div>
+        <Show when={props.decision}>
+          <div class="sited">{t(label[props.decision!])}</div>
+        </Show>
+      </Show>
+    </div>
+  );
+}
+
+/** A message's hover actions: copy, fork from its turn, and edit or resend for the last message. */
+function MsgActions(props: { chat: Chat; id: string; text: string; last: boolean }): JSX.Element {
+  const idle = () => !props.chat.thread().running;
+  const copy = () =>
+    void navigator.clipboard?.writeText(props.text).then(
+      () => toast(t("Copied")),
+      () => toast(t("Could not copy")),
+    );
+  return (
+    <div class="macts" role="toolbar" aria-label={t("message actions")}>
+      <button type="button" aria-label={t("copy message")} onClick={copy}>
+        {t("copy")}
+      </button>
+      <Show when={props.last && idle()}>
+        <button type="button" aria-label={t("edit and resend")} data-tip={t("Rewinds this turn and puts the message back in the box")} onClick={() => props.chat.rewind("edit")}>
+          {t("edit")}
+        </button>
+        <button type="button" aria-label={t("send again")} data-tip={t("Rewinds this turn and sends the message again")} onClick={() => props.chat.rewind("resend")}>
+          {t("resend")}
+        </button>
+      </Show>
+      <Show when={idle()}>
+        <button type="button" aria-label={t("fork from here")} data-tip={t("A new session with the thread up to the end of this turn")} onClick={() => props.chat.fork(props.id)}>
+          {t("fork")}
+        </button>
       </Show>
     </div>
   );
@@ -132,6 +184,12 @@ export function Thread(props: {
   const P = (id: string): Pos => pos().get(id) ?? { trace: false, lastStep: false, end: false };
   const anyRunning = () => chat.thread().items.some((i) => i.k === "step" && i.state === "run");
   const frame = createTicker(80, anyRunning);
+  /** The last turn's message: only it can be edited or sent again (that rewinds the turn). */
+  const lastTurn = createMemo(() => {
+    const items = chat.thread().items;
+    const i = lastTurnIndex(items);
+    return i < 0 ? undefined : items[i].id;
+  });
 
   const onClick = (e: MouseEvent) => {
     const c = (e.target as HTMLElement).closest?.("code.path") as HTMLElement | null;
@@ -162,11 +220,11 @@ export function Thread(props: {
           }}
         >
           <span class="g">{rp.last ? "└" : "├"}</span>
-          <span class="v">{rp.it.kind}</span>
-          <span class="p" title={rp.it.target}>
-            {rp.it.target}
+          <span class="v">{t(rp.it.kind)}</span>
+          <span class="p" data-tip={rp.it.target}>
+            {stepTarget(rp.it.kind, rp.it.target)}
           </span>
-          <span class="m" title={rp.it.meta || undefined}>
+          <span class="m" data-tip={rp.it.meta ? stepMeta(rp.it.meta) : undefined}>
             <Meta it={rp.it} frame={frame()} />
           </span>
         </div>
@@ -181,8 +239,8 @@ export function Thread(props: {
     <div class="thread" aria-live="polite" onClick={onClick}>
       <Show when={!chat.thread().items.length}>
         <div class="empty">
-          <b>Start with a task</b>
-          Describe what to build or fix. Type <code>/</code> for commands and <code>@</code> to attach a file.
+          <b>{t("Start with a task")}</b>
+          {fill(t("Describe what to build or fix. Type {slash} for commands and {at} to attach a file."), { slash: <code>/</code>, at: <code>@</code> })}
         </div>
       </Show>
       <For each={chat.thread().items}>
@@ -201,9 +259,13 @@ export function Thread(props: {
             <Match when={it.k === "user" && it}>
               {(u) => (
                 <div class="msg user">
+                  <MsgActions chat={chat} id={u().id} text={u().text} last={lastTurn() === u().id} />
                   {u().text}
                   <Show when={u().atts.length}>
                     <div class="atts">{u().atts.map((a) => "@" + a).join("  ")}</div>
+                  </Show>
+                  <Show when={u().imgs?.length}>
+                    <UserImages imgs={u().imgs!} open={props.openShot} />
                   </Show>
                 </div>
               )}
@@ -211,6 +273,9 @@ export function Thread(props: {
             <Match when={it.k === "text" && it}>
               {(t) => (
                 <div class="msg agent">
+                  <Show when={!t().open}>
+                    <MsgActions chat={chat} id={t().id} text={t().text} last={false} />
+                  </Show>
                   <div class="who">
                     <span class="dot">◇</span>novacode
                   </div>
@@ -229,11 +294,11 @@ export function Thread(props: {
                     classList={{ exp: !!t().summary }}
                     role={t().summary ? "button" : undefined}
                     tabIndex={t().summary ? 0 : undefined}
-                    title={t().summary ? "show the plan" : undefined}
+                    data-tip={t().summary ? tr("show the plan") : undefined}
                     onClick={() => t().summary && chat.toggle(t().id, false)}
                     onKeyDown={(e) => e.key === "Enter" && t().summary && chat.toggle(t().id, false)}
                   >
-                    thought for {Math.max(1, Math.round(t().ms / 1000))}s
+                    {tr("thought for {n}s", { n: Math.max(1, Math.round(t().ms / 1000)) })}
                   </div>
                   <Show when={chat.isOpen(t().id, false)}>
                     <div class="tdet think-plan">
@@ -246,14 +311,17 @@ export function Thread(props: {
             <Match when={it.k === "approval" && it}>
               {(a) => <ApprovalCard title={a().title} tool={a().tool} detail={a().detail} jump={props.jump} onDecide={(d) => chat.approve(a().id, d)} />}
             </Match>
+            <Match when={it.k === "propose" && it}>
+              {(p) => <ProposalCard path={p().path} detail={p().detail} state={p().state} error={p().error} jump={props.jump} onDecide={(ok) => void decideInit(chat, p().id, ok)} />}
+            </Match>
             <Match when={it.k === "question" && it}>
-              {(q) => <QuestionCard question={q().question} options={q().options} done={q().done} answer={q().answer} onAnswer={(v) => chat.answer(q().id, v)} />}
+              {(q) => <QuestionCard question={q().question} options={q().options} done={q().done} answer={q().answer} expired={q().expired} onAnswer={(v) => chat.answer(q().id, v)} />}
             </Match>
             <Match when={it.k === "divider" && it}>
               {(c) => (
                 <div class="cdiv" role="separator">
                   <span>
-                    {c().auto ? "auto-compacted" : "compacted"} older turns · {fmtTokens(c().before)} → {fmtTokens(c().after)}
+                    {t(c().auto ? "auto-compacted older turns · {before} → {after}" : "compacted older turns · {before} → {after}", { before: fmtTokens(c().before), after: fmtTokens(c().after) })}
                   </span>
                 </div>
               )}
@@ -261,12 +329,20 @@ export function Thread(props: {
             <Match when={it.k === "error" && it}>
               {(e) => (
                 <div class="errc" role="alert">
-                  <b>{e().message.startsWith(ENV_FAIL) ? "Setting up the environment failed" : (ERR_TITLE[e().kind] ?? ERR_TITLE.internal)}</b>
-                  <p>{e().message.startsWith(ENV_FAIL) ? e().message.slice(ENV_FAIL.length).trim() : e().message}</p>
+                  <b>{t(e().message.startsWith(ENV_FAIL) ? "Setting up the environment failed" : (ERR_TITLE[e().kind] ?? ERR_TITLE.internal))}</b>
+                  <p>
+                    {e().message.startsWith(ENV_FAIL)
+                      ? e().message.slice(ENV_FAIL.length).trim()
+                      : e().message.startsWith(WT_FAIL)
+                        ? t("Could not create the worktree: {err}", { err: errText(e().message.slice(WT_FAIL.length)) })
+                        : e().kind === "internal"
+                          ? errText(e().message)
+                          : e().message}
+                  </p>
                   <Show when={e().kind === "auth"}>
                     <div class="acts">
                       <button class="btn" onClick={props.openProviders}>
-                        open Providers
+                        {t("open Providers")}
                       </button>
                     </div>
                   </Show>
@@ -276,11 +352,11 @@ export function Thread(props: {
             <Match when={it.k === "note" && it}>
               {(n) => (
                 <div class="note">
-                  <div class="md" innerHTML={renderMarkdown(n().text)} />
+                  <div class="md" innerHTML={renderMarkdown(threadNote(n().text))} />
                   <Show when={chat.thread().interrupted && chat.thread().items.at(-1) === n()}>
                     <div class="acts">
                       <button class="btn pri" onClick={() => void chat.continueRun()}>
-                        continue
+                        {t("continue")}
                       </button>
                     </div>
                   </Show>
@@ -291,12 +367,23 @@ export function Thread(props: {
               {(s) => <ShotCard file={s().file} caption={s().caption} url={s().url} read={props.readShot ?? (async () => "")} open={props.openShot ?? (() => {})} />}
             </Match>
             <Match when={it.k === "site" && it}>
-              {(s) => <SiteCard id={s().id} origin={s().origin} decision={s().decision} decide={props.decideSite} />}
+              {(s) => <SiteCard id={s().id} origin={s().origin} decision={s().decision} expired={s().expired} decide={props.decideSite} />}
+            </Match>
+            <Match when={it.k === "goalturn" && it}>
+              {(g) => {
+                const label = () => goalLabel(g().text);
+                return (
+                  <div class="gturn" role="note">
+                    <b>{label().split(" · ")[0]}</b>
+                    <span>{label().split(" · ").slice(1).join(" · ")}</span>
+                  </div>
+                );
+              }}
             </Match>
             <Match when={it.k === "comment" && it}>
               {(c) => (
-                <div class="cmtc" role="note" aria-label={`review comment on ${c().path} line ${c().line}`}>
-                  <button class="lnk2 cmtloc" title="open this line" onClick={() => props.jump(c().path, c().line)}>
+                <div class="cmtc" role="note" aria-label={t("review comment on {path} line {line}", { path: c().path, line: String(c().line) })}>
+                  <button class="lnk2 cmtloc" data-tip={t("open this line")} onClick={() => props.jump(c().path, c().line)}>
                     {c().path}:{c().line}
                   </button>
                   <div class="md" innerHTML={renderMarkdown(c().body)} />
@@ -307,7 +394,7 @@ export function Thread(props: {
               {(m) => (
                 <div class="memchip" role="status">
                   <span class="chip mem">
-                    ◇ memory {m().updated ? "updated" : "saved"} · {m().name} <span class="k">{m().scope}</span>
+                    ◇ {m().updated ? t("memory updated") : t("memory saved")} · {m().name} <span class="k">{t(m().scope)}</span>
                   </span>
                 </div>
               )}

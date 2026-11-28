@@ -73,8 +73,6 @@ export function splitPr(text: string): { title: string; body: string } {
   return { title, body: rest.join("\n").trim() };
 }
 
-// ── the scripted demo model's drafts ─────────────────────────
-
 const base = (p: string) => p.split("/").pop() ?? p;
 
 /** Names a hunk adds: functions, types, consts and tests. */

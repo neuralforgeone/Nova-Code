@@ -4,24 +4,36 @@
 
 export interface SlashCommand {
   name: string;
+  /** English UI text; it is also the i18n key, so show it as t(desc). */
   desc: string;
-  /** Milestone it arrives in, when it is not working yet. */
-  later?: string;
+  /** Picking it from the menu fills "/name " and waits for the argument instead of running. */
+  arg?: boolean;
 }
 
 export const SLASH: readonly SlashCommand[] = [
   { name: "/compact", desc: "summarize older turns to free context" },
   { name: "/clear", desc: "start a fresh conversation" },
+  { name: "/fork", desc: "copy this session and continue separately" },
+  { name: "/rewind", desc: "undo the last turn and its file changes" },
+  { name: "/goal", desc: "set a finish line: /goal all tests pass" },
   { name: "/model", desc: "pick a model" },
-  { name: "/effort", desc: "set thinking effort: low, medium, high, xhigh, max" },
+  { name: "/effort", desc: "set thinking effort: low, medium, high, xhigh, max", arg: true },
   { name: "/approvals", desc: "ask, auto edits or full auto" },
+  { name: "/review", desc: "walk through the changes, step by step" },
+  { name: "/init", desc: "write starter instructions for this project" },
   { name: "/remember", desc: "save a memory: /remember we deploy on Fridays" },
+  { name: "/export", desc: "save this session as Markdown" },
+  { name: "/usage", desc: "show usage by model" },
+  { name: "/status", desc: "show connections and engine status" },
+  { name: "/rename", desc: "rename this session: /rename new name" },
+  { name: "/memory", desc: "see and edit saved memories" },
+  { name: "/skills", desc: "manage skills" },
+  { name: "/mcp", desc: "manage MCP servers" },
+  { name: "/permissions", desc: "change what the agent may do without asking" },
+  { name: "/browse", desc: "open a page in the Browser tab: /browse localhost:3000", arg: true },
+  { name: "/bug", desc: "write a bug report to fill in; nothing is sent" },
   { name: "/stop", desc: "interrupt the current run" },
   { name: "/help", desc: "list commands and shortcuts" },
-  { name: "/fork", desc: "copy this session and continue separately", later: "a later milestone" },
-  { name: "/rewind", desc: "undo the last turn and its file changes", later: "a later milestone" },
-  { name: "/review", desc: "walk through the changes, step by step" },
-  { name: "/goal", desc: "set a finish line", later: "M6" },
 ];
 
 /** The slash command being typed: the whole message is "/word" so far. */

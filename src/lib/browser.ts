@@ -6,6 +6,7 @@ import { createSignal } from "solid-js";
 import type { AgentEvent, BrowserOp, Envelope } from "../../sidecar/protocol.ts";
 import { stepLabel } from "../../sidecar/browsertools.ts";
 import { isLocalOrigin, originOf, siteVerdict, VIEWPORTS, type BrowserSettings, type Viewport } from "./browsercfg";
+import { t } from "./i18n";
 import { centerJs, CURSOR_HIDE_JS, cursorJs, focusJs, hasTextJs, keyEvents, PAGE_INFO_JS, PICK_CANCEL_JS, PICK_POLL_JS, PICK_START_JS, SNAPSHOT_JS } from "./pagejs";
 
 export interface Bounds {
@@ -59,10 +60,10 @@ export interface BrowserDeps {
   /** A session's title, for "Browser busy with …". */
   titleOf?: (sid: string) => string;
   /** The folder, dev command and variables for a session's dev server. */
-  devFor: (sid: string) => Promise<{ cwd: string; command: string; vars: Record<string, string>; envId?: string; secrets?: string[] } | null>;
+  devFor: (sid: string) => Promise<{ cwd: string; command: string; vars: Record<string, string>; envId?: string; secrets?: string[]; project?: string } | null>;
   showTab: () => void;
   showDevLogs: () => void;
-  toast: (s: string) => void;
+  toast: (s: string, action?: { label: string; run: () => void }) => void;
   /** Overlays (settings, palette, dialogs, menus) the native webview would cover. */
   covered: () => boolean;
   now?: () => number;
@@ -79,6 +80,10 @@ export interface DevState {
   running: boolean;
   lines: { stream: string; line: string }[];
   url: string | null;
+  /** The folder it serves; another session in the same folder reuses it. */
+  cwd?: string;
+  /** The project it belongs to; a session in another folder of the project reuses it too (one port). */
+  project?: string;
 }
 
 const PRESS_BEFORE = 420;
@@ -269,21 +274,19 @@ export function createBrowser(d: BrowserDeps) {
 
   const origin = () => originOf(url()) ?? "about:blank";
 
-  // ── the agent's calls ───────────────────────────────────────
-
   /** A waiting state in the session's status line (a hold names its own wait). */
   const hold = (sid: string, kind: "hold" | "approve" | "browse", target: string) => d.inject(sid, { t: "status", kind, target });
 
   /** Waits while the user has the browser; false if they stopped it meanwhile. */
   async function waitHandBack(sid: string): Promise<boolean> {
-    if (takeover() && !stopped.has(sid)) hold(sid, "hold", "Waiting for you to hand back the browser");
+    if (takeover() && !stopped.has(sid)) hold(sid, "hold", t("Waiting for you to hand back the browser"));
     while (takeover() && !stopped.has(sid)) await new Promise<void>((r) => resume.push(r));
     return !stopped.has(sid);
   }
 
   /** The browser belongs to one session at a time; others wait until it is free. */
   async function claim(sid: string) {
-    if (owner() && owner() !== sid) hold(sid, "hold", `Browser busy with ${d.titleOf?.(owner()!) ?? "another session"}`);
+    if (owner() && owner() !== sid) hold(sid, "hold", t("Browser busy with {session}", { session: d.titleOf?.(owner()!) ?? t("another session") }));
     while (owner() && owner() !== sid) await new Promise<void>((r) => freed.push(r));
     setOwner(sid);
   }
@@ -338,8 +341,14 @@ export function createBrowser(d: BrowserDeps) {
       if (here && here !== "about:blank" && (await gate(sid, here)) === "block") throw new Error(`The user blocked ${originOf(here) ?? here}, where the page is now. Do not use it; tell the user what you wanted to check there.`);
     };
     switch (op) {
-      case "dev_server_start":
+      case "dev_server_start": {
+        // `check`: the engine asks before its approval card whether one is already up.
+        if (a.check) {
+          const up = await runningFor(sid);
+          return up ? { ok: true, text: reuseText(up) } : { ok: false, text: "No dev server is running." };
+        }
         return startDev(sid, true);
+      }
       case "browser_navigate": {
         const target = s("url");
         const o = originOf(target);
@@ -375,7 +384,7 @@ export function createBrowser(d: BrowserDeps) {
         const secret = c.type === "password";
         // Credentials only ever go to sites on this computer.
         if (secret && !isLocalOrigin(origin(), testExternal())) return { ok: false, text: "NovaCode does not type into password fields on sites that are not on this computer. Ask the user to sign in themselves." };
-        await evalJs(cursorJs(c.x, c.y, secret ? "typing ••••" : `typing “${s("text").slice(0, 24)}”`, true)).catch(() => {});
+        await evalJs(cursorJs(c.x, c.y, secret ? t("typing ••••") : t("typing “{text}”", { text: s("text").slice(0, 24) }), true)).catch(() => {});
         await sleep(PRESS_BEFORE);
         await mouseClick(c.x, c.y);
         await evalJs(focusJs(s("ref")));
@@ -430,6 +439,8 @@ export function createBrowser(d: BrowserDeps) {
     const sid = e.sid;
     let res: BrowserAnswer;
     if (!d.settings().enabled) res = { ok: false, text: "The browser is turned off in Settings › Browser." };
+    // The engine's "is a dev server up?" check touches no page: no need to hold the browser.
+    else if (e.op === "dev_server_start" && e.args.check) res = await run(sid, e.op, e.args);
     else if (stopped.has(sid) || (await claim(sid), !(await waitHandBack(sid)))) res = { ok: false, text: "The user stopped the browser for this run. Do not use the browser tools again in this run; carry on without them." };
     else {
       hold(sid, "browse", stepLabel(e.op, e.args));
@@ -476,18 +487,47 @@ export function createBrowser(d: BrowserDeps) {
     void evalJs(CURSOR_HIDE_JS).catch(() => {});
   }
 
-  // ── dev servers ─────────────────────────────────────────────
-
   function patchDev(sid: string, f: (s: DevState) => DevState) {
     setDev((m) => ({ ...m, [sid]: f(m[sid] ?? { running: false, lines: [], url: null }) }));
   }
 
+  /** A dev server already running for this session's project: its own, one another session
+   * started in the same folder, or else one started from another folder of the project
+   * (`other` names that folder: it serves those files). Starting a second one would only
+   * clash on the port. */
+  async function runningFor(sid: string, cfg?: { cwd: string; project?: string } | null): Promise<{ url: string; other?: string } | null> {
+    const key = (x: string) => x.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+    const same = (a: string, b: string) => key(a) === key(b);
+    const name = (s: DevState) => (s.cwd ?? "").replace(/[\\/]+$/, "").split(/[\\/]/).pop() ?? "";
+    const c = cfg === undefined ? await d.devFor(sid) : cfg;
+    const dir = c?.cwd;
+    // Its own server: started for this session, maybe while it was still a draft in the
+    // project folder, before its first message moved it into a worktree.
+    const own = dev()[sid];
+    if (own?.running && own.url) return own.cwd && dir && !same(own.cwd, dir) ? { url: own.url, other: name(own) } : { url: own.url };
+    if (!dir) return null;
+    const up = Object.values(dev()).filter((s) => s.running && s.url);
+    const here = up.find((s) => s.cwd && same(s.cwd, dir));
+    if (here?.url) return { url: here.url };
+    const proj = c?.project;
+    const there = proj ? up.find((s) => s.project && same(s.project, proj)) : undefined;
+    return there?.url ? { url: there.url, other: name(there) } : null;
+  }
+
+  /** What the agent is told about a dev server it should reuse (English: the model reads it). */
+  const reuseText = (u: { url: string; other?: string }) =>
+    u.other ? `The project's dev server is already running at ${u.url}, started from another folder of this project (${u.other}), so it serves that folder's files. Use it; do not start another one.` : `The dev server is already running at ${u.url} (use it; do not start another one)`;
+
   async function startDev(sid: string, wait: boolean): Promise<BrowserAnswer> {
-    const cur = dev()[sid];
-    if (cur?.running && cur.url) return { ok: true, text: `The dev server is running at ${cur.url}` };
     const cfg = await d.devFor(sid);
-    if (!cfg?.command) return { ok: false, text: "This session's environment has no dev-server command. Set one in Settings › Environments." };
-    patchDev(sid, () => ({ running: true, lines: [{ stream: "sys", line: `$ ${cfg.command}` }], url: null }));
+    const up = await runningFor(sid, cfg);
+    if (up) return { ok: true, text: up.other ? reuseText(up) : `The dev server is running at ${up.url}` };
+    if (!cfg?.command) {
+      // From the toolbar (wait false) the text is a toast; for the agent it stays English.
+      const text = "This session's environment has no dev-server command. Set one in Settings › Environments.";
+      return { ok: false, text: wait ? text : t("This session's environment has no dev-server command. Set one in Settings › Environments.") };
+    }
+    patchDev(sid, () => ({ running: true, lines: [{ stream: "sys", line: `$ ${cfg.command}` }], url: null, cwd: cfg.cwd, project: cfg.project }));
     await d.api.devStart(sid, cfg.cwd, cfg.command, cfg.vars, (e) => {
       if (e.exit) {
         patchDev(sid, (s) => ({ ...s, running: false, lines: [...s.lines, { stream: "sys", line: "the dev server stopped" }] }));
@@ -506,31 +546,46 @@ export function createBrowser(d: BrowserDeps) {
     return { ok: false, text: `The dev server did not print an address within 20 s.`, page: { origin: "dev server output", text: tail || "(no output)" } };
   }
 
+  /** The palette's "Start the dev server": says where it runs, with "open". */
+  async function startDevFromUser(sid: string) {
+    const open = (u: string) => ({ label: t("open"), run: () => void go(u) });
+    const up = await runningFor(sid);
+    if (up) return d.toast(up.other ? t("The project's dev server is already running at {url} (from {folder})", { url: up.url, folder: up.other }) : t("The dev server is already running at {url}", { url: up.url }), open(up.url));
+    const r = await startDev(sid, false);
+    if (!r.ok) return d.toast(r.text);
+    d.toast(t("Starting the dev server…"));
+    for (let i = 0; i < 100; i++) {
+      await sleep(200);
+      const s = dev()[sid];
+      if (s?.url) return d.toast(t("The dev server is running at {url}", { url: s.url }), open(s.url));
+      if (s && !s.running) return d.toast(t("The dev server stopped. Its output is in the Dev server tab."));
+    }
+    d.toast(t("The dev server did not print an address yet. Its output is in the Dev server tab."));
+  }
+
   async function stopDev(sid: string) {
     await d.api.devStop(sid).catch(() => {});
     patchDev(sid, (s) => ({ ...s, running: false }));
   }
 
-  // ── the user's tools ────────────────────────────────────────
-
   async function screenshotToChat() {
     const sid = d.currentSid();
-    if (!sid || !opened()) return d.toast("Open a page first");
+    if (!sid || !opened()) return d.toast(t("Open a page first"));
     const shot = await d.api.screenshot(sid, null);
-    d.addExtra({ id: shot.file, label: `screenshot · ${(originOf(url()) ?? url()).replace(/^https?:\/\//, "")}`, text: `A screenshot of ${url()} (“${title()}”), saved by NovaCode as ${shot.file}.`, image: shot.file });
-    d.toast("Screenshot attached to your message");
+    d.addExtra({ id: shot.file, label: t("screenshot · {site}", { site: (originOf(url()) ?? url()).replace(/^https?:\/\//, "") }), text: `A screenshot of ${url()} (“${title()}”), saved by NovaCode as ${shot.file}.`, image: shot.file });
+    d.toast(t("Screenshot attached to your message"));
   }
 
   async function saveScreenshot() {
     const sid = d.currentSid();
-    if (!sid || !opened()) return d.toast("Open a page first");
+    if (!sid || !opened()) return d.toast(t("Open a page first"));
     const shot = await d.api.screenshot(sid, null);
-    d.toast(`Screenshot saved in NovaCode's data folder: shots/${shot.file}`);
+    d.toast(t("Screenshot saved in NovaCode's data folder: {path}", { path: `shots/${shot.file}` }));
   }
 
   async function pick() {
     const sid = d.currentSid();
-    if (!sid || !opened()) return d.toast("Open a page first");
+    if (!sid || !opened()) return d.toast(t("Open a page first"));
     if (picking()) {
       await evalJs(PICK_CANCEL_JS).catch(() => {});
       setPicking(false);
@@ -599,6 +654,7 @@ export function createBrowser(d: BrowserDeps) {
     setLightbox,
     testExternal,
     go,
+    startDevFromUser,
     back,
     forward,
     reload,

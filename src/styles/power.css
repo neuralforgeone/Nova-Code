@@ -1,4 +1,4 @@
-/* M6: Agents, Skills, MCP, Hooks and Scheduled settings; multi-run compare; goal chip. */
+/* Agents, Skills, MCP, Hooks and Scheduled settings; multi-run compare; goal chip. */
 .tr2.rolerow,.tr2.prow{grid-template-columns:minmax(0,1fr) minmax(0,1.1fr) auto}
 .tr2 .a1 small{display:block;color:var(--dim);font-size:11.5px;margin-top:2px;font-family:var(--ui)}
 .rmeta{color:var(--dim);font-size:11.5px;line-height:1.5;overflow-wrap:anywhere}
@@ -30,7 +30,8 @@
 /* Multi-run compare view */
 .runs{flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;padding:14px 18px;display:flex;flex-direction:column;min-width:0}
 .runs .rhead{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:10px}
-.runs .rhead h3{margin:0;font-family:var(--prose);font-size:15px;font-weight:500}
+.runs .rhead h2{margin:0;font-family:var(--prose);font-size:15px;font-weight:500}
+.rdiff:focus-visible{outline:2px solid var(--acc);outline-offset:-2px}
 .rgrid{flex-shrink:0;display:grid;grid-auto-flow:column;grid-auto-columns:minmax(250px,1fr);gap:10px;overflow-x:auto;padding-bottom:4px;min-width:0}
 .rcol{border:1px solid var(--line);border-radius:var(--r);background:var(--s1);display:flex;flex-direction:column;min-width:0}
 .rcol.fu{border-color:var(--acc)}
@@ -56,6 +57,51 @@
 .rpop .mlist{max-height:240px;overflow:auto;display:flex;flex-direction:column;gap:2px;margin-top:6px}
 .rpop label{display:flex;gap:8px;align-items:center;font-size:12.5px;padding:4px 2px;color:var(--mid)}
 .chip.gchip,.chip.rchip{border-color:var(--acc);color:var(--fg)}
-.goalbar{display:flex;gap:8px;align-items:center;font-size:12px;color:var(--mid);padding:2px 0;min-width:0}
-.goalbar b{color:var(--acc);font-weight:500}
-.goalbar span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.goalbar{display:flex;gap:8px;align-items:center;font-size:12px;color:var(--mid);padding:2px 0;min-width:0;width:100%;white-space:nowrap}
+.goalbar b{color:var(--acc);font-weight:500;flex:none;white-space:nowrap}
+.goalbar span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;flex:0 1 auto}
+.goalbar .lnk2{flex:none}
+.chip.gchip,.chip.rchip{max-width:100%;min-width:0;white-space:nowrap}
+.chip.gchip .qt,.chip.rchip .qt{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;text-align:left}
+.chip.gchip .k,.chip.rchip .k{flex:none}
+/* Runs under their multi-run in the session list. */
+.sruns{display:flex;flex-direction:column;margin:-2px 0 4px 18px}
+.srun{display:grid;grid-template-columns:auto auto minmax(0,1fr) auto;gap:6px;align-items:center;padding:3px 8px;border-radius:var(--r2);font-size:11.5px;color:var(--mid);text-align:left}
+.srun:hover,.srun[aria-current="true"]{background:var(--s2);color:var(--fg)}
+.srun .g{color:var(--faint)}
+.srun b{font-family:var(--mono);font-weight:400;color:var(--fg)}
+.srun .srm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.srun .srs{color:var(--dim)}
+.srun .srs.need{color:var(--acc)}
+/* Blueprint boot overlay (Boot.tsx). */
+.boot{position:fixed;inset:0;z-index:200;background:var(--bg);transition:opacity .5s var(--ease);pointer-events:auto}
+.boot.out{opacity:0;pointer-events:none}
+.boot canvas{position:absolute;inset:0;width:100%;height:100%}
+
+/* First-run onboarding (Onboarding.tsx). */
+.onb{position:fixed;inset:0;z-index:150;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;animation:rise .3s var(--ease)}
+.onbp{width:min(640px,94vw);max-height:90vh;overflow:auto;background:var(--s1);border:1px solid var(--line2);border-radius:var(--r);box-shadow:var(--shadow);padding:20px 24px}
+.onbp h2{font:300 22px var(--display);margin:6px 0 4px}
+.onbsteps{display:flex;gap:6px;list-style:none;margin:0 0 10px;padding:0;font-size:11.5px;color:var(--dim)}
+.onbsteps li{padding:2px 8px;border-radius:var(--r2);border:1px solid var(--line)}
+.onbsteps li[aria-current="step"]{color:var(--fg);border-color:var(--acc)}
+.onbsteps li.done{color:var(--mid)}
+.onbrow{display:grid;grid-template-columns:120px minmax(0,1fr);gap:10px;align-items:center;margin:10px 0;font-size:12.5px;color:var(--mid)}
+.onbrow .seg{flex-wrap:wrap}
+.onbcard{display:grid;gap:4px;border:1px solid var(--line);border-radius:var(--r2);padding:10px 12px;margin:8px 0}
+.onbcard b{font-family:var(--prose);font-weight:500}
+.onbin{display:flex;gap:8px;align-items:center;margin-top:4px;flex-wrap:wrap}
+.onbin .sin{flex:1;min-width:180px}
+.onbnote{margin:6px 0 10px}
+.onbmsg{color:var(--del);font-size:12.5px;white-space:pre-wrap;overflow-wrap:anywhere}
+.onbfoot{display:flex;gap:8px;align-items:center;margin-top:16px;flex-wrap:wrap}
+.onbfoot .sp{flex:1}
+
+/* Accessibility: tablists hold only tabs; the session row opens through one stretched button. */
+.tablist{display:contents}
+.srow{position:relative}
+.sopen{position:absolute;inset:0;background:transparent;border:0;border-radius:inherit;padding:0;margin:0;cursor:pointer;z-index:0}
+.sopen:focus-visible{outline:2px solid var(--acc);outline-offset:-2px}
+.srow > :not(.sopen){position:relative;z-index:1;pointer-events:none}
+.srow .rdots,.srow .srename,.srow .sinfo button,.srow .sinfo input{pointer-events:auto}
+[role="separator"]:focus-visible{outline:2px solid var(--acc);outline-offset:-1px;background:var(--accbg)}

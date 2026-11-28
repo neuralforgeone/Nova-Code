@@ -59,7 +59,7 @@ jobs:
         run: cargo test --locked
 
       - name: Build the app and installers
-        run: pnpm tauri build
+        run: pnpm release:bundle
 
       - name: Upload installers
         uses: actions/upload-artifact@v4
