@@ -6,6 +6,7 @@ import { spawn, execFile } from "node:child_process";
 import { existsSync, lstatSync, realpathSync } from "node:fs";
 import { lstat, mkdir, readFile, readdir, realpath, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { StringDecoder } from "node:string_decoder";
 import { splitLines, unified } from "./diff.ts";
 import type { Match, StepDetail } from "./protocol.ts";
 
@@ -169,6 +170,7 @@ export interface ReadOpts {
 }
 
 export const NOT_UTF8 = "not UTF-8 text";
+export const UTF16 = "UTF-16 text";
 const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
 export function localFs(root: string): Fs {
@@ -181,6 +183,12 @@ export function localFs(root: string): Fs {
     if (s.isDirectory()) throw new ToolError("that is a folder, not a file");
     if (s.size > MAX_FILE) throw new ToolError("file is larger than 2 MB");
     const buf = await readFile(abs);
+    // PowerShell 5.1 writes UTF-16 with a BOM for `>` and Out-File; its zero bytes are not a binary file.
+    const wide = buf[0] === 0xff && buf[1] === 0xfe ? "utf-16le" : buf[0] === 0xfe && buf[1] === 0xff ? "utf-16be" : null;
+    if (wide) {
+      if (o?.strict) throw new ToolError(UTF16);
+      return new TextDecoder(wide).decode(buf);
+    }
     if (buf.subarray(0, 8000).includes(0)) throw new ToolError("binary file");
     if (!o?.strict) return buf.toString("utf8");
     try {
@@ -251,6 +259,8 @@ export async function planEdit(
   } catch (e) {
     if (e instanceof ToolError && e.message === NOT_UTF8)
       throw new ToolError("the file is not UTF-8 text (it may use a code page such as Windows-1254); editing it here would damage its characters. Convert it to UTF-8 first, or change it with a command that keeps its encoding.");
+    if (e instanceof ToolError && e.message === UTF16)
+      throw new ToolError("the file is UTF-16 text; editing it here would save it as UTF-8. Change it with a command that keeps its encoding, or convert it to UTF-8 first.");
     throw e;
   }
   if (raw === null) throw new ToolError("file not found; use write_file to create it");
@@ -300,7 +310,7 @@ export async function planWrite(root: string, a: { path: string; content: string
     existing = null;
     const m = e instanceof Error ? e.message : "";
     if (m === "that is a folder, not a file") throw e;
-    const why = m === "binary file" ? "binary" : m === "file is larger than 2 MB" ? "large" : m === NOT_UTF8 ? "encoding" : "unreadable";
+    const why = m === "binary file" ? "binary" : m === "file is larger than 2 MB" ? "large" : m === NOT_UTF8 || m === UTF16 ? "encoding" : "unreadable";
     replaces = { bytes: (await fs.size?.(rel).catch(() => null)) ?? 0, why };
   }
   const eol = existing ? mainEol(existing) : "\n";
@@ -389,9 +399,13 @@ export async function globTool(root: string, a: { pattern: string }, fs: Fs = lo
 
 /** The shell the command tool uses: PowerShell on Windows, sh elsewhere. */
 export function shellFor(platform = process.platform, env: NodeJS.ProcessEnv = process.env): { exe: string; args: (cmd: string) => string[] } {
-  if (platform === "win32") return { exe: pwshPath(env) ?? "powershell.exe", args: (cmd) => ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", cmd] };
+  if (platform === "win32") return { exe: pwshPath(env) ?? "powershell.exe", args: (cmd) => ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", PS_UTF8 + cmd] };
   return { exe: "/bin/sh", args: (cmd) => ["-c", cmd] };
 }
+
+// Without this, PowerShell and the programs it starts (cmd, git on some setups) write in the
+// OEM code page (857 on Turkish Windows) and the output is read as UTF-8.
+const PS_UTF8 = "try { [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false) } catch {}; $OutputEncoding = [Text.UTF8Encoding]::new($false)\n";
 
 let pwshCache: { key: string; exe: string | null } | null = null;
 
@@ -453,14 +467,18 @@ export function runTool(
       stdio: [how.input !== undefined ? "pipe" : "ignore", "pipe", "pipe"],
     });
     if (how.input !== undefined) child.stdin?.end(how.input);
-    const add = (b: Buffer) => {
-      const s = b.toString("utf8");
+    const add = (s: string) => {
+      if (!s) return;
       onOutput?.(s);
       if (out.length < OUT_CAP) out += s;
       else capped = true;
     };
-    child.stdout?.on("data", add);
-    child.stderr?.on("data", add);
+    // One decoder per stream, so a character split across two chunks is not cut in half.
+    const decoders = [child.stdout, child.stderr].map((st) => {
+      const d = new StringDecoder("utf8");
+      st?.on("data", (b: Buffer) => add(d.write(b)));
+      return d;
+    });
     let killedBy: "stop" | "timeout" | null = null;
     const stop = () => {
       killedBy = "stop";
@@ -474,6 +492,7 @@ export function runTool(
     const finish = (code: number | null, err?: Error) => {
       clearTimeout(timer);
       signal.removeEventListener("abort", stop);
+      for (const d of decoders) add(d.end());
       const text = (err ? `could not start: ${err.message}\n` : "") + out.replace(/\x1b\[[0-9;]*[A-Za-z]/g, "").trimEnd() + (capped ? "\n(output cut at 60 kB)" : "");
       const note = killedBy === "stop" ? "stopped" : killedBy === "timeout" ? "timed out" : code === 0 ? summarizeRun(text) : `exit ${code}`;
       resolve({

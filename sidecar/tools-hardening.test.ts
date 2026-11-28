@@ -6,7 +6,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { commit, diffDetail, globTool, grepTool, listFiles, localFs, planEdit, planWrite, readTool, sizeText } from "./tools.ts";
+import { commit, diffDetail, globTool, grepTool, listFiles, localFs, planEdit, planWrite, readTool, runTool, sizeText } from "./tools.ts";
 
 let dirs: string[] = [];
 afterEach(() => {
@@ -90,6 +90,41 @@ describe("files the tools cannot show", () => {
     expect(fresh.replaces).toBeUndefined();
     expect(sizeText(3 * 1024 * 1024)).toBe("3.0 MB");
   });
+});
+
+describe("encodings", () => {
+  const utf16 = (text: string, be = false) => {
+    const le = Buffer.from(text, "utf16le");
+    if (!be) return Buffer.concat([Buffer.from([0xff, 0xfe]), le]);
+    const swapped = Buffer.from(le);
+    swapped.swap16();
+    return Buffer.concat([Buffer.from([0xfe, 0xff]), swapped]);
+  };
+
+  it("reads and searches UTF-16 files with a BOM, and refuses to edit them", async () => {
+    const root = tmp("nova-u16-");
+    writeFileSync(path.join(root, "notes.txt"), utf16("Merhaba dünya\r\nikinci satır\r\n"));
+    writeFileSync(path.join(root, "be.txt"), utf16("büyük endian\n", true));
+    const r = await readTool(root, { path: "notes.txt" });
+    expect(r.content).toBe("    1\tMerhaba dünya\n    2\tikinci satır");
+    expect((await readTool(root, { path: "be.txt" })).content).toBe("    1\tbüyük endian");
+    expect((await grepTool(root, { pattern: "satır" })).content).toBe("notes.txt:2: ikinci satır");
+    await expect(planEdit(root, { path: "notes.txt", old_string: "ikinci", new_string: "2." })).rejects.toThrow(/UTF-16/);
+    expect((await planWrite(root, { path: "notes.txt", content: "x" })).replaces).toMatchObject({ why: "encoding" });
+  });
+
+  it("joins a character split across two output chunks", async () => {
+    const cmd = `node -e "process.stdout.write(Buffer.from([0xc4]));setTimeout(()=>process.stdout.write(Buffer.from([0x9f,0x0a])),300)"`;
+    const seen: string[] = [];
+    const r = await runTool(process.cwd(), { command: cmd }, new AbortController().signal, process.env, (s) => seen.push(s));
+    expect(r.content).toBe("exit code: 0\nğ");
+    expect(seen.join("")).not.toContain("�");
+  }, 20_000);
+
+  it.runIf(process.platform === "win32")("PowerShell and cmd write Turkish text as UTF-8", async () => {
+    const r = await runTool(process.cwd(), { command: "Write-Output 'ğüşıöç İĞÜŞ'; cmd /c echo çağrı" }, new AbortController().signal, process.env);
+    expect(r.content).toBe("exit code: 0\nğüşıöç İĞÜŞ\r\nçağrı");
+  }, 20_000);
 });
 
 describe("line endings on edit", () => {
