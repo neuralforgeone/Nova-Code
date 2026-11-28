@@ -132,10 +132,46 @@ fn count_lines(root: &Path, rel: &str) -> (u32, bool) {
     }
 }
 
-pub fn is_repo(root: &Path) -> bool {
+/// Whether `root` is inside a git work tree. An error when git cannot answer
+/// (not installed, a folder it refuses to trust): that is never "not a repository",
+/// or a worktree session would run in the real checkout without snapshots.
+pub fn is_repo(root: &Path) -> Result<bool, String> {
     let mut c = git(root);
     c.args(["rev-parse", "--is-inside-work-tree"]);
-    run(c).map(|o| o.starts_with(b"true")).unwrap_or(false)
+    repo_answer(c.output(), root)
+}
+
+fn repo_answer(out: std::io::Result<std::process::Output>, root: &Path) -> Result<bool, String> {
+    let out = out.map_err(|e| {
+        if e.kind() == std::io::ErrorKind::NotFound {
+            "git not found: install Git, or add it to PATH, then restart NovaCode".to_string()
+        } else {
+            format!("could not run git: {e}")
+        }
+    })?;
+    if out.status.success() {
+        return Ok(out.stdout.starts_with(b"true"));
+    }
+    repo_error(&String::from_utf8_lossy(&out.stderr), root)
+}
+
+/// What a failed `git rev-parse` means: no repository, or an error to show.
+fn repo_error(stderr: &str, root: &Path) -> Result<bool, String> {
+    if stderr.contains("dubious ownership") {
+        // git prints the exact command; fall back to building it.
+        let cmd = stderr
+            .lines()
+            .map(str::trim)
+            .find(|l| l.starts_with("git config --global --add safe.directory"))
+            .map(str::to_string)
+            .unwrap_or_else(|| format!("git config --global --add safe.directory \"{}\"", root.to_string_lossy().replace('\\', "/")));
+        return Err(format!("dubious ownership: git does not trust this folder. Run: {cmd}"));
+    }
+    if stderr.contains("not a git repository") {
+        return Ok(false);
+    }
+    let first = stderr.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("git failed");
+    Err(format!("git failed: {first}"))
 }
 
 fn has_head(root: &Path) -> bool {
@@ -176,7 +212,8 @@ pub fn git_dirs(root: &Path) -> Option<(std::path::PathBuf, std::path::PathBuf)>
 }
 
 pub fn status(root: &Path) -> Result<RepoStatus, String> {
-    if !is_repo(root) {
+    // The open-project check already told the user when git cannot answer; the panel then shows no repository.
+    if !is_repo(root).unwrap_or(false) {
         return Ok(RepoStatus { repo: false, branch: None, files: vec![] });
     }
     let mut c = git(root);
@@ -233,6 +270,29 @@ pub fn unstage(root: &Path, paths: &[String]) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_git_failure_is_an_error_not_no_repository() {
+        let root = Path::new("C:/w/proj");
+        let missing = repo_answer(Err(std::io::Error::from(std::io::ErrorKind::NotFound)), root).unwrap_err();
+        assert!(missing.starts_with("git not found"), "{missing}");
+        let dubious = "fatal: detected dubious ownership in repository at 'C:/w/proj'\n'C:/w/proj' is owned by:\n\tBUILTIN/Administrators (S-1-5-32-544)\nbut the current user is:\n\tPC/dev (S-1-5-21-1)\nTo add an exception for this directory, call:\n\n\tgit config --global --add safe.directory C:/w/proj\n";
+        let e = repo_error(dubious, root).unwrap_err();
+        assert_eq!(e, "dubious ownership: git does not trust this folder. Run: git config --global --add safe.directory C:/w/proj");
+        assert!(repo_error("fatal: detected dubious ownership in repository at 'x'", root).unwrap_err().contains("safe.directory \"C:/w/proj\""));
+        assert_eq!(repo_error("fatal: not a git repository (or any of the parent directories): .git", root), Ok(false));
+        assert_eq!(repo_error("error: bad config line 3 in file .git/config\nfatal: bad config", root), Err("git failed: error: bad config line 3 in file .git/config".into()));
+    }
+
+    #[test]
+    fn is_repo_answers_for_real_folders() {
+        let t = tempfile::tempdir().unwrap();
+        assert_eq!(is_repo(t.path()), Ok(false));
+        let mut c = git(t.path());
+        c.args(["init", "-q"]);
+        run(c).unwrap();
+        assert_eq!(is_repo(t.path()), Ok(true));
+    }
 
     #[test]
     fn parses_porcelain_records() {

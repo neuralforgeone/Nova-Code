@@ -29,7 +29,7 @@ fn folder(p: &str) -> Result<PathBuf, String> {
 #[tauri::command]
 pub async fn is_repo(path: String) -> Result<bool, String> {
     let p = folder(&path)?;
-    blocking(move || Ok(git::is_repo(&p))).await
+    blocking(move || git::is_repo(&p)).await
 }
 
 #[tauri::command]

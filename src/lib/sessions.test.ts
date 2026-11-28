@@ -8,7 +8,7 @@ import { BUILTIN_ENVS, describeVars, sanitizeEnvs, type EnvConfig } from "./envc
 import { createProviders } from "./providers";
 import { changesText, createSessions, isRetired, metaLine, restoreList, stateOf, type SessionApi, type SessionMeta } from "./sessions";
 
-function harness(o: { dirty?: boolean; repo?: boolean; envs?: EnvConfig[]; files?: Record<string, string>; removeFails?: boolean; fetch?: "ok" | "fail" | "noremote" } = {}) {
+function harness(o: { dirty?: boolean; repo?: boolean | string; envs?: EnvConfig[]; files?: Record<string, string>; removeFails?: boolean; fetch?: "ok" | "fail" | "noremote" } = {}) {
   const sent: Envelope<AgentCommand>[] = [];
   const files: Record<string, string> = { ...(o.files ?? {}) };
   let cb: (e: Envelope<AgentEvent>) => void = () => {};
@@ -46,7 +46,10 @@ function harness(o: { dirty?: boolean; repo?: boolean; envs?: EnvConfig[]; files
       return `${remote}/${base}`;
     },
     folderChanges: async () => ({ added: 7, removed: 2, files: 3 }),
-    isRepo: async () => o.repo ?? true,
+    isRepo: async () => {
+      if (typeof o.repo === "string") throw new Error(o.repo);
+      return o.repo ?? true;
+    },
   };
   let agent: AgentSettings = {
     ...DEFAULT_AGENT,
@@ -261,6 +264,20 @@ describe("sessions", () => {
     await h.s.chatFor(l.id).send("hello");
     expect(h.s.meta(l.id)!.folder).toBe("C:/w/nova");
     expect(h.s.chat(l.id)!.thread().items.map((i) => i.k)).toEqual(["user"]);
+  });
+
+  it("a worktree session does not start when git cannot say whether the folder is a repository", async () => {
+    const h = harness({ repo: "git not found: install Git, or add it to PATH, then restart NovaCode" });
+    await h.api.attach(h.s.dispatch);
+    await h.s.load();
+    const m = (await h.s.newSession())!;
+    expect(await h.s.chatFor(m.id).send("hello")).toBe(false);
+    expect(h.calls).toEqual([]);
+    expect(h.sent.some((c) => c.c === "send")).toBe(false);
+    expect(h.s.meta(m.id)).toMatchObject({ folder: "C:/w/nova", worktree: false });
+    const items = h.s.chat(m.id)!.thread().items;
+    expect(items.find((i) => i.k === "step")).toMatchObject({ target: "worktree", state: "fail", meta: "git error" });
+    expect(JSON.stringify(items)).toContain("git not found");
   });
 
   it("delete asks first, and asks louder for a dirty worktree; cancel keeps everything", async () => {

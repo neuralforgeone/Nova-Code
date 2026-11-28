@@ -472,6 +472,7 @@ export function createAppState(store: SettingsStore) {
       setProjectRoot(info.root);
       update({ recentProjects: pushRecent(settings().recentProjects, info.root) });
       if (!info.watching) toast(tx("Live updates are off for this folder; use refresh in the Explorer"));
+      if (info.gitError) toast(tx("Git cannot read this folder, so worktree sessions, snapshots and rewind are off: {why}", { why: info.gitError }));
       const saved = settings().sessions[info.root];
       if (saved) await ws.restoreSession(saved).catch((e) => console.error("novacode: could not restore tabs", e));
       saveTabs = true;

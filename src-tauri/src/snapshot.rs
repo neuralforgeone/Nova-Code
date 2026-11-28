@@ -151,7 +151,7 @@ fn commit_tree(dir: &Path, tree: &str, parents: &[String], msg: &str) -> Result<
 /// HEAD and a commit of the index as it was, which keeps both reachable.
 pub fn take(dir: &Path, session: &str, turn: &str) -> Result<(), String> {
     let r = snap_ref(session, turn)?;
-    if !crate::git::is_repo(dir) {
+    if !crate::git::is_repo(dir)? {
         return Err("not a git repository".into());
     }
     let tree = state_tree(dir)?;
@@ -202,7 +202,7 @@ pub fn prune(dir: &Path, session: &str, keep: usize) -> Result<(), String> {
 
 /// Drops every snapshot of a session (the session is deleted).
 pub fn drop_all(dir: &Path, session: &str) -> Result<(), String> {
-    if !crate::git::is_repo(dir) {
+    if !crate::git::is_repo(dir).unwrap_or(false) {
         return Ok(());
     }
     delete_refs(dir, &list(dir, session)?)

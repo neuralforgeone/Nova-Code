@@ -30,6 +30,7 @@ export const TR_MORE: Record<string, string> = {
   "don't save": "kaydetme",
   "save all": "tümünü kaydet",
   "Live updates are off for this folder; use refresh in the Explorer": "Bu klasörde canlı güncelleme kapalı; Gezgin'deki yenile düğmesini kullan",
+  "Git cannot read this folder, so worktree sessions, snapshots and rewind are off: {why}": "Git bu klasörü okuyamıyor; worktree oturumları, anlık görüntüler ve geri alma kapalı: {why}",
   "Chat width reset": "Sohbet genişliği sıfırlandı",
   "Sidebar width reset": "Kenar çubuğu genişliği sıfırlandı",
   "Panel height reset": "Panel yüksekliği sıfırlandı",

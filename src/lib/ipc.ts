@@ -10,6 +10,8 @@ export interface ProjectInfo {
   repo: boolean;
   branch: string | null;
   watching: boolean;
+  /** Set when git could not say whether this is a repository (not installed, untrusted folder). */
+  gitError?: string | null;
 }
 
 export interface Entry {

@@ -105,7 +105,7 @@ pub struct Created {
 
 /// Creates a worktree on a new branch `wanted` (made unique) from `base`.
 pub fn create(data: &Path, repo: &Path, wanted: &str, base: &str) -> Result<Created, String> {
-    if !crate::git::is_repo(repo) {
+    if !crate::git::is_repo(repo)? {
         return Err("this folder is not a git repository, so it cannot have worktrees".into());
     }
     if base.is_empty() || base.starts_with('-') || wanted.starts_with('-') {

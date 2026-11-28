@@ -574,7 +574,18 @@ export function createSessions(d: SessionsDeps) {
       patch(id, { title: title.length > 60 ? title.slice(0, 58) + "…" : title }, true);
     }
     if (m.envType === "local" || m.envType === "ssh" || m.worktree) return true;
-    if (!(await d.sapi.isRepo(m.project))) {
+    let repo: boolean;
+    try {
+      repo = await d.sapi.isRepo(m.project);
+    } catch (e) {
+      // git could not answer: running in the real checkout without snapshots would lose the isolation the user picked.
+      const why = e instanceof Error ? e.message : String(e);
+      chat.inject({ t: "step", id: `wt-${id}`, kind: "setup", target: "worktree" });
+      chat.inject({ t: "step_end", id: `wt-${id}`, ok: false, meta: "git error", detail: { kind: "text", text: why } });
+      chat.inject({ t: "error", kind: "internal", message: tr("This worktree session cannot start: {why}", { why }) });
+      return false;
+    }
+    if (!repo) {
       chat.inject({ t: "status", kind: "setup", target: tr("this folder") });
       chat.inject({ t: "step", id: `wt-${id}`, kind: "setup", target: "this folder (not a git repository, so no worktree)" });
       chat.inject({ t: "step_end", id: `wt-${id}`, ok: true, meta: "no isolation" });

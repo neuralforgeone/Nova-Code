@@ -126,7 +126,12 @@ export function createMultiRun(d: MultiDeps) {
       d.toast(tr("Runs start from a new session. Press ctrl n and pick the models there"));
       return false;
     }
-    if (!(await s.sapi.isRepo(p.project))) {
+    const repo = await s.sapi.isRepo(p.project).catch((e: unknown) => {
+      d.toast(tr("Multi-run cannot start: {why}", { why: e instanceof Error ? e.message : String(e) }));
+      return null;
+    });
+    if (repo === null) return false;
+    if (!repo) {
       d.toast(tr("Multi-run needs a git repository: each run gets its own worktree"));
       return false;
     }

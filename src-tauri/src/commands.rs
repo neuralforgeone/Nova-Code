@@ -35,6 +35,8 @@ pub struct ProjectInfo {
     pub branch: Option<String>,
     /// False when live updates could not start; the UI then offers a refresh.
     pub watching: bool,
+    /// Set when git could not say whether this is a repository (not installed, untrusted folder).
+    pub git_error: Option<String>,
 }
 
 #[tauri::command]
@@ -44,9 +46,12 @@ pub async fn open_project(app: AppHandle, ws: State<'_, Workspace>, path: String
         return Err(format!("{path} is not a folder"));
     }
     let r = root.clone();
-    let (repo, branch, dirs) = blocking(move || {
-        let repo = git::is_repo(&r);
-        Ok((repo, if repo { git::branch(&r) } else { None }, if repo { git::git_dirs(&r) } else { None }))
+    let (repo, branch, dirs, git_error) = blocking(move || {
+        let (repo, err) = match git::is_repo(&r) {
+            Ok(b) => (b, None),
+            Err(e) => (false, Some(e)),
+        };
+        Ok((repo, if repo { git::branch(&r) } else { None }, if repo { git::git_dirs(&r) } else { None }, err))
     })
     .await?;
     // Drop the old watcher before starting a new one.
@@ -61,7 +66,7 @@ pub async fn open_project(app: AppHandle, ws: State<'_, Workspace>, path: String
     };
     let watching = watcher.is_some();
     let name = root.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| root.to_string_lossy().into_owned());
-    let info = ProjectInfo { root: root.to_string_lossy().into_owned(), name, repo, branch, watching };
+    let info = ProjectInfo { root: root.to_string_lossy().into_owned(), name, repo, branch, watching, git_error };
     *ws.project.lock().unwrap() = Some(Project { root, _watcher: watcher });
     Ok(info)
 }
