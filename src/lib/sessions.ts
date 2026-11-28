@@ -167,7 +167,8 @@ export interface SessionApi {
   stateLoad(name: string): Promise<string | null>;
   stateSave(name: string, data: string): Promise<void>;
   branchName(text: string, prefix?: string): Promise<string>;
-  branches(repo: string): Promise<{ branches: string[]; current: string | null; default: string | null }>;
+  /** `unborn`: the repository has no commit yet. With a detached HEAD, `default` can be a commit id. */
+  branches(repo: string): Promise<{ branches: string[]; current: string | null; default: string | null; unborn?: boolean }>;
   worktreeCreate(repo: string, branch: string, base: string): Promise<{ path: string; branch: string; base: string }>;
   worktreeDirty(path: string): Promise<boolean>;
   worktreeRemove(repo: string, path: string, force: boolean): Promise<void>;
@@ -591,11 +592,14 @@ export function createSessions(d: SessionsDeps) {
       chat.inject({ t: "step_end", id: `wt-${id}`, ok: true, meta: "no isolation" });
       return true;
     }
-    const base = m.base ?? (await d.sapi.branches(m.project).then((b) => b.default ?? b.current ?? "main").catch(() => "main"));
+    const info = await d.sapi.branches(m.project).catch(() => null);
+    if (info?.unborn) return noCommitYet(id, chat);
+    const base = m.base ?? info?.default ?? info?.current ?? "main";
     // Cut from the remote's current base when it can be fetched; else from the local one, with a note.
+    // A commit id (the base of a detached HEAD) has no remote copy to fetch.
     let from = base;
     const fb = d.fetchBase?.();
-    if (fb?.enabled && d.sapi.fetchBase) {
+    if (fb?.enabled && d.sapi.fetchBase && (!info || info.branches.includes(base))) {
       const fid = `fetch-${id}`;
       chat.inject({ t: "status", kind: "setup", target: `fetch ${fb.remote}/${base}` });
       // The row is written once the outcome is known, so "no remote" reads as skipped.
@@ -626,6 +630,34 @@ export function createSessions(d: SessionsDeps) {
       chat.inject({ t: "error", kind: "internal", message: `Could not create the worktree: ${e instanceof Error ? e.message : e}` });
       return false;
     }
+  }
+
+  /**
+   * A repository with no commit: a worktree has nothing to start from. Asks to
+   * run in the project folder instead; an unattended start only says why it stopped.
+   */
+  async function noCommitYet(id: string, chat: Chat): Promise<boolean> {
+    const m = meta(id);
+    if (!m) return false;
+    const stepId = `wt-${id}`;
+    const choice =
+      m.tag || m.runOf
+        ? "cancel"
+        : await d.ask(tr("This repository has no commit yet"), tr("A worktree starts from a commit, and {project} has none. Make a first commit and send again, or run this session in the project folder itself, without a worktree.", { project: m.project }), [
+            { id: "cancel", label: tr("cancel") },
+            { id: "here", label: tr("run in the project folder"), primary: true },
+          ]);
+    if (choice === "here") {
+      const e = envOf("local");
+      patch(id, { envId: e.id, envType: e.type, envName: e.name }, true);
+      chat.inject({ t: "step", id: stepId, kind: "setup", target: "this folder (no commit yet, so no worktree)" });
+      chat.inject({ t: "step_end", id: stepId, ok: true, meta: "no isolation" });
+      return true;
+    }
+    chat.inject({ t: "step", id: stepId, kind: "setup", target: "worktree" });
+    chat.inject({ t: "step_end", id: stepId, ok: false, meta: "no commit yet" });
+    chat.inject({ t: "error", kind: "internal", message: tr("This repository has no commit yet, so a worktree cannot start. Make a first commit, or run the session in the project folder.") });
+    return false;
   }
 
   const snapOf = () => (d.snap === undefined ? snapApi() : d.snap);

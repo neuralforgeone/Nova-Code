@@ -113,4 +113,13 @@ export const TR_SESSIONS: Record<string, string> = {
   "{n} messages": "{n} mesaj",
   written: "yazıldı",
   "Recent errors": "Son hatalar",
+  // A repository with no commit yet
+  "This repository has no commit yet": "Bu deponun henüz commit'i yok",
+  "A worktree starts from a commit, and {project} has none. Make a first commit and send again, or run this session in the project folder itself, without a worktree.":
+    "Worktree bir commit'ten başlar, {project} içinde hiç commit yok. İlk commit'i yapıp yeniden gönder ya da bu oturumu worktree olmadan doğrudan proje klasöründe çalıştır.",
+  "run in the project folder": "proje klasöründe çalıştır",
+  "This repository has no commit yet, so a worktree cannot start. Make a first commit, or run the session in the project folder.":
+    "Bu deponun henüz commit'i yok, bu yüzden worktree başlatılamaz. İlk commit'i yap ya da oturumu proje klasöründe çalıştır.",
+  "this folder (no commit yet, so no worktree)": "bu klasör (henüz commit yok, worktree yok)",
+  "no commit yet": "henüz commit yok",
 };

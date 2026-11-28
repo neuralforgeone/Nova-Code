@@ -8,7 +8,9 @@ import { BUILTIN_ENVS, describeVars, sanitizeEnvs, type EnvConfig } from "./envc
 import { createProviders } from "./providers";
 import { changesText, createSessions, isRetired, metaLine, restoreList, stateOf, type SessionApi, type SessionMeta } from "./sessions";
 
-function harness(o: { dirty?: boolean; repo?: boolean | string; envs?: EnvConfig[]; files?: Record<string, string>; removeFails?: boolean; fetch?: "ok" | "fail" | "noremote" } = {}) {
+type Branches = Awaited<ReturnType<SessionApi["branches"]>>;
+
+function harness(o: { dirty?: boolean; repo?: boolean | string; envs?: EnvConfig[]; files?: Record<string, string>; removeFails?: boolean; fetch?: "ok" | "fail" | "noremote"; branches?: Branches } = {}) {
   const sent: Envelope<AgentCommand>[] = [];
   const files: Record<string, string> = { ...(o.files ?? {}) };
   let cb: (e: Envelope<AgentEvent>) => void = () => {};
@@ -28,7 +30,7 @@ function harness(o: { dirty?: boolean; repo?: boolean | string; envs?: EnvConfig
     stateLoad: async (name) => files[`state:${name}`] ?? null,
     stateSave: async (name, data) => void (files[`state:${name}`] = data),
     branchName: async (t) => `nova/${t.toLowerCase().split(" ").slice(0, 3).join("-")}`,
-    branches: async () => ({ branches: ["main", "develop"], current: "develop", default: "main" }),
+    branches: async () => o.branches ?? { branches: ["main", "develop"], current: "develop", default: "main" },
     worktreeCreate: async (repo, branch, base) => {
       calls.push(`create ${branch} from ${base}`);
       return { path: `${repo}-wt-${++n}`, branch: n > 1 ? `${branch}-${n}` : branch, base };
@@ -278,6 +280,41 @@ describe("sessions", () => {
     const items = h.s.chat(m.id)!.thread().items;
     expect(items.find((i) => i.k === "step")).toMatchObject({ target: "worktree", state: "fail", meta: "git error" });
     expect(JSON.stringify(items)).toContain("git not found");
+  });
+
+  it("a repository with no commit yet: asks, and runs in the project folder or stops with a plain reason", async () => {
+    const h = harness({ branches: { branches: [], current: null, default: null, unborn: true } });
+    await h.api.attach(h.s.dispatch);
+    await h.s.load();
+    const m = (await h.s.newSession())!;
+    h.answers.push("cancel");
+    expect(await h.s.chatFor(m.id).send("hello")).toBe(false);
+    expect(h.calls).toEqual([]);
+    expect(h.sent.some((c) => c.c === "send")).toBe(false);
+    const items = h.s.chat(m.id)!.thread().items;
+    expect(items.find((i) => i.k === "step")).toMatchObject({ target: "worktree", state: "fail", meta: "no commit yet" });
+    expect(JSON.stringify(items)).toContain("no commit yet, so a worktree cannot start");
+    expect(JSON.stringify(items)).not.toContain("invalid reference");
+
+    const n = (await h.s.newSession())!;
+    h.answers.push("here");
+    await h.s.chatFor(n.id).send("hello");
+    expect(h.calls).toEqual([]);
+    expect(h.s.meta(n.id)).toMatchObject({ envId: "local", envType: "local", folder: "C:/w/nova", worktree: false });
+    const start = h.sent.filter((c) => c.c === "start").at(-1) as Extract<AgentCommand, { c: "start" }>;
+    expect(start.root).toBe("C:/w/nova");
+    expect(start.env).toMatchObject({ id: "local", type: "local" });
+  });
+
+  it("a detached HEAD: the worktree is cut from its commit id, with no fetch of it", async () => {
+    const sha = "3f2a9c41d0b6e8f7a5c4b3a2918070605040302a";
+    const h = harness({ fetch: "ok", branches: { branches: ["trunk-old"], current: null, default: sha } });
+    await h.api.attach(h.s.dispatch);
+    await h.s.load();
+    const m = (await h.s.newSession())!;
+    await h.s.chatFor(m.id).send("Add rate limiting to login");
+    expect(h.calls).toEqual([`create nova/add-rate-limiting from ${sha}`]);
+    expect(h.s.meta(m.id)).toMatchObject({ base: sha, baseRef: null, worktree: true });
   });
 
   it("delete asks first, and asks louder for a dirty worktree; cancel keeps everything", async () => {

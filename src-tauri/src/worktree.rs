@@ -87,20 +87,36 @@ pub struct Branches {
     pub branches: Vec<String>,
     pub current: Option<String>,
     /// The repo's default branch (origin/HEAD, else main or master), when known.
+    /// With a detached HEAD and neither of those, the commit id HEAD is at.
     pub default: Option<String>,
+    /// No commit yet: a worktree has nothing to start from.
+    pub unborn: bool,
+}
+
+/// The commit id HEAD is at, or None when the repository has no commit yet.
+fn head_commit(repo: &Path) -> Option<String> {
+    let mut c = git(repo);
+    c.args(["rev-parse", "--verify", "-q", "HEAD^{commit}"]);
+    run(c).ok().map(|o| String::from_utf8_lossy(&o).trim().to_string()).filter(|s| !s.is_empty())
 }
 
 pub fn branches(repo: &Path) -> Result<Branches, String> {
     let branches = local_branches(repo)?;
-    let current = crate::git::branch(repo);
+    let head = head_commit(repo);
+    // Only a branch that exists: not "detached at 1a2b3c4" (git::branch says that
+    // for display, it is no ref) and not the name of a branch with no commit yet.
+    let mut c = git(repo);
+    c.args(["symbolic-ref", "--quiet", "--short", "HEAD"]);
+    let current = run(c).ok().map(|o| String::from_utf8_lossy(&o).trim().to_string()).filter(|b| branches.contains(b));
     let mut c = git(repo);
     c.args(["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"]);
     let origin = run(c).ok().map(|o| String::from_utf8_lossy(&o).trim().trim_start_matches("origin/").to_string()).filter(|s| !s.is_empty());
     let default = origin
         .filter(|d| branches.contains(d))
         .or_else(|| ["main", "master"].iter().map(|s| s.to_string()).find(|d| branches.contains(d)))
-        .or_else(|| current.clone());
-    Ok(Branches { branches, current, default })
+        .or_else(|| current.clone())
+        .or_else(|| head.clone());
+    Ok(Branches { branches, current, default, unborn: head.is_none() })
 }
 
 /// `<data>/worktrees/<repo-name>-<hash>`: one folder per repo.
@@ -125,6 +141,14 @@ pub fn create(data: &Path, repo: &Path, wanted: &str, base: &str) -> Result<Crea
     }
     if base.is_empty() || base.starts_with('-') || wanted.starts_with('-') {
         return Err("bad branch name".into());
+    }
+    if head_commit(repo).is_none() {
+        return Err("this repository has no commit yet, so a worktree has nothing to start from: make a first commit, or run the session in this folder".into());
+    }
+    let mut c = git(repo);
+    c.args(["rev-parse", "--verify", "-q", &format!("{base}^{{commit}}")]);
+    if run(c).is_err() {
+        return Err(format!("{base} is not a branch or commit in this repository"));
     }
     let existing = local_branches(repo)?;
     // Clashes are checked here, so the branch git makes below never fails on its name.
@@ -287,6 +311,39 @@ mod tests {
         // Forced (the user chose to discard), such debris goes as well.
         remove(r.path(), &p, true).unwrap();
         assert!(!p.exists());
+    }
+
+    #[test]
+    fn detached_and_unborn_heads_give_refs_git_takes() {
+        let r = repo();
+        let g = |args: &[&str]| {
+            let mut c = git(r.path());
+            c.args(args);
+            String::from_utf8_lossy(&run(c).unwrap()).trim().to_string()
+        };
+        // Detached, and no main or master to fall back on: the commit id.
+        g(&["branch", "-m", "main", "trunk"]);
+        let sha = g(&["rev-parse", "HEAD"]);
+        g(&["checkout", "-q", "--detach"]);
+        let b = branches(r.path()).unwrap();
+        assert_eq!((b.current.as_deref(), b.default.as_deref(), b.unborn), (None, Some(sha.as_str()), false));
+        let data = tempfile::tempdir().unwrap();
+        let w = create(data.path(), r.path(), "nova/x", b.default.as_deref().unwrap()).unwrap();
+        assert!(Path::new(&w.path).join("a.txt").is_file());
+        // The display text is never taken as a ref.
+        let e = create(data.path(), r.path(), "nova/y", &crate::git::branch(r.path()).unwrap()).unwrap_err();
+        assert!(e.contains("is not a branch or commit"), "{e}");
+
+        // No commit yet: said plainly, before git fails on "main".
+        let u = tempfile::tempdir().unwrap();
+        let mut c = git(u.path());
+        c.args(["init", "-q", "-b", "main"]);
+        run(c).unwrap();
+        let b = branches(u.path()).unwrap();
+        assert!(b.unborn);
+        assert_eq!(b.current, None);
+        let e = create(data.path(), u.path(), "nova/x", "main").unwrap_err();
+        assert!(e.contains("no commit yet"), "{e}");
     }
 
     #[test]
