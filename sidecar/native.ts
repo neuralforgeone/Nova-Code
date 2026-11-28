@@ -497,7 +497,9 @@ export class NativeEngine implements Engine {
    * refusal, ends the turn.
    */
   private async retryAfterOverflow(e: unknown, signal: AbortSignal, output: number) {
-    if (!isContextError(e) || signal.aborted) throw e;
+    // "Too many tokens" is also how some servers word a rate limit: compacting would not help.
+    const kind = errorKind(e);
+    if (!isContextError(e) || kind === "rate" || kind === "auth" || signal.aborted) throw e;
     const said = (e as Error).message ?? String(e);
     const tooLong = (why: string) =>
       new Error(`The conversation does not fit this model's context window${why}. Start a new thread, attach less, or pick a model with a larger window. The provider said: ${said}`);

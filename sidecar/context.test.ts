@@ -143,6 +143,18 @@ describe("context-length errors", () => {
     expect(events.filter((e) => e.t === "done")).toEqual([{ t: "done", reason: "interrupted" }]);
   });
 
+  it("a rate limit worded as too many tokens is not compacted", async () => {
+    const s = await serve((_r, res) => {
+      res.writeHead(429, { "content-type": "application/json" });
+      res.end(JSON.stringify({ error: { message: "Too many tokens, please wait before trying again." } }));
+    });
+    const { eng, events } = engine(new OpenAIModel(s.url), { window: 4_096, compactAt: 0.85 });
+    await eng.send("hi", []);
+    await eng.send("hi", []);
+    expect(s.bodies.filter(isSummary)).toHaveLength(0);
+    expect(events.filter((e) => e.t === "error").map((e) => (e as { kind: string }).kind)).toEqual(["rate", "rate"]);
+  });
+
   it("other errors are not retried", async () => {
     const s = await serve((_r, res) => {
       res.writeHead(500, { "content-type": "application/json" });
