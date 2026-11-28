@@ -74,7 +74,7 @@ async function* lines(body: ReadableStream<Uint8Array>, signal: AbortSignal, idl
         yield l;
       }
     }
-    if (stalled && !signal.aborted) throw new Error(`The provider sent no data for ${idleMs / 1000} s, so NovaCode stopped waiting for the reply. Try again; if it keeps happening, the provider may be overloaded.`);
+    if (stalled && !signal.aborted) throw new Error(`The provider sent no data for ${idleMs / 1000} s, so NovaCode stopped waiting for the reply. Try again; if it keeps happening, the provider may be busy or down.`);
     if (buf.trim()) yield buf.trim();
   } finally {
     clearTimeout(timer);

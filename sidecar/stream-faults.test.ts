@@ -234,7 +234,7 @@ describe("stalled streams", () => {
     const s = await keepalive();
     const { eng, events } = engine(new OpenAIModel(s.url, undefined, fetch, { idleMs: 150 }));
     await eng.send("hi", []);
-    expect(events.find((e) => e.t === "error")).toMatchObject({ message: expect.stringMatching(/sent no data for 0.15 s/) });
+    expect(events.find((e) => e.t === "error")).toMatchObject({ kind: "provider", message: expect.stringMatching(/sent no data for 0.15 s/) });
     expect(events.filter((e) => e.t === "done")).toEqual([{ t: "done", reason: "error" }]);
   });
 
