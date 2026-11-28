@@ -4,7 +4,7 @@
 
 import { spawn, execFile } from "node:child_process";
 import { existsSync, realpathSync } from "node:fs";
-import { mkdir, readFile, readdir, stat, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readFile, readdir, realpath, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { splitLines, unified } from "./diff.ts";
 import type { Match, StepDetail } from "./protocol.ts";
@@ -35,6 +35,44 @@ export function projectPath(root: string, p: string): { rel: string; abs: string
 const SKIP_DIRS = new Set([".git", "node_modules", "target", "dist", ".vite", ".next", "build", "__pycache__", ".venv"]);
 const MAX_FILE = 2 * 1024 * 1024;
 
+const within = (realRoot: string, real: string) => {
+  const r = path.relative(realRoot, real);
+  return !r.startsWith("..") && !path.isAbsolute(r);
+};
+
+/** The files whose real path (links resolved) is inside `root`. Folders are resolved once each. */
+async function keepInside(root: string, files: string[]): Promise<string[]> {
+  let realRoot: string;
+  try {
+    realRoot = await realpath(root);
+  } catch {
+    return files;
+  }
+  const dirs = new Map<string, Promise<boolean>>();
+  const dirOk = (d: string) => {
+    let p = dirs.get(d);
+    if (!p) {
+      p = realpath(path.join(root, d)).then((r) => within(realRoot, r), () => false);
+      dirs.set(d, p);
+    }
+    return p;
+  };
+  const ok = async (f: string) => {
+    if (!(await dirOk(path.dirname(f)))) return false;
+    const st = await lstat(path.join(root, f)).catch(() => null);
+    if (!st) return false;
+    if (!st.isSymbolicLink()) return true;
+    return realpath(path.join(root, f)).then((r) => within(realRoot, r), () => false);
+  };
+  const out: string[] = [];
+  for (let i = 0; i < files.length; i += 64) {
+    const part = files.slice(i, i + 64);
+    const keep = await Promise.all(part.map(ok));
+    part.forEach((f, j) => keep[j] && out.push(f));
+  }
+  return out;
+}
+
 /** Project files, relative and forward-slash. Uses git's view when it can. */
 export async function listFiles(root: string, limit = 20_000): Promise<string[]> {
   const viaGit = await new Promise<string[] | null>((res) => {
@@ -45,7 +83,8 @@ export async function listFiles(root: string, limit = 20_000): Promise<string[]>
       (err, out) => res(err ? null : out.split("\0").filter(Boolean)),
     );
   });
-  if (viaGit) return viaGit.filter((f) => existsSync(path.join(root, f))).slice(0, limit);
+  // git lists what it finds through junctions and symlinked folders; keep only files that really are inside.
+  if (viaGit) return (await keepInside(root, viaGit.filter((f) => existsSync(path.join(root, f))))).slice(0, limit);
   const out: string[] = [];
   async function walk(dir: string) {
     if (out.length >= limit) return;
@@ -125,6 +164,8 @@ export function localFs(root: string): Fs {
     const abs = path.join(root, rel);
     const s = await stat(abs).catch(() => null);
     if (!s) throw new ToolError("file not found");
+    const [real, realRoot] = await Promise.all([realpath(abs), realpath(root)]).catch(() => [abs, root]);
+    if (!within(realRoot, real)) throw new ToolError(`${rel} is outside the project folder`);
     if (s.isDirectory()) throw new ToolError("that is a folder, not a file");
     if (s.size > MAX_FILE) throw new ToolError("file is larger than 2 MB");
     const buf = await readFile(abs);
