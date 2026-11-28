@@ -163,7 +163,8 @@ pub fn create(data: &Path, repo: &Path, wanted: &str, base: &str) -> Result<Crea
         n += 1;
     }
     let mut c = git(repo);
-    c.arg("worktree").arg("add").arg("-b").arg(&branch).arg(&path).arg(base);
+    // No upstream: cut from origin/main, the branch would track it and read as pushed.
+    c.args(["worktree", "add", "--no-track", "-b"]).arg(&branch).arg(&path).arg(base);
     run(c)?;
     Ok(Created { path: path.to_string_lossy().into_owned(), branch, base: base.to_string() })
 }
@@ -344,6 +345,22 @@ mod tests {
         assert_eq!(b.current, None);
         let e = create(data.path(), u.path(), "nova/x", "main").unwrap_err();
         assert!(e.contains("no commit yet"), "{e}");
+    }
+
+    #[test]
+    fn a_branch_cut_from_a_remote_base_has_no_upstream() {
+        let r = repo();
+        let mut c = git(r.path());
+        c.args(["remote", "add", "origin"]).arg(r.path());
+        run(c).unwrap();
+        let mut c = git(r.path());
+        c.args(["fetch", "-q", "origin"]);
+        run(c).unwrap();
+        let data = tempfile::tempdir().unwrap();
+        let w = create(data.path(), r.path(), "nova/x", "origin/main").unwrap();
+        let mut c = git(Path::new(&w.path));
+        c.args(["rev-parse", "--abbrev-ref", "@{u}"]);
+        assert!(run(c).is_err(), "the new branch tracks origin/main");
     }
 
     #[test]
