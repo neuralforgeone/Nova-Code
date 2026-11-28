@@ -59,9 +59,19 @@ pub fn slug(text: &str) -> String {
     }
     if out.is_empty() {
         "session".into()
+    } else if device_name(&out) {
+        format!("{out}-session")
     } else {
         out
     }
+}
+
+/// A name Windows keeps for a device (`con`, `nul`, `com1`…, any case, any
+/// extension): no file or folder can have it, so neither can a ref or a worktree.
+fn device_name(s: &str) -> bool {
+    let base = s.split('.').next().unwrap_or(s).to_ascii_lowercase();
+    matches!(base.as_str(), "con" | "prn" | "aux" | "nul")
+        || (base.len() == 4 && (base.starts_with("com") || base.starts_with("lpt")) && base.as_bytes()[3].is_ascii_digit())
 }
 
 /// True when `a` is a folder of `b` in ref terms (`nova` of `nova/x`). Loose
@@ -521,6 +531,15 @@ mod tests {
         assert!(!dirty(&p).unwrap());
         remove(r.path(), &p, false).unwrap();
         assert!(!p.exists());
+        // A one-word message can be a name Windows keeps for devices: no file,
+        // ref or folder can have it.
+        for dev in ["con", "Nul", "aux", "com1", "lpt9"] {
+            assert!(!device_name(&slug(dev)), "{dev}");
+            let w = create(data.path(), r.path(), &format!("nova/{}", slug(dev)), "main").unwrap();
+            let p = PathBuf::from(&w.path);
+            assert!(p.join("a.txt").is_file(), "{dev}");
+            remove(r.path(), &p, false).unwrap();
+        }
 
         // A name no file system takes: git made the branch, then the checkout failed.
         commit_path(r.path(), &format!("{}.txt", "n".repeat(300)));
