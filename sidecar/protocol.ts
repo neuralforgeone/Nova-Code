@@ -47,7 +47,16 @@ export type StepDetail =
   | { kind: "read"; path: string; start: number; lines: string[]; total: number }
   | { kind: "grep"; pattern: string; matches: Match[]; truncated: boolean }
   | { kind: "glob"; pattern: string; paths: string[]; truncated: boolean }
-  | { kind: "diff"; path: string; lines: DiffLine[]; added: number; removed: number; created: boolean }
+  | {
+      kind: "diff";
+      path: string;
+      lines: DiffLine[];
+      added: number;
+      removed: number;
+      created: boolean;
+      /** A write over a file the tools cannot show: its size and why it cannot be shown. */
+      replaces?: { bytes: number; why: "binary" | "large" | "encoding" | "unreadable" };
+    }
   | { kind: "run"; command: string; output: string; code: number | null }
   | { kind: "text"; text: string };
 

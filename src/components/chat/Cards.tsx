@@ -74,6 +74,13 @@ const PathLink = (p: { path: string; line: number; jump: Jump }) => (
   </button>
 );
 
+/** The note on a write over a file the card cannot show. */
+export function replacesText(r: NonNullable<Extract<StepDetail, { kind: "diff" }>["replaces"]>): string {
+  const size = r.bytes >= 1024 * 1024 ? `${(r.bytes / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(r.bytes / 1024))} KB`;
+  const why = { binary: t("a binary file"), large: t("over 2 MB"), encoding: t("not UTF-8 text"), unreadable: t("could not be read") }[r.why];
+  return t("Replaces an existing file ({size}, {why}) that cannot be shown here.", { size, why });
+}
+
 export function DiffCard(props: { d: Extract<StepDetail, { kind: "diff" }>; verb: string; jump: Jump }): JSX.Element {
   const d = () => props.d;
   return (
@@ -96,6 +103,7 @@ export function DiffCard(props: { d: Extract<StepDetail, { kind: "diff" }>; verb
         </>
       }
     >
+      <Show when={d().replaces}>{(r) => <div class="dl2 h">{replacesText(r())}</div>}</Show>
       <For each={d().lines}>
         {(l, i) => {
           const ln = lineFor(d().lines, i());

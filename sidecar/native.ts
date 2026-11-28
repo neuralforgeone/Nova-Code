@@ -25,6 +25,7 @@ import {
   grepTool,
   planEdit,
   planWrite,
+  sizeText,
   readTool,
   runTool,
   type ToolResult,
@@ -636,15 +637,17 @@ export class NativeEngine implements Engine {
           call.name === "edit_file"
             ? { ...(await planEdit(root, a as never, this.fs)), created: false }
             : await planWrite(root, a as never, this.fs);
-        const detail = diffDetail(plan.rel, plan.before, plan.after, plan.created);
+        const replaces = "replaces" in plan ? plan.replaces : undefined;
+        const detail = diffDetail(plan.rel, plan.before, plan.after, plan.created, replaces);
         if (this.policy.needsApproval(cls)) {
-          const d = await this.askApproval("edit", `NovaCode wants to ${plan.created ? "create" : "edit"} \`${plan.rel}\``, detail, signal);
+          const what = replaces ? `replace \`${plan.rel}\` (an existing ${sizeText(replaces.bytes)} file it cannot show)` : `${plan.created ? "create" : "edit"} \`${plan.rel}\``;
+          const d = await this.askApproval("edit", `NovaCode wants to ${what}`, detail, signal);
           this.emit({ t: "status", kind: meta.status, target });
           if (d === "deny") return this.denied(id, "Denied by the user. Do not retry this change; ask what they want instead.");
           if (this.policy.remember(d, cls)) this.emit({ t: "remember", tool: "edit" });
         }
         await commit(plan, this.fs);
-        res = editResult(plan.rel, detail, plan.created ? "Created" : call.name === "edit_file" ? "Edited" : "Wrote");
+        res = editResult(plan.rel, detail, plan.created ? "Created" : replaces ? `Replaced an existing ${sizeText(replaces.bytes)} file:` : call.name === "edit_file" ? "Edited" : "Wrote");
       } else if (call.name === "run_command") {
         const cmd = str(a.command);
         if (this.policy.needsApproval(cls, cmd)) {

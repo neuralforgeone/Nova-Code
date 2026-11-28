@@ -8,7 +8,7 @@ import path from "node:path";
 import type { Emit } from "./engine.ts";
 import { newId } from "./engine.ts";
 import type { EnvSpec } from "./protocol.ts";
-import { localFs, runTool, ToolError, type Fs } from "./tools.ts";
+import { NOT_UTF8, localFs, runTool, ToolError, type Fs, type ReadOpts } from "./tools.ts";
 
 export interface ExecResult {
   code: number | null;
@@ -65,17 +65,23 @@ export function onPath(name: string, env = process.env): string | null {
 export function sshFs(host: string, folder: string, exec: Exec = realExec): Fs {
   const ssh = (cmd: string, input?: string) => exec("ssh", ["-o", "BatchMode=yes", "-o", "ConnectTimeout=15", host, cmd], { input });
   const abs = (rel: string) => path.posix.join(folder, rel);
-  const read = async (rel: string) => {
+  const read = async (rel: string, o?: ReadOpts) => {
     const r = await ssh(`cat -- ${q(abs(rel))}`);
     if (r.code !== 0) throw new ToolError(/No such file/i.test(r.err) ? "file not found" : `could not read over SSH: ${r.err.trim() || `exit ${r.code}`}`);
     if (r.out.slice(0, 8000).includes("\0")) throw new ToolError("binary file");
+    // The output arrives decoded already: a replacement character means bytes that were not UTF-8.
+    if (o?.strict && r.out.includes(String.fromCharCode(0xfffd))) throw new ToolError(NOT_UTF8);
     return r.out;
   };
   return {
     read,
-    tryRead: async (rel) => {
+    size: async (rel) => {
+      const r = await ssh(`wc -c < ${q(abs(rel))}`);
+      return r.code === 0 && /^\s*\d+\s*$/.test(r.out) ? Number(r.out.trim()) : null;
+    },
+    tryRead: async (rel, o) => {
       try {
-        return await read(rel);
+        return await read(rel, o);
       } catch (e) {
         if (e instanceof ToolError && e.message === "file not found") return null;
         throw e;

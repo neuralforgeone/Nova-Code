@@ -150,17 +150,29 @@ export function globToRegExp(glob: string): RegExp {
  * an SSH environment uses commands on the remote host (see env.ts).
  */
 export interface Fs {
-  /** Raw text (BOM and line endings as stored). Throws ToolError when missing or binary. */
-  read(rel: string): Promise<string>;
+  /**
+   * Raw text (BOM and line endings as stored). Throws ToolError when missing or binary.
+   * `strict` also refuses text that is not valid UTF-8, so an edit cannot damage it.
+   */
+  read(rel: string, o?: ReadOpts): Promise<string>;
   /** Raw text, or null when the file does not exist. */
-  tryRead(rel: string): Promise<string | null>;
+  tryRead(rel: string, o?: ReadOpts): Promise<string | null>;
   write(rel: string, raw: string): Promise<void>;
   /** Project files, relative and forward-slash. */
   list(): Promise<string[]>;
+  /** Size in bytes, or null when there is no such file. */
+  size?(rel: string): Promise<number | null>;
 }
 
+export interface ReadOpts {
+  strict?: boolean;
+}
+
+export const NOT_UTF8 = "not UTF-8 text";
+const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+
 export function localFs(root: string): Fs {
-  const read = async (rel: string) => {
+  const read = async (rel: string, o?: ReadOpts) => {
     const abs = path.join(root, rel);
     const s = await stat(abs).catch(() => null);
     if (!s) throw new ToolError("file not found");
@@ -170,13 +182,18 @@ export function localFs(root: string): Fs {
     if (s.size > MAX_FILE) throw new ToolError("file is larger than 2 MB");
     const buf = await readFile(abs);
     if (buf.subarray(0, 8000).includes(0)) throw new ToolError("binary file");
-    return buf.toString("utf8");
+    if (!o?.strict) return buf.toString("utf8");
+    try {
+      return utf8.decode(buf);
+    } catch {
+      throw new ToolError(NOT_UTF8);
+    }
   };
   return {
     read,
-    tryRead: async (rel) => {
+    tryRead: async (rel, o) => {
       try {
-        return await read(rel);
+        return await read(rel, o);
       } catch (e) {
         if (e instanceof ToolError && e.message === "file not found") return null;
         throw e;
@@ -188,6 +205,10 @@ export function localFs(root: string): Fs {
       await writeFile(abs, raw, "utf8");
     },
     list: () => listFiles(root),
+    size: async (rel) => {
+      const st = await stat(path.join(root, rel)).catch(() => null);
+      return st?.isFile() ? st.size : null;
+    },
   };
 }
 
@@ -224,7 +245,14 @@ export async function planEdit(
   fs: Fs = localFs(root),
 ): Promise<{ rel: string; abs: string; before: string; after: string; eol: string; bom: boolean }> {
   const { rel, abs } = projectPath(root, a.path);
-  const raw = await fs.tryRead(rel);
+  let raw: string | null;
+  try {
+    raw = await fs.tryRead(rel, { strict: true });
+  } catch (e) {
+    if (e instanceof ToolError && e.message === NOT_UTF8)
+      throw new ToolError("the file is not UTF-8 text (it may use a code page such as Windows-1254); editing it here would damage its characters. Convert it to UTF-8 first, or change it with a command that keeps its encoding.");
+    throw e;
+  }
   if (raw === null) throw new ToolError("file not found; use write_file to create it");
   const bom = raw.startsWith("\uFEFF");
   const eol = raw.includes("\r\n") ? "\r\n" : "\n";
@@ -239,18 +267,34 @@ export async function planEdit(
   return { rel, abs, before, after, eol, bom };
 }
 
+export type Replaces = { bytes: number; why: "binary" | "large" | "encoding" | "unreadable" };
+
 export async function planWrite(root: string, a: { path: string; content: string }, fs: Fs = localFs(root)) {
   const { rel, abs } = projectPath(root, a.path);
-  const existing = await fs.tryRead(rel).catch(() => null);
+  let existing: string | null;
+  // A file the tools cannot show (binary, over 2 MB, not UTF-8) still exists: say it is replaced, never "create".
+  let replaces: Replaces | undefined;
+  try {
+    existing = await fs.tryRead(rel, { strict: true });
+  } catch (e) {
+    existing = null;
+    const m = e instanceof Error ? e.message : "";
+    if (m === "that is a folder, not a file") throw e;
+    const why = m === "binary file" ? "binary" : m === "file is larger than 2 MB" ? "large" : m === NOT_UTF8 ? "encoding" : "unreadable";
+    replaces = { bytes: (await fs.size?.(rel).catch(() => null)) ?? 0, why };
+  }
   const eol = existing?.includes("\r\n") ? "\r\n" : "\n";
   const before = existing === null ? "" : existing.replace(/^\uFEFF/, "").replace(/\r\n/g, "\n");
   const after = String(a.content ?? "").replace(/\r\n/g, "\n");
-  return { rel, abs, before, after, eol, bom: existing?.startsWith("\uFEFF") ?? false, created: existing === null };
+  return { rel, abs, before, after, eol, bom: existing?.startsWith("\uFEFF") ?? false, created: existing === null && !replaces, replaces };
 }
 
-export function diffDetail(rel: string, before: string, after: string, created: boolean): StepDetail {
+/** "3.1 MB" style sizes for the model and the card. */
+export const sizeText = (b: number) => (b >= 1024 * 1024 ? `${(b / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1024))} KB`);
+
+export function diffDetail(rel: string, before: string, after: string, created: boolean, replaces?: Replaces): StepDetail {
   const d = unified(before, after);
-  return { kind: "diff", path: rel, lines: d.lines, added: d.added, removed: d.removed, created };
+  return { kind: "diff", path: rel, lines: d.lines, added: d.added, removed: d.removed, created, ...(replaces ? { replaces } : {}) };
 }
 
 /** Writes planned text back with the file's own line endings and BOM. */

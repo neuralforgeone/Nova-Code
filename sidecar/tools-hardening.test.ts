@@ -6,7 +6,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { globTool, grepTool, listFiles, localFs } from "./tools.ts";
+import { commit, diffDetail, globTool, grepTool, listFiles, localFs, planEdit, planWrite, readTool, sizeText } from "./tools.ts";
 
 let dirs: string[] = [];
 afterEach(() => {
@@ -51,5 +51,43 @@ describe("links out of the project", () => {
     const root = linked(false);
     await expect(localFs(root).read("link-out/secret.txt")).rejects.toThrow(/outside the project/);
     expect(readFileSync(path.join(root, "src", "a.ts"), "utf8")).toContain("SECRET_NAME");
+  });
+});
+
+describe("files the tools cannot show", () => {
+  // "Giriş başarılı" in Windows-1254: ş is 0xFE and ı is 0xFD, neither valid UTF-8 on its own.
+  const cp1254 = Buffer.from([0x47, 0x69, 0x72, 0x69, 0xfe, 0x20, 0x62, 0x61, 0xfe, 0x61, 0x72, 0xfd, 0x6c, 0xfd, 0x0a]);
+
+  it("an edit refuses a file that is not UTF-8 and leaves it as it was", async () => {
+    const root = tmp("nova-enc-");
+    writeFileSync(path.join(root, "msg.txt"), cp1254);
+    await expect(planEdit(root, { path: "msg.txt", old_string: "Giri", new_string: "Login" })).rejects.toThrow(/not UTF-8 text/);
+    expect(readFileSync(path.join(root, "msg.txt")).equals(cp1254)).toBe(true);
+    // Reading still works, for the model to see what is there.
+    expect((await readTool(root, { path: "msg.txt" })).ok).toBe(true);
+  });
+
+  it("an edit keeps a UTF-8 BOM and Turkish text", async () => {
+    const root = tmp("nova-enc-");
+    writeFileSync(path.join(root, "a.cs"), "\uFEFFvar s = \"Giriş başarılı\";\n");
+    const p = await planEdit(root, { path: "a.cs", old_string: "var s", new_string: "string s" });
+    await commit(p, localFs(root));
+    expect(readFileSync(path.join(root, "a.cs"), "utf8")).toBe("\uFEFFstring s = \"Giriş başarılı\";\n");
+  });
+
+  it("a write over a big, binary or non-UTF-8 file says it replaces it", async () => {
+    const root = tmp("nova-repl-");
+    writeFileSync(path.join(root, "big.log"), "x".repeat(3 * 1024 * 1024));
+    writeFileSync(path.join(root, "logo.png"), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 0, 0, 0]));
+    writeFileSync(path.join(root, "msg.txt"), cp1254);
+    const big = await planWrite(root, { path: "big.log", content: "short\n" });
+    expect(big).toMatchObject({ created: false, replaces: { bytes: 3 * 1024 * 1024, why: "large" } });
+    expect(diffDetail(big.rel, big.before, big.after, big.created, big.replaces)).toMatchObject({ created: false, replaces: { why: "large" } });
+    expect((await planWrite(root, { path: "logo.png", content: "x" })).replaces).toMatchObject({ why: "binary" });
+    expect((await planWrite(root, { path: "msg.txt", content: "x" })).replaces).toMatchObject({ why: "encoding" });
+    const fresh = await planWrite(root, { path: "new.txt", content: "x" });
+    expect(fresh.created).toBe(true);
+    expect(fresh.replaces).toBeUndefined();
+    expect(sizeText(3 * 1024 * 1024)).toBe("3.0 MB");
   });
 });
