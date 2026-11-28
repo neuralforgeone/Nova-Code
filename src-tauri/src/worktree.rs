@@ -1,11 +1,24 @@
 //! One git worktree per session, kept in app data (never inside the user's repo):
-//! `<data>/worktrees/<repo>-<hash>/<branch-slug>`. The branch is named from the
-//! session's first message and cut from the base branch the user picked.
+//! `<data>/wt/<hash>/<branch-slug>` (older ones in `<data>/worktrees/<repo>-<hash>`).
+//! The branch is named from the session's first message and cut from the base
+//! branch the user picked.
 
 use serde::Serialize;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
+use std::process::Command;
 
 use crate::util::{git, run};
+
+/// The folders worktrees live in under app data: the current one first.
+const ROOTS: [&str; 2] = ["wt", "worktrees"];
+
+/// git that may write and delete paths past Windows' 260 characters. A worktree
+/// in app data sits deeper than the repo, so a path that fits there may not here.
+fn wgit(dir: &Path) -> Command {
+    let mut c = git(dir);
+    c.args(["-c", "core.longpaths=true"]);
+    c
+}
 
 /// A branch prefix from settings: empty, or letters, digits, `-`, `_`, `.` and `/`,
 /// with no `..`, no leading `/` or `-`, and ending in `/` or `-`.
@@ -119,11 +132,20 @@ pub fn branches(repo: &Path) -> Result<Branches, String> {
     Ok(Branches { branches, current, default, unborn: head.is_none() })
 }
 
-/// `<data>/worktrees/<repo-name>-<hash>`: one folder per repo.
+/// `<data>/wt/<hash>`: one folder per repo for new worktrees, kept short so
+/// that deep paths in the repo still fit.
 pub fn repo_dir(data: &Path, repo: &Path) -> PathBuf {
-    let name: String = repo.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "repo".into()).chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_').collect();
     let key = repo.to_string_lossy().replace('\\', "/").to_lowercase();
-    data.join("worktrees").join(format!("{}-{:08x}", if name.is_empty() { "repo".into() } else { name }, crate::chats::fnv(&key) as u32))
+    data.join(ROOTS[0]).join(format!("{:08x}", crate::chats::fnv(&key) as u32))
+}
+
+/// True for a worktree folder NovaCode made: at least two levels inside one of
+/// its roots, with no `..`. The hash in the path is not checked, so a session
+/// keeps working after the root moved or the project folder did.
+pub fn owned(data: &Path, path: &Path) -> bool {
+    path.is_absolute()
+        && !path.components().any(|c| matches!(c, Component::ParentDir | Component::CurDir))
+        && ROOTS.iter().any(|r| path.strip_prefix(data.join(r)).map(|rest| rest.components().count() >= 2).unwrap_or(false))
 }
 
 #[derive(Serialize, Debug)]
@@ -150,28 +172,57 @@ pub fn create(data: &Path, repo: &Path, wanted: &str, base: &str) -> Result<Crea
     if run(c).is_err() {
         return Err(format!("{base} is not a branch or commit in this repository"));
     }
+    // One at a time: parallel sessions would pick the same free name and folder,
+    // and the cleanup of a failed add must never touch another session's.
+    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
     let existing = local_branches(repo)?;
     // Clashes are checked here, so the branch git makes below never fails on its name.
     let branch = unique_branch(&existing, wanted);
     let dir = repo_dir(data, repo);
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let leaf = branch.replace('/', "-");
+    // The last part of the branch only (`add-thing` for `nova/add-thing`), to keep the path short.
+    let leaf = branch.rsplit('/').next().unwrap_or(&branch).to_string();
     let mut path = dir.join(&leaf);
     let mut n = 2;
     while path.exists() {
         path = dir.join(format!("{leaf}-{n}"));
         n += 1;
     }
-    let mut c = git(repo);
+    let mut c = wgit(repo);
     // No upstream: cut from origin/main, the branch would track it and read as pushed.
     c.args(["worktree", "add", "--no-track", "-b"]).arg(&branch).arg(&path).arg(base);
-    run(c)?;
+    if let Err(e) = run(c) {
+        discard_failed(repo, &path, &branch);
+        return Err(e);
+    }
     Ok(Created { path: path.to_string_lossy().into_owned(), branch, base: base.to_string() })
+}
+
+/// After a failed `worktree add`: git made the branch before it checked out the
+/// files, and may have left part of the folder. Both are new and hold nothing
+/// of the user's, so both go.
+fn discard_failed(repo: &Path, path: &Path, branch: &str) {
+    let mut c = wgit(repo);
+    c.args(["worktree", "remove", "--force"]).arg(path);
+    let _ = run(c);
+    let _ = std::fs::remove_dir_all(path);
+    prune(repo);
+    let mut c = wgit(repo);
+    c.args(["branch", "-D", branch]);
+    let _ = run(c);
+}
+
+fn prune(repo: &Path) {
+    let mut c = wgit(repo);
+    c.args(["worktree", "prune"]);
+    let _ = run(c);
 }
 
 /// Uncommitted changes (tracked or untracked) in a worktree.
 pub fn dirty(path: &Path) -> Result<bool, String> {
-    let mut c = git(path);
+    // Plain git counts a file past 260 characters as deleted.
+    let mut c = wgit(path);
     c.args(["status", "--porcelain"]);
     Ok(!run(c)?.is_empty())
 }
@@ -214,7 +265,7 @@ fn leftover_cleared(repo: &Path, path: &Path, force: bool) -> bool {
 /// deleted only when it is fully merged (`git branch -d`), so no commit is lost.
 pub fn remove(repo: &Path, path: &Path, force: bool) -> Result<(), String> {
     let branch = crate::git::branch(path);
-    let mut c = git(repo);
+    let mut c = wgit(repo);
     c.arg("worktree").arg("remove");
     if force {
         c.arg("--force");
@@ -229,13 +280,11 @@ pub fn remove(repo: &Path, path: &Path, force: bool) -> Result<(), String> {
         }
     }
     if let Some(b) = branch {
-        let mut d = git(repo);
+        let mut d = wgit(repo);
         d.args(["branch", "-d", &b]);
         let _ = run(d);
     }
-    let mut p = git(repo);
-    p.args(["worktree", "prune"]);
-    let _ = run(p);
+    prune(repo);
     Ok(())
 }
 
@@ -345,6 +394,56 @@ mod tests {
         assert_eq!(b.current, None);
         let e = create(data.path(), u.path(), "nova/x", "main").unwrap_err();
         assert!(e.contains("no commit yet"), "{e}");
+    }
+
+    /// Commits a file at `rel` without making it on disk (it may not fit there).
+    fn commit_path(r: &Path, rel: &str) {
+        let g = |args: &[&str]| {
+            let mut c = git(r);
+            c.args(args);
+            String::from_utf8_lossy(&run(c).unwrap()).trim().to_string()
+        };
+        let blob = g(&["hash-object", "-w", "a.txt"]);
+        g(&["update-index", "--add", "--cacheinfo", &format!("100644,{blob},{rel}")]);
+        g(&["-c", "user.name=t", "-c", "user.email=t@t.invalid", "commit", "-qm", "deep"]);
+    }
+
+    #[test]
+    fn deep_paths_fit_and_a_failed_create_leaves_no_branch() {
+        let r = repo();
+        let data = tempfile::tempdir().unwrap();
+        // Past 260 characters once it sits in the worktree folder.
+        let deep = format!("{}/{}/{}.txt", "d".repeat(100), "e".repeat(100), "f".repeat(80));
+        commit_path(r.path(), &deep);
+        let w = create(data.path(), r.path(), "nova/deep-thing", "main").unwrap();
+        let p = PathBuf::from(&w.path);
+        assert!(p.join(&deep).is_file());
+        assert!(p.starts_with(data.path().join("wt")));
+        assert_eq!(p.file_name().unwrap(), "deep-thing");
+        assert!(!dirty(&p).unwrap());
+        remove(r.path(), &p, false).unwrap();
+        assert!(!p.exists());
+
+        // A name no file system takes: git made the branch, then the checkout failed.
+        commit_path(r.path(), &format!("{}.txt", "n".repeat(300)));
+        assert!(create(data.path(), r.path(), "nova/broken", "main").is_err());
+        assert!(!local_branches(r.path()).unwrap().contains(&"nova/broken".to_string()));
+        assert!(!repo_dir(data.path(), r.path()).join("broken").exists());
+        let mut c = git(r.path());
+        c.args(["worktree", "list", "--porcelain"]);
+        assert_eq!(String::from_utf8_lossy(&run(c).unwrap()).matches("worktree ").count(), 1);
+    }
+
+    #[test]
+    fn only_folders_inside_the_worktree_roots_are_owned() {
+        let d = if cfg!(windows) { Path::new("C:\\data") } else { Path::new("/data") };
+        assert!(owned(d, &d.join("wt").join("1a2b3c4d").join("x")));
+        assert!(owned(d, &d.join("worktrees").join("nova-1a2b3c4d").join("x")));
+        assert!(!owned(d, &d.join("wt").join("1a2b3c4d")));
+        assert!(!owned(d, &d.join("wt")));
+        assert!(!owned(d, &d.join("state").join("a").join("b")));
+        assert!(!owned(d, &d.join("wt").join("..").join("state").join("x")));
+        assert!(!owned(d, Path::new("wt/a/b")));
     }
 
     #[test]

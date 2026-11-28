@@ -67,8 +67,7 @@ pub async fn worktree_remove(app: AppHandle, repo: String, path: String, force: 
     let r = folder(&repo)?;
     let p = PathBuf::from(&path);
     // Only worktrees NovaCode made, under its own data folder, can be removed here.
-    let mine = worktree::repo_dir(&data(&app)?, &r);
-    if !p.starts_with(&mine) {
+    if !worktree::owned(&data(&app)?, &p) {
         return Err("that folder is not a NovaCode worktree".into());
     }
     blocking(move || if p.exists() { worktree::remove(&r, &p, force) } else { Ok(()) }).await
