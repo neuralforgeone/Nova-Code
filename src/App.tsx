@@ -9,7 +9,8 @@ import { Resizer } from "./components/Resizer";
 import { Sidebar } from "./components/Sidebar";
 import { TitleBar } from "./components/TitleBar";
 import { Tooltips } from "./components/Tooltips";
-import { t } from "./lib/i18n";
+import { t, tn } from "./lib/i18n";
+import { basename } from "./lib/paths";
 import { LIMITS } from "./lib/layout";
 import { inTauri, isMac, windowControls } from "./lib/platform";
 import { applyTheme, watchOsScheme } from "./lib/theme";
@@ -115,6 +116,16 @@ export function App(props: { app: AppState }): JSX.Element {
 
   // The welcome steps wait until the boot animation is gone (or did not play).
   const [bootDone, setBootDone] = createSignal(false);
+  // The boot animation's loading lines: what is really opening (read as each line starts).
+  const bootLines = () => {
+    const last = app.settings().recentProjects[0];
+    const n = app.sessions.list().filter((m) => !m.runOf).length;
+    return [
+      last ? t("opening {project}", { project: basename(last.replace(/\\/g, "/")) }) : t("starting NovaCode"),
+      n ? tn(n, "restoring {n} session", "restoring {n} sessions") : t("no sessions to restore"),
+      t("starting the agent"),
+    ];
+  };
 
   return (
     <div class="app" classList={{ noanim: still() }}>
@@ -204,7 +215,7 @@ export function App(props: { app: AppState }): JSX.Element {
       <Show when={app.onboardingOpen() || (bootDone() && app.started() && !app.settings().prefs.onboarded)}>
         <Onboarding app={app} onDone={() => app.setOnboardingOpen(false)} />
       </Show>
-      <Boot enabled={app.settings().prefs.boot} onDone={() => setBootDone(true)} />
+      <Boot enabled={app.settings().prefs.boot} lines={bootLines} onDone={() => setBootDone(true)} />
       <Show when={app.browser.lightbox()}>
         {(src) => (
           <div class="lightbox" role="dialog" aria-label={t("screenshot")} onClick={() => app.browser.setLightbox(null)} onKeyDown={(e) => e.key === "Escape" && app.browser.setLightbox(null)} tabindex="-1" ref={(el) => queueMicrotask(() => el.focus())}>

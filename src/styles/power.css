@@ -74,9 +74,10 @@
 .srun .srs{color:var(--dim)}
 .srun .srs.need{color:var(--acc)}
 /* Blueprint boot overlay (Boot.tsx). */
-.boot{position:fixed;inset:0;z-index:200;background:var(--bg);transition:opacity .5s var(--ease);pointer-events:auto}
+.boot{position:fixed;inset:0;z-index:200;background:var(--bg);transition:opacity .4s var(--ease);pointer-events:auto}
 .boot.out{opacity:0;pointer-events:none}
 .boot canvas{position:absolute;inset:0;width:100%;height:100%}
+.boot .steps{position:absolute;left:0;right:0;bottom:12vh;text-align:center;color:var(--dim);font:12px var(--ui);letter-spacing:.02em;white-space:pre}
 
 /* First-run onboarding (Onboarding.tsx). */
 .onb{position:fixed;inset:0;z-index:150;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;animation:rise .3s var(--ease)}

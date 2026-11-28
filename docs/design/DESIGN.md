@@ -76,7 +76,7 @@ One custom 16 px SVG set: 1.4 stroke, round caps, and the same corner radius as 
 
 ## Boot animation
 
-The app's real layout draws itself as rounded ASCII box lines in the exact positions of the three panes. Each box types its name (sessions, editor, chat) and its loading steps, and the `novacode` wordmark types in the title-bar position with a block cursor. Then the boxes fade and the panes settle into the same rectangles. It runs once for about 1.8 s; Enter or Esc skips it.
+An ASCII star grows in the middle of the window while three loading lines type under it, each one decoding out of random glyphs. The lines are real: the project being opened, the number of sessions being restored, and "starting the agent". The star then flares, the lines clear, and the `NOVACODE` wordmark shades in from the middle out of the flare, with the tagline under it. The overlay fades into the real UI, which has been rendering underneath the whole time. It takes about 2.5 s in all (2.1 s plus a 0.4 s fade), timed from the first frame on screen. It plays at every launch, including a launch that brings back a window hidden in the tray. Any key or click skips it; it never plays with **Boot animation** off or under reduced motion. Colors come from the theme tokens (`--fg`, `--faint`, `--acc`) and the text from `--ui`.
 
 ## Looks
 

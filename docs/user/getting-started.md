@@ -8,7 +8,7 @@ This page takes you from the first launch to your first reviewed change.
 
 Installation depends on the build you received. Follow the instructions that came with it, then start NovaCode like any other desktop app.
 
-Each time NovaCode starts, it plays a short boot animation. Press any key or click to skip it. To turn it off, open **Settings › General** and switch off **Boot animation**, or set **Motion** to **reduce**, which turns off every animation.
+Each time NovaCode starts, and when you launch it again while it is in the tray, it plays a short boot animation. Press any key or click to skip it. To turn it off, open **Settings › General** and switch off **Boot animation**, or set **Motion** to **reduce**, which turns off every animation.
 
 ## The welcome steps
 
