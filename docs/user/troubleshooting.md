@@ -134,7 +134,7 @@ On Windows, NovaCode keeps its data in `%APPDATA%\dev.novacode.app`. The folder 
 - `settings.json`: your settings, without any keys, and `settings.json.bak`, the copy before the last save;
 - `chats`: session threads;
 - `state`: the session list and other app state;
-- `worktrees`: session worktrees;
+- `worktrees`: session worktrees. Uninstalling with "delete app data" removes them too; when there are any, the uninstaller asks first, and No keeps all app data;
 - `memory`: global and project memories;
 - `shots`: browser screenshots;
 - `skills`: global skills;
