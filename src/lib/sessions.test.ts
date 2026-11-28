@@ -10,7 +10,7 @@ import { changesText, createSessions, isRetired, metaLine, restoreList, stateOf,
 
 type Branches = Awaited<ReturnType<SessionApi["branches"]>>;
 
-function harness(o: { dirty?: boolean; repo?: boolean | string; envs?: EnvConfig[]; files?: Record<string, string>; removeFails?: boolean; fetch?: "ok" | "fail" | "noremote"; branches?: Branches } = {}) {
+function harness(o: { dirty?: boolean; repo?: boolean | string; envs?: EnvConfig[]; files?: Record<string, string>; removeFails?: boolean | "unforced"; fetch?: "ok" | "fail" | "noremote"; branches?: Branches } = {}) {
   const sent: Envelope<AgentCommand>[] = [];
   const files: Record<string, string> = { ...(o.files ?? {}) };
   let cb: (e: Envelope<AgentEvent>) => void = () => {};
@@ -37,7 +37,10 @@ function harness(o: { dirty?: boolean; repo?: boolean | string; envs?: EnvConfig
     },
     worktreeDirty: async () => o.dirty ?? false,
     worktreeRemove: async (_r, p, force) => {
-      if (o.removeFails) throw new Error("Permission denied");
+      if (o.removeFails === true || (o.removeFails === "unforced" && !force)) {
+        calls.push(`remove failed force=${force}`);
+        throw new Error("fatal: validation failed, cannot remove working tree");
+      }
       calls.push(`remove ${p} force=${force}`);
     },
     deleteMergedBranch: async (_r, b, head) => void calls.push(`delete branch ${b} at ${head}`),
@@ -332,6 +335,38 @@ describe("sessions", () => {
     expect(h.calls.at(-1)).toBe("remove C:/w/nova-wt-1 force=true");
     expect(h.s.meta(m.id)).toBeUndefined();
     expect(h.sent.some((c) => c.c === "close" && c.sid === m.id)).toBe(true);
+  });
+
+  it("a worktree git cannot remove: asks to remove the folder anyway, and the session goes", async () => {
+    const h = harness({ removeFails: "unforced" });
+    await h.api.attach(h.s.dispatch);
+    await h.s.load();
+    const m = (await h.s.newSession())!;
+    await h.s.chatFor(m.id).send("make a change");
+    h.emit(m.id, { t: "done", reason: "end" });
+    // Cancel at the second question keeps the session.
+    h.answers.push("delete", "cancel");
+    expect(await h.s.remove(m.id)).toBe(false);
+    expect(h.s.meta(m.id)).toBeDefined();
+    h.answers.push("delete", "force");
+    expect(await h.s.remove(m.id)).toBe(true);
+    expect(h.calls.slice(-2)).toEqual(["remove failed force=false", "remove C:/w/nova-wt-1 force=true"]);
+    expect(h.s.meta(m.id)).toBeUndefined();
+  });
+
+  it("a folder that stays held: the session can still be deleted, leaving the folder", async () => {
+    const h = harness({ removeFails: true });
+    await h.api.attach(h.s.dispatch);
+    await h.s.load();
+    const m = (await h.s.newSession())!;
+    await h.s.chatFor(m.id).send("make a change");
+    h.emit(m.id, { t: "done", reason: "end" });
+    h.answers.push("delete", "force", "cancel");
+    expect(await h.s.remove(m.id)).toBe(false);
+    expect(h.s.meta(m.id)).toBeDefined();
+    h.answers.push("delete", "force", "leave");
+    expect(await h.s.remove(m.id)).toBe(true);
+    expect(h.s.meta(m.id)).toBeUndefined();
   });
 
   it("rename, archive, change counts and the meta line", async () => {

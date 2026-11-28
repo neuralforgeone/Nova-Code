@@ -1087,6 +1087,31 @@ export function createSessions(d: SessionsDeps) {
     return true;
   }
 
+  /**
+   * The worktree part of a delete the user confirmed. When git cannot remove it
+   * (a removal stopped half way, a file held open), asks to remove the folder
+   * anyway; when even that fails, the session can still go and leave the folder.
+   * False keeps the session.
+   */
+  async function removeTree(m: SessionMeta, force: boolean): Promise<boolean> {
+    const attempt = (f: boolean) => d.sapi.worktreeRemove(m.project, m.folder, f).then(() => null, (e: unknown) => errText(e));
+    let err = await attempt(force);
+    if (err && !force) {
+      const choice = await d.ask(tr("Could not remove the worktree"), tr("{err}. Remove its folder anyway? Files in it that are not committed are lost; commits on {branch} stay in the repository.", { err, branch: m.branch ?? "" }), [
+        { id: "cancel", label: tr("cancel") },
+        { id: "force", label: tr("remove the folder"), danger: true, primary: true },
+      ]);
+      if (choice !== "force") return false;
+      err = await attempt(true);
+    }
+    if (!err) return true;
+    const choice = await d.ask(tr("Could not remove the worktree"), tr("{err}. Delete the session anyway? Its folder stays at {path}; delete it yourself later.", { err, path: m.folder }), [
+      { id: "cancel", label: tr("keep the session"), primary: true },
+      { id: "leave", label: tr("delete and leave the folder"), danger: true },
+    ]);
+    return choice === "leave";
+  }
+
   /** Deletes a session; its worktree goes too (asks first when it has uncommitted changes). */
   async function remove(id: string): Promise<boolean> {
     const m = meta(id);
@@ -1132,12 +1157,7 @@ export function createSessions(d: SessionsDeps) {
     }
     if (m.worktree) {
       await new Promise((r) => setTimeout(r, 400)); // shells end a moment after they are told to
-      try {
-        await d.sapi.worktreeRemove(m.project, m.folder, force);
-      } catch (e) {
-        d.toast(tr("Could not remove the worktree: {err}", { err: errText(e) }));
-        return false;
-      }
+      if (!(await removeTree(m, force))) return false;
     }
     await d.api.chatSave(chatKey(id), "{}").catch(() => {});
     await snapOf()?.dropImages?.(id).catch(() => {});

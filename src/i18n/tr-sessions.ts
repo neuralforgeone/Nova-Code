@@ -122,4 +122,12 @@ export const TR_SESSIONS: Record<string, string> = {
     "Bu deponun henüz commit'i yok, bu yüzden worktree başlatılamaz. İlk commit'i yap ya da oturumu proje klasöründe çalıştır.",
   "this folder (no commit yet, so no worktree)": "bu klasör (henüz commit yok, worktree yok)",
   "no commit yet": "henüz commit yok",
+  // A worktree git could not remove
+  "Could not remove the worktree": "Worktree kaldırılamadı",
+  "{err}. Remove its folder anyway? Files in it that are not committed are lost; commits on {branch} stay in the repository.":
+    "{err}. Klasörü yine de kaldırılsın mı? İçindeki commit'lenmemiş dosyalar kaybolur; {branch} üzerindeki commit'ler depoda kalır.",
+  "remove the folder": "klasörü kaldır",
+  "{err}. Delete the session anyway? Its folder stays at {path}; delete it yourself later.": "{err}. Oturum yine de silinsin mi? Klasörü {path} konumunda kalır; sonra kendin silebilirsin.",
+  "keep the session": "oturumu tut",
+  "delete and leave the folder": "sil, klasör kalsın",
 };

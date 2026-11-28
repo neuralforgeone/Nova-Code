@@ -228,44 +228,83 @@ pub fn dirty(path: &Path) -> Result<bool, String> {
     Ok(!run(c)?.is_empty())
 }
 
-/// True when `path` is no longer one of the repo's worktrees and its folder is
-/// gone or could be removed (it is empty, or only held a moment longer). With
-/// `force` (the user chose to discard everything) a non-empty leftover goes too.
-fn leftover_cleared(repo: &Path, path: &Path, force: bool) -> bool {
-    let listed = {
-        let mut c = git(repo);
-        c.args(["worktree", "list", "--porcelain"]);
-        run(c).map(|o| {
-            let want = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-            String::from_utf8_lossy(&o).lines().filter_map(|l| l.strip_prefix("worktree ")).any(|w| std::fs::canonicalize(w).map(|p| p == want).unwrap_or(false))
-        })
-        .unwrap_or(true)
+/// A path as git and Windows may both spell it: for comparing, not for use.
+fn same_path(a: &Path, b: &Path) -> bool {
+    if let (Ok(x), Ok(y)) = (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
+        return x == y;
+    }
+    let norm = |p: &Path| {
+        let s = p.to_string_lossy().replace('\\', "/");
+        let s = s.trim_start_matches("//?/").trim_end_matches('/').to_string();
+        if cfg!(any(windows, target_os = "macos")) { s.to_lowercase() } else { s }
     };
-    if listed {
+    norm(a) == norm(b)
+}
+
+/// The worktrees git lists for `repo`, each with the branch it has out.
+fn worktree_list(repo: &Path) -> Result<Vec<(PathBuf, Option<String>)>, String> {
+    let mut c = git(repo);
+    c.args(["worktree", "list", "--porcelain"]);
+    let out = run(c)?;
+    let mut v: Vec<(PathBuf, Option<String>)> = Vec::new();
+    for l in String::from_utf8_lossy(&out).lines() {
+        if let Some(w) = l.strip_prefix("worktree ") {
+            v.push((PathBuf::from(w), None));
+        } else if let (Some(b), Some(last)) = (l.strip_prefix("branch refs/heads/"), v.last_mut()) {
+            last.1 = Some(b.to_string());
+        }
+    }
+    Ok(v)
+}
+
+/// The repo's record of the worktree at `path`: None when git does not list it,
+/// else the branch it has out. Read from the repo, so it still answers once the
+/// folder's own `.git` is gone.
+fn listed(repo: &Path, path: &Path) -> Result<Option<Option<String>>, String> {
+    Ok(worktree_list(repo)?.into_iter().find(|(w, _)| same_path(w, path)).map(|(_, b)| b))
+}
+
+/// After `git worktree remove` failed: true when the folder is gone or could be
+/// cleared, and git no longer lists it. Unforced, only an empty leftover goes
+/// (a shell that is still exiting can hold the folder a moment after git let go).
+/// Forced, the user chose to remove the folder whatever is in it: what a half
+/// done removal left (its `.git` file may be gone, so git refuses it) is
+/// deleted here, and prune drops git's record of it.
+fn leftover_cleared(repo: &Path, path: &Path, force: bool) -> bool {
+    let still = !matches!(listed(repo, path), Ok(None));
+    if still && !force {
         return false;
     }
     for wait in [0u64, 300, 800, 1500] {
         std::thread::sleep(std::time::Duration::from_millis(wait));
         if !path.exists() {
-            return true;
+            break;
         }
         let empty = std::fs::read_dir(path).map(|mut d| d.next().is_none()).unwrap_or(false);
         if empty && std::fs::remove_dir(path).is_ok() {
-            return true;
+            break;
         }
-        // Forced: git dropped the tree part way (files a process had just closed
-        // were still held). The rest is debris of a removal the user confirmed.
         if force && !empty && std::fs::remove_dir_all(path).is_ok() {
-            return true;
+            break;
         }
     }
-    false
+    if path.exists() {
+        return false;
+    }
+    if still {
+        prune(repo);
+        return matches!(listed(repo, path), Ok(None));
+    }
+    true
 }
 
 /// Removes a worktree; `force` drops uncommitted changes. The branch is
 /// deleted only when it is fully merged (`git branch -d`), so no commit is lost.
 pub fn remove(repo: &Path, path: &Path, force: bool) -> Result<(), String> {
-    let branch = crate::git::branch(path);
+    let branch = match listed(repo, path) {
+        Ok(Some(b)) => b,
+        _ => crate::git::branch(path).filter(|b| !b.starts_with("detached at ")),
+    };
     let attempt = |force: bool| {
         let mut c = wgit(repo);
         c.args(["worktree", "remove"]);
@@ -282,10 +321,11 @@ pub fn remove(repo: &Path, path: &Path, force: bool) -> Result<(), String> {
         res = attempt(true);
     }
     if let Err(e) = res {
-        // On Windows a shell that is still exiting can hold the folder for a
-        // moment: git has dropped the worktree, but the empty folder stays.
-        // Retry the folder itself; an empty leftover is NovaCode's to clear.
         if !leftover_cleared(repo, path, force) {
+            // Forced and still there: a program holds a file in it.
+            if force && path.exists() {
+                return Err(format!("{e}\nA program may still have a file in {} open: close it, then try again", path.display()));
+            }
             return Err(e);
         }
     }
@@ -442,6 +482,48 @@ mod tests {
         let mut c = git(r.path());
         c.args(["worktree", "list", "--porcelain"]);
         assert_eq!(String::from_utf8_lossy(&run(c).unwrap()).matches("worktree ").count(), 1);
+    }
+
+    #[test]
+    fn a_half_removed_worktree_goes_once_the_user_confirms() {
+        let r = repo();
+        let data = tempfile::tempdir().unwrap();
+        let w = create(data.path(), r.path(), "nova/half", "main").unwrap();
+        let p = PathBuf::from(&w.path);
+        fs::write(p.join("b.txt"), "b\n").unwrap();
+        // What a removal stopped by a held file leaves: the .git file went first.
+        fs::remove_file(p.join(".git")).unwrap();
+        let e = remove(r.path(), &p, true);
+        assert!(e.is_ok(), "{e:?}");
+        assert!(!p.exists());
+        assert_eq!(listed(r.path(), &p), Ok(None));
+        // The branch came from the repo's list, and it was merged, so it went too.
+        assert!(!local_branches(r.path()).unwrap().contains(&"nova/half".to_string()));
+
+        // Not forced, a broken worktree with files is left for the user to decide.
+        let w = create(data.path(), r.path(), "nova/half", "main").unwrap();
+        let p = PathBuf::from(&w.path);
+        fs::remove_file(p.join(".git")).unwrap();
+        assert!(remove(r.path(), &p, false).is_err());
+        assert!(p.join("a.txt").is_file());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_held_file_is_named_and_the_worktree_goes_once_it_is_closed() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let r = repo();
+        let data = tempfile::tempdir().unwrap();
+        let w = create(data.path(), r.path(), "nova/held", "main").unwrap();
+        let p = PathBuf::from(&w.path);
+        fs::write(p.join("z.txt"), "z\n").unwrap();
+        let held = fs::OpenOptions::new().read(true).share_mode(0).open(p.join("z.txt")).unwrap();
+        let e = remove(r.path(), &p, true).unwrap_err();
+        assert!(e.contains("may still have a file"), "{e}");
+        drop(held);
+        remove(r.path(), &p, true).unwrap();
+        assert!(!p.exists());
+        assert_eq!(listed(r.path(), &p), Ok(None));
     }
 
     #[test]
