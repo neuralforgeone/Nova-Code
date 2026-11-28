@@ -2,11 +2,21 @@
 // chat draws, plus the status line state. Persisted per project (see chat.ts).
 
 import type { AgentEvent, Decision, QuestionOption, StatusKind, StepDetail, StepKind, Usage } from "../../sidecar/protocol.ts";
+import { narrationShape } from "../../sidecar/narration.ts";
 
 export type Item =
   /** `imgs`: attached images by file name under app data `chats/images/` (never their bytes). */
   | { k: "user"; id: string; text: string; atts: string[]; imgs?: { file: string; name: string }[] }
-  | { k: "text"; id: string; text: string; narration: boolean; open: boolean }
+  | {
+      k: "text";
+      id: string;
+      text: string;
+      /** Drawn as a narration line. While streaming: the text still fits the narration shape (once it stops fitting it is a reply for good). */
+      narration: boolean;
+      open: boolean;
+      /** A short line that turned out to be the final reply: it switched to prose when it ended (drawn with a short fade). */
+      settled?: boolean;
+    }
   | { k: "think"; id: string; ms: number; summary: string }
   | { k: "step"; id: string; kind: StepKind; target: string; state: "run" | "ok" | "fail"; meta: string; detail?: StepDetail }
   | { k: "approval"; id: string; tool: "edit" | "command" | "mcp"; title: string; detail?: StepDetail }
@@ -83,16 +93,23 @@ export function reduce(s: ThreadState, e: AgentEvent, now: number): ThreadState 
       return { ...s, status: { kind: e.kind, target: e.target ?? "", since } };
     }
     case "text": {
+      // A line is drawn in its final style while it streams: narration as long as it fits the shape.
+      const grow = (i: Extract<Item, { k: "text" }>) => {
+        const text = i.text + e.delta;
+        return { ...i, text, narration: i.narration && (!i.open || narrationShape(text)) };
+      };
       const last = s.items[s.items.length - 1];
-      if (last?.k === "text" && last.id === e.id) return { ...s, items: [...s.items.slice(0, -1), { ...last, text: last.text + e.delta }] };
+      if (last?.k === "text" && last.id === e.id) return { ...s, items: [...s.items.slice(0, -1), grow(last)] };
       const found = s.items.find((i) => i.id === e.id);
-      if (found) return { ...s, items: replace(s.items, e.id, (i) => (i.k === "text" ? { ...i, text: i.text + e.delta } : i)) };
-      return { ...s, items: [...s.items, { k: "text", id: e.id, text: e.delta, narration: false, open: true }] };
+      if (found) return { ...s, items: replace(s.items, e.id, (i) => (i.k === "text" ? grow(i) : i)) };
+      return { ...s, items: [...s.items, { k: "text", id: e.id, text: e.delta, narration: narrationShape(e.delta), open: true }] };
     }
     case "text_end":
       return {
         ...s,
-        items: replace(s.items, e.id, (i) => (i.k === "text" ? (i.text.trim() ? { ...i, narration: e.narration, open: false } : null) : i)),
+        // A narration line stays put. A short line with no step after it is the reply: it
+        // becomes prose once, here. A reply never goes back to narration.
+        items: replace(s.items, e.id, (i) => (i.k === "text" ? (i.text.trim() ? { ...i, narration: i.narration && e.narration, open: false, ...(i.narration && !e.narration ? { settled: true } : {}) } : null) : i)),
       };
     case "thinking":
       if (!e.summary && e.ms < 500) return s;
@@ -143,7 +160,8 @@ export function reduce(s: ThreadState, e: AgentEvent, now: number): ThreadState 
       let items = s.items
         // Anything still open ends here.
         .map((i): Item => (i.k === "step" && i.state === "run" ? { ...i, state: "fail", meta: e.reason === "interrupted" ? "stopped" : "not finished" } : i))
-        .map((i): Item => (i.k === "text" && i.open ? { ...i, open: false } : i))
+        // A line still open when the run ends had no step after it: it is the reply.
+        .map((i): Item => (i.k === "text" && i.open ? { ...i, open: false, narration: false, ...(i.narration ? { settled: true } : {}) } : i))
         .filter((i) => i.k !== "approval")
         .map((i): Item => (i.k === "question" && !i.done ? { ...i, done: true, answer: null } : i));
       if (e.reason === "interrupted") items = [...items, { k: "note", id: uid("n"), text: "Stopped. Finished steps are kept; nothing after the last finished step was changed." }];
@@ -157,7 +175,8 @@ export function reduce(s: ThreadState, e: AgentEvent, now: number): ThreadState 
 /** What goes into the chat file: settled items only. */
 export function persistable(s: ThreadState) {
   return {
-    items: s.items.filter((i) => i.k !== "approval").map((i) => (i.k === "text" ? { ...i, open: false } : i.k === "step" && i.state === "run" ? { ...i, state: "fail" as const, meta: "not finished" } : i)),
+    // The settle fade is for the moment a reply ends, not for a reload.
+    items: s.items.filter((i) => i.k !== "approval").map((i) => (i.k === "text" ? (({ settled: _s, ...t }) => ({ ...t, open: false }))(i) : i.k === "step" && i.state === "run" ? { ...i, state: "fail" as const, meta: "not finished" } : i)),
     usage: s.usage,
     resume: s.resume,
     /** True while a run was going: a restart shows it as interrupted. */

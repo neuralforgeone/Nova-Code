@@ -87,9 +87,7 @@ export function fitCarry(carry: string, tokens: number): string {
   return `(older turns were left out to fit the context)\n${cut >= 0 ? keep.slice(cut + 1) : keep}`;
 }
 
-/** Short lines between steps read as narration; long ones are replies. */
-export const isNarration = (text: string, followedByTool: boolean) =>
-  followedByTool && text.trim().length > 0 && text.trim().length <= 240 && !text.includes("\n\n") && !text.includes("```");
+export { isNarration } from "./narration.ts";
 
 /** Classifies provider errors for the error card. */
 export function errorKind(e: unknown): "auth" | "rate" | "offline" | "provider" {

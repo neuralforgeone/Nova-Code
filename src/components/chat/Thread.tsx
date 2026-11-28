@@ -35,7 +35,8 @@ export interface Pos {
   end: boolean;
 }
 
-const inTrace = (it: Item) => it.k === "step" || (it.k === "text" && it.narration && !it.open);
+// A narration line sits in the trace block from its first delta, so it never moves when it ends.
+const inTrace = (it: Item) => it.k === "step" || (it.k === "text" && it.narration);
 
 export function layout(items: Item[]): Map<string, Pos> {
   const out = new Map<string, Pos>();
@@ -254,7 +255,7 @@ export function Thread(props: {
               )}
             </Match>
             <Match when={it.k === "text" && P(it.id).trace && it}>
-              {(t) => <div class="ti tsay" classList={{ tend: P(t().id).end }} innerHTML={renderMarkdown(t().text).replace(/^<p>|<\/p>$/g, "")} />}
+              {(t) => <div class="ti tsay" classList={{ tend: P(t().id).end, live: t().open }} innerHTML={renderMarkdown(t().text).replace(/^<p>|<\/p>$/g, "")} />}
             </Match>
             <Match when={it.k === "user" && it}>
               {(u) => (
@@ -272,7 +273,7 @@ export function Thread(props: {
             </Match>
             <Match when={it.k === "text" && it}>
               {(t) => (
-                <div class="msg agent">
+                <div class="msg agent" classList={{ settle: !!t().settled }}>
                   <Show when={!t().open}>
                     <MsgActions chat={chat} id={t().id} text={t().text} last={false} />
                   </Show>

@@ -274,3 +274,6 @@
 .tr2 kbd.none{color:var(--dim);border-style:dashed}
 .tr2 .keyhint{grid-column:1/-1;font-size:11.5px;color:var(--mid)}
 .keyall{max-width:880px;display:flex;justify-content:flex-end;margin-top:10px}
+/* A narration line while it streams keeps its final look; a short reply that ends as prose fades in once. */
+.tsay.live::after{content:"";display:inline-block;width:6px;height:12px;margin-left:2px;background:var(--acc);opacity:.7;align-self:center}
+.msg.agent.settle{animation:fade .25s var(--ease)}
