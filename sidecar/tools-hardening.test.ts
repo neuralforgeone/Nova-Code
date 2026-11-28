@@ -6,6 +6,8 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { runHook } from "./hooks.ts";
+import { McpClient } from "./mcp.ts";
 import { commit, diffDetail, globTool, grepTool, listFiles, localFs, planEdit, planWrite, readTool, runTool, sizeText } from "./tools.ts";
 
 let dirs: string[] = [];
@@ -124,6 +126,40 @@ describe("encodings", () => {
   it.runIf(process.platform === "win32")("PowerShell and cmd write Turkish text as UTF-8", async () => {
     const r = await runTool(process.cwd(), { command: "Write-Output 'ğüşıöç İĞÜŞ'; cmd /c echo çağrı" }, new AbortController().signal, process.env);
     expect(r.content).toBe("exit code: 0\nğüşıöç İĞÜŞ\r\nçağrı");
+  }, 20_000);
+});
+
+describe("a character split across two chunks from MCP servers and hooks", () => {
+  // Writes each reply in two parts, the cut inside "ç" (0xC3 0xA7), 150 ms apart.
+  const server = `
+const rl = require("node:readline").createInterface({ input: process.stdin });
+rl.on("line", (l) => {
+  const m = JSON.parse(l);
+  if (m.id === undefined) return;
+  const result = m.method === "initialize" ? { protocolVersion: "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "s", version: "1" } } : { tools: [{ name: "t", description: "çağrı", inputSchema: { type: "object" } }] };
+  const b = Buffer.from(JSON.stringify({ jsonrpc: "2.0", id: m.id, result }) + "\\n");
+  const cut = b.indexOf(0xc3) + 1;
+  process.stdout.write(b.subarray(0, cut));
+  setTimeout(() => process.stdout.write(b.subarray(cut)), 150);
+});
+`;
+
+  it("MCP stdout", async () => {
+    const dir = tmp("nova-mcp-split-");
+    writeFileSync(path.join(dir, "server.cjs"), server);
+    const c = new McpClient({ id: "s", name: "s", type: "stdio", command: "node", args: [path.join(dir, "server.cjs")], env: {}, secrets: [], tools: {} });
+    try {
+      await c.connect(process.env, dir);
+      expect((await c.listTools())[0].description).toBe("çağrı");
+    } finally {
+      c.close();
+    }
+  }, 20_000);
+
+  it("hook output", async () => {
+    const cmd = `node -e "process.stdout.write(Buffer.from([0xc3]));setTimeout(()=>process.stdout.write(Buffer.from([0xa7])),300)"`;
+    const r = await runHook({ id: "h", event: "prompt_submit", matcher: "", command: cmd, timeout: 20, source: "project" }, {}, tmp("nova-hook-split-"), process.env);
+    expect(r.out).toBe("ç");
   }, 20_000);
 });
 

@@ -60,8 +60,11 @@ export class McpClient {
       if (!this.spec.command?.trim()) throw new Error("This server has no command.");
       const child = spawn(this.spec.command, this.spec.args ?? [], { cwd, env: { ...env, ...this.vars() }, windowsHide: true, shell: process.platform === "win32" && /(\.(cmd|bat)|^(npx|npm|pnpm|yarn))$/i.test(this.spec.command.trim()) });
       this.child = child;
-      child.stdout?.on("data", (d: Buffer) => this.onData(d.toString()));
-      child.stderr?.on("data", (d: Buffer) => (this.stderr = (this.stderr + d.toString()).slice(-4000)));
+      // As strings, so a character split across two chunks is joined first.
+      child.stdout?.setEncoding("utf8");
+      child.stderr?.setEncoding("utf8");
+      child.stdout?.on("data", (d: string) => this.onData(d));
+      child.stderr?.on("data", (d: string) => (this.stderr = (this.stderr + d).slice(-4000)));
       child.on("error", (e) => this.rejectAll(this.fail(`Could not start the server: ${e.message}`)));
       child.on("close", (code) => {
         if (!this.closed) this.rejectAll(this.fail(`The server exited${code === null ? "" : ` with code ${code}`}.`));

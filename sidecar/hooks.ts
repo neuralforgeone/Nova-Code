@@ -260,8 +260,10 @@ if ($LASTEXITCODE) { exit $LASTEXITCODE }` : h.command;
     }, Math.max(1, Math.min(600, h.timeout || 30)) * 1000);
     const stop = () => child.pid && killTree(child.pid);
     signal?.addEventListener("abort", stop, { once: true });
-    child.stdout?.on("data", (d: Buffer) => (out = (out + d.toString()).slice(-CAP)));
-    child.stderr?.on("data", (d: Buffer) => (err = (err + d.toString()).slice(-CAP)));
+    child.stdout?.setEncoding("utf8");
+    child.stderr?.setEncoding("utf8");
+    child.stdout?.on("data", (d: string) => (out = (out + d).slice(-CAP)));
+    child.stderr?.on("data", (d: string) => (err = (err + d).slice(-CAP)));
     child.on("error", (e) => (err += e.message));
     child.on("close", (code) => {
       clearTimeout(timer);
