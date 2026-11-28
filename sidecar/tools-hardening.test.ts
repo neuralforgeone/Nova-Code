@@ -166,7 +166,15 @@ rl.on("line", (l) => {
 describe("a background process that outlives the shell", () => {
   const win = process.platform === "win32";
   // Holds the shell's stdout for 8 s; started from the repo folder so no temp folder stays locked.
-  const bg = win ? `Start-Process -NoNewWindow -FilePath node -ArgumentList '-e','setTimeout(()=>{},8000)'` : `node -e "setTimeout(()=>{},8000)" &`;
+  const bg = win ? `Start-Process -NoNewWindow -FilePath node -ArgumentList '-e','setTimeout(()=>{},8000)';` : `node -e "setTimeout(()=>{},8000)" &`;
+  // A launcher that starts a holder of the shell's stdout and exits, so the holder's parent is gone
+  // and a tree kill from the shell cannot reach it. Start-Process hands PowerShell's own stdout on;
+  // detached keeps the holder out of the job Node uses to end its children when it exits.
+  const orphan = () => {
+    const file = path.join(tmp("nova-orphan-"), "launch.cjs");
+    writeFileSync(file, `require("child_process").spawn(process.execPath, ["-e", "setTimeout(() => {}, 15000)"], { stdio: "inherit", detached: true, windowsHide: true });\nsetTimeout(() => process.exit(0), 300);\n`);
+    return win ? `Start-Process -NoNewWindow -FilePath node -ArgumentList '"${file}"'` : `node "${file}"`;
+  };
   const timed = async (command: string, o: { timeout_s?: number; abortAfter?: number } = {}) => {
     const ac = new AbortController();
     if (o.abortAfter) setTimeout(() => ac.abort(), o.abortAfter);
@@ -176,19 +184,19 @@ describe("a background process that outlives the shell", () => {
   };
 
   it("does not keep the command running once the shell exits", async () => {
-    const { r, s } = await timed(`${bg}; ${win ? "Write-Output" : "echo"} started`);
+    const { r, s } = await timed(`${bg} ${win ? "Write-Output" : "echo"} started`);
     expect(s).toBeLessThan(5);
     expect(r).toMatchObject({ ok: true, meta: "done" });
     expect(r.content).toContain("started");
   }, 20_000);
 
-  it("Stop and the timeout end the command while the shell still runs", async () => {
+  it("Stop and the timeout end the command when a process out of the kill's reach holds the output", async () => {
     const sleep = win ? "Start-Sleep -Seconds 30" : "sleep 30";
-    const stopped = await timed(`${bg}; ${sleep}`, { abortAfter: 800 });
-    expect(stopped.s).toBeLessThan(7);
+    const stopped = await timed(`${orphan()}; ${sleep}`, { abortAfter: 1500 });
+    expect(stopped.s).toBeLessThan(5);
     expect(stopped.r).toMatchObject({ ok: false, meta: "stopped" });
-    const late = await timed(`${bg}; ${sleep}`, { timeout_s: 5 });
-    expect(late.s).toBeLessThan(12);
+    const late = await timed(`${orphan()}; ${sleep}`, { timeout_s: 5 });
+    expect(late.s).toBeLessThan(9);
     expect(late.r).toMatchObject({ ok: false, meta: "timed out" });
   }, 40_000);
 });
@@ -219,22 +227,23 @@ describe("long command output", () => {
 describe("big projects, big files and long lines", () => {
   it("over the list cap, a repo's own files come before node_modules, and grep and glob say the list was cut", async () => {
     const root = tmp("nova-cap-");
-    const total = LIST_CAP + 200;
     const nm = path.join(root, "node_modules", "pkg");
     mkdirSync(nm, { recursive: true });
-    for (let i = 0; i < total; i++) writeFileSync(path.join(nm, `f${i}.js`), "");
+    for (let i = 0; i < 60; i++) writeFileSync(path.join(nm, `f${i}.js`), "");
     mkdirSync(path.join(root, "src"));
     writeFileSync(path.join(root, "src", "main.ts"), "export const giris = 1;\n");
     execFileSync("git", ["init", "-q"], { cwd: root });
-    const files = await listFiles(root);
-    expect(files.length).toBe(LIST_CAP);
+    const files = await listFiles(root, 50);
+    expect(files.length).toBe(50);
     expect(files).toContain("src/main.ts");
-    expect((await globTool(root, { pattern: "src/*.ts" })).content).toMatch(/^src\/main\.ts\n\(the project has more than 20,000 files/);
-    expect((await grepTool(root, { pattern: "giris" })).content).toMatch(/^src\/main\.ts:1: export const giris = 1;\n\(the project has more than 20,000 files/);
-    const small = tmp("nova-cap-");
-    writeFileSync(path.join(small, "a.ts"), "giris\n");
-    expect((await grepTool(small, { pattern: "giris" })).content).toBe("a.ts:1: giris");
-  }, 120_000);
+
+    // A file list that stopped at the cap.
+    const names = ["src/main.ts", ...Array.from({ length: LIST_CAP - 1 }, (_, i) => `node_modules/pkg/f${i}.js`)];
+    const fs = { ...localFs(root), list: async () => names, read: async (rel: string) => (rel === "src/main.ts" ? "export const giris = 1;\n" : "") };
+    expect((await globTool(root, { pattern: "src/*.ts" }, fs)).content).toMatch(/^src\/main\.ts\n\(the project has more than 20,000 files/);
+    expect((await grepTool(root, { pattern: "giris" }, fs)).content).toMatch(/^src\/main\.ts:1: export const giris = 1;\n\(the project has more than 20,000 files/);
+    expect((await grepTool(root, { pattern: "giris" })).content).toBe("src/main.ts:1: export const giris = 1;");
+  });
 
   it("reads a range of a file over 2 MB, while edits still refuse it", async () => {
     const root = tmp("nova-big-");
