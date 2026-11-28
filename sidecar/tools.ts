@@ -74,8 +74,13 @@ async function keepInside(root: string, files: string[]): Promise<string[]> {
   return out;
 }
 
+/** At most this many project files are listed; grep and glob say when they hit it. */
+export const LIST_CAP = 20_000;
+
+const inSkipDir = (f: string) => f.split("/").slice(0, -1).some((d) => SKIP_DIRS.has(d));
+
 /** Project files, relative and forward-slash. Uses git's view when it can. */
-export async function listFiles(root: string, limit = 20_000): Promise<string[]> {
+export async function listFiles(root: string, limit = LIST_CAP): Promise<string[]> {
   const viaGit = await new Promise<string[] | null>((res) => {
     execFile(
       "git",
@@ -85,7 +90,17 @@ export async function listFiles(root: string, limit = 20_000): Promise<string[]>
     );
   });
   // git lists what it finds through junctions and symlinked folders; keep only files that really are inside.
-  if (viaGit) return (await keepInside(root, viaGit.filter((f) => existsSync(path.join(root, f))))).slice(0, limit);
+  if (viaGit) {
+    // Over the cap, files in node_modules, target and the like go last, so a repo whose
+    // .gitignore misses them still lists its own sources.
+    const ranked = viaGit.length > limit ? [...viaGit.filter((f) => !inSkipDir(f)), ...viaGit.filter(inSkipDir)] : viaGit;
+    const out: string[] = [];
+    for (let i = 0; i < ranked.length && out.length < limit; i += limit) {
+      const part = ranked.slice(i, i + limit).filter((f) => existsSync(path.join(root, f)));
+      out.push(...(await keepInside(root, part)));
+    }
+    return out.slice(0, limit);
+  }
   const out: string[] = [];
   async function walk(dir: string) {
     if (out.length >= limit) return;
@@ -167,6 +182,8 @@ export interface Fs {
 
 export interface ReadOpts {
   strict?: boolean;
+  /** Largest file to read, 2 MB when absent. read_file allows more, since it returns a range. */
+  maxBytes?: number;
 }
 
 export const NOT_UTF8 = "not UTF-8 text";
@@ -181,7 +198,8 @@ export function localFs(root: string): Fs {
     const [real, realRoot] = await Promise.all([realpath(abs), realpath(root)]).catch(() => [abs, root]);
     if (!within(realRoot, real)) throw new ToolError(`${rel} is outside the project folder`);
     if (s.isDirectory()) throw new ToolError("that is a folder, not a file");
-    if (s.size > MAX_FILE) throw new ToolError("file is larger than 2 MB");
+    const max = o?.maxBytes ?? MAX_FILE;
+    if (s.size > max) throw new ToolError(max === MAX_FILE ? "file is larger than 2 MB" : `file is larger than ${sizeText(max)}`);
     const buf = await readFile(abs);
     // PowerShell 5.1 writes UTF-16 with a BOM for `>` and Out-File; its zero bytes are not a binary file.
     const wide = buf[0] === 0xff && buf[1] === 0xfe ? "utf-16le" : buf[0] === 0xfe && buf[1] === 0xff ? "utf-16be" : null;
@@ -231,15 +249,37 @@ export interface ToolResult {
   detail?: StepDetail;
 }
 
+/** read_file limits: the largest file it opens, the longest line it shows, and the most text it returns. */
+export const READ_MAX_BYTES = 64 * 1024 * 1024;
+export const READ_LINE_CAP = 2000;
+export const READ_CHAR_CAP = 100_000;
+
 export async function readTool(root: string, a: { path: string; offset?: number; limit?: number }, fs: Fs = localFs(root)): Promise<ToolResult> {
   const { rel } = projectPath(root, a.path);
-  const lines = splitLines(stripBom(await fs.read(rel)));
+  const lines = splitLines(stripBom(await fs.read(rel, { maxBytes: READ_MAX_BYTES })));
   const start = Math.max(1, Math.floor(a.offset ?? 1));
   const count = Math.min(2000, Math.max(1, Math.floor(a.limit ?? 2000)));
-  const slice = lines.slice(start - 1, start - 1 + count);
+  const slice: string[] = [];
+  let size = 0;
+  let full = false;
+  for (const l of lines.slice(start - 1, start - 1 + count)) {
+    const shown = l.length > READ_LINE_CAP ? `${l.slice(0, READ_LINE_CAP).replace(/[\uD800-\uDBFF]$/, "")}… (line cut, ${l.length.toLocaleString("en-US")} characters)` : l;
+    if (slice.length && size + shown.length > READ_CHAR_CAP) {
+      full = true;
+      break;
+    }
+    slice.push(shown);
+    size += shown.length + 7;
+  }
+  const end = start + slice.length - 1;
   const numbered = slice.map((l, i) => `${String(start + i).padStart(5)}\t${l}`).join("\n");
+  const note = full
+    ? `\n(stopped at line ${end} of ${lines.length} to stay under ${READ_CHAR_CAP.toLocaleString("en-US")} characters; read on with offset ${end + 1})`
+    : end < lines.length && (a.limit == null || a.limit > count)
+      ? `\n(lines ${start}-${end} of ${lines.length}; read on with offset ${end + 1})`
+      : "";
   return {
-    content: slice.length ? numbered : "(empty file)",
+    content: slice.length ? numbered + note : start > 1 && lines.length ? `(the file has ${lines.length} lines; offset ${start} is past the end)` : "(empty file)",
     ok: true,
     meta: `${slice.length} line${slice.length === 1 ? "" : "s"}`,
     detail: { kind: "read", path: rel, start, lines: slice, total: lines.length },
@@ -354,7 +394,8 @@ export async function grepTool(root: string, a: { pattern: string; path?: string
   }
   const base = a.path ? projectPath(root, a.path).rel : "";
   const only = a.glob ? globToRegExp(a.glob) : null;
-  const files = (await fs.list()).filter((f) => (!base || f === base || f.startsWith(`${base}/`)) && (!only || only.test(f)));
+  const listed = await fs.list();
+  const files = listed.filter((f) => (!base || f === base || f.startsWith(`${base}/`)) && (!only || only.test(f)));
   const matches: Match[] = [];
   const LIMIT = 200;
   let truncated = false;
@@ -378,19 +419,26 @@ export async function grepTool(root: string, a: { pattern: string; path?: string
     if (truncated) break;
   }
   return {
-    content: matches.length ? matches.map((m) => `${m.path}:${m.line}: ${m.text}`).join("\n") + (truncated ? "\n(more matches not shown)" : "") : "no matches",
+    content: (matches.length ? matches.map((m) => `${m.path}:${m.line}: ${m.text}`).join("\n") + (truncated ? "\n(more matches not shown)" : "") : "no matches") + listNote(listed, "searched"),
     ok: true,
     meta: `${matches.length}${truncated ? "+" : ""} match${matches.length === 1 ? "" : "es"}`,
     detail: { kind: "grep", pattern: String(a.pattern), matches, truncated },
   };
 }
 
+/** Tells the model when the file list stopped at the cap, so a miss is not read as "absent". */
+const listNote = (listed: string[], verb: string) =>
+  listed.length >= LIST_CAP
+    ? `\n(the project has more than ${LIST_CAP.toLocaleString("en-US")} files and only that many were ${verb}, so this may be incomplete; if a file you expect is missing, read it by path or use run_command)`
+    : "";
+
 export async function globTool(root: string, a: { pattern: string }, fs: Fs = localFs(root)): Promise<ToolResult> {
   const re = globToRegExp(String(a.pattern));
-  const all = (await fs.list()).filter((f) => re.test(f));
+  const listed = await fs.list();
+  const all = listed.filter((f) => re.test(f));
   const paths = all.slice(0, 500);
   return {
-    content: paths.length ? paths.join("\n") : "no files match",
+    content: (paths.length ? paths.join("\n") + (all.length > paths.length ? `\n(${all.length - paths.length} more not shown)` : "") : "no files match") + listNote(listed, "matched"),
     ok: true,
     meta: `${all.length} file${all.length === 1 ? "" : "s"}`,
     detail: { kind: "glob", pattern: String(a.pattern), paths, truncated: all.length > paths.length },
@@ -582,7 +630,7 @@ export function summarizeRun(out: string): string {
 export const TOOL_SPECS = [
   {
     name: "read_file",
-    description: "Read a text file in the project. Returns numbered lines. Paths are relative to the project folder.",
+    description: "Read a text file in the project. Returns up to 2000 numbered lines; use offset and limit for the rest of a long file. Paths are relative to the project folder.",
     parameters: {
       type: "object",
       properties: {

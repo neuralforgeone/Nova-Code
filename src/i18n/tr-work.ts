@@ -225,4 +225,5 @@ export const TR_WORK: Record<string, string> = {
   "tomorrow {time}": "yarın {time}",
   "yesterday {time}": "dün {time}",
   "The scheduled task could not start: {error}": "Zamanlanmış görev başlatılamadı: {error}",
+  "file is larger than 64.0 MB": "dosya 64.0 MB'tan büyük",
 };

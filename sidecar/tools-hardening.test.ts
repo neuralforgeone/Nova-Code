@@ -8,7 +8,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { runHook } from "./hooks.ts";
 import { McpClient } from "./mcp.ts";
-import { commit, diffDetail, globTool, grepTool, headTail, listFiles, localFs, planEdit, planWrite, readTool, runTool, sizeText } from "./tools.ts";
+import { commit, diffDetail, globTool, grepTool, headTail, LIST_CAP, listFiles, localFs, planEdit, planWrite, READ_CHAR_CAP, READ_LINE_CAP, readTool, runTool, sizeText } from "./tools.ts";
 
 let dirs: string[] = [];
 afterEach(() => {
@@ -213,6 +213,58 @@ describe("long command output", () => {
     const emoji = headTail(5, 5);
     emoji.add("ab" + "😀".repeat(10));
     expect(emoji.text()).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/);
+  });
+});
+
+describe("big projects, big files and long lines", () => {
+  it("over the list cap, a repo's own files come before node_modules, and grep and glob say the list was cut", async () => {
+    const root = tmp("nova-cap-");
+    const total = LIST_CAP + 200;
+    const nm = path.join(root, "node_modules", "pkg");
+    mkdirSync(nm, { recursive: true });
+    for (let i = 0; i < total; i++) writeFileSync(path.join(nm, `f${i}.js`), "");
+    mkdirSync(path.join(root, "src"));
+    writeFileSync(path.join(root, "src", "main.ts"), "export const giris = 1;\n");
+    execFileSync("git", ["init", "-q"], { cwd: root });
+    const files = await listFiles(root);
+    expect(files.length).toBe(LIST_CAP);
+    expect(files).toContain("src/main.ts");
+    expect((await globTool(root, { pattern: "src/*.ts" })).content).toMatch(/^src\/main\.ts\n\(the project has more than 20,000 files/);
+    expect((await grepTool(root, { pattern: "giris" })).content).toMatch(/^src\/main\.ts:1: export const giris = 1;\n\(the project has more than 20,000 files/);
+    const small = tmp("nova-cap-");
+    writeFileSync(path.join(small, "a.ts"), "giris\n");
+    expect((await grepTool(small, { pattern: "giris" })).content).toBe("a.ts:1: giris");
+  }, 120_000);
+
+  it("reads a range of a file over 2 MB, while edits still refuse it", async () => {
+    const root = tmp("nova-big-");
+    writeFileSync(path.join(root, "app.log"), Array.from({ length: 31_000 }, (_, i) => `row ${i + 1} ${"x".repeat(100)}`).join("\n") + "\n");
+    const r = await readTool(root, { path: "app.log", offset: 30_000, limit: 2 });
+    expect(r.content).toBe(`30000\trow 30000 ${"x".repeat(100)}\n30001\trow 30001 ${"x".repeat(100)}`);
+    await expect(planEdit(root, { path: "app.log", old_string: "row 1 ", new_string: "r" })).rejects.toThrow("file is larger than 2 MB");
+    expect((await planWrite(root, { path: "app.log", content: "x" })).replaces).toMatchObject({ why: "large" });
+  });
+
+  it("cuts very long lines and caps the text one read returns, saying where to go on", async () => {
+    const root = tmp("nova-long-");
+    writeFileSync(path.join(root, "vendor.min.js"), "var a=" + "1+".repeat(750_000) + "1;\nnext\n");
+    const min = await readTool(root, { path: "vendor.min.js" });
+    expect(min.content.length).toBeLessThan(READ_LINE_CAP + 100);
+    expect(min.content).toContain("… (line cut, 1,500,008 characters)\n    2\tnext");
+    expect((min.detail as { lines: string[] }).lines[0].length).toBeLessThan(READ_LINE_CAP + 50);
+
+    writeFileSync(path.join(root, "wide.txt"), Array.from({ length: 1500 }, () => "y".repeat(500)).join("\n"));
+    const wide = await readTool(root, { path: "wide.txt" });
+    expect(wide.content.length).toBeLessThanOrEqual(READ_CHAR_CAP + 200);
+    const last = Number(/stopped at line (\d+) of 1500 to stay under 100,000 characters; read on with offset (\d+)\)$/.exec(wide.content)?.[1]);
+    expect(last).toBeGreaterThan(150);
+    expect(wide.meta).toBe(`${last} lines`);
+    expect((await readTool(root, { path: "wide.txt", offset: last + 1, limit: 1 })).content).toMatch(new RegExp(`^\\s*${last + 1}\\ty{500}$`));
+
+    writeFileSync(path.join(root, "many.txt"), Array.from({ length: 2500 }, (_, i) => `l${i + 1}`).join("\n"));
+    expect((await readTool(root, { path: "many.txt" })).content).toMatch(/\n {1}2000\tl2000\n\(lines 1-2000 of 2500; read on with offset 2001\)$/);
+    expect((await readTool(root, { path: "many.txt", limit: 5 })).content).toBe("    1\tl1\n    2\tl2\n    3\tl3\n    4\tl4\n    5\tl5");
+    expect((await readTool(root, { path: "many.txt", offset: 3000 })).content).toBe("(the file has 2500 lines; offset 3000 is past the end)");
   });
 });
 
