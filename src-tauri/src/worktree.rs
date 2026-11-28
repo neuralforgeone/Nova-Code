@@ -51,12 +51,27 @@ pub fn slug(text: &str) -> String {
     }
 }
 
-/// Picks `name`, or `name-2`, `name-3`… when a branch of that name exists.
+/// True when `a` is a folder of `b` in ref terms (`nova` of `nova/x`). Loose
+/// refs are files, so case does not count on Windows and macOS.
+fn ref_parent(a: &str, b: &str) -> bool {
+    b.len() > a.len() && b.as_bytes()[a.len()] == b'/' && b.as_bytes()[..a.len()].eq_ignore_ascii_case(a.as_bytes())
+}
+
+/// True when git cannot add a branch `name` next to `existing`: the same name,
+/// or one is a folder of the other (`nova` blocks `nova/x`, `nova/x/y` blocks `nova/x`).
+fn clashes(existing: &[String], name: &str) -> bool {
+    existing.iter().any(|b| b.eq_ignore_ascii_case(name) || ref_parent(b, name) || ref_parent(name, b))
+}
+
+/// Picks `name`, or `name-2`, `name-3`… when it clashes with a branch. When a
+/// branch is a folder of `name` (`nova` for `nova/x`), no suffix helps, so the
+/// slashes become dashes (`nova-x`).
 pub fn unique_branch(existing: &[String], name: &str) -> String {
-    if !existing.iter().any(|b| b == name) {
-        return name.to_string();
+    let name = if existing.iter().any(|b| ref_parent(b, name)) { name.replace('/', "-") } else { name.to_string() };
+    if !clashes(existing, &name) {
+        return name;
     }
-    (2..).map(|i| format!("{name}-{i}")).find(|n| !existing.iter().any(|b| b == n)).unwrap()
+    (2..).map(|i| format!("{name}-{i}")).find(|n| !clashes(existing, n)).unwrap()
 }
 
 pub fn local_branches(repo: &Path) -> Result<Vec<String>, String> {
@@ -112,6 +127,7 @@ pub fn create(data: &Path, repo: &Path, wanted: &str, base: &str) -> Result<Crea
         return Err("bad branch name".into());
     }
     let existing = local_branches(repo)?;
+    // Clashes are checked here, so the branch git makes below never fails on its name.
     let branch = unique_branch(&existing, wanted);
     let dir = repo_dir(data, repo);
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
@@ -227,6 +243,27 @@ mod tests {
         let ex = vec!["nova/x".to_string(), "nova/x-2".to_string()];
         assert_eq!(unique_branch(&ex, "nova/x"), "nova/x-3");
         assert_eq!(unique_branch(&ex, "nova/y"), "nova/y");
+    }
+
+    #[test]
+    fn branch_names_that_clash_as_folders_are_avoided() {
+        // `nova` is a branch, so no `nova/...` can be: the slash goes.
+        let ex = vec!["nova".to_string(), "nova-x".to_string()];
+        assert_eq!(unique_branch(&ex, "nova/x"), "nova-x-2");
+        assert_eq!(unique_branch(&["Nova".to_string()], "nova/x"), "nova-x");
+        // `nova/x/y` is a branch, so `nova/x` cannot be.
+        assert_eq!(unique_branch(&["nova/x/y".to_string()], "nova/x"), "nova/x-2");
+        assert_eq!(unique_branch(&["NOVA/X".to_string()], "nova/x"), "nova/x-2");
+        assert_eq!(unique_branch(&["nova/xy".to_string(), "nov".to_string()], "nova/x"), "nova/x");
+        // And git takes the name it is given.
+        let r = repo();
+        let data = tempfile::tempdir().unwrap();
+        let mut c = git(r.path());
+        c.args(["branch", "nova"]);
+        run(c).unwrap();
+        let w = create(data.path(), r.path(), "nova/x", "main").unwrap();
+        assert_eq!(w.branch, "nova-x");
+        assert_eq!(crate::git::branch(Path::new(&w.path)).as_deref(), Some("nova-x"));
     }
 
     #[test]
