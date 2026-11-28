@@ -782,7 +782,10 @@ export function Composer(props: { app: AppState; chat: Chat }): JSX.Element {
             >
               {(g) => (
                 <>
-                  <div class="h">{g.p.name}</div>
+                  <div class="mg">
+                    <span>{g.p.name}</span>
+                    <span class="n">{g.ms.length}</span>
+                  </div>
                   <For each={g.ms}>
                     {(m) => (
                       <button

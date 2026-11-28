@@ -174,6 +174,11 @@
 .mpop{width:300px}
 .mpop .sin{margin:2px 6px 6px;width:calc(100% - 12px);min-width:0}
 .mpop .mlist{max-height:260px;overflow:auto}
+/* Provider header: a recessed band that stays at the top while its models scroll under it. */
+.mpop .mg{position:sticky;top:0;z-index:1;display:flex;justify-content:space-between;align-items:center;margin:6px 0 2px;padding:6px 8px;background:var(--s1);border-top:1px solid var(--line2);border-bottom:1px solid var(--line);color:var(--fg);font:500 11px/1.2 var(--display)}
+.mpop .mg:first-child{margin-top:0}
+.mpop .mg .n{color:var(--dim);font:11px/1 var(--ui)}
+.mpop .mlist .opt{padding-left:14px}
 .effort{display:flex;gap:2px;padding:4px 6px 6px}
 .effort button{flex:1;padding:4px 0;border-radius:var(--r2);color:var(--dim);font-size:11px;transition:background .2s,color .2s}
 .effort button:hover{color:var(--fg)}
