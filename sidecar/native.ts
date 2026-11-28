@@ -401,7 +401,15 @@ export class NativeEngine implements Engine {
     }
     // A carried-over thread that would not leave room for the turn is compacted first.
     if (this.o.window && this.lastContext / this.o.window >= this.o.compactAt) {
-      await this.compact(true).catch((e) => this.emit({ t: "log", level: "warn", message: `compact before the turn failed: ${e}` }));
+      let stopped = false;
+      await this.compact(true).catch((e) => {
+        if (e instanceof Interrupted) stopped = true;
+        else this.emit({ t: "log", level: "warn", message: `compact before the turn failed: ${e}` });
+      });
+      if (stopped) {
+        this.finish("interrupted");
+        return;
+      }
     }
     const ctl = (this.ctl = new AbortController());
     const images = imagesOf(attachments);
@@ -745,9 +753,15 @@ export class NativeEngine implements Engine {
       })) {
         if (ch.type === "text") summary += ch.delta;
       }
+    } catch (e) {
+      if (ctl.signal.aborted) throw new Interrupted();
+      throw e;
     } finally {
       this.ctl = null;
     }
+    if (ctl.signal.aborted) throw new Interrupted();
+    // An empty reply (a cut stream, reasoning only) would replace the whole history with nothing.
+    if (!summary.trim()) throw new Error("the model sent an empty summary, so the conversation was kept as it was");
     this.history = [
       { role: "system", content: systemFor(this.o) },
       { role: "user", content: `Summary of the conversation so far (older turns were compacted):\n${summary.trim()}` },

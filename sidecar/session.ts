@@ -3,7 +3,7 @@
 
 import { OllamaModel, OpenAIModel, listModels } from "./adapters.ts";
 import { finishDraft, runDraft } from "./draft.ts";
-import { errorKind, type Engine } from "./engine.ts";
+import { Interrupted, errorKind, type Engine } from "./engine.ts";
 import { makeEnvironment } from "./env.ts";
 import { fromRemember, memoryFor } from "./memory.ts";
 import { listMuseModels, MuseEngine } from "./muse.ts";
@@ -133,10 +133,15 @@ export class Session {
           this.emit({ t: "done", reason: "end" });
           return;
         }
-        this.busy = this.engine.compact(false).catch((e) => this.emit({ t: "error", kind: errorKind(e), message: `compact failed: ${(e as Error).message}` }));
+        let reason: "end" | "interrupted" | "error" = "end";
+        this.busy = this.engine.compact(false).catch((e) => {
+          if (e instanceof Interrupted) return void (reason = "interrupted");
+          reason = "error";
+          this.emit({ t: "error", kind: errorKind(e), message: `compact failed: ${(e as Error).message}` });
+        });
         await this.busy;
         this.busy = null;
-        this.emit({ t: "done", reason: "end" });
+        this.emit({ t: "done", reason });
         return;
       }
       case "clear":
