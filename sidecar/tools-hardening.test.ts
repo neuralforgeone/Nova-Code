@@ -163,6 +163,36 @@ rl.on("line", (l) => {
   }, 20_000);
 });
 
+describe("a background process that outlives the shell", () => {
+  const win = process.platform === "win32";
+  // Holds the shell's stdout for 8 s; started from the repo folder so no temp folder stays locked.
+  const bg = win ? `Start-Process -NoNewWindow -FilePath node -ArgumentList '-e','setTimeout(()=>{},8000)'` : `node -e "setTimeout(()=>{},8000)" &`;
+  const timed = async (command: string, o: { timeout_s?: number; abortAfter?: number } = {}) => {
+    const ac = new AbortController();
+    if (o.abortAfter) setTimeout(() => ac.abort(), o.abortAfter);
+    const t0 = Date.now();
+    const r = await runTool(process.cwd(), { command, timeout_s: o.timeout_s }, ac.signal, process.env);
+    return { r, s: (Date.now() - t0) / 1000 };
+  };
+
+  it("does not keep the command running once the shell exits", async () => {
+    const { r, s } = await timed(`${bg}; ${win ? "Write-Output" : "echo"} started`);
+    expect(s).toBeLessThan(5);
+    expect(r).toMatchObject({ ok: true, meta: "done" });
+    expect(r.content).toContain("started");
+  }, 20_000);
+
+  it("Stop and the timeout end the command while the shell still runs", async () => {
+    const sleep = win ? "Start-Sleep -Seconds 30" : "sleep 30";
+    const stopped = await timed(`${bg}; ${sleep}`, { abortAfter: 800 });
+    expect(stopped.s).toBeLessThan(7);
+    expect(stopped.r).toMatchObject({ ok: false, meta: "stopped" });
+    const late = await timed(`${bg}; ${sleep}`, { timeout_s: 5 });
+    expect(late.s).toBeLessThan(12);
+    expect(late.r).toMatchObject({ ok: false, meta: "timed out" });
+  }, 40_000);
+});
+
 describe("long command output", () => {
   it("keeps the start and the end, with a note of what was cut", async () => {
     const cmd = `node -e "for(let i=0;i<20000;i++)console.log('line '+i);console.log('Tests  3 failed | 40 passed')"`;

@@ -515,18 +515,33 @@ export function runTool(
       return d;
     });
     let killedBy: "stop" | "timeout" | null = null;
-    const stop = () => {
-      killedBy = "stop";
+    let done = false;
+    let drain: NodeJS.Timeout | undefined;
+    let giveUp: NodeJS.Timeout | undefined;
+    const kill = (why: "stop" | "timeout") => {
+      killedBy = why;
       if (child.pid) killTree(child.pid);
+      // A process the kill cannot reach may keep the pipes open; do not wait for it.
+      giveUp ??= setTimeout(() => finish(null), 5000);
     };
+    const stop = () => kill("stop");
     signal.addEventListener("abort", stop, { once: true });
-    const timer = setTimeout(() => {
-      killedBy = "timeout";
-      if (child.pid) killTree(child.pid);
-    }, timeout);
+    const timer = setTimeout(() => kill("timeout"), timeout);
     const finish = (code: number | null, err?: Error) => {
+      if (done) return;
+      done = true;
       clearTimeout(timer);
+      clearTimeout(drain);
+      clearTimeout(giveUp);
       signal.removeEventListener("abort", stop);
+      // Keep reading what a background process still writes, and throw it away, so it never
+      // fails on a closed pipe; unref so those pipes do not hold the sidecar open.
+      for (const st of [child.stdout, child.stderr]) {
+        st?.removeAllListeners("data");
+        st?.resume();
+        (st as { unref?: () => void } | null)?.unref?.();
+      }
+      child.unref();
       for (const d of decoders) add(d.end());
       const text = (err ? `could not start: ${err.message}\n` : "") + out.text().replace(/\x1b\[[0-9;]*[A-Za-z]/g, "").trimEnd();
       const note = killedBy === "stop" ? "stopped" : killedBy === "timeout" ? "timed out" : code === 0 ? summarizeRun(text) : `exit ${code}`;
@@ -538,6 +553,11 @@ export function runTool(
       });
     };
     child.on("error", (e) => finish(null, e));
+    // "close" waits for every process holding the pipes, and a server started in the background
+    // holds them for as long as it runs. Once the shell itself exits, read briefly, then finish.
+    child.on("exit", (code) => {
+      drain ??= setTimeout(() => finish(code), 500);
+    });
     child.on("close", (code) => finish(code));
   });
 }
