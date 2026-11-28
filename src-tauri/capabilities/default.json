@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "The app's own webviews only (main window and mini chat): window controls, the settings store, the folder picker and every NovaCode command. The built-in browser webview gets nothing.",
+  "description": "The app's own webviews only (main window and mini chat): window controls, the folder picker and every NovaCode command. The built-in browser webview gets nothing.",
   "permissions": [
     "core:default",
     "core:window:allow-start-dragging",
@@ -15,7 +15,6 @@
     "core:window:allow-close",
     "core:window:allow-destroy",
     "core:window:allow-request-user-attention",
-    "store:default",
     "dialog:allow-open",
     "dialog:allow-save",
     "app-ui"

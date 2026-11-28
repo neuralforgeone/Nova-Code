@@ -131,7 +131,7 @@ The device code needs a GitHub OAuth app's client ID. If your build has none, **
 
 On Windows, NovaCode keeps its data in `%APPDATA%\dev.novacode.app`. The folder name may differ in the build you received. Inside it you find, among others:
 
-- `settings.json`: your settings, without any keys;
+- `settings.json`: your settings, without any keys, and `settings.json.bak`, the copy before the last save;
 - `chats`: session threads;
 - `state`: the session list and other app state;
 - `worktrees`: session worktrees;
@@ -164,7 +164,7 @@ If settings are in a bad state:
 
 1. Quit NovaCode.
 2. Open the app data folder (see above).
-3. Delete `settings.json`.
+3. Delete `settings.json` and `settings.json.bak`. If only `settings.json` is gone, NovaCode brings it back from the backup.
 4. Start NovaCode. It starts with default settings and shows the welcome steps again.
 
 Things to know:
@@ -172,4 +172,5 @@ Things to know:
 - **What you lose:** everything set in Settings. That includes your provider list, environments, MCP servers, hooks, custom roles, saved site permissions, "always in this project" rules and your GitHub settings. You set them up again.
 - **What is kept:** the session list, chats, memories, scheduled tasks and usage counts. They are separate files.
 - **Keys stay in your system keychain.** Add your providers again. To remove the old keys, delete the entries named `dev.novacode.app` in your system keychain. The name may differ in the build you received.
-- If `settings.json` cannot be read when NovaCode starts, NovaCode moves it aside by itself and starts on defaults.
+- **A damaged settings file.** NovaCode saves settings to a new file and swaps it in, so a crash or a power cut during a save leaves the old file whole. If `settings.json` is damaged anyway, NovaCode moves it aside as `settings.corrupt-<number>.json`, brings back the last good copy from `settings.json.bak`, and says so. With no good copy it starts on defaults and says that instead.
+- **A settings file that cannot be read.** When another program holds the file, or NovaCode has no permission to read it, NovaCode does not start over. It shows a notice, the status bar says "settings not saved", and changes are not saved until a restart can read the file. Your file is never replaced by defaults.

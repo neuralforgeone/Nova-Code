@@ -30,7 +30,7 @@ mod worktree;
 
 use tauri::Manager;
 
-/// File name the UI's settings store uses (see `src/lib/settings.ts`).
+/// The settings file in the app data folder, read and saved by `settings_guard.rs`.
 pub const SETTINGS_FILE: &str = "settings.json";
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -64,9 +64,8 @@ pub fn run() {
         .manage(browser::Browser::default())
         .manage(devserver::DevServers::default())
         .manage(updates::Updates::default())
+        .manage(settings_guard::SettingsFile::default())
         .setup(|app| {
-            // Move a corrupt settings file aside before the store plugin reads it,
-            // so the UI starts on defaults instead of failing to load.
             if let Ok(dir) = app.path().app_data_dir() {
                 // Settings › Privacy › Delete all NovaCode data: the files go now, before anything reads them.
                 if wipe::run_pending(&dir) {
@@ -74,9 +73,6 @@ pub fn run() {
                 }
                 // Opt-in reports of Rust panics: a local file, only while the setting is on.
                 crash::install(dir.clone());
-                if let Some(moved) = settings_guard::quarantine_if_corrupt(&dir.join(SETTINGS_FILE)) {
-                    eprintln!("novacode: settings file was unreadable, moved to {}", moved.display());
-                }
             }
             if let Some(main) = app.get_webview_window("main") {
                 chrome::harden(&main);
@@ -105,10 +101,11 @@ pub fn run() {
                 }
             }
         })
-        .plugin(tauri_plugin_store::Builder::new().build())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
+            settings_guard::settings_load,
+            settings_guard::settings_save,
             commands::open_project,
             crash::crash_optin,
             crash::crash_take_pending,

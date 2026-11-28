@@ -127,10 +127,15 @@ export function sanitizeSettings(raw: unknown): Settings {
   };
 }
 
+/** What the user is told after a load: the file came back from its backup, or started over, or cannot be read. */
+export type SettingsNotice = { kind: "restored"; kept?: string | null } | { kind: "reset"; kept?: string | null } | { kind: "unreadable"; why: string };
+
 export interface SettingsBackend {
-  /** Returns whatever is stored (maybe nothing, maybe garbage). */
+  /** Returns whatever is stored (maybe nothing, maybe garbage). Throws when the file exists but cannot be read. */
   load(): Promise<unknown>;
   save(s: Settings): Promise<void>;
+  /** Set by load when it repaired the file. */
+  notice?: SettingsNotice | null;
 }
 
 export function memoryBackend(initial?: unknown): SettingsBackend & { data: unknown } {
@@ -171,11 +176,23 @@ export interface SettingsStore {
   /** Writes any pending change now. Call before the window closes. */
   flush(): Promise<void>;
   onState(cb: (s: SaveState) => void): void;
+  /** Set when the load repaired the file or could not read it (saves are then off). */
+  readonly notice: SettingsNotice | null;
 }
 
 /** Loads, sanitizes, and returns a store that saves changes after `debounceMs`. */
 export async function openSettings(backend: SettingsBackend, debounceMs = 250): Promise<SettingsStore> {
-  let current = sanitizeSettings(await backend.load().catch(() => undefined));
+  // A file that exists but cannot be read is never replaced by defaults: saves stay off.
+  let notice: SettingsNotice | null = null;
+  let raw: unknown;
+  try {
+    raw = await backend.load();
+    notice = backend.notice ?? null;
+  } catch (e) {
+    notice = { kind: "unreadable", why: e instanceof Error ? e.message : String(e) };
+  }
+  const canSave = notice?.kind !== "unreadable";
+  let current = sanitizeSettings(raw);
   let timer: ReturnType<typeof setTimeout> | undefined;
   let dirty = false;
   let listeners: ((s: SaveState) => void)[] = [];
@@ -185,6 +202,10 @@ export async function openSettings(backend: SettingsBackend, debounceMs = 250): 
     if (timer) clearTimeout(timer);
     timer = undefined;
     if (!dirty) return;
+    if (!canSave) {
+      emit("error");
+      return;
+    }
     dirty = false;
     try {
       await backend.save(current);
@@ -210,5 +231,6 @@ export async function openSettings(backend: SettingsBackend, debounceMs = 250): 
     onState(cb) {
       listeners = [...listeners, cb];
     },
+    notice,
   };
 }

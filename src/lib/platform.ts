@@ -3,34 +3,35 @@
 // localStorage.
 
 import { isTauri } from "@tauri-apps/api/core";
-import { localStorageBackend, type Settings, type SettingsBackend } from "./settings";
+import { localStorageBackend, type Settings, type SettingsBackend, type SettingsNotice } from "./settings";
 
 export const inTauri = (): boolean => isTauri();
 
 export const isMac = (): boolean => /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 
-/** Same file name the Rust startup guard checks (src-tauri/src/lib.rs). */
-const STORE_FILE = "settings.json";
-
-function tauriStoreBackend(): SettingsBackend {
-  const storeP = import("@tauri-apps/plugin-store").then((m) => m.load(STORE_FILE, { autoSave: false, defaults: {} }));
-  return {
+/**
+ * settings.json through the core (src-tauri/src/settings_guard.rs): saved to a temp
+ * file and renamed over the old one, with the last good copy kept as a backup.
+ */
+function tauriFileBackend(): SettingsBackend {
+  const b: SettingsBackend = {
+    notice: null,
     async load() {
-      const store = await storeP;
-      const out: Record<string, unknown> = {};
-      for (const [k, v] of await store.entries()) out[k] = v;
-      return out;
+      const { invoke } = await import("@tauri-apps/api/core");
+      const r = await invoke<{ settings: unknown; notice: SettingsNotice | null }>("settings_load");
+      b.notice = r.notice;
+      return r.settings;
     },
     async save(s: Settings) {
-      const store = await storeP;
-      for (const [k, v] of Object.entries(s)) await store.set(k, v);
-      await store.save();
+      const { invoke } = await import("@tauri-apps/api/core");
+      await invoke("settings_save", { settings: s });
     },
   };
+  return b;
 }
 
 export function settingsBackend(): SettingsBackend {
-  return inTauri() ? tauriStoreBackend() : localStorageBackend();
+  return inTauri() ? tauriFileBackend() : localStorageBackend();
 }
 
 async function win() {

@@ -93,3 +93,32 @@ describe("settings persistence", () => {
     err.mockRestore();
   });
 });
+
+describe("settings that fail to load", () => {
+  it("are never overwritten with defaults: saves stay off and say so", async () => {
+    let saved = 0;
+    const backend = {
+      load: async () => {
+        throw new Error("could not read settings.json: The process cannot access the file because it is being used by another process.");
+      },
+      save: async () => void saved++,
+    };
+    const store = await openSettings(backend, 0);
+    expect(store.notice).toMatchObject({ kind: "unreadable", why: expect.stringContaining("being used by another process") });
+    const states: string[] = [];
+    store.onState((s) => states.push(s));
+    store.set({ ...store.current, look: "hard" });
+    await store.flush();
+    expect(saved).toBe(0);
+    expect(states.at(-1)).toBe("error");
+  });
+
+  it("pass on what the core repaired", async () => {
+    const backend = Object.assign(memoryBackend({ look: "paper" }), { notice: { kind: "restored" as const, kept: "C:/d/settings.corrupt-1.json" } });
+    const store = await openSettings(backend, 0);
+    expect(store.notice).toEqual({ kind: "restored", kept: "C:/d/settings.corrupt-1.json" });
+    store.set({ ...store.current, recentProjects: ["C:/w/nova"] });
+    await store.flush();
+    expect((backend.data as Settings).recentProjects).toEqual(["C:/w/nova"]);
+  });
+});

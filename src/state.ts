@@ -82,8 +82,21 @@ export type AppState = ReturnType<typeof createAppState>;
 
 export function createAppState(store: SettingsStore) {
   const [settings, setSettings] = createSignal<Settings>(store.current);
-  const [saveState, setSaveState] = createSignal<SaveState>("saved");
+  const [saveState, setSaveState] = createSignal<SaveState>(store.notice?.kind === "unreadable" ? "error" : "saved");
   store.onState(setSaveState);
+  // A repaired or unreadable settings file is said out loud once the window is up.
+  if (store.notice) {
+    const n = store.notice;
+    const text =
+      n.kind === "unreadable"
+        ? tx("NovaCode could not read its settings ({why}). Changes are not saved until it can: close other programs that may hold the file, then restart NovaCode.", { why: n.why })
+        : n.kind === "restored"
+          ? n.kept
+            ? tx("Settings were damaged, so NovaCode restored the last good copy. The damaged file was kept as {file}.", { file: n.kept })
+            : tx("The settings file was missing, so NovaCode restored the last good copy.")
+          : tx("Settings were damaged and there was no good copy, so NovaCode started with defaults. The damaged file was kept as {file}.", { file: n.kept ?? "" });
+    setTimeout(() => toast(text, undefined, 15_000), 1500);
+  }
 
   // Window-derived, never persisted.
   const [osLight, setOsLight] = createSignal(false);

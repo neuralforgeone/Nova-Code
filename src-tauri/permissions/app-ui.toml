@@ -4,6 +4,8 @@
 identifier = "app-ui"
 description = "Every NovaCode command, for the app's own webviews (main and mini) only."
 permissions = [
+  "allow-settings-load",
+  "allow-settings-save",
   "allow-open-project",
   "allow-crash-optin",
   "allow-crash-take-pending",
