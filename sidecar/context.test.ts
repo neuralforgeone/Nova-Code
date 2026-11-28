@@ -81,7 +81,8 @@ describe("context-length errors", () => {
     res.writeHead(400, { "content-type": "application/json" });
     res.end(JSON.stringify({ error: { message: "This model's maximum context length is 4096 tokens. However, your messages resulted in 5100 tokens.", code: "context_length_exceeded" } }));
   };
-  const file = { "dist.min.js": "var a=" + "1+".repeat(6_000) + "1;" };
+  // Many short lines: read_file cuts a single line at 2,000 characters.
+  const file = { "dist.min.js": Array.from({ length: 300 }, (_, i) => `var a${i} = ${"1 + ".repeat(8)}1;`).join("\n") };
   /** Refuses any request over 10k chars; the first turn reads a 12k file. */
   const server = (o: { summary?: string; after?: (res: http.ServerResponse) => void } = {}) =>
     serve(({ body }, res) => {
@@ -123,7 +124,7 @@ describe("context-length errors", () => {
     const { eng, events } = engine(new OpenAIModel(s.url), { window: 4_096, compactAt: 0.85, files: file });
     await eng.send("why is the bundle slow?", []);
     expect(events.find((e) => e.t === "error")).toMatchObject({ message: expect.stringMatching(/compacting it failed \(the model sent an empty summary/) });
-    expect(eng.messages.some((m) => m.role === "tool" && m.content.includes("1+1+"))).toBe(true);
+    expect(eng.messages.some((m) => m.role === "tool" && m.content.includes("var a299 = 1 + "))).toBe(true);
   });
 
   it("Stop still works after the retry", async () => {
