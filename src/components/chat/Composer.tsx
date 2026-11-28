@@ -160,9 +160,12 @@ export function Composer(props: { app: AppState; chat: Chat }): JSX.Element {
     ta.style.overflowY = ta.scrollHeight > 160 ? "auto" : "hidden";
   }
 
-  async function submit() {
+  /** Sends the box. While a run is going: steer the running agent, or with `later` queue it for after this turn. */
+  async function submit(later = false) {
     const msg = text().trim();
     if (!msg) {
+      // An empty box during a run does nothing (esc stops the run).
+      if (running()) return;
       setErr(t("Type a message first."));
       ta.focus();
       return;
@@ -183,7 +186,7 @@ export function Composer(props: { app: AppState; chat: Chat }): JSX.Element {
     autosize();
     // Several models picked: the message starts one run per model instead.
     const many = runModels();
-    const ok = many.length >= 2 && !msg.startsWith("/") ? await app.multi.start(chat.sid, msg, many).then((r) => (r && setRunModels([]), r)) : await chat.send(msg);
+    const ok = many.length >= 2 && !msg.startsWith("/") && !running() ? await app.multi.start(chat.sid, msg, many).then((r) => (r && setRunModels([]), r)) : await chat.send(msg, { later });
     if (!ok && !msg.startsWith("/")) {
       // Keep what was typed when it could not go out.
       setText(msg);
@@ -214,11 +217,12 @@ export function Composer(props: { app: AppState; chat: Chat }): JSX.Element {
     }
     if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
       e.preventDefault();
-      void submit();
+      // While a run is going, Enter steers the agent and Alt+Enter queues for after this turn.
+      void submit(e.altKey);
     }
   }
 
-  function toggleMenu(name: "model" | "agent" | "plus" | "ctx" | "goal" | "runs") {
+  function toggleMenu(name: "model" | "agent" | "plus" | "ctx" | "goal" | "runs" | "send") {
     setMenu(menu() === name ? null : name);
   }
   const position = (name: string, right = false) => (el: HTMLElement) => {
@@ -420,6 +424,16 @@ export function Composer(props: { app: AppState; chat: Chat }): JSX.Element {
             </button>
           </span>
         </Show>
+        <For each={chat.steers()}>
+          {(s) => (
+            <span class="chip qchip steer" data-tip={t("The agent reads this after its current step: {text}", { text: s.text })}>
+              <span class="qt">{t("sending: {text}", { text: chipText(s.text) })}</span>
+              <button type="button" class="k" aria-label={t("take back this message")} onClick={() => chat.cancelSteer(s.id)}>
+                ×
+              </button>
+            </span>
+          )}
+        </For>
         <For each={chat.queue()}>
           {(q) => (
             <Show
@@ -515,7 +529,7 @@ export function Composer(props: { app: AppState; chat: Chat }): JSX.Element {
             onCleanup(() => ro.disconnect());
           }}
           rows="1"
-          placeholder={running() ? t("Queue a follow-up, or esc to stop") : t("Ask NovaCode to build, fix, or explain something")}
+          placeholder={running() ? t("Enter: the agent reads it after its current step · alt+enter: after this turn · esc stops") : t("Ask NovaCode to build, fix, or explain something")}
           onInput={(e) => {
             setText(e.currentTarget.value);
             setCaret(e.currentTarget.selectionStart ?? 0);
@@ -592,12 +606,50 @@ export function Composer(props: { app: AppState; chat: Chat }): JSX.Element {
               <Icon name="stop" size={14} />
             </button>
           </Show>
-          <button type="submit" class="send" aria-label={running() ? t("send as a follow-up") : t("send")} data-tip={running() ? t("queue as a follow-up (runs after this one)") : t("send (enter)")}>
+          <button
+            type="submit"
+            class="send"
+            ref={(el) => (anchors.send = el)}
+            aria-label={running() ? t("send to the running agent") : t("send")}
+            aria-haspopup={running() ? "menu" : undefined}
+            data-tip={running() ? t("the agent reads it after its current step (enter) · right-click: queue it for after this turn") : t("send (enter)")}
+            onContextMenu={(e) => {
+              if (!running()) return;
+              e.preventDefault();
+              toggleMenu("send");
+            }}
+          >
             <Icon name="send" />
           </button>
         </div>
       </form>
 
+      <Show when={menu() === "send" && running()}>
+        <div class="pop menu" ref={position("send", true)} role="menu" aria-label={t("send options")}>
+          <button
+            class="it2"
+            role="menuitem"
+            onClick={() => {
+              setMenu(null);
+              void submit(false);
+            }}
+          >
+            {t("Send now")}
+            <span class="k">{t("read after the current step · enter")}</span>
+          </button>
+          <button
+            class="it2"
+            role="menuitem"
+            onClick={() => {
+              setMenu(null);
+              void submit(true);
+            }}
+          >
+            {t("Queue for after this turn")}
+            <span class="k">alt+enter</span>
+          </button>
+        </div>
+      </Show>
       <Show when={menu() === "runs"}>
         <div class="pop rpop" ref={position("runs")} role="dialog" aria-label={t("run on several models")}>
           <div class="h">{t("run on several models")}</div>

@@ -97,7 +97,7 @@ export function createAppState(store: SettingsStore) {
   /** Which settings section opens next (the chat's "connect a provider" link). */
   const [settingsSection, setSettingsSection] = createSignal<string>("appearance");
   /** The composer popover that is open, if any. */
-  const [chatMenu, setChatMenu] = createSignal<null | "model" | "agent" | "plus" | "ctx" | "goal" | "runs">(null);
+  const [chatMenu, setChatMenu] = createSignal<null | "model" | "agent" | "plus" | "ctx" | "goal" | "runs" | "send">(null);
   /** Chat takes the whole window (the expand button in the chat header). */
   const [chatFocus, setChatFocus] = createSignal(false);
   const [dashOpen, setDashOpen] = createSignal(false);
@@ -249,7 +249,7 @@ export function createAppState(store: SettingsStore) {
     await sessionsLoaded;
     const title = t.name.trim() || (t.prompt.length > 60 ? t.prompt.slice(0, 58) + "…" : t.prompt);
     const m = sessions.create(t.project, t.envId, { title, tag: "scheduled", taskId: t.id, model: t.model ?? undefined, approvals: t.approvals, role: t.role });
-    const ok = await sessions.chatFor(m.id).send(t.prompt);
+    const ok = await sessions.chatFor(m.id).send(t.prompt, { later: true });
     toast(ok ? tx("Scheduled task started: {title}", { title }) : tx('The scheduled task "{title}" could not start; its session says why', { title }));
     return m.id;
   }

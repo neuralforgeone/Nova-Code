@@ -259,8 +259,11 @@ export function Thread(props: {
             </Match>
             <Match when={it.k === "user" && it}>
               {(u) => (
-                <div class="msg user">
+                <div class="msg user" classList={{ steered: !!u().steered }}>
                   <MsgActions chat={chat} id={u().id} text={u().text} last={lastTurn() === u().id} />
+                  <Show when={u().steered}>
+                    <div class="sentw">{tr("sent while working")}</div>
+                  </Show>
                   {u().text}
                   <Show when={u().atts.length}>
                     <div class="atts">{u().atts.map((a) => "@" + a).join("  ")}</div>

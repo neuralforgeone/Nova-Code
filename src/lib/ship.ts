@@ -364,7 +364,7 @@ export function createShip(d: ShipDeps) {
     const p = pr();
     if (!s || !p) return;
     const log = await logOf(c);
-    await d.chatOf(s.id)?.send(checkFollowUp(c, p.number, log));
+    await d.chatOf(s.id)?.send(checkFollowUp(c, p.number, log), { later: true });
     d.toast(t("Sent the {name} check to the agent", { name: c.name }));
   }
 
@@ -372,7 +372,7 @@ export function createShip(d: ShipDeps) {
     const s = m();
     const p = pr();
     if (!s || !p) return;
-    await d.chatOf(s.id)?.send(commentFollowUp(c, p.number));
+    await d.chatOf(s.id)?.send(commentFollowUp(c, p.number), { later: true });
     d.toast(t("Sent the review comment to the agent"));
   }
 

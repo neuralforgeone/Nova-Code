@@ -86,7 +86,7 @@ While the agent works, the thread fills with its steps:
 - **Questions.** The agent may ask you something, such as how many login attempts to allow per minute. Answer in the card.
 - **Reply.** At the end, the agent writes a short summary of what it did.
 
-You can type a follow-up while the agent works. It waits in a queue and is sent when the run ends.
+You can steer the agent while it works. Type a message and press **Enter**: the agent reads it after its current step, without stopping, and it shows in the thread as a message marked "sent while working" at the point where the agent got it. Until then it waits as a chip above the composer; click its **×** to take it back. If the run ends before the agent reads it, it starts the next turn as a normal message. To send something only after the run ends, press **Alt+Enter**, or right-click the send button and pick **Queue for after this turn**: it waits in the queue and goes when the run finishes. With an empty box, Enter does nothing while the agent works; **Esc** stops the run.
 
 ## Approve an edit
 

@@ -15,6 +15,13 @@ export interface Engine {
   compact(auto: boolean): Promise<void>;
   clear(): void;
   close(): void;
+  /**
+   * A message for the running turn, delivered at the next safe point (after a tool step).
+   * Messages still waiting when the turn ends are dropped here: the UI sends them as the next turn.
+   */
+  steer?(id: string, text: string): void;
+  /** Takes back a waiting steer message; false when it already reached the agent. */
+  unsteer?(id: string): boolean;
   /** The UI's answer to a browser call (engines with browser tools). */
   browserResult?(id: string, a: { ok: boolean; text: string; page?: { origin: string; text: string } }): void;
 }

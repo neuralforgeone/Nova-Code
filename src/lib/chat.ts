@@ -101,6 +101,8 @@ export function createChat(d: ChatDeps) {
   const sid = d.sid;
   const [thread, setThreadRaw] = createSignal<ThreadState>(emptyThread());
   const [queue, setQueueRaw] = createSignal<Queued[]>([]);
+  /** Messages typed while a run is going, sent to the running agent and not read by it yet (chips until then). */
+  const [steers, setSteers] = createSignal<Queued[]>([]);
   const [draft, setDraftRaw] = createSignal("");
   const [files, setFiles] = createSignal<string[]>([]);
   const [attached, setAttached] = createSignal<string[]>([]);
@@ -137,7 +139,8 @@ export function createChat(d: ChatDeps) {
     clearTimeout(saveTimer);
     saveTimer = undefined;
     if (!loaded) return;
-    const data = JSON.stringify({ v: 2, sid, ...persistable(thread()), draft: draft(), queue: queue(), ...(goal() ? { goal: goal() } : {}) });
+    // A steer message the agent has not read yet comes back as a queued follow-up after a restart.
+    const data = JSON.stringify({ v: 2, sid, ...persistable(thread()), draft: draft(), queue: [...steers(), ...queue()], ...(goal() ? { goal: goal() } : {}) });
     await d.api.chatSave(chatKey(sid), data).catch((e) => console.error("novacode: could not save the chat", e));
   }
 
@@ -197,12 +200,25 @@ export function createChat(d: ChatDeps) {
     if (e.t === "status" && holdStatus(e)) return;
     if (e.t !== "status" && e.t !== "text" && e.t !== "usage") flushHeld(e.t === "done");
     setThread(reduce(thread(), e, now()));
+    if (e.t === "steered") setSteers(steers().filter((s) => s.id !== e.id));
     if (e.t === "step_end" && (e.detail?.kind === "diff" || e.detail?.kind === "run")) void refreshFiles();
     // Partial replies are saved while they stream; everything else soon after.
     if (e.t === "text") scheduleSave(1200);
     else if (e.t !== "usage" && e.t !== "status") scheduleSave();
     if (e.t !== "text" && e.t !== "usage") d.hooks?.onActivity?.(e);
     if (e.t === "done") {
+      // Steer messages the agent never read: after a finished run they start the next turn
+      // (as one message, in the order typed); after a stop or an error they wait as queued follow-ups.
+      const left = steers();
+      if (left.length) {
+        setSteers([]);
+        if (e.reason === "end") {
+          setTimeout(() => void send(left.map((s) => s.text).join("\n\n")), 350);
+          void save();
+          return;
+        }
+        setQueue([...left, ...queue()]);
+      }
       void save();
       const g = goal();
       // A stop or an error pauses the goal; the user picks it up with a message.
@@ -358,7 +374,7 @@ export function createChat(d: ChatDeps) {
   }
 
   /** Sends a message, runs a slash command, or queues while a run is going. */
-  async function send(text: string, opts: { quiet?: string } = {}): Promise<boolean> {
+  async function send(text: string, opts: { quiet?: string; later?: boolean } = {}): Promise<boolean> {
     const t = text.trim();
     if (!t) return false;
     // Never race the chat file: a send before it loaded would be overwritten.
@@ -366,8 +382,22 @@ export function createChat(d: ChatDeps) {
     const slash = parseSlash(t);
     if (slash) return runSlash(slash.name, slash.arg);
     if (thread().running) {
-      setQueue(enqueue(queue(), t));
-      d.toast(tr("Queued. NovaCode reads it after the current run"));
+      if (opts.later) {
+        setQueue(enqueue(queue(), t));
+        d.toast(tr("Queued. NovaCode reads it after the current run"));
+        return true;
+      }
+      // Steer: the running agent reads it after its current step, without stopping.
+      const s = { id: `steer-${sid}-${Date.now().toString(36)}-${steers().length}`, text: t };
+      setSteers([...steers(), s]);
+      scheduleSave(300);
+      try {
+        await d.api.send({ sid, c: "steer", id: s.id, text: t });
+      } catch {
+        // Could not reach the engine: the message waits for the end of the run instead.
+        setSteers(steers().filter((x) => x.id !== s.id));
+        setQueue(enqueue(queue(), t));
+      }
       return true;
     }
     if (!canSend()) return false;
@@ -676,6 +706,13 @@ export function createChat(d: ChatDeps) {
     removeImage: (file: string) => {
       setImages(images().filter((x) => x.file !== file));
       void imageApi.delete(file).catch(() => {});
+    },
+    steers,
+    /** Takes back a steer message the agent has not read yet. */
+    cancelSteer: (id: string) => {
+      setSteers(steers().filter((s) => s.id !== id));
+      scheduleSave(300);
+      void d.api.send({ sid, c: "unsteer", id }).catch(() => {});
     },
     editQueued: (id: string, text: string) => setQueue(editQueued(queue(), id, text)),
     removeQueued: (id: string) => setQueue(removeQueued(queue(), id)),

@@ -6,7 +6,7 @@ import { narrationShape } from "../../sidecar/narration.ts";
 
 export type Item =
   /** `imgs`: attached images by file name under app data `chats/images/` (never their bytes). */
-  | { k: "user"; id: string; text: string; atts: string[]; imgs?: { file: string; name: string }[] }
+  | { k: "user"; id: string; text: string; atts: string[]; imgs?: { file: string; name: string }[]; /** Sent while the agent worked; it read it at this point of the turn. */ steered?: boolean }
   | {
       k: "text";
       id: string;
@@ -111,6 +111,9 @@ export function reduce(s: ThreadState, e: AgentEvent, now: number): ThreadState 
         // becomes prose once, here. A reply never goes back to narration.
         items: replace(s.items, e.id, (i) => (i.k === "text" ? (i.text.trim() ? { ...i, narration: i.narration && e.narration, open: false, ...(i.narration && !e.narration ? { settled: true } : {}) } : null) : i)),
       };
+    case "steered":
+      if (s.items.some((i) => i.id === e.id)) return s;
+      return { ...s, items: [...s.items, { k: "user", id: e.id, text: e.text, atts: [], steered: true }] };
     case "thinking":
       if (!e.summary && e.ms < 500) return s;
       return { ...s, items: [...s.items, { k: "think", id: e.id, ms: e.ms, summary: e.summary }] };

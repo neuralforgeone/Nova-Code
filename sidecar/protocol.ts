@@ -73,6 +73,8 @@ export type AgentEvent =
   | { t: "text"; id: string; delta: string }
   /** The text block ended. `narration` marks a short line between steps. */
   | { t: "text_end"; id: string; narration: boolean }
+  /** A steer message reached the running agent, at this point of the turn. */
+  | { t: "steered"; id: string; text: string }
   | { t: "thinking"; id: string; ms: number; summary: string }
   | { t: "step"; id: string; kind: StepKind; target: string; parent?: string }
   | { t: "step_end"; id: string; ok: boolean; meta: string; detail?: StepDetail }
@@ -241,6 +243,10 @@ export interface Instructions {
 export type AgentCommand =
   | ({ c: "start" } & StartOptions)
   | { c: "send"; text: string; attachments: Attachment[] }
+  /** A message typed while a run is going: the running agent reads it at its next safe point (after a tool step). */
+  | { c: "steer"; id: string; text: string }
+  /** Takes back a steer message that has not reached the agent yet. */
+  | { c: "unsteer"; id: string }
   | { c: "interrupt" }
   | { c: "approve"; id: string; decision: Decision }
   | { c: "answer"; id: string; answer: string | null }

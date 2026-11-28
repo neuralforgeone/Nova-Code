@@ -1,0 +1,96 @@
+// Steering from the chat: Enter while a run is going sends the message to the running agent
+// (a chip until the agent reads it), Alt+Enter still queues for after the turn, and a message
+// the agent never read becomes the next turn exactly once (or a queued follow-up after a stop).
+import { createRoot } from "solid-js";
+import { describe, expect, it } from "vitest";
+import type { AgentCommand, AgentEvent, Envelope, ModelInfo } from "../../sidecar/protocol.ts";
+import { DEFAULT_AGENT, type AgentSettings } from "./agentcfg";
+import type { AgentApi } from "./agentapi";
+import { createChat } from "./chat";
+import { createProviders } from "./providers";
+
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+async function running() {
+  const sent: Envelope<AgentCommand>[] = [];
+  let cb: (e: Envelope<AgentEvent>) => void = () => {};
+  const models: ModelInfo[] = [{ id: "m", name: "m", window: 100_000 }];
+  const api: AgentApi = {
+    attach: async (f) => void (cb = f),
+    send: async (c) => {
+      sent.push(c);
+      if (c.c === "listModels") queueMicrotask(() => cb({ sid: c.sid, t: "models", provider: c.provider.id, models }));
+    },
+    secretSet: async () => {},
+    secretDelete: async () => {},
+    secretHas: async () => false,
+    chatLoad: async () => null,
+    chatSave: async () => {},
+    listFiles: async () => [],
+  };
+  let agent: AgentSettings = { ...DEFAULT_AGENT, providers: [] };
+  const { providers, chat } = createRoot(() => {
+    const providers = createProviders({ api, agent: () => agent, setAgent: (a) => (agent = a) });
+    const chat = createChat({ api, sid: "s1", agent: () => agent, setAgent: (a) => (agent = a), root: () => "C:/work/p", fileText: async () => null, toast: () => {}, ui: { openModelPicker: () => {}, openApprovals: () => {}, openHelp: () => {}, openProviders: () => {} }, now: () => 0 });
+    return { providers, chat };
+  });
+  await api.attach((e) => void (providers.onEvent(e) || chat.onEvent(e)));
+  await providers.addProvider("lmstudio", {});
+  chat.pickModel(agent.providers[0].id, "m");
+  expect(await chat.send("add rate limiting")).toBe(true);
+  const event = (e: AgentEvent) => cb({ sid: "s1", ...e } as Envelope<AgentEvent>);
+  const turns = () => sent.filter((c) => c.c === "send").map((c) => (c as Extract<AgentCommand, { c: "send" }>).text);
+  return { sent, chat, event, turns };
+}
+
+describe("steering from the chat", () => {
+  it("sends to the running agent without a new turn; read, it shows where the agent got it", async () => {
+    const h = await running();
+    expect(await h.chat.send("use 3 attempts")).toBe(true);
+    const steer = h.sent.find((c) => c.c === "steer") as Extract<AgentCommand, { c: "steer" }>;
+    expect(steer.text).toBe("use 3 attempts");
+    expect(h.chat.steers().map((s) => s.text)).toEqual(["use 3 attempts"]);
+    expect(h.turns()).toEqual(["add rate limiting"]);
+    h.event({ t: "steered", id: steer.id, text: steer.text });
+    expect(h.chat.steers()).toEqual([]);
+    expect(h.chat.thread().items.at(-1)).toMatchObject({ k: "user", text: "use 3 attempts", steered: true });
+    h.event({ t: "done", reason: "end" });
+    await wait(450);
+    expect(h.turns()).toEqual(["add rate limiting"]);
+  });
+
+  it("a message the agent never read starts the next turn, once", async () => {
+    const h = await running();
+    await h.chat.send("also add a test");
+    h.event({ t: "done", reason: "end" });
+    await wait(450);
+    expect(h.turns()).toEqual(["add rate limiting", "also add a test"]);
+    expect(h.chat.steers()).toEqual([]);
+    h.event({ t: "done", reason: "end" });
+    await wait(450);
+    expect(h.turns().filter((t) => t === "also add a test")).toHaveLength(1);
+  });
+
+  it("taking it back tells the engine and nothing is sent later", async () => {
+    const h = await running();
+    await h.chat.send("never mind");
+    const id = h.chat.steers()[0].id;
+    h.chat.cancelSteer(id);
+    expect(h.sent.some((c) => c.c === "unsteer" && c.id === id)).toBe(true);
+    h.event({ t: "done", reason: "end" });
+    await wait(450);
+    expect(h.turns()).toEqual(["add rate limiting"]);
+  });
+
+  it("alt+enter still queues for after the turn; after a stop, unread steer messages wait as queued follow-ups", async () => {
+    const h = await running();
+    await h.chat.send("after this", { later: true });
+    expect(h.sent.some((c) => c.c === "steer")).toBe(false);
+    expect(h.chat.queue().map((q) => q.text)).toEqual(["after this"]);
+    await h.chat.send("steer me");
+    h.event({ t: "done", reason: "interrupted" });
+    await wait(450);
+    expect(h.turns()).toEqual(["add rate limiting"]);
+    expect(h.chat.queue().map((q) => q.text)).toEqual(["steer me", "after this"]);
+  });
+});

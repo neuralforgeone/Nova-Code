@@ -285,3 +285,6 @@
 /* A narration line while it streams keeps its final look; a short reply that ends as prose fades in once. */
 .tsay.live::after{content:"";display:inline-block;width:6px;height:12px;margin-left:2px;background:var(--acc);opacity:.7;align-self:center}
 .msg.agent.settle{animation:fade .25s var(--ease)}
+/* Steer: a message sent while the agent works. Waiting: an accent chip; read: a user message marked where the agent got it. */
+.qchip.steer{border-color:var(--acc);color:var(--fg)}
+.msg.user .sentw{font:11px var(--ui);color:var(--dim);margin-bottom:3px}

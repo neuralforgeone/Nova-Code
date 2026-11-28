@@ -112,6 +112,10 @@ export class Session {
         this.busy = null;
         return;
       }
+      case "steer":
+        return this.engine?.steer?.(cmd.id, cmd.text);
+      case "unsteer":
+        return void this.engine?.unsteer?.(cmd.id);
       case "interrupt":
         return this.engine?.interrupt();
       case "approve":

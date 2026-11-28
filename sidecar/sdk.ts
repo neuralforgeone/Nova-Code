@@ -258,11 +258,42 @@ export class SdkEngine implements Engine {
 
   /** PostToolUse: after-tool hooks see the result. */
   postToolUse: HookCallback = async (input, _id, opts) => {
-    if (input.hook_event_name !== "PostToolUse" || !this.o.hooks?.length) return {};
-    const res = (input as { tool_response?: unknown }).tool_response;
-    await runHooks(this.o.hooks, "after_tool", { tool: input.tool_name, input: input.tool_input, result: (typeof res === "string" ? res : JSON.stringify(res ?? "")).slice(0, 20_000) }, this.hookCtx(this.turn?.ctl.signal ?? opts.signal));
-    return {};
+    if (input.hook_event_name !== "PostToolUse") return {};
+    if (this.o.hooks?.length) {
+      const res = (input as { tool_response?: unknown }).tool_response;
+      await runHooks(this.o.hooks, "after_tool", { tool: input.tool_name, input: input.tool_input, result: (typeof res === "string" ? res : JSON.stringify(res ?? "")).slice(0, 20_000) }, this.hookCtx(this.turn?.ctl.signal ?? opts.signal));
+    }
+    // A tool step just finished: the safe point where waiting steer messages reach the model,
+    // as context that comes with this tool's result.
+    const steer = this.takeSteers();
+    return steer ? { hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: steer } } : {};
   };
+
+  /** True from the start of a turn until its done event. */
+  private turnOn = false;
+  /** Steer messages waiting for the next tool step of the running turn. */
+  private steers: { id: string; text: string }[] = [];
+  steer(id: string, text: string) {
+    if (this.turnOn && text.trim()) this.steers.push({ id, text: text.trim() });
+  }
+  unsteer(id: string): boolean {
+    const n = this.steers.length;
+    this.steers = this.steers.filter((s) => s.id !== id);
+    return this.steers.length < n;
+  }
+  /** The waiting steer messages as one note for the model; each is reported as delivered. */
+  private takeSteers(): string {
+    if (!this.turnOn || !this.steers.length) return "";
+    const all = this.steers.splice(0);
+    for (const s of all) this.emit({ t: "steered", id: s.id, text: s.text });
+    return "The user sent this message while you were working. Read it and take it into account before you go on:\n\n" + all.map((s) => s.text).join("\n\n");
+  }
+  /** Ends the turn: steer messages that never reached the model are dropped (the UI sends them next). */
+  private finish(reason: "end" | "interrupted" | "error") {
+    this.turnOn = false;
+    this.steers = [];
+    this.emit({ t: "done", reason });
+  }
 
   /** The SDK's prompt callback: questions, and anything the hook left to it. */
   private canUseTool: CanUseTool = async (tool, input, opts) => {
@@ -481,6 +512,8 @@ export class SdkEngine implements Engine {
   private started = false;
 
   async send(text: string, atts: Attachment[]) {
+    this.turnOn = true;
+    this.steers = [];
     let reason: "end" | "interrupted" | "error" = "end";
     this.turnFailed = false;
     // Same order as NovaCode's own loop: session start once, then prompt submit.
@@ -491,7 +524,7 @@ export class SdkEngine implements Engine {
     const pre = await runHooks(this.o.hooks, "prompt_submit", { prompt: text }, this.hookCtx());
     if (pre.blocked) {
       this.emit({ t: "error", kind: "internal", message: `A prompt-submit hook blocked this message: ${pre.blocked}` });
-      this.emit({ t: "done", reason: "error" });
+      this.finish("error");
       return;
     }
     if (this.o.env?.firstRun && !this.envReady) {
@@ -504,7 +537,7 @@ export class SdkEngine implements Engine {
       } catch (e) {
         if (!ctl.signal.aborted) this.emit({ t: "error", kind: "provider", message: `Setting up the environment failed: ${(e as Error).message}` });
         this.turn = null;
-        this.emit({ t: "done", reason: ctl.signal.aborted ? "interrupted" : "error" });
+        this.finish(ctl.signal.aborted ? "interrupted" : "error");
         return;
       }
       this.turn = null;
@@ -519,7 +552,7 @@ export class SdkEngine implements Engine {
     }
     if (reason === "end" && this.o.window && this.context / this.o.window >= this.o.compactAt) await this.compact(true).catch(() => {});
     await runHooks(this.o.hooks, "stop", { result: reason }, this.hookCtx()).catch(() => ({}));
-    this.emit({ t: "done", reason });
+    this.finish(reason);
   }
 
   private async refreshUsage() {

@@ -309,6 +309,33 @@ export class NativeEngine implements Engine {
   interrupt() {
     this.ctl?.abort();
   }
+
+  /** True from the start of a turn until its done event. */
+  private turnOn = false;
+  /** Steer messages waiting for the next safe point of the running turn. */
+  private steers: { id: string; text: string }[] = [];
+  steer(id: string, text: string) {
+    // Between turns there is nothing to steer: the UI sends a leftover as the next turn.
+    if (this.turnOn && text.trim()) this.steers.push({ id, text: text.trim() });
+  }
+  unsteer(id: string): boolean {
+    const n = this.steers.length;
+    this.steers = this.steers.filter((s) => s.id !== id);
+    return this.steers.length < n;
+  }
+  /** Before a model call, after the tool results: waiting steer messages join the conversation as user messages. */
+  private drainSteers() {
+    for (const s of this.steers.splice(0)) {
+      this.history.push({ role: "user", content: s.text });
+      this.emit({ t: "steered", id: s.id, text: s.text });
+    }
+  }
+  /** Ends the turn: steer messages that never reached the agent are dropped (the UI sends them next). */
+  private finish(reason: "end" | "interrupted" | "error") {
+    this.turnOn = false;
+    this.steers = [];
+    this.emit({ t: "done", reason });
+  }
   approve(id: string, d: Decision) {
     this.approvals.resolve(id, d);
   }
@@ -338,6 +365,8 @@ export class NativeEngine implements Engine {
   private ready = false;
 
   async send(text: string, attachments: Attachment[]) {
+    this.turnOn = true;
+    this.steers = [];
     await this.loadMemory();
     if (!this.ready && this.o.environment && this.o.envFirstRun) {
       const ctl = (this.ctl = new AbortController());
@@ -348,7 +377,7 @@ export class NativeEngine implements Engine {
       } catch (e) {
         this.ctl = null;
         if (!ctl.signal.aborted) this.emit({ t: "error", kind: "provider", message: `Setting up the environment failed: ${(e as Error).message}` });
-        this.emit({ t: "done", reason: ctl.signal.aborted ? "interrupted" : "error" });
+        this.finish(ctl.signal.aborted ? "interrupted" : "error");
         return;
       }
       this.ctl = null;
@@ -361,7 +390,7 @@ export class NativeEngine implements Engine {
       this.ctl = null;
       if (h.blocked || ctl.signal.aborted) {
         if (h.blocked) this.emit({ t: "error", kind: "internal", message: `A prompt-submit hook blocked this message: ${h.blocked}` });
-        this.emit({ t: "done", reason: ctl.signal.aborted ? "interrupted" : "error" });
+        this.finish(ctl.signal.aborted ? "interrupted" : "error");
         return;
       }
     }
@@ -377,6 +406,7 @@ export class NativeEngine implements Engine {
     try {
       const max = this.o.maxSteps ?? 60;
       for (let step = 0; step < max; step++) {
+        this.drainSteers();
         const r = await this.callModel(ctl.signal, output);
         output = r.output;
         this.history.push({ role: "assistant", content: r.text, toolCalls: r.calls.length ? r.calls : undefined });
@@ -406,7 +436,7 @@ export class NativeEngine implements Engine {
       await this.compact(true).catch((e) => this.emit({ t: "log", level: "warn", message: `auto-compact failed: ${e}` }));
     }
     await runHooks(this.o.hooks, "stop", { result: reason }, this.hookCtx()).catch(() => ({}));
-    this.emit({ t: "done", reason });
+    this.finish(reason);
   }
 
   /** A turn cut short leaves tool calls without results; models reject that. */

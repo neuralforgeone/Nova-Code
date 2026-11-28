@@ -238,7 +238,7 @@ describe("chat store", () => {
     expect(f.sent.find((c) => c.c === "send")).toMatchObject({ text: "look at @src/login.rs", attachments: [{ path: "src/login.rs", text: "fn login() {}" }] });
     expect(chat.thread().running).toBe(true);
 
-    expect(await chat.send("and add tests")).toBe(true);
+    expect(await chat.send("and add tests", { later: true })).toBe(true);
     expect(chat.queue().map((q) => q.text)).toEqual(["and add tests"]);
     f.emit({ t: "done", reason: "end" }, chat.sid);
     expect(chat.thread().running).toBe(false);
