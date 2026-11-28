@@ -112,7 +112,11 @@ export class OpenAIModel implements ChatModel {
       }),
     });
     if (!r.ok || !r.body) await fail(r, "chat request failed");
-    const calls = new Map<number, { id: string; name: string; args: string }>();
+    // In arrival order. A call is keyed by its index when the server sends one; a new
+    // id starts a new call even at a reused index, and without index or id a second
+    // name does.
+    const calls: { id: string; name: string; args: string }[] = [];
+    const byIndex = new Map<number, (typeof calls)[number]>();
     for await (const l of lines(r.body!, req.signal)) {
       if (!l.startsWith("data:")) continue;
       const data = l.slice(5).trim();
@@ -132,17 +136,23 @@ export class OpenAIModel implements ChatModel {
       if (d?.reasoning_content || d?.reasoning) yield { type: "thinking", delta: String(d.reasoning_content ?? d.reasoning) };
       if (d?.content) yield { type: "text", delta: d.content };
       for (const tc of d?.tool_calls ?? []) {
-        const i = tc.index ?? 0;
-        const c = calls.get(i) ?? { id: tc.id ?? `call_${i}`, name: "", args: "" };
+        const name = tc.function?.name;
+        let c = tc.index !== undefined ? byIndex.get(tc.index) : calls[calls.length - 1];
+        if (c && tc.id && c.id && tc.id !== c.id) c = undefined;
+        if (c && tc.index === undefined && !tc.id && name && c.name) c = undefined;
+        if (!c) {
+          c = { id: "", name: "", args: "" };
+          calls.push(c);
+        }
+        if (tc.index !== undefined) byIndex.set(tc.index, c);
         if (tc.id) c.id = tc.id;
-        if (tc.function?.name) c.name += tc.function.name;
+        // Some servers repeat the whole name in every chunk of a call.
+        if (name && name !== c.name) c.name += name;
         if (tc.function?.arguments) c.args += tc.function.arguments;
-        calls.set(i, c);
       }
       if (j.usage) yield { type: "usage", input: j.usage.prompt_tokens ?? 0, output: j.usage.completion_tokens ?? 0 };
     }
-    for (const c of [...calls.entries()].sort((a, b) => a[0] - b[0]).map((e) => e[1]))
-      yield { type: "tool_call", call: { id: c.id, name: c.name, args: parseArgs(c.args) } as ToolCall };
+    for (const c of calls) yield { type: "tool_call", call: { id: c.id, name: c.name, args: parseArgs(c.args) } as ToolCall };
   }
 }
 

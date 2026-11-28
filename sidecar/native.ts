@@ -462,18 +462,24 @@ export class NativeEngine implements Engine {
 
   /** A turn cut short leaves tool calls without results; models reject that. */
   private closeOpenCalls() {
-    const last = this.history[this.history.length - 1];
-    const answered = new Set(this.history.filter((m) => m.role === "tool").map((m) => (m as { toolCallId: string }).toolCallId));
     for (let i = this.history.length - 1; i >= 0; i--) {
       const m = this.history[i];
       if (m.role === "assistant" && m.toolCalls) {
+        // Only the results after this message answer it: an older history may reuse ids.
+        const answered = new Set(this.history.slice(i + 1).flatMap((x) => (x.role === "tool" ? [x.toolCallId] : [])));
         for (const c of m.toolCalls)
           if (!answered.has(c.id)) this.history.push({ role: "tool", toolCallId: c.id, name: c.name, content: "Stopped by the user before this ran." });
         break;
       }
       if (m.role === "user") break;
     }
-    void last;
+  }
+
+  /** Every tool call id in the history. */
+  private callIds() {
+    const ids = new Set<string>();
+    for (const m of this.history) if (m.role === "assistant") for (const c of m.toolCalls ?? []) ids.add(c.id);
+    return ids;
   }
 
   private async callModel(signal: AbortSignal, outSoFar: number) {
@@ -486,6 +492,7 @@ export class NativeEngine implements Engine {
     const calls: ToolCall[] = [];
     let output = outSoFar;
     let lastTick = 0;
+    const used = this.callIds();
     const endThinking = () => {
       if (thinkId) {
         this.emit({ t: "thinking", id: thinkId, ms: Date.now() - thinkStart, summary: thinking.trim() });
@@ -518,7 +525,11 @@ export class NativeEngine implements Engine {
         this.emit({ t: "text", id: textId, delta: ch.delta });
       } else if (ch.type === "tool_call") {
         endThinking();
-        calls.push(ch.call);
+        // Ollama numbers calls from 1 in every reply and some servers send no id: each
+        // id must be unique in the history or a result can pair with the wrong call.
+        let id = ch.call.id;
+        if (!id || used.has(id) || calls.some((c) => c.id === id)) id = newId("call_");
+        calls.push(id === ch.call.id ? ch.call : { ...ch.call, id });
       } else if (ch.type === "usage") {
         this.lastContext = ch.input;
         output = outSoFar + ch.output;
