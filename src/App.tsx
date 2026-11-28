@@ -2,7 +2,7 @@ import { Show, createEffect, createSignal, lazy, on, onCleanup, onMount, type JS
 import { BottomPanel, Editor } from "./components/Bench";
 import { Chat } from "./components/Chat";
 import { Dialog } from "./components/Dialog";
-import { Boot, BOOT_MS } from "./components/Boot";
+import { Boot } from "./components/Boot";
 import { languageName } from "./editor/languages";
 import { Palette } from "./components/Palette";
 import { Resizer } from "./components/Resizer";
@@ -113,8 +113,8 @@ export function App(props: { app: AppState }): JSX.Element {
     });
   });
 
+  // The welcome steps wait until the boot animation is gone (or did not play).
   const [bootDone, setBootDone] = createSignal(false);
-  setTimeout(() => setBootDone(true), app.settings().prefs.boot ? BOOT_MS + 600 : 0);
 
   return (
     <div class="app" classList={{ noanim: still() }}>
@@ -204,7 +204,7 @@ export function App(props: { app: AppState }): JSX.Element {
       <Show when={app.onboardingOpen() || (bootDone() && app.started() && !app.settings().prefs.onboarded)}>
         <Onboarding app={app} onDone={() => app.setOnboardingOpen(false)} />
       </Show>
-      <Boot enabled={app.settings().prefs.boot} />
+      <Boot enabled={app.settings().prefs.boot} onDone={() => setBootDone(true)} />
       <Show when={app.browser.lightbox()}>
         {(src) => (
           <div class="lightbox" role="dialog" aria-label={t("screenshot")} onClick={() => app.browser.setLightbox(null)} onKeyDown={(e) => e.key === "Escape" && app.browser.setLightbox(null)} tabindex="-1" ref={(el) => queueMicrotask(() => el.focus())}>

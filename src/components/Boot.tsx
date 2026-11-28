@@ -1,43 +1,61 @@
 // Blueprint boot animation over the real UI, which renders underneath from the first
-// frame, so it adds at most 1.8 s plus a 0.5 s fade. It never plays under reduced motion
-// or with "boot animation" off. Timings go to window.__novaBoot for startup timing checks.
+// frame, so it adds at most 1.8 s plus a 0.5 s fade. It plays on every launch: the first
+// one, and a second launch that only brings back a window hidden in the tray. It never
+// plays under reduced motion or with "boot animation" off. Timings go to
+// window.__novaBoot for startup timing checks.
 
 import { Show, createSignal, onCleanup, onMount, type JSX } from "solid-js";
 import { t } from "../lib/i18n";
 import { reducedMotion } from "../lib/motion";
+import { inTauri } from "../lib/platform";
+import { BOOT_MS, LAUNCH_EVENT, bootPlays, bootTime } from "../lib/boot";
 
-export const BOOT_MS = 1800;
 const FADE_MS = 500;
+/** No frame at all this long after the overlay appears: the window is throttled, so the overlay goes. */
+const NO_FRAME_MS = 1500;
 let played = false;
 
 const css = (name: string) => getComputedStyle(document.documentElement).getPropertyValue(name).trim() || "#888";
 
-export function Boot(props: { enabled: boolean }): JSX.Element {
-  const [on, setOn] = createSignal(!played && props.enabled && !reducedMotion());
+export function Boot(props: { enabled: boolean; onDone?: () => void }): JSX.Element {
+  const [on, setOn] = createSignal(!played && bootPlays(props.enabled, reducedMotion()));
   const [out, setOut] = createSignal(false);
   played = true;
-  let cv!: HTMLCanvasElement;
   let skip = false;
-  const t0 = performance.now();
+  let stop = () => {};
   const timing = (window as unknown as { __novaBoot?: Record<string, number> }).__novaBoot ?? ((window as unknown as { __novaBoot: Record<string, number> }).__novaBoot = {});
-  timing.mountedAt = t0;
-  if (!on()) timing.skippedReason = props.enabled ? 1 : 2; // 1: reduced motion, 2: turned off
+  timing.mountedAt = performance.now();
+  if (!on()) {
+    timing.skippedReason = props.enabled ? 1 : 2; // 1: reduced motion, 2: turned off
+    queueMicrotask(() => props.onDone?.());
+  }
 
+  const onKey = () => {
+    if (!skip) timing.skippedAt = performance.now();
+    skip = true;
+  };
   const finish = () => {
     if (out()) return;
     setOut(true);
     timing.animEndAt = performance.now();
+    window.removeEventListener("keydown", onKey, true);
+    window.removeEventListener("pointerdown", onKey, true);
     setTimeout(() => {
+      stop();
       setOn(false);
       timing.overlayGoneAt = performance.now();
+      props.onDone?.();
     }, FADE_MS);
   };
 
-  const onKey = () => (skip = true);
-  onMount(() => {
-    if (!on()) return;
+  /** Draws on the canvas each time the overlay is shown. */
+  function play(cv: HTMLCanvasElement) {
+    skip = false;
     window.addEventListener("keydown", onKey, true);
     window.addEventListener("pointerdown", onKey, true);
+    let first: number | null = null;
+    // A throttled window may never run frames: the overlay still goes.
+    let guard = setTimeout(finish, NO_FRAME_MS);
     const ctx = cv.getContext("2d")!;
     const dpr = Math.min(2, devicePixelRatio || 1);
     const W = innerWidth;
@@ -74,8 +92,14 @@ export function Boot(props: { enabled: boolean }): JSX.Element {
     const word = document.querySelector(".word")?.getBoundingClientRect();
     let raf = 0;
     const frame = (now: number) => {
+      if (first === null) {
+        first = now;
+        timing.firstFrameAt = now;
+        clearTimeout(guard);
+        guard = setTimeout(finish, BOOT_MS + 200);
+      }
       if (!boxes.length) measure();
-      const tt = skip ? BOOT_MS : Math.min(BOOT_MS, now - t0);
+      const tt = bootTime(now, first, skip);
       ctx.clearRect(0, 0, W, H);
       const pd = Math.min(1, tt / 950);
       const e = 1 - Math.pow(1 - pd, 3);
@@ -120,14 +144,29 @@ export function Boot(props: { enabled: boolean }): JSX.Element {
       else finish();
     };
     raf = requestAnimationFrame(frame);
-    // A throttled window may never run frames: the overlay still goes on time.
-    const guard = setTimeout(finish, BOOT_MS + 200);
-    onCleanup(() => {
+    stop = () => {
       cancelAnimationFrame(raf);
       clearTimeout(guard);
-    });
+    };
+  }
+
+  // A second launch while NovaCode runs in the tray shows the same window again; that is a
+  // launch too, so the animation plays again (same rules as the first one).
+  let unlisten: (() => void) | undefined;
+  onMount(() => {
+    if (!inTauri()) return;
+    void import("@tauri-apps/api/event").then(({ listen }) =>
+      listen(LAUNCH_EVENT, () => {
+        if (on() || !bootPlays(props.enabled, reducedMotion())) return;
+        timing.replayedAt = performance.now();
+        setOut(false);
+        setOn(true);
+      }).then((u) => (unlisten = u)),
+    );
   });
   onCleanup(() => {
+    unlisten?.();
+    stop();
     window.removeEventListener("keydown", onKey, true);
     window.removeEventListener("pointerdown", onKey, true);
   });
@@ -135,7 +174,8 @@ export function Boot(props: { enabled: boolean }): JSX.Element {
   return (
     <Show when={on()}>
       <div class="boot" classList={{ out: out() }} role="presentation" aria-hidden="true" data-tip={t("Press any key to skip")}>
-        <canvas ref={cv} />
+        {/* After the overlay is in the page, so the title bar and the columns can be measured. */}
+        <canvas ref={(el) => queueMicrotask(() => play(el))} />
       </div>
     </Show>
   );

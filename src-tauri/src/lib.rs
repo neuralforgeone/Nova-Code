@@ -45,9 +45,14 @@ pub fn run() {
     #[cfg(desktop)]
     let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
         if let Some(w) = app.get_webview_window("main") {
+            // Hidden in the tray: to the user this is a launch, so the boot animation plays.
+            let hidden = !w.is_visible().unwrap_or(true);
             let _ = w.unminimize();
             let _ = w.show();
             let _ = w.set_focus();
+            if hidden {
+                let _ = tauri::Emitter::emit(&w, "nova-launch", ());
+            }
         }
     }));
 
