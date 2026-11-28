@@ -3,6 +3,8 @@
 // the server's environment or headers and are removed from every error text.
 
 import { spawn, type ChildProcess } from "node:child_process";
+import { existsSync } from "node:fs";
+import path from "node:path";
 import type { McpServerSpec } from "./protocol.ts";
 import { killTree } from "./tools.ts";
 
@@ -32,7 +34,7 @@ interface Pending {
 }
 
 export class McpClient {
-  readonly spec: McpServerSpec;
+  spec: McpServerSpec;
   private child: ChildProcess | null = null;
   private buf = "";
   private seq = 0;
@@ -56,9 +58,22 @@ export class McpClient {
 
   /** Starts (stdio) and initializes the server. */
   async connect(env: NodeJS.ProcessEnv, cwd: string, timeoutMs = 15_000): Promise<void> {
+    // ${VAR}, ${env:VAR} and ${VAR:-default} in the command, args, URL and values,
+    // as configs copied from other tools write them.
+    const look = { ...env, ...this.vars() };
+    const x = (s: string) => expandVars(s, look);
+    this.spec = {
+      ...this.spec,
+      command: this.spec.command && x(this.spec.command),
+      args: this.spec.args?.map(x),
+      url: this.spec.url && x(this.spec.url),
+      env: Object.fromEntries(Object.entries(this.spec.env).map(([k, v]) => [k, x(v)])),
+    };
     if (this.spec.type === "stdio") {
       if (!this.spec.command?.trim()) throw new Error("This server has no command.");
-      const child = spawn(this.spec.command, this.spec.args ?? [], { cwd, env: { ...env, ...this.vars() }, windowsHide: true, shell: process.platform === "win32" && /(\.(cmd|bat)|^(npx|npm|pnpm|yarn))$/i.test(this.spec.command.trim()) });
+      const vars = { ...env, ...this.vars() };
+      const run = spawnLine(this.spec.command.trim(), this.spec.args ?? [], vars);
+      const child = spawn(run.file, run.args, { cwd, env: vars, windowsHide: true, windowsVerbatimArguments: run.verbatim });
       this.child = child;
       // As strings, so a character split across two chunks is joined first.
       child.stdout?.setEncoding("utf8");
@@ -188,7 +203,7 @@ export class McpClient {
       const sid = res.headers.get("mcp-session-id");
       if (sid) this.session = sid;
       if (id === null) return {};
-      if (!res.ok) throw this.fail(`The server answered HTTP ${res.status}.`);
+      if (!res.ok) throw this.fail(httpProblem(res.status, this.spec.url ?? ""));
       const type = res.headers.get("content-type") ?? "";
       const body = await res.text();
       const msgs: string[] = type.includes("text/event-stream")
@@ -267,4 +282,56 @@ export class McpHub {
     this.clients = [];
     this.tools.clear();
   }
+}
+
+/** Fills ${NAME}, ${env:NAME} and ${NAME:-default}; an unknown name without a default stays as written. */
+export function expandVars(s: string, look: Record<string, string | undefined>): string {
+  return s.replace(/\$\{(?:env:)?([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}/g, (all, name: string, def: string | undefined) => look[name] ?? def ?? all);
+}
+
+// cmd.exe quoting, as cross-spawn does it: every argument quoted, then each
+// character cmd treats specially escaped with ^ (twice for an npm .bin shim,
+// which hands its arguments to cmd once more).
+const CMD_META = /([()\][%!^"`<>&|;, *?])/g;
+
+function cmdArg(arg: string, twice: boolean): string {
+  let a = arg.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\*)$/, "$1$1");
+  a = `"${a}"`.replace(CMD_META, "^$1");
+  return twice ? a.replace(CMD_META, "^$1") : a;
+}
+
+/** The full path of a bare command name as cmd would find it through PATH and PATHEXT, or null. */
+export function whereOnPath(cmd: string, env: Record<string, string | undefined>): string | null {
+  if (/[\\/]/.test(cmd) || /\.[a-z0-9]+$/i.test(cmd)) return null;
+  const exts = (env.PATHEXT ?? env.Pathext ?? ".COM;.EXE;.BAT;.CMD").split(";").filter(Boolean);
+  for (const dir of (env.PATH ?? env.Path ?? "").split(";").filter(Boolean)) {
+    for (const ext of exts) {
+      const p = path.join(dir.replace(/^"|"$/g, ""), cmd + ext.toLowerCase());
+      if (existsSync(p)) return p;
+    }
+  }
+  return null;
+}
+
+/**
+ * How to start a stdio server. On Windows a .cmd or .bat (npx, npm shims, a
+ * script of the user's) can only run through cmd.exe; there every argument is
+ * quoted and escaped, so a space splits nothing and & runs nothing.
+ */
+export function spawnLine(command: string, args: string[], env: Record<string, string | undefined>, platform = process.platform): { file: string; args: string[]; verbatim: boolean } {
+  if (platform !== "win32") return { file: command, args, verbatim: false };
+  const full = whereOnPath(command, env) ?? command;
+  if (!/\.(cmd|bat)$/i.test(full)) return { file: full, args, verbatim: false };
+  const shim = /node_modules[\\/]\.bin[\\/][^\\/]+\.cmd$/i.test(full);
+  const line = [full.replace(CMD_META, "^$1"), ...args.map((a) => cmdArg(a, shim))].join(" ");
+  return { file: env.ComSpec ?? env.COMSPEC ?? "cmd.exe", args: ["/d", "/s", "/c", `"${line}"`], verbatim: true };
+}
+
+/** What an HTTP error from an MCP server most likely means, in words. */
+export function httpProblem(status: number, url: string): string {
+  if (status === 401 || status === 403)
+    return `The server answered HTTP ${status}: it needs sign-in. NovaCode does not do OAuth sign-in for MCP servers yet; if the server accepts a token, add it as a secret header (for example Authorization: Bearer <token>) in Settings › MCP.`;
+  if (status === 405 || (status === 404 && /\/sse\/?$/i.test(url)))
+    return `The server answered HTTP ${status} to a Streamable HTTP request. It may only speak the older SSE transport, which NovaCode does not support; check whether it also offers a /mcp address.`;
+  return `The server answered HTTP ${status}.`;
 }

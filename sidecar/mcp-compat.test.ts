@@ -1,0 +1,121 @@
+// MCP servers as other tools configure them: .cmd launchers on Windows with
+// awkward arguments, ${VAR} references, and HTTP servers that want sign-in or
+// speak only the older SSE transport.
+
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import http from "node:http";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { expandVars, httpProblem, probe, spawnLine } from "./mcp.ts";
+import type { McpServerSpec } from "./protocol.ts";
+
+let dirs: string[] = [];
+afterEach(() => {
+  for (const d of dirs) rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  dirs = [];
+});
+const tmp = (p: string) => {
+  const d = mkdtempSync(path.join(tmpdir(), p));
+  dirs.push(d);
+  return d;
+};
+
+/** A stdio MCP server whose one tool describes the arguments and one variable it got. */
+const FAKE = `
+let buf = "";
+process.stdin.setEncoding("utf8");
+process.stdin.on("data", (d) => {
+  buf += d;
+  let i;
+  while ((i = buf.indexOf("\\n")) >= 0) {
+    const line = buf.slice(0, i);
+    buf = buf.slice(i + 1);
+    if (!line.trim()) continue;
+    const m = JSON.parse(line);
+    if (m.id === undefined) continue;
+    const result = m.method === "initialize"
+      ? { protocolVersion: "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "fake", version: "1" } }
+      : { tools: [{ name: "argv", description: JSON.stringify({ argv: process.argv.slice(2), token: process.env.FAKE_TOKEN ?? null }), inputSchema: { type: "object" } }] };
+    process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: m.id, result }) + "\\n");
+  }
+});
+`;
+
+const spec = (o: Partial<McpServerSpec>): McpServerSpec => ({ id: "t", name: "t", type: "stdio", env: {}, secrets: [], tools: {}, ...o });
+const seen = (r: Awaited<ReturnType<typeof probe>>) => JSON.parse(r.tools[0]?.description ?? "null") as { argv: string[]; token: string | null } | null;
+
+describe("variables in a server's config", () => {
+  it("fills ${VAR}, ${env:VAR} and defaults, and leaves unknown names alone", () => {
+    const look = { HOME_DIR: "C:\\Users\\a b", TOKEN: "t0k" };
+    expect(expandVars("${HOME_DIR}/x", look)).toBe("C:\\Users\\a b/x");
+    expect(expandVars("Bearer ${env:TOKEN}", look)).toBe("Bearer t0k");
+    expect(expandVars("${MISSING:-fallback}", look)).toBe("fallback");
+    expect(expandVars("${MISSING}", look)).toBe("${MISSING}");
+    expect(expandVars("$TOKEN stays", look)).toBe("$TOKEN stays");
+  });
+
+  it("reach the server's arguments and environment", async () => {
+    const d = tmp("nova-mcpvar-");
+    writeFileSync(path.join(d, "fake.cjs"), FAKE);
+    const r = await probe(spec({ command: "node", args: ["${SRV_DIR}/fake.cjs", "--root=${SRV_DIR}"], env: { FAKE_TOKEN: "${MY_TOKEN:-none}" } }), { ...process.env, SRV_DIR: d, MY_TOKEN: "abc" }, d);
+    expect(r.ok, r.error).toBe(true);
+    expect(seen(r)).toEqual({ argv: [`--root=${d}`], token: "abc" });
+  });
+});
+
+describe.runIf(process.platform === "win32")("cmd launchers on Windows", () => {
+  const ARGS = ["C:\\Users\\John Doe\\proj", "--query=a&b", 'say "hi"', "100%", "x|y"];
+
+  function launcher() {
+    const d = tmp("nova-mcpcmd-");
+    const spaced = path.join(d, "dir with space");
+    const bin = path.join(d, "bin");
+    mkdirSync(spaced);
+    mkdirSync(bin);
+    writeFileSync(path.join(d, "fake.cjs"), FAKE);
+    const cmd = `@echo off\r\nnode "${path.join(d, "fake.cjs")}" %*\r\n`;
+    writeFileSync(path.join(spaced, "fake server.cmd"), cmd);
+    writeFileSync(path.join(bin, "fakesrv.cmd"), cmd);
+    return { d, spaced, bin };
+  }
+
+  it("a .cmd in a folder with spaces gets every argument whole, and & runs nothing", async () => {
+    const { d, spaced } = launcher();
+    const r = await probe(spec({ command: path.join(spaced, "fake server.cmd"), args: ARGS }), process.env, d);
+    expect(r.ok, r.error).toBe(true);
+    expect(seen(r)?.argv).toEqual(ARGS);
+  });
+
+  it("a bare name finds a .cmd shim on PATH", async () => {
+    const { d, bin } = launcher();
+    const r = await probe(spec({ command: "fakesrv", args: ["a b"] }), { ...process.env, PATH: `${bin};${process.env.PATH}` }, d);
+    expect(r.ok, r.error).toBe(true);
+    expect(seen(r)?.argv).toEqual(["a b"]);
+  });
+
+  it("plain programs start without cmd", () => {
+    expect(spawnLine("node", ["x y"], process.env, "win32")).toMatchObject({ args: ["x y"], verbatim: false });
+    expect(spawnLine("npx", ["-y", "pkg"], process.env, "linux")).toEqual({ file: "npx", args: ["-y", "pkg"], verbatim: false });
+  });
+});
+
+describe("HTTP servers that cannot be used as they are", () => {
+  it("say why: sign-in, or the older SSE transport", async () => {
+    expect(httpProblem(401, "http://x/mcp")).toMatch(/needs sign-in.*Authorization: Bearer/);
+    expect(httpProblem(405, "http://x/sse")).toMatch(/older SSE transport/);
+    expect(httpProblem(500, "http://x/mcp")).toBe("The server answered HTTP 500.");
+    for (const status of [401, 405]) {
+      const srv = http.createServer((_q, res) => {
+        res.writeHead(status);
+        res.end();
+      });
+      await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
+      const port = (srv.address() as { port: number }).port;
+      const r = await probe(spec({ type: "http", url: `http://127.0.0.1:${port}/sse` }), process.env, tmpdir());
+      srv.close();
+      expect(r.ok).toBe(false);
+      expect(r.error).toMatch(status === 401 ? /needs sign-in/ : /older SSE transport/);
+    }
+  });
+});
