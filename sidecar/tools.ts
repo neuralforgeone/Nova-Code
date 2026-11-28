@@ -243,7 +243,7 @@ export async function planEdit(
   root: string,
   a: { path: string; old_string: string; new_string: string; replace_all?: boolean },
   fs: Fs = localFs(root),
-): Promise<{ rel: string; abs: string; before: string; after: string; eol: string; bom: boolean }> {
+): Promise<{ rel: string; abs: string; before: string; after: string; eol: string; bom: boolean; body: string }> {
   const { rel, abs } = projectPath(root, a.path);
   let raw: string | null;
   try {
@@ -255,16 +255,36 @@ export async function planEdit(
   }
   if (raw === null) throw new ToolError("file not found; use write_file to create it");
   const bom = raw.startsWith("\uFEFF");
-  const eol = raw.includes("\r\n") ? "\r\n" : "\n";
-  const before = raw.replace(/^\uFEFF/, "").replace(/\r\n/g, "\n");
+  const stored = bom ? raw.slice(1) : raw;
+  const eol = mainEol(stored);
   const oldS = String(a.old_string ?? "").replace(/\r\n/g, "\n");
   const newS = String(a.new_string ?? "").replace(/\r\n/g, "\n");
   if (!oldS) throw new ToolError("old_string is empty");
-  const count = before.split(oldS).length - 1;
+  // Match on the stored text, a line break matching either ending, so lines outside the edit keep theirs.
+  const re = new RegExp(oldS.split("\n").map((s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("\\r?\\n"), "g");
+  const count = [...stored.matchAll(re)].length;
   if (count === 0) throw new ToolError("old_string was not found in the file");
   if (count > 1 && !a.replace_all) throw new ToolError(`old_string appears ${count} times; add context or set replace_all`);
-  const after = a.replace_all ? before.split(oldS).join(newS) : before.replace(oldS, () => newS);
-  return { rel, abs, before, after, eol, bom };
+  const body = stored.replace(a.replace_all ? re : new RegExp(re.source), (m: string, at: number) => {
+    // New lines take the ending of the text they replace, or of the line they sit on.
+    const end = m.includes("\r\n") ? "\r\n" : m.includes("\n") ? "\n" : lineEnd(stored, at + m.length) ?? eol;
+    return end === "\r\n" ? newS.replace(/\n/g, "\r\n") : newS;
+  });
+  return { rel, abs, before: stored.replace(/\r\n/g, "\n"), after: body.replace(/\r\n/g, "\n"), eol, bom, body };
+}
+
+/** The ending most lines of the text use. */
+export function mainEol(s: string): "\n" | "\r\n" {
+  const crlf = s.split("\r\n").length - 1;
+  const lf = s.split("\n").length - 1 - crlf;
+  return crlf > lf ? "\r\n" : "\n";
+}
+
+/** The ending of the line that holds offset `at`, or null on a last line without one. */
+function lineEnd(s: string, at: number): "\n" | "\r\n" | null {
+  const i = s.indexOf("\n", at);
+  if (i < 0) return null;
+  return s[i - 1] === "\r" ? "\r\n" : "\n";
 }
 
 export type Replaces = { bytes: number; why: "binary" | "large" | "encoding" | "unreadable" };
@@ -283,7 +303,7 @@ export async function planWrite(root: string, a: { path: string; content: string
     const why = m === "binary file" ? "binary" : m === "file is larger than 2 MB" ? "large" : m === NOT_UTF8 ? "encoding" : "unreadable";
     replaces = { bytes: (await fs.size?.(rel).catch(() => null)) ?? 0, why };
   }
-  const eol = existing?.includes("\r\n") ? "\r\n" : "\n";
+  const eol = existing ? mainEol(existing) : "\n";
   const before = existing === null ? "" : existing.replace(/^\uFEFF/, "").replace(/\r\n/g, "\n");
   const after = String(a.content ?? "").replace(/\r\n/g, "\n");
   return { rel, abs, before, after, eol, bom: existing?.startsWith("\uFEFF") ?? false, created: existing === null && !replaces, replaces };
@@ -298,15 +318,15 @@ export function diffDetail(rel: string, before: string, after: string, created: 
 }
 
 /** Writes planned text back with the file's own line endings and BOM. */
-export async function commit(p: { rel: string; abs: string; after: string; eol: string; bom: boolean }, fs?: Fs) {
+export async function commit(p: { rel: string; abs: string; after: string; eol: string; bom: boolean; body?: string }, fs?: Fs) {
   if (fs) return fs.write(p.rel, rawOf(p));
   await mkdir(path.dirname(p.abs), { recursive: true });
   await writeFile(p.abs, rawOf(p), "utf8");
 }
 
-/** The planned text with the file's own line endings and BOM. */
-export const rawOf = (p: { after: string; eol: string; bom: boolean }) =>
-  (p.bom ? "\uFEFF" : "") + (p.eol === "\r\n" ? p.after.replace(/\n/g, "\r\n") : p.after);
+/** The planned text with the file's own line endings and BOM. An edit's `body` already has them. */
+export const rawOf = (p: { after: string; eol: string; bom: boolean; body?: string }) =>
+  (p.bom ? "\uFEFF" : "") + (p.body ?? (p.eol === "\r\n" ? p.after.replace(/\n/g, "\r\n") : p.after));
 
 const diffMeta = (d: StepDetail) =>
   d.kind === "diff" ? [d.added ? `+${d.added}` : "", d.removed ? `−${d.removed}` : ""].filter(Boolean).join(" ") || "no change" : "";

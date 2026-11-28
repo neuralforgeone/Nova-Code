@@ -91,3 +91,33 @@ describe("files the tools cannot show", () => {
     expect(sizeText(3 * 1024 * 1024)).toBe("3.0 MB");
   });
 });
+
+describe("line endings on edit", () => {
+  const edit = async (text: string, old_string: string, new_string: string, replace_all = false) => {
+    const root = tmp("nova-eol-");
+    writeFileSync(path.join(root, "f.md"), text);
+    const p = await planEdit(root, { path: "f.md", old_string, new_string, replace_all });
+    await commit(p, localFs(root));
+    return { p, out: readFileSync(path.join(root, "f.md"), "utf8") };
+  };
+
+  it("one CRLF line in an LF file stays the only one", async () => {
+    const { p, out } = await edit("# Başlık\nline one\nline two\r\nline three\nline four\n", "line four", "line 4");
+    expect(out).toBe("# Başlık\nline one\nline two\r\nline three\nline 4\n");
+    expect(p.before).toBe("# Başlık\nline one\nline two\nline three\nline four\n");
+    expect(p.after).toBe("# Başlık\nline one\nline two\nline three\nline 4\n");
+  });
+
+  it("new lines take the ending of the text they replace or the line they sit on", async () => {
+    expect((await edit("a\r\nb\r\nc\n", "a\nb", "a\nx\nb")).out).toBe("a\r\nx\r\nb\r\nc\n");
+    expect((await edit("a\r\nb\nc\n", "b", "b\nb2")).out).toBe("a\r\nb\nb2\nc\n");
+    expect((await edit("a\r\nb\nc\n", "a", "a\na2")).out).toBe("a\r\na2\r\nb\nc\n");
+    expect((await edit("x\ny", "y", "y\nz")).out).toBe("x\ny\nz");
+  });
+
+  it("replace_all keeps each line's ending, and counts matches across endings", async () => {
+    expect((await edit("k = 1\r\nk = 1\nend\n", "k = 1", "k = 2", true)).out).toBe("k = 2\r\nk = 2\nend\n");
+    await expect(edit("a\r\nb\na\nb\n", "a\nb", "c")).rejects.toThrow(/appears 2 times/);
+    expect((await edit("p$1 (x)\n", "p$1 (x)", "$& $1")).out).toBe("$& $1\n");
+  });
+});
