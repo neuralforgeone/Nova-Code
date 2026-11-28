@@ -53,7 +53,7 @@ export interface AgentSettings {
   goalLimit: number;
 }
 
-/** load NOVA.md and AGENTS.md · ask once per project · ignore */
+/** load NOVA.md, AGENTS.md and CLAUDE.md · ask once per project · ignore */
 export type InstructionsMode = "load" | "ask" | "ignore";
 export const INSTRUCTION_MODES: readonly InstructionsMode[] = ["load", "ask", "ignore"];
 

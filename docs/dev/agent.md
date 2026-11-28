@@ -15,7 +15,7 @@ provider path does.
 | Native path | `sidecar/native.ts`, `tools.ts` | NovaCode's own tool loop for every other model: read, edit, write, grep, glob, a shell command and ask-user. |
 | Adapters | `sidecar/adapters.ts`, `muse.ts`, `scripted.ts` | OpenAI-compatible, Ollama, the Muse app (MSP) and the scripted demo model. |
 | Policy | `sidecar/policy.ts`, `cmdlist.ts` | Approvals, role limits and the always/never allowed command lists, shared by every path. |
-| Instructions | `sidecar/instructions.ts`, `src/lib/instructions.ts` | AGENTS.md / NOVA.md and global instructions in the system prompt. |
+| Instructions | `sidecar/instructions.ts`, `src/lib/instructions.ts` | AGENTS.md / NOVA.md / CLAUDE.md and global instructions in the system prompt. |
 | Chat | `src/lib/chat.ts`, `thread.ts` | Sends messages and folds events into the thread. Runs the follow-up queue and slash commands, and saves the chat file. |
 | UI | `src/components/Chat.tsx`, `chat/*` | Thread, tool steps and cards, status line and composer. |
 
@@ -93,7 +93,7 @@ NovaCode never uses credentials from other tools on the machine.
 
 ## Instructions
 
-The UI reads AGENTS.md and NOVA.md from the project root, hashes the exact text and passes it in `start`; the sidecar never reads them from disk. They load only after the user trusts that text (asked on project open and at the first message; a changed file asks again). Unattended starts use the stored answer. `/init` drafts a starter AGENTS.md as a diff card.
+The UI reads AGENTS.md, NOVA.md and CLAUDE.md from the project root (each at most 256 KB; a bigger one is skipped with a notice), hashes the exact text and passes it in `start`; the sidecar never reads them from disk. They load only after the user trusts that text (asked on project open and at the first message; a changed file asks again). Unattended starts use the stored answer. `/init` drafts a starter AGENTS.md as a diff card.
 
 ## The Muse app
 

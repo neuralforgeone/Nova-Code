@@ -164,7 +164,7 @@ export function createAppState(store: SettingsStore) {
     }
   }
 
-  const power = createPower({ api: tauriPowerApi, agentApi: aapi, agent: () => settings().agent, setAgent, ask: (title, body, options) => ask({ title, body, cancelId: "no", options }) });
+  const power = createPower({ api: tauriPowerApi, agentApi: aapi, agent: () => settings().agent, setAgent, ask: (title, body, options) => ask({ title, body, cancelId: "no", options }), toast });
   const sessions = createSessions({
     api: aapi,
     power,

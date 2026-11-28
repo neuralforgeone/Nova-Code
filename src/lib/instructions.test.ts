@@ -36,6 +36,33 @@ function harness(files: Record<string, string | null>, answers: string[] = []) {
   return { pw, asked, answers, files, agent: () => agent, setAgent: (a: AgentSettings) => (agent = a) };
 }
 
+describe("CLAUDE.md and files too big to load", () => {
+  it("loads CLAUDE.md behind the same trust, and says when a file is too big", async () => {
+    const toasts: string[] = [];
+    let agent: AgentSettings = { ...DEFAULT_AGENT, providers: [] };
+    const api: PowerApi = {
+      skillsList: async () => [],
+      skillsRead: async () => "",
+      skillsImport: async () => "",
+      skillsDir: async () => "",
+      repoConfig: async (_p, k) => {
+        if (k === "agents") throw new Error("AGENTS.md is too big (300 KB; the limit is 256 KB)");
+        return k === "claude" ? "Prefer small commits." : null;
+      },
+      runBranchDelete: async () => {},
+      projectClone: async () => "",
+      sampleProject: async () => "",
+    };
+    const pw = createRoot(() => createPower({ api, agentApi: { send: async () => {} }, agent: () => agent, setAgent: (a) => (agent = a), ask: async () => "trust", toast: (t) => void toasts.push(t) }));
+    const s = await pw.startPower("C:/code/cc-project", undefined, true);
+    expect(s.instructions?.files).toEqual([{ name: "CLAUDE.md", text: "Prefer small commits." }]);
+    expect(toasts).toEqual(["Not loaded: AGENTS.md is too big (300 KB; the limit is 256 KB)"]);
+    // Told once per project.
+    await pw.startPower("C:/code/cc-project", undefined, true);
+    expect(toasts).toHaveLength(1);
+  });
+});
+
 describe("project instructions need trust", () => {
   it("asks once per project, loads only after trust, and a changed file asks again", async () => {
     const h = harness({ agents: AGENTS, nova: NOVA }, ["trust"]);

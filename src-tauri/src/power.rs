@@ -188,7 +188,7 @@ pub fn skills_dir(app: AppHandle) -> Result<String, String> {
 }
 
 /// A project's `.nova/mcp.json` or `.nova/hooks.json`, or its root
-/// `AGENTS.md` or `NOVA.md`, or None. Read only so the UI can show the exact
+/// `AGENTS.md`, `NOVA.md` or `CLAUDE.md`, or None. Read only so the UI can show the exact
 /// text and ask for trust.
 #[tauri::command]
 pub fn repo_config(project: String, kind: String) -> Result<Option<String>, String> {
@@ -197,6 +197,7 @@ pub fn repo_config(project: String, kind: String) -> Result<Option<String>, Stri
         "hooks" => (Some(".nova"), "hooks.json"),
         "agents" => (None, "AGENTS.md"),
         "nova" => (None, "NOVA.md"),
+        "claude" => (None, "CLAUDE.md"),
         _ => return Err("unknown config".into()),
     };
     let base = Path::new(&project);
@@ -205,7 +206,7 @@ pub fn repo_config(project: String, kind: String) -> Result<Option<String>, Stri
         None => base.join(file),
     };
     match fs::metadata(&p) {
-        Ok(m) if m.len() > 256 * 1024 => Err(format!("{file} is too big")),
+        Ok(m) if m.len() > 256 * 1024 => Err(format!("{file} is too big ({} KB; the limit is 256 KB)", m.len() / 1024)),
         Ok(_) => fs::read_to_string(&p).map(Some).map_err(|e| e.to_string()),
         Err(_) => Ok(None),
     }

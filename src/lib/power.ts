@@ -20,7 +20,7 @@ export interface PowerApi {
   skillsRead(project: string | null, dir: string): Promise<string>;
   skillsImport(src: string): Promise<string>;
   skillsDir(): Promise<string>;
-  repoConfig(project: string, kind: "mcp" | "hooks" | "agents" | "nova"): Promise<string | null>;
+  repoConfig(project: string, kind: "mcp" | "hooks" | "agents" | "nova" | "claude"): Promise<string | null>;
   runBranchDelete(repo: string, branch: string): Promise<void>;
   /** Onboarding: git clone into parent; resolves with the new folder. */
   projectClone(url: string, parent: string): Promise<string>;
@@ -100,6 +100,8 @@ export interface PowerDeps {
   agent: () => AgentSettings;
   setAgent: (a: AgentSettings) => void;
   ask: (title: string, body: string, options: { id: string; label: string; primary?: boolean; danger?: boolean }[]) => Promise<string>;
+  /** Tells the user about an instruction file that could not be loaded. */
+  toast?: (text: string) => void;
 }
 
 /** The exact commands a repo file would run, for the trust prompt. */
@@ -123,12 +125,26 @@ export function createPower(d: PowerDeps) {
   /** Trust prompts on screen, by project|hash: runs starting together share one. */
   const asking = new Map<string, Promise<InstructionsState>>();
 
-  /** Reads the project's AGENTS.md and NOVA.md from its repo root (never from a session worktree). */
+  /** Projects whose unreadable instruction file the user was already told about, this app run. */
+  const toldSkipped = new Set<string>();
+
+  /** Reads the project's AGENTS.md, NOVA.md and CLAUDE.md from its repo root (never from a session worktree). */
   async function loadInstructions(project: string): Promise<InstructionFiles | null> {
-    const [a, n] = await Promise.all([d.api.repoConfig(project, "agents").catch(() => null), d.api.repoConfig(project, "nova").catch(() => null)]);
+    const skipped: string[] = [];
+    const read = (kind: "agents" | "nova" | "claude") =>
+      d.api.repoConfig(project, kind).catch((e: unknown) => {
+        skipped.push(e instanceof Error ? e.message : String(e));
+        return null;
+      });
+    const [a, n, c] = await Promise.all([read("agents"), read("nova"), read("claude")]);
+    if (skipped.length && !toldSkipped.has(project)) {
+      toldSkipped.add(project);
+      d.toast?.(t("Not loaded: {why}", { why: skipped.join("; ") }));
+    }
     const files = [
       { name: "AGENTS.md", text: a ?? "" },
       { name: "NOVA.md", text: n ?? "" },
+      { name: "CLAUDE.md", text: c ?? "" },
     ].filter((f) => f.text.trim());
     const out = files.length ? { files, hash: await trustHash(files.map((f) => `${f.name}\n${f.text}`).join("\n\u0000\n")) } : null;
     setInstr({ ...instr(), [project]: out });

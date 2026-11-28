@@ -9,7 +9,7 @@ import { t } from "../lib/i18n";
 import type { AppState } from "../state";
 import { Range } from "./Controls";
 
-const MODE_LABEL: Record<InstructionsMode, string> = { load: "load NOVA.md and AGENTS.md", ask: "ask once per project", ignore: "ignore" };
+const MODE_LABEL: Record<InstructionsMode, string> = { load: "load NOVA.md, AGENTS.md and CLAUDE.md", ask: "ask once per project", ignore: "ignore" };
 
 export function AgentExtras(props: { app: AppState }): JSX.Element {
   const app = props.app;

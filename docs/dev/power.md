@@ -53,7 +53,7 @@ A skill is a folder with a `SKILL.md` (front matter `name`, `description`, then 
 
 ### Repo files need trust
 
-A project can ship `.nova/mcp.json` (`{ "servers": [ { "name", "command", "args" } ] }`) and `.nova/hooks.json`. Nothing from them runs, not even the status check, until the user trusts the file's exact text (SHA-256, per project root). A changed file asks again. "Not now" lasts for the app run. Scheduled runs never ask; they skip an untrusted file and add a note. AGENTS.md and NOVA.md follow the same rule (see [agent.md](agent.md#instructions)).
+A project can ship `.nova/mcp.json` (`{ "servers": [ { "name", "command", "args" } ] }`) and `.nova/hooks.json`. Nothing from them runs, not even the status check, until the user trusts the file's exact text (SHA-256, per project root). A changed file asks again. "Not now" lasts for the app run. Scheduled runs never ask; they skip an untrusted file and add a note. AGENTS.md, NOVA.md and CLAUDE.md follow the same rule (see [agent.md](agent.md#instructions)).
 
 ## Hooks (Settings › Hooks)
 
