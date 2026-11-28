@@ -22,13 +22,52 @@ export const SKILL_TOOL = {
   },
 } as const;
 
-export function skillsPrompt(skills: readonly SkillRef[] | undefined): string {
+/** The skills section may take this share of the context window, and never more than SKILLS_MAX_TOKENS. */
+export const SKILLS_SHARE = 0.05;
+export const SKILLS_MAX_TOKENS = 4_000;
+
+/**
+ * The skills section of the system prompt. It is sent with every request, so it fits a
+ * budget: a share of `window` (tokens; 0 or absent means unknown), capped. Skills are
+ * listed with their descriptions while they fit, then by name only; whatever does not
+ * fit is counted. load_skill accepts every enabled skill either way.
+ */
+export function skillsPrompt(skills: readonly SkillRef[] | undefined, window?: number): string {
   if (!skills?.length) return "";
-  return [
+  const budget = 4 * Math.min(SKILLS_MAX_TOKENS, window && window > 0 ? Math.floor(window * SKILLS_SHARE) : SKILLS_MAX_TOKENS);
+  const out = [
     "## Skills",
     "These skills are available. When one fits the task, call load_skill with its name and a short reason before you start, then follow its instructions.",
-    ...skills.map((s) => `- ${s.name}: ${s.description.replace(/\s+/g, " ").slice(0, 300)}`),
-  ].join("\n");
+  ];
+  const intro = "More skills, by name only (load_skill gives the instructions): ";
+  // rest[i]: what listing skills i.. by name takes. A description is added only while every
+  // skill after it still fits by name, so names are dropped last.
+  const rest = new Array<number>(skills.length + 1).fill(0);
+  for (let k = skills.length - 1; k >= 0; k--) rest[k] = rest[k + 1] + skills[k].name.length + 2;
+  const namesCost = (k: number) => (k < skills.length ? 1 + intro.length + rest[k] : 0);
+  let used = out.join("\n").length;
+  let i = 0;
+  for (; i < skills.length; i++) {
+    const line = `- ${skills[i].name}: ${skills[i].description.replace(/\s+/g, " ").slice(0, 300)}`;
+    if (used + 1 + line.length + namesCost(i + 1) > budget) break;
+    out.push(line);
+    used += 1 + line.length;
+  }
+  const names: string[] = [];
+  used += 1 + intro.length;
+  for (; i < skills.length; i++) {
+    const add = (names.length ? 2 : 0) + skills[i].name.length;
+    if (used + add > budget) break;
+    names.push(skills[i].name);
+    used += add;
+  }
+  if (names.length) out.push(intro + names.join(", "));
+  const left = skills.length - i;
+  if (left)
+    out.push(
+      `${left} more ${left === 1 ? "skill is" : "skills are"} enabled but not listed, to save context. load_skill works for every skill named here; called with a name it does not know, it replies with the names of all of them.`,
+    );
+  return out.join("\n");
 }
 
 const MAX = 200_000;

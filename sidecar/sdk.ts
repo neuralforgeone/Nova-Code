@@ -16,7 +16,7 @@ import { BROWSER_PROMPT, BROWSER_TOOLS, BrowserBridge, toolText } from "./browse
 import { z } from "zod";
 import { diffDetail, projectPath, ToolError } from "./tools.ts";
 import { runHooks, withHookContext } from "./hooks.ts";
-import { SKILL_TOOL, loadSkill } from "./skills.ts";
+import { SKILL_TOOL, loadSkill, skillsPrompt } from "./skills.ts";
 import { COMMENT_TOOL, lineOf, powerPrompt } from "./power.ts";
 import { instructionsPrompt } from "./instructions.ts";
 import { commandEnv } from "./session.ts";
@@ -56,7 +56,7 @@ const envVarsBase = (): Record<string, string> => Object.fromEntries(Object.entr
  * (unit-tested: this path cannot run without an API key): the built-in tools
  * the role allows, the user's MCP servers, switched-off tools and the prompt.
  */
-export function sdkPlan(o: Pick<StartOptions, "role" | "skills" | "mcp" | "browser" | "memory" | "instructions">, memWrite: boolean) {
+export function sdkPlan(o: Pick<StartOptions, "role" | "skills" | "mcp" | "browser" | "memory" | "instructions"> & { window?: number }, memWrite: boolean) {
   const r = o.role;
   const tools = SDK_TOOLSET.filter((t) => {
     if (!r) return true;
@@ -77,7 +77,7 @@ export function sdkPlan(o: Pick<StartOptions, "role" | "skills" | "mcp" | "brows
     ...(o.skills?.length ? [`mcp__nova__${SKILL_TOOL.name}`] : []),
     ...(r?.comments ? [`mcp__nova__${COMMENT_TOOL.name}`] : []),
   ];
-  return { tools, browser, servers, disallowed, novaAllowed, prompt: [powerPrompt(o), instructionsPrompt(o.instructions)].filter(Boolean).join("\n\n") };
+  return { tools, browser, servers, disallowed, novaAllowed, prompt: [powerPrompt({ role: o.role }), skillsPrompt(o.skills, o.window), instructionsPrompt(o.instructions)].filter(Boolean).join("\n\n") };
 }
 
 /** The guard: a file tool's path must stay in the project folder. */

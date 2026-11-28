@@ -13,7 +13,7 @@ import { imagesOf } from "./images.ts";
 import type { Approvals, Attachment, Decision, Effort, HookSpec, ImageRef, Instructions, McpServerSpec, ProjectAllow, RoleSpec, SkillRef, StatusKind, StepDetail, StepKind } from "./protocol.ts";
 import { runHooks, withHookContext } from "./hooks.ts";
 import { McpHub } from "./mcp.ts";
-import { SKILL_TOOL, loadSkill } from "./skills.ts";
+import { SKILL_TOOL, loadSkill, skillsPrompt } from "./skills.ts";
 import { COMMENT_TOOL, lineOf, powerPrompt } from "./power.ts";
 import {
   TOOL_SPECS,
@@ -71,8 +71,9 @@ export interface ModelRequest {
 }
 
 /** The system prompt for these options (the browser section when the tools are on). */
-const systemFor = (o: { root: string; model?: string; provider?: { id: string; name?: string }; browser?: boolean; role?: RoleSpec; skills?: SkillRef[]; instructions?: Instructions }) => {
-  const extra = [powerPrompt(o), instructionsPrompt(o.instructions)].filter(Boolean).join("\n\n");
+const systemFor = (o: { root: string; model?: string; provider?: { id: string; name?: string }; window?: number; browser?: boolean; role?: RoleSpec; skills?: SkillRef[]; instructions?: Instructions }) => {
+  // Skills are sized to the window, so they are built here rather than in powerPrompt.
+  const extra = [powerPrompt({ role: o.role }), skillsPrompt(o.skills, o.window), instructionsPrompt(o.instructions)].filter(Boolean).join("\n\n");
   return SYSTEM_PROMPT(o.root) + runsOn(o) + (o.browser && o.role?.tools.browser !== false ? "\n\n" + BROWSER_PROMPT : "") + (extra ? "\n\n" + extra : "");
 };
 
@@ -311,12 +312,17 @@ export class NativeEngine implements Engine {
   }
 
   set(o: { model?: string; window?: number; effort?: Effort; approvals?: Approvals; compactAt?: number }) {
-    if (o.model && o.model !== this.o.model) {
-      this.o.model = o.model;
-      // The system message names the model: keep it true after a switch.
-      if (this.history[0]?.role === "system") this.history[0] = { role: "system", content: systemFor(this.o) };
-    }
+    // The system message names the model and sizes the skills list to the window: keep
+    // both true after a switch, and keep the memory section loaded into it.
+    const model = !!o.model && o.model !== this.o.model;
+    const window = !!o.window && o.window !== this.o.window;
     if (o.window) this.o.window = o.window;
+    if (o.model) this.o.model = o.model;
+    const sys = this.history[0];
+    if ((model || window) && sys?.role === "system") {
+      const mem = /\n\n## Memory\n(What you remembered from earlier sessions:|No memories saved yet\.)/.exec(sys.content);
+      this.history[0] = { role: "system", content: systemFor(this.o) + (mem ? sys.content.slice(mem.index) : "") };
+    }
     if (o.effort) this.o.effort = o.effort;
     if (o.compactAt) this.o.compactAt = o.compactAt;
     if (o.approvals) this.policy.mode = o.approvals;
