@@ -171,6 +171,7 @@ pub fn run() {
             sessions::worktree_create,
             sessions::worktree_dirty,
             sessions::worktree_remove,
+            sessions::worktree_reconnect,
             sessions::env_detect,
             sessions::env_tools,
             sessions::folder_changes,

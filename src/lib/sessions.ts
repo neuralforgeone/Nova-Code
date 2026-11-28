@@ -172,6 +172,8 @@ export interface SessionApi {
   worktreeCreate(repo: string, branch: string, base: string): Promise<{ path: string; branch: string; base: string }>;
   worktreeDirty(path: string): Promise<boolean>;
   worktreeRemove(repo: string, path: string, force: boolean): Promise<void>;
+  /** Relinks worktrees of a project that moved here; resolves to the folders that work again. */
+  worktreeReconnect?(repo: string, sessions: { project: string; folder: string }[]): Promise<string[]>;
   folderChanges(path: string, base?: string | null): Promise<{ added: number; removed: number; files: number; uncommitted?: { added: number; removed: number; files: number } }>;
   /** Fetches the base from the remote; resolves to the remote-tracking ref (origin/main). */
   fetchBase?(repo: string, remote: string, base: string, api: string | null): Promise<string>;
@@ -993,8 +995,25 @@ export function createSessions(d: SessionsDeps) {
     void refreshChanges(id);
   }
 
+  /**
+   * The project folder moved here: git still lists the worktrees of sessions
+   * stored under the old path, which is gone. Those are relinked, and every
+   * session of that old path follows the project.
+   */
+  async function followMoved(project: string) {
+    const cands = list().filter((s) => s.worktree && s.project !== project);
+    if (!cands.length || !d.sapi.worktreeReconnect) return;
+    const back = new Set(await d.sapi.worktreeReconnect(project, cands.map((s) => ({ project: s.project, folder: s.folder }))).catch(() => [] as string[]));
+    const moved = new Set(cands.filter((s) => back.has(s.folder)).map((s) => s.project));
+    if (!moved.size) return;
+    for (const s of list()) if (moved.has(s.project)) patch(s.id, { project, ...(s.folder === s.project ? { folder: project } : {}) });
+    await save();
+    d.toast(tr("This project moved to {path}. Its sessions moved with it", { path: project }));
+  }
+
   /** The open project's sessions; the most recent one opens, or a first one is made. */
   async function openProject(project: string) {
+    await followMoved(project);
     const mine = list().filter((s) => s.project === project && !s.archived && !s.runOf);
     if (mine.length) {
       const pick = mine.find((s) => s.id === currentId()) ?? [...mine].sort((a, b) => b.updatedAt - a.updatedAt)[0];

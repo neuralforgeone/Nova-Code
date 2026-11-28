@@ -2,7 +2,7 @@
 //! counts per session folder, tool availability, environment secrets, small
 //! state files (written atomically), memory files and the mini chat window.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
@@ -64,13 +64,32 @@ pub async fn worktree_dirty(path: String) -> Result<bool, String> {
 
 #[tauri::command]
 pub async fn worktree_remove(app: AppHandle, repo: String, path: String, force: bool) -> Result<(), String> {
-    let r = folder(&repo)?;
-    let p = PathBuf::from(&path);
-    // Only worktrees NovaCode made, under its own data folder, can be removed here.
-    if !worktree::owned(&data(&app)?, &p) {
-        return Err("that folder is not a NovaCode worktree".into());
+    // The project folder may be gone (moved or deleted): the session must still be removable.
+    let r = PathBuf::from(&repo);
+    if !r.is_absolute() {
+        return Err(format!("{repo} is not a folder"));
     }
-    blocking(move || if p.exists() { worktree::remove(&r, &p, force) } else { Ok(()) }).await
+    let d = data(&app)?;
+    // Only worktrees NovaCode made, under its own data folder, can be removed here.
+    blocking(move || worktree::remove_session(&d, &r, &PathBuf::from(&path), force)).await
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MovedSession {
+    pub project: String,
+    pub folder: String,
+}
+
+/// A project just opened: worktree sessions of other project paths that are
+/// gone get relinked when git lists their worktrees here (the project moved).
+/// Returns the folders that work again.
+#[tauri::command]
+pub async fn worktree_reconnect(app: AppHandle, repo: String, sessions: Vec<MovedSession>) -> Result<Vec<String>, String> {
+    let r = folder(&repo)?;
+    let d = data(&app)?;
+    let items: Vec<(PathBuf, PathBuf)> = sessions.into_iter().map(|s| (PathBuf::from(s.project), PathBuf::from(s.folder))).filter(|(_, f)| worktree::owned(&d, f)).collect();
+    blocking(move || Ok(worktree::reconnect(&r, &items).into_iter().map(|p| p.to_string_lossy().into_owned()).collect())).await
 }
 
 

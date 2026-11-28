@@ -68,6 +68,7 @@ export const tauriSessionApi: SessionApi = {
   worktreeCreate: (repo, branch, base) => invoke("worktree_create", { repo, branch, base }),
   worktreeDirty: (path) => invoke("worktree_dirty", { path }),
   worktreeRemove: (repo, path, force) => invoke("worktree_remove", { repo, path, force }),
+  worktreeReconnect: (repo, sessions) => invoke("worktree_reconnect", { repo, sessions }),
   folderChanges: (path, base) => invoke("folder_changes", { path, base: base ?? null }),
   fetchBase: (repo, remote, base, api) => invoke("ship_fetch_base", { folder: repo, remote, base, api }),
   isRepo: (path) => invoke("is_repo", { path }),

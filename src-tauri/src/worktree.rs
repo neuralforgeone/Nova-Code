@@ -338,6 +338,54 @@ pub fn remove(repo: &Path, path: &Path, force: bool) -> Result<(), String> {
     Ok(())
 }
 
+/// The removal a session asks for, of a folder NovaCode made. When the project
+/// folder is gone (moved or deleted), git cannot remove the worktree from there:
+/// forced (the user chose to remove the folder anyway), only the folder goes.
+pub fn remove_session(data: &Path, repo: &Path, path: &Path, force: bool) -> Result<(), String> {
+    if !owned(data, path) {
+        return Err("that folder is not a NovaCode worktree".into());
+    }
+    let here = repo.is_dir();
+    if !path.exists() {
+        if here {
+            prune(repo);
+        }
+        return Ok(());
+    }
+    if !here {
+        if !force {
+            return Err(format!("the project folder {} is gone. If you moved it, open it from its new place and its sessions follow it", repo.display()));
+        }
+        return match std::fs::remove_dir_all(path) {
+            Err(e) if path.exists() => Err(format!("could not remove {}: {e}", path.display())),
+            _ => Ok(()),
+        };
+    }
+    remove(repo, path, force)
+}
+
+/// The project folder moved: git's records of its worktrees moved with it, but
+/// each worktree's `.git` file still points at the old place. For the pairs of
+/// (old project, worktree) whose old project is gone and whose worktree this repo
+/// lists, `git worktree repair` points them back here. Returns the worktrees
+/// that work again. A worktree whose old project still exists is left alone:
+/// that repo was copied, not moved.
+pub fn reconnect(repo: &Path, items: &[(PathBuf, PathBuf)]) -> Vec<PathBuf> {
+    let gone: Vec<&PathBuf> = items.iter().filter(|(old, w)| !old.exists() && w.is_dir()).map(|(_, w)| w).collect();
+    if gone.is_empty() {
+        return Vec::new();
+    }
+    let Ok(list) = worktree_list(repo) else { return Vec::new() };
+    let mine: Vec<&PathBuf> = gone.into_iter().filter(|w| list.iter().any(|(l, _)| same_path(l, w))).collect();
+    if mine.is_empty() {
+        return Vec::new();
+    }
+    let mut c = wgit(repo);
+    c.args(["worktree", "repair"]).args(&mine);
+    let _ = run(c);
+    mine.into_iter().filter(|w| crate::git::is_repo(w) == Ok(true)).cloned().collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -524,6 +572,55 @@ mod tests {
         remove(r.path(), &p, true).unwrap();
         assert!(!p.exists());
         assert_eq!(listed(r.path(), &p), Ok(None));
+    }
+
+    #[test]
+    fn a_moved_project_gets_its_worktrees_back() {
+        let r = repo();
+        let top = tempfile::tempdir().unwrap();
+        let old = top.path().join("proj");
+        fs::rename(r.path(), &old).unwrap();
+        let data = tempfile::tempdir().unwrap();
+        let w = create(data.path(), &old, "nova/moved", "main").unwrap();
+        let p = PathBuf::from(&w.path);
+        let new = top.path().join("proj-moved");
+        fs::rename(&old, &new).unwrap();
+        assert!(crate::git::is_repo(&p).is_err(), "the worktree should be cut off");
+        // Another worktree, not this repo's, is not taken.
+        let other = repo();
+        let o = create(data.path(), other.path(), "nova/other", "main").unwrap();
+        let items = vec![(old.clone(), p.clone()), (top.path().join("gone"), PathBuf::from(&o.path))];
+        assert_eq!(reconnect(&new, &items), vec![p.clone()]);
+        assert_eq!(crate::git::is_repo(&p), Ok(true));
+        assert_eq!(crate::git::branch(&p).as_deref(), Some("nova/moved"));
+        // A copy: the old project is still there, so nothing moves.
+        let w2 = create(data.path(), &new, "nova/copied", "main").unwrap();
+        assert!(reconnect(&new, &[(new.clone(), PathBuf::from(&w2.path))]).is_empty());
+        remove_session(data.path(), &new, &p, false).unwrap();
+        assert!(!p.exists());
+        let _ = fs::rename(&new, r.path());
+    }
+
+    #[test]
+    fn a_session_whose_project_is_gone_can_still_be_removed() {
+        let r = repo();
+        let top = tempfile::tempdir().unwrap();
+        let proj = top.path().join("proj");
+        fs::rename(r.path(), &proj).unwrap();
+        let data = tempfile::tempdir().unwrap();
+        let w = create(data.path(), &proj, "nova/orphan", "main").unwrap();
+        let p = PathBuf::from(&w.path);
+        fs::rename(&proj, top.path().join("elsewhere")).unwrap();
+        let e = remove_session(data.path(), &proj, &p, false).unwrap_err();
+        assert!(e.contains("is gone"), "{e}");
+        assert!(p.exists());
+        remove_session(data.path(), &proj, &p, true).unwrap();
+        assert!(!p.exists());
+        // Never a folder outside the worktree roots.
+        let t = tempfile::tempdir().unwrap();
+        assert!(remove_session(data.path(), &proj, t.path(), true).is_err());
+        assert!(t.path().exists());
+        let _ = fs::rename(top.path().join("elsewhere"), r.path());
     }
 
     #[test]

@@ -71,6 +71,7 @@ permissions = [
   "allow-worktree-create",
   "allow-worktree-dirty",
   "allow-worktree-remove",
+  "allow-worktree-reconnect",
   "allow-env-detect",
   "allow-env-tools",
   "allow-folder-changes",

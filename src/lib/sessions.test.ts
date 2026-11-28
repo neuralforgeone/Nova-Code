@@ -10,7 +10,7 @@ import { changesText, createSessions, isRetired, metaLine, restoreList, stateOf,
 
 type Branches = Awaited<ReturnType<SessionApi["branches"]>>;
 
-function harness(o: { dirty?: boolean; repo?: boolean | string; envs?: EnvConfig[]; files?: Record<string, string>; removeFails?: boolean | "unforced"; fetch?: "ok" | "fail" | "noremote"; branches?: Branches } = {}) {
+function harness(o: { dirty?: boolean; repo?: boolean | string; envs?: EnvConfig[]; files?: Record<string, string>; removeFails?: boolean | "unforced"; fetch?: "ok" | "fail" | "noremote"; branches?: Branches; reconnect?: string[] } = {}) {
   const sent: Envelope<AgentCommand>[] = [];
   const files: Record<string, string> = { ...(o.files ?? {}) };
   let cb: (e: Envelope<AgentEvent>) => void = () => {};
@@ -49,6 +49,10 @@ function harness(o: { dirty?: boolean; repo?: boolean | string; envs?: EnvConfig
       if (o.fetch === "fail") throw new Error("fatal: unable to access 'http://127.0.0.1:5999/': Could not connect");
       if (o.fetch === "noremote") throw new Error("This repository has no remote named origin.");
       return `${remote}/${base}`;
+    },
+    worktreeReconnect: async (repo, s) => {
+      calls.push(`reconnect ${repo} ${s.map((x) => x.folder).join(",")}`);
+      return (o.reconnect ?? []).filter((f) => s.some((x) => x.folder === f));
     },
     folderChanges: async () => ({ added: 7, removed: 2, files: 3 }),
     isRepo: async () => {
@@ -367,6 +371,26 @@ describe("sessions", () => {
     h.answers.push("delete", "force", "leave");
     expect(await h.s.remove(m.id)).toBe(true);
     expect(h.s.meta(m.id)).toBeUndefined();
+  });
+
+  it("a project that moved: sessions stored under the old path follow it once git relinks their worktrees", async () => {
+    const wt = "C:/data/wt/1a2b3c4d/add-thing";
+    const sessions = [
+      { id: "w", project: "C:/old/nova", folder: wt, worktree: true, envId: "worktree", envType: "worktree", branch: "nova/add-thing", title: "Add thing", last: "done" },
+      { id: "l", project: "C:/old/nova", folder: "C:/old/nova", envId: "local", envType: "local", title: "Local one", last: "done" },
+      { id: "o", project: "C:/w/other", folder: "C:/data/wt/9f9f9f9f/x", worktree: true, envId: "worktree", envType: "worktree", title: "Other", last: "done" },
+    ];
+    const h = harness({ reconnect: [wt], files: { "state:sessions": JSON.stringify({ sessions }) } });
+    await h.api.attach(h.s.dispatch);
+    await h.s.load();
+    await h.s.openProject("C:/w/nova");
+    expect(h.calls[0]).toBe(`reconnect C:/w/nova ${wt},C:/data/wt/9f9f9f9f/x`);
+    expect(h.s.meta("w")).toMatchObject({ project: "C:/w/nova", folder: wt, worktree: true });
+    expect(h.s.meta("l")).toMatchObject({ project: "C:/w/nova", folder: "C:/w/nova" });
+    expect(h.s.meta("o")).toMatchObject({ project: "C:/w/other" });
+    // The project's own sessions now show: the moved worktree session opens.
+    expect(h.s.currentId()).toBe("w");
+    expect(JSON.parse(h.files["state:sessions"]).sessions.find((s: { id: string }) => s.id === "l").project).toBe("C:/w/nova");
   });
 
   it("rename, archive, change counts and the meta line", async () => {

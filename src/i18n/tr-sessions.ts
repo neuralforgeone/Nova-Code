@@ -130,4 +130,6 @@ export const TR_SESSIONS: Record<string, string> = {
   "{err}. Delete the session anyway? Its folder stays at {path}; delete it yourself later.": "{err}. Oturum yine de silinsin mi? Klasörü {path} konumunda kalır; sonra kendin silebilirsin.",
   "keep the session": "oturumu tut",
   "delete and leave the folder": "sil, klasör kalsın",
+  // The project folder moved
+  "This project moved to {path}. Its sessions moved with it": "Bu proje {path} konumuna taşındı. Oturumları da onunla taşındı",
 };
