@@ -76,6 +76,86 @@ describe("context without a usage chunk", () => {
   });
 });
 
+describe("context-length errors", () => {
+  const tooLong = (res: http.ServerResponse) => {
+    res.writeHead(400, { "content-type": "application/json" });
+    res.end(JSON.stringify({ error: { message: "This model's maximum context length is 4096 tokens. However, your messages resulted in 5100 tokens.", code: "context_length_exceeded" } }));
+  };
+  const file = { "dist.min.js": "var a=" + "1+".repeat(6_000) + "1;" };
+  /** Refuses any request over 10k chars; the first turn reads a 12k file. */
+  const server = (o: { summary?: string; after?: (res: http.ServerResponse) => void } = {}) =>
+    serve(({ body }, res) => {
+      if (JSON.stringify(body).length > 10_000) return tooLong(res);
+      if (isSummary(body)) return sse(res, [text(o.summary ?? "The user asked why the bundle is slow; it was read."), "[DONE]"]);
+      const last = body.messages.at(-1);
+      if (last.role === "user" && body.messages.length <= 2) return sse(res, [read("dist.min.js"), "[DONE]"]);
+      if (o.after) return o.after(res);
+      sse(res, [text("It is one long line."), "[DONE]"]);
+    });
+
+  it("compacts and retries the call once, and the session keeps working", async () => {
+    const s = await server();
+    const { eng, events } = engine(new OpenAIModel(s.url), { window: 4_096, compactAt: 0.85, files: file });
+    await eng.send("why is the bundle slow?", []);
+    expect(events.some((e) => e.t === "error")).toBe(false);
+    expect(events.some((e) => e.t === "compacted" && e.auto)).toBe(true);
+    expect(events.filter((e) => e.t === "done")).toEqual([{ t: "done", reason: "end" }]);
+    expect(eng.messages.at(-1)).toMatchObject({ role: "assistant", content: "It is one long line." });
+    // The retried call ends on a user message, never on the summary's acknowledgement.
+    const retry = [...s.bodies].reverse().find((b) => !isSummary(b));
+    expect(retry.messages.at(-1).role).toBe("user");
+    const k = events.length;
+    await eng.send("and now?", []);
+    expect(events.slice(k).filter((e) => e.t === "done")).toEqual([{ t: "done", reason: "end" }]);
+  });
+
+  it("a second refusal after compacting is a clear error", async () => {
+    const s = await server({ after: tooLong });
+    const { eng, events } = engine(new OpenAIModel(s.url), { window: 4_096, compactAt: 0.85, files: file });
+    await eng.send("why is the bundle slow?", []);
+    expect(events.find((e) => e.t === "error")).toMatchObject({ message: expect.stringMatching(/does not fit this model's context window, even after compacting it/) });
+    expect(events.filter((e) => e.t === "done")).toEqual([{ t: "done", reason: "error" }]);
+    expect(s.bodies.filter(isSummary)).toHaveLength(1);
+  });
+
+  it("a failed compaction keeps the history and says so", async () => {
+    const s = await server({ summary: " " });
+    const { eng, events } = engine(new OpenAIModel(s.url), { window: 4_096, compactAt: 0.85, files: file });
+    await eng.send("why is the bundle slow?", []);
+    expect(events.find((e) => e.t === "error")).toMatchObject({ message: expect.stringMatching(/compacting it failed \(the model sent an empty summary/) });
+    expect(eng.messages.some((m) => m.role === "tool" && m.content.includes("1+1+"))).toBe(true);
+  });
+
+  it("Stop still works after the retry", async () => {
+    const s = await server({
+      after: (res) => {
+        res.writeHead(200, { "content-type": "text/event-stream" });
+        res.write(`data: ${JSON.stringify(text("Looking"))}\n\n`);
+      },
+    });
+    const { eng, events } = engine(new OpenAIModel(s.url), { window: 4_096, compactAt: 0.85, files: file });
+    const p = eng.send("why is the bundle slow?", []);
+    await new Promise<void>((r) => {
+      const t = setInterval(() => events.some((e) => e.t === "text") && (clearInterval(t), r()), 5);
+    });
+    eng.interrupt();
+    await p;
+    expect(events.filter((e) => e.t === "done")).toEqual([{ t: "done", reason: "interrupted" }]);
+  });
+
+  it("other errors are not retried", async () => {
+    const s = await serve((_r, res) => {
+      res.writeHead(500, { "content-type": "application/json" });
+      res.end(JSON.stringify({ error: { message: "internal error" } }));
+    });
+    const { eng, events } = engine(new OpenAIModel(s.url), { window: 4_096, compactAt: 0.85 });
+    await eng.send("hi", []);
+    await eng.send("hi", []);
+    expect(s.bodies.filter(isSummary)).toHaveLength(0);
+    expect(events.filter((e) => e.t === "error")).toHaveLength(2);
+  });
+});
+
 describe("Ollama num_ctx", () => {
   it("is the whole window, and follows a window change", async () => {
     const s = await serve((_r, res) => {

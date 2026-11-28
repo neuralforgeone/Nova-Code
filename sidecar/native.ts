@@ -165,6 +165,11 @@ const STEP: Record<string, { kind: StepKind; status: StatusKind }> = {
 
 const str = (v: unknown) => (typeof v === "string" ? v : v == null ? "" : String(v));
 
+/** A provider's "the prompt is longer than the context" error, in the wordings servers use
+ * (OpenAI, vLLM, llama.cpp, LM Studio, Anthropic, Gemini). */
+export const isContextError = (e: unknown) =>
+  /context[ _-]?(length|window|size)|maximum context|too many tokens|(prompt|input) is too long|exceeds the maximum number of tokens/i.test(String((e as Error)?.message ?? e));
+
 export class NativeEngine implements Engine {
   private history: Msg[];
   private policy: Policy;
@@ -433,7 +438,7 @@ export class NativeEngine implements Engine {
       const max = this.o.maxSteps ?? 60;
       for (let step = 0; step < max; step++) {
         this.drainSteers();
-        const r = await this.callModel(ctl.signal, output);
+        const r = await this.callModel(ctl.signal, output).catch((e) => this.retryAfterOverflow(e, ctl.signal, output));
         output = r.output;
         this.history.push({ role: "assistant", content: r.text, toolCalls: r.calls.length ? r.calls : undefined });
         if (!r.calls.length) break;
@@ -477,6 +482,34 @@ export class NativeEngine implements Engine {
         break;
       }
       if (m.role === "user") break;
+    }
+  }
+
+  /**
+   * A model call the provider refused because the prompt is longer than its context:
+   * compact the conversation and make the call once more. Any other error, or a second
+   * refusal, ends the turn.
+   */
+  private async retryAfterOverflow(e: unknown, signal: AbortSignal, output: number) {
+    if (!isContextError(e) || signal.aborted) throw e;
+    const said = (e as Error).message ?? String(e);
+    const tooLong = (why: string) =>
+      new Error(`The conversation does not fit this model's context window${why}. Start a new thread, attach less, or pick a model with a larger window. The provider said: ${said}`);
+    if (this.history.filter((m) => m.role !== "system").length < 2) throw tooLong("");
+    // The last count is from before the call that overflowed.
+    this.lastContext = Math.max(this.lastContext, estTokens(JSON.stringify(this.history)));
+    try {
+      await this.compact(true, signal);
+    } catch (c) {
+      if (c instanceof Interrupted || signal.aborted) throw new Interrupted();
+      throw tooLong(`, and compacting it failed (${(c as Error).message ?? c})`);
+    }
+    this.history.push({ role: "user", content: "The conversation was compacted because it no longer fit the model's context window. Continue with my last request from the summary." });
+    try {
+      return await this.callModel(signal, output);
+    } catch (again) {
+      if (isContextError(again) && !signal.aborted) throw tooLong(", even after compacting it");
+      throw again;
     }
   }
 
@@ -756,16 +789,18 @@ export class NativeEngine implements Engine {
     return ans === null ? "The user declined to answer. Pick the most common choice and say which one you picked." : `The user answered: ${ans}`;
   }
 
-  /** Replaces older turns with a model-written summary. */
-  async compact(auto: boolean) {
+  /** Replaces older turns with a model-written summary. Inside a turn, `turn` is the turn's
+   * signal: Stop then stops both, and the turn keeps its own controller. */
+  async compact(auto: boolean, turn?: AbortSignal) {
     const before = this.lastContext || estTokens(JSON.stringify(this.history));
     const body = this.history.filter((m) => m.role !== "system");
     if (body.length < 2) {
       this.emit({ t: "compacted", before, after: before, auto });
       return;
     }
-    const ctl = new AbortController();
-    this.ctl = ctl;
+    const own = turn ? null : new AbortController();
+    if (own) this.ctl = own;
+    const signal = turn ?? own!.signal;
     this.emit({ t: "status", kind: "think", target: "compacting the conversation" });
     const transcript = body
       .map((m) =>
@@ -781,7 +816,7 @@ export class NativeEngine implements Engine {
       for await (const ch of this.model.stream({
         model: this.o.model,
         effort: this.o.effort,
-        signal: ctl.signal,
+        signal,
         window: this.o.window,
         tools: [],
         messages: [
@@ -795,12 +830,12 @@ export class NativeEngine implements Engine {
         if (ch.type === "text") summary += ch.delta;
       }
     } catch (e) {
-      if (ctl.signal.aborted) throw new Interrupted();
+      if (signal.aborted) throw new Interrupted();
       throw e;
     } finally {
-      this.ctl = null;
+      if (own) this.ctl = null;
     }
-    if (ctl.signal.aborted) throw new Interrupted();
+    if (signal.aborted) throw new Interrupted();
     // An empty reply (a cut stream, reasoning only) would replace the whole history with nothing.
     if (!summary.trim()) throw new Error("the model sent an empty summary, so the conversation was kept as it was");
     this.history = [
