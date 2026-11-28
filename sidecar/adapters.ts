@@ -235,7 +235,8 @@ export class OllamaModel implements ChatModel {
         stream: true,
         messages: toOllama(req.messages, { vision: takesImages("ollama", req.model) }),
         ...(req.tools.length ? { tools: req.tools.map((t) => ({ type: "function", function: t })) } : {}),
-        options: { num_ctx: Math.min(this.ctx, 32_768) },
+        // Ollama cuts a longer prompt to num_ctx without an error: it must be the whole window.
+        options: { num_ctx: req.window || this.ctx },
       }),
     });
     if (!r.ok || !r.body) await fail(r, "Ollama chat failed");

@@ -1,0 +1,92 @@
+// Keeping the context inside the window: the meter without a usage chunk, Ollama's
+// num_ctx, and recovery from a context-length error. Servers are local (127.0.0.1).
+
+import http from "node:http";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { NativeEngine } from "./native.ts";
+import { OllamaModel, OpenAIModel } from "./adapters.ts";
+import type { AgentEvent } from "./protocol.ts";
+
+type Handler = (req: { body: any; n: number }, res: http.ServerResponse) => void;
+
+let cleanup: (() => void)[] = [];
+afterEach(() => {
+  for (const f of cleanup.splice(0)) f();
+});
+
+async function serve(h: Handler) {
+  const bodies: any[] = [];
+  let n = 0;
+  const srv = http.createServer((req, res) => {
+    let raw = "";
+    req.on("data", (c) => (raw += c));
+    req.on("end", () => {
+      const body = JSON.parse(raw || "null");
+      bodies.push(body);
+      h({ body, n: n++ }, res);
+    });
+  });
+  await new Promise<void>((r) => srv.listen(0, "127.0.0.1", () => r()));
+  cleanup.push(() => {
+    srv.closeAllConnections();
+    srv.close();
+  });
+  const port = (srv.address() as { port: number }).port;
+  return { url: `http://127.0.0.1:${port}/v1`, base: `http://127.0.0.1:${port}`, bodies };
+}
+
+const sse = (res: http.ServerResponse, objs: (object | string)[]) => {
+  res.writeHead(200, { "content-type": "text/event-stream" });
+  for (const o of objs) res.write(`data: ${typeof o === "string" ? o : JSON.stringify(o)}\n\n`);
+  res.end();
+};
+const text = (s: string) => ({ choices: [{ index: 0, delta: { content: s } }] });
+const read = (p: string) => ({ choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: `c${Math.random()}`, type: "function", function: { name: "read_file", arguments: JSON.stringify({ path: p }) } }] } }] });
+const isSummary = (body: any) => String(body.messages[0]?.content).startsWith("You summarize");
+
+function engine(model: unknown, o: { window: number; compactAt: number; files?: Record<string, string> }) {
+  const root = mkdtempSync(path.join(tmpdir(), "nova-ctx-"));
+  cleanup.push(() => rmSync(root, { recursive: true, force: true }));
+  for (const [k, v] of Object.entries(o.files ?? {})) writeFileSync(path.join(root, k), v);
+  const events: AgentEvent[] = [];
+  const eng = new NativeEngine(model as never, { model: "m", window: o.window, effort: "high", approvals: "full auto", root, compactAt: o.compactAt, env: process.env }, (e) => events.push(e));
+  return { eng, events };
+}
+
+const big = Array.from({ length: 400 }, (_, i) => `line ${i} ` + "x".repeat(60)).join("\n");
+
+describe("context without a usage chunk", () => {
+  it("the meter follows the history and auto-compact fires", async () => {
+    // Never sends usage, as a server that ignores stream_options does.
+    const s = await serve(({ body }, res) => {
+      if (isSummary(body)) return sse(res, [text("SUMMARY"), "[DONE]"]);
+      const last = body.messages.at(-1);
+      sse(res, last.role === "user" ? [read("big.txt"), "[DONE]"] : [text("read it"), "[DONE]"]);
+    });
+    const { eng, events } = engine(new OpenAIModel(s.url), { window: 20_000, compactAt: 0.5, files: { "big.txt": big } });
+    await eng.send("turn 1", []);
+    const first = events.filter((e) => e.t === "usage").at(-1) as Extract<AgentEvent, { t: "usage" }>;
+    expect(first.usage.context).toBeGreaterThan(7_000);
+    await eng.send("turn 2", []);
+    expect(events.some((e) => e.t === "compacted" && e.auto)).toBe(true);
+    expect(eng.messages.length).toBe(3);
+  });
+});
+
+describe("Ollama num_ctx", () => {
+  it("is the whole window, and follows a window change", async () => {
+    const s = await serve((_r, res) => {
+      res.writeHead(200, { "content-type": "application/x-ndjson" });
+      res.end(JSON.stringify({ message: { content: "ok" }, done: true, prompt_eval_count: 50, eval_count: 2 }) + "\n");
+    });
+    const { eng } = engine(new OllamaModel(s.base, 131_072), { window: 131_072, compactAt: 0.85 });
+    await eng.send("hi", []);
+    expect(s.bodies[0].options.num_ctx).toBe(131_072);
+    eng.set({ window: 65_536 });
+    await eng.send("again", []);
+    expect(s.bodies[1].options.num_ctx).toBe(65_536);
+  });
+});

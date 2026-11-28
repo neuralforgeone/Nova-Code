@@ -66,6 +66,8 @@ export interface ModelRequest {
   tools: readonly ToolSpec[];
   effort: Effort;
   signal: AbortSignal;
+  /** The session's context window in tokens; Ollama sizes its context (num_ctx) to it. */
+  window?: number;
 }
 
 /** The system prompt for these options (the browser section when the tools are on). */
@@ -496,18 +498,21 @@ export class NativeEngine implements Engine {
     let output = outSoFar;
     let lastTick = 0;
     const used = this.callIds();
+    let sawUsage = false;
     const endThinking = () => {
       if (thinkId) {
         this.emit({ t: "thinking", id: thinkId, ms: Date.now() - thinkStart, summary: thinking.trim() });
         thinkId = null;
       }
     };
+    const tools = this.toolList();
     for await (const ch of this.model.stream({
       model: this.o.model,
       messages: this.history,
-      tools: this.toolList(),
+      tools,
       effort: this.o.effort,
       signal,
+      window: this.o.window,
     })) {
       if (signal.aborted) throw new Interrupted();
       if (ch.type === "thinking") {
@@ -534,7 +539,10 @@ export class NativeEngine implements Engine {
         if (!id || used.has(id) || calls.some((c) => c.id === id)) id = newId("call_");
         calls.push(id === ch.call.id ? ch.call : { ...ch.call, id });
       } else if (ch.type === "usage") {
-        this.lastContext = ch.input;
+        if (ch.input > 0) {
+          this.lastContext = ch.input;
+          sawUsage = true;
+        }
         output = outSoFar + ch.output;
       }
       const now = Date.now();
@@ -546,7 +554,9 @@ export class NativeEngine implements Engine {
     endThinking();
     if (signal.aborted) throw new Interrupted();
     if (textId) this.emit({ t: "text_end", id: textId, narration: isNarration(text, calls.length > 0) });
-    if (!this.lastContext) this.lastContext = estTokens(JSON.stringify(this.history));
+    // A provider that sends no prompt count (some ignore stream_options) gets an estimate
+    // of this call's prompt, so the meter and auto-compact still follow the history.
+    if (!sawUsage) this.lastContext = estTokens(JSON.stringify(this.history)) + estTokens(JSON.stringify(tools));
     this.usage(output);
     return { text, calls, output };
   }
@@ -772,6 +782,7 @@ export class NativeEngine implements Engine {
         model: this.o.model,
         effort: this.o.effort,
         signal: ctl.signal,
+        window: this.o.window,
         tools: [],
         messages: [
           { role: "system", content: "You summarize coding sessions so work can continue with less context." },
