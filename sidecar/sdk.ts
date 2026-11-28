@@ -457,14 +457,33 @@ export class SdkEngine implements Engine {
     void this.pump(this.q);
   }
 
+  /** This turn was stopped because the network is down; later errors from the engine are the same failure. */
+  private offline = false;
+
+  /**
+   * Offline, the engine retries for minutes before it gives up. After the second
+   * connection failure (no HTTP answer at all) the turn ends with a clear error;
+   * HTTP errors (overloaded, 5xx) keep their retries.
+   */
+  private offlineStop(m: SDKMessage, q: Query): boolean {
+    const r = m as unknown as { type: string; subtype?: string; attempt?: number; error_status?: number | null };
+    if (r.type !== "system" || r.subtype !== "api_retry" || r.error_status !== null || (r.attempt ?? 0) < 2 || !this.turn || this.offline) return false;
+    this.offline = true;
+    this.turnFailed = true;
+    this.emit({ t: "error", kind: "offline", message: "Could not reach Anthropic: the connection failed twice. Check your internet connection, then send the message again." });
+    void q.interrupt().catch(() => {});
+    return true;
+  }
+
   private async pump(q: Query) {
     try {
       for await (const m of q as AsyncIterable<SDKMessage>) {
+        if (this.offlineStop(m, q)) continue;
         for (const e of this.mapper.map(m)) {
           if (e.t === "usage") this.context = e.usage.context;
           if (e.t === "error") {
             // A stopped turn ends in a non-success result; that is not an error.
-            if (this.turn?.ctl.signal.aborted) continue;
+            if (this.turn?.ctl.signal.aborted || this.offline) continue;
             this.turnFailed = true;
           }
           this.emit(e);
@@ -522,6 +541,7 @@ export class SdkEngine implements Engine {
     this.steers = [];
     let reason: "end" | "interrupted" | "error" = "end";
     this.turnFailed = false;
+    this.offline = false;
     // Same order as NovaCode's own loop: session start once, then prompt submit.
     if (!this.started) {
       this.started = true;

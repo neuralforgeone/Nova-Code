@@ -97,6 +97,13 @@ export class SdkMapper {
       out.push({ t: "checkpoint", state: { sdk: m.session_id } });
       return out;
     }
+    if (m.type === "system" && (m as { subtype?: string }).subtype === "api_retry") {
+      // The engine retries failed API calls for minutes; say so instead of a silent "thinking".
+      const r = m as unknown as { attempt: number; max_retries: number; retry_delay_ms: number; error_status: number | null };
+      const why = r.error_status === null ? "no connection" : `HTTP ${r.error_status}`;
+      out.push({ t: "status", kind: "think", target: `${why}, trying again in ${Math.max(1, Math.round(r.retry_delay_ms / 1000))} s (${r.attempt} of ${r.max_retries})` });
+      return out;
+    }
     if (m.type === "system" && m.subtype === "compact_boundary") {
       const md = m.compact_metadata;
       out.push({ t: "compacted", before: md.pre_tokens, after: md.post_tokens ?? 0, auto: md.trigger === "auto" });
