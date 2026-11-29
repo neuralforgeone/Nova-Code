@@ -32,8 +32,8 @@ export function Resizer(props: Props): JSX.Element {
     e.preventDefault();
     const el = e.currentTarget as HTMLElement;
     // preventDefault above also stops the browser focusing the handle; focus it
-    // so arrow keys work right after a click.
-    el.focus();
+    // so arrow keys work right after a click, without the keyboard focus ring.
+    el.focus({ preventScroll: true, focusVisible: false } as FocusOptions);
     el.setPointerCapture(e.pointerId);
     el.classList.add("drag");
     document.body.classList.add(vertical() ? "resizing-v" : "resizing");

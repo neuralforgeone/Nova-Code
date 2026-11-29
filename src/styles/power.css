@@ -105,4 +105,4 @@
 .sopen:focus-visible{outline:2px solid var(--acc);outline-offset:-2px}
 .srow > :not(.sopen){position:relative;z-index:1;pointer-events:none}
 .srow .rdots,.srow .srename,.srow .sinfo button,.srow .sinfo input{pointer-events:auto}
-[role="separator"]:focus-visible{outline:2px solid var(--acc);outline-offset:-1px;background:var(--accbg)}
+[role="separator"]:not(.rz,.rzh):focus-visible{outline:2px solid var(--acc);outline-offset:-1px;background:var(--accbg)}
