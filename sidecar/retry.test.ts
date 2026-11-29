@@ -1,0 +1,97 @@
+// A model call that fails before any of its reply is shown is tried again; the error
+// card names the real network reason instead of a bare "fetch failed".
+
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { errorText } from "./engine.ts";
+import { NativeEngine, isTransient, type Chunk } from "./native.ts";
+import type { AgentEvent } from "./protocol.ts";
+
+let dirs: string[] = [];
+afterEach(() => {
+  for (const d of dirs) rmSync(d, { recursive: true, force: true });
+  dirs = [];
+});
+
+const dropped = () => Object.assign(new TypeError("fetch failed"), { cause: Object.assign(new Error("other side closed"), { code: "UND_ERR_SOCKET" }) });
+
+/** Each call runs the next script; a script either throws or yields chunks. */
+function scripted(scripts: (() => AsyncGenerator<Chunk>)[]) {
+  let calls = 0;
+  return {
+    model: {
+      stream(): AsyncGenerator<Chunk> {
+        return (scripts[calls++] ?? scripts[scripts.length - 1])();
+      },
+    },
+    calls: () => calls,
+  };
+}
+
+function engine(model: unknown) {
+  const root = mkdtempSync(path.join(tmpdir(), "nova-retry-"));
+  dirs.push(root);
+  const events: AgentEvent[] = [];
+  const eng = new NativeEngine(model as never, { model: "m", window: 100_000, effort: "high", approvals: "full auto", root, compactAt: 0.85, env: process.env, retryDelaysMs: [1, 1] }, (e) => events.push(e));
+  return { eng, events };
+}
+
+const fail = (e: unknown) =>
+  async function* (): AsyncGenerator<Chunk> {
+    throw e;
+  };
+const reply = (text: string) =>
+  async function* (): AsyncGenerator<Chunk> {
+    yield { type: "text", delta: text };
+  };
+
+describe("model calls after a dropped connection", () => {
+  it("names the reason Node keeps in cause", () => {
+    expect(errorText(dropped())).toBe("fetch failed (UND_ERR_SOCKET: other side closed)");
+    expect(errorText(new Error("plain"))).toBe("plain");
+  });
+
+  it("knows which errors are worth another try", () => {
+    expect(isTransient(dropped())).toBe(true);
+    expect(isTransient(new Error("chat request failed: HTTP 503 Service Unavailable"))).toBe(true);
+    expect(isTransient(new Error("chat request failed: HTTP 400 bad tool schema"))).toBe(false);
+    expect(isTransient(new Error("The provider rejected the key (HTTP 401)"))).toBe(false);
+    expect(isTransient(new Error("chat request failed: HTTP 429 context length exceeded"))).toBe(false);
+  });
+
+  it("tries again and finishes the turn", async () => {
+    const s = scripted([fail(dropped()), reply("Done.")]);
+    const { eng, events } = engine(s.model);
+    await eng.send("go", []);
+    expect(s.calls()).toBe(2);
+    expect(events.some((e) => e.t === "error")).toBe(false);
+    expect(events.some((e) => e.t === "status" && /trying again 1 of 2/.test(e.target ?? ""))).toBe(true);
+    expect(events.filter((e) => e.t === "text").map((e) => (e as { delta: string }).delta)).toEqual(["Done."]);
+  });
+
+  it("gives up after three tries with the reason and the count", async () => {
+    const s = scripted([fail(dropped())]);
+    const { eng, events } = engine(s.model);
+    await eng.send("go", []);
+    expect(s.calls()).toBe(3);
+    const err = events.find((e) => e.t === "error") as { kind: string; message: string };
+    expect(err.kind).toBe("offline");
+    expect(err.message).toBe("fetch failed (UND_ERR_SOCKET: other side closed). Tried 3 times.");
+  });
+
+  it("does not try again once part of the reply is on screen", async () => {
+    const s = scripted([
+      async function* () {
+        yield { type: "text", delta: "Half a" };
+        throw dropped();
+      },
+      reply("never"),
+    ]);
+    const { eng, events } = engine(s.model);
+    await eng.send("go", []);
+    expect(s.calls()).toBe(1);
+    expect((events.find((e) => e.t === "error") as { message: string }).message).toBe("fetch failed (UND_ERR_SOCKET: other side closed)");
+  });
+});

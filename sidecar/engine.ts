@@ -96,6 +96,24 @@ export function fitCarry(carry: string, tokens: number): string {
 
 export { isNarration } from "./narration.ts";
 
+/** An error's message plus the reason Node keeps in `cause` ("fetch failed" alone says nothing). */
+export function errorText(e: unknown): string {
+  const msg = String((e as Error)?.message ?? e);
+  const c = (e as { cause?: unknown })?.cause;
+  if (!c || typeof c !== "object") return msg;
+  const { code, message } = c as { code?: unknown; message?: unknown };
+  const why = [code, message].filter((x): x is string => typeof x === "string" && !!x && !msg.includes(x)).join(": ");
+  return why ? `${msg} (${why})` : msg;
+}
+
+/** Resolves after `ms`, or at once when the signal aborts. */
+export const sleep = (ms: number, signal: AbortSignal) =>
+  new Promise<void>((res) => {
+    if (ms <= 0 || signal.aborted) return res();
+    const t = setTimeout(res, ms);
+    signal.addEventListener("abort", () => (clearTimeout(t), res()), { once: true });
+  });
+
 /** Classifies provider errors for the error card. */
 export function errorKind(e: unknown): "auth" | "rate" | "offline" | "provider" {
   const s = String((e as Error)?.message ?? e);

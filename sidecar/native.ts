@@ -2,7 +2,7 @@
 // OpenAI-compatible endpoints, Ollama, and the scripted demo model. It runs the
 // same tools and emits the same events as the SDK path.
 
-import { Interrupted, Waiters, carryIntro, errorKind, estTokens, isNarration, newId, withAttachments, type Emit, type Engine } from "./engine.ts";
+import { Interrupted, Waiters, carryIntro, errorKind, errorText, estTokens, isNarration, newId, sleep, withAttachments, type Emit, type Engine } from "./engine.ts";
 import { Policy, type ToolClass } from "./policy.ts";
 import type { CommandLists } from "./cmdlist.ts";
 import { instructionsPrompt } from "./instructions.ts";
@@ -93,6 +93,8 @@ export interface NativeOptions {
   /** NovaCode's session id, for hooks (session_id). */
   sessionId?: string;
   compactAt: number;
+  /** Waits before each new try of a model call that failed in a transient way. */
+  retryDelaysMs?: number[];
   history?: Msg[];
   /** The thread from another engine, as text (see StartOptions.carry). */
   carry?: string;
@@ -171,6 +173,13 @@ const str = (v: unknown) => (typeof v === "string" ? v : v == null ? "" : String
 export const isContextError = (e: unknown) =>
   /context[ _-]?(length|window|size)|maximum context|too many tokens|(prompt|input) is too long|exceeds the maximum number of tokens/i.test(String((e as Error)?.message ?? e));
 
+/** A dropped connection or a busy server: worth another try while none of the reply was shown. */
+export const isTransient = (e: unknown) =>
+  !isContextError(e) && (errorKind(e) === "offline" || /\bHTTP (429|500|502|503|504|529)\b|overloaded/i.test(String((e as Error)?.message ?? e)));
+
+/** Waits before each new try of a model call that failed in a transient way. */
+export const RETRY_DELAYS_MS = [2_000, 6_000];
+
 export class NativeEngine implements Engine {
   private history: Msg[];
   private policy: Policy;
@@ -178,6 +187,8 @@ export class NativeEngine implements Engine {
   private approvals = new Waiters<Decision>();
   private answers = new Waiters<string | null>();
   private lastContext = 0;
+  /** Part of the current model call's reply is on screen, so it cannot be tried again. */
+  private replyShown = false;
   private o: NativeOptions;
   private model: ChatModel;
   private emit: Emit;
@@ -444,7 +455,7 @@ export class NativeEngine implements Engine {
       const max = this.o.maxSteps ?? 60;
       for (let step = 0; step < max; step++) {
         this.drainSteers();
-        const r = await this.callModel(ctl.signal, output).catch((e) => this.retryAfterOverflow(e, ctl.signal, output));
+        const r = await this.callModelRetrying(ctl.signal, output).catch((e) => this.retryAfterOverflow(e, ctl.signal, output));
         output = r.output;
         this.history.push({ role: "assistant", content: r.text, toolCalls: r.calls.length ? r.calls : undefined });
         if (!r.calls.length) break;
@@ -461,7 +472,7 @@ export class NativeEngine implements Engine {
         this.closeOpenCalls();
       } else {
         reason = "error";
-        this.emit({ t: "error", kind: errorKind(e), message: (e as Error).message ?? String(e) });
+        this.emit({ t: "error", kind: errorKind(e), message: errorText(e) });
         this.closeOpenCalls();
       }
     } finally {
@@ -521,6 +532,26 @@ export class NativeEngine implements Engine {
     }
   }
 
+  /**
+   * A model call that tries again after a dropped connection or a busy server, as long as
+   * none of its reply is on screen yet. The last error says how many tries it took.
+   */
+  private async callModelRetrying(signal: AbortSignal, output: number) {
+    const delays = this.o.retryDelaysMs ?? RETRY_DELAYS_MS;
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await this.callModel(signal, output);
+      } catch (e) {
+        if (signal.aborted || e instanceof Interrupted) throw e;
+        if (this.replyShown || !isTransient(e)) throw e;
+        if (attempt >= delays.length) throw new Error(`${errorText(e)}. Tried ${attempt + 1} times.`);
+        this.emit({ t: "status", kind: "think", target: `the provider did not answer (${errorText(e)}), trying again ${attempt + 1} of ${delays.length}` });
+        await sleep(delays[attempt], signal);
+        if (signal.aborted) throw new Interrupted();
+      }
+    }
+  }
+
   /** Every tool call id in the history. */
   private callIds() {
     const ids = new Set<string>();
@@ -530,6 +561,7 @@ export class NativeEngine implements Engine {
 
   private async callModel(signal: AbortSignal, outSoFar: number) {
     this.emit({ t: "status", kind: "think" });
+    this.replyShown = false;
     let text = "";
     let textId: string | null = null;
     let thinking = "";
@@ -542,6 +574,7 @@ export class NativeEngine implements Engine {
     let sawUsage = false;
     const endThinking = () => {
       if (thinkId) {
+        this.replyShown = true;
         this.emit({ t: "thinking", id: thinkId, ms: Date.now() - thinkStart, summary: thinking.trim() });
         thinkId = null;
       }
@@ -571,6 +604,7 @@ export class NativeEngine implements Engine {
         }
         text += ch.delta;
         output += estTokens(ch.delta);
+        this.replyShown = true;
         this.emit({ t: "text", id: textId, delta: ch.delta });
       } else if (ch.type === "tool_call") {
         endThinking();
