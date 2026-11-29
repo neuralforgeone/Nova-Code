@@ -39,7 +39,6 @@
 
 /* message hover actions */
 .macts{position:absolute;top:-13px;right:6px;display:flex;width:max-content;white-space:nowrap;gap:2px;background:var(--s2);border:1px solid var(--line2);border-radius:var(--r2);padding:2px;opacity:0;pointer-events:none;transition:opacity .15s;z-index:3}
-.msg.agent .macts{right:auto;left:0}
 .msg:hover .macts,.msg:focus-within .macts{opacity:1;pointer-events:auto}
 .macts button{font-family:var(--ui);font-size:11px;color:var(--dim);padding:2px 7px;border-radius:5px}
 .macts button:hover{color:var(--fg);background:var(--s3)}

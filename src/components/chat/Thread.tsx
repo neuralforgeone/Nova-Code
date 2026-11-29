@@ -2,7 +2,7 @@
 // narration between them, thinking, approvals, questions, compaction
 // dividers, errors and notes.
 
-import { For, Match, Show, Switch, createMemo, createResource, type JSX } from "solid-js";
+import { Index, Match, Show, Switch, createMemo, createResource, type JSX } from "solid-js";
 import type { Chat } from "../../lib/chat";
 import { renderMarkdown } from "../../lib/markdown";
 import { createTicker } from "../../lib/motion";
@@ -37,6 +37,8 @@ export interface Pos {
 
 // A narration line sits in the trace block from its first delta, so it never moves when it ends.
 const inTrace = (it: Item) => it.k === "step" || (it.k === "text" && it.narration);
+/** The item as its kind, or false: rows are kept by position, so a streamed item updates its row in place. */
+const is = <K extends Item["k"]>(it: Item, k: K) => (it.k === k ? (it as Extract<Item, { k: K }>) : false);
 
 export function layout(items: Item[]): Map<string, Pos> {
   const out = new Map<string, Pos>();
@@ -244,20 +246,20 @@ export function Thread(props: {
           {fill(t("Describe what to build or fix. Type {slash} for commands and {at} to attach a file."), { slash: <code>/</code>, at: <code>@</code> })}
         </div>
       </Show>
-      <For each={chat.thread().items}>
-        {(it) => (
+      <Index each={chat.thread().items}>
+        {(item) => (
           <Switch>
-            <Match when={it.k === "step" && it}>
+            <Match when={is(item(), "step")}>
               {(st) => (
                 <div class="ti" classList={{ tend: P(st().id).end }}>
                   <Row it={st()} last={P(st().id).lastStep} />
                 </div>
               )}
             </Match>
-            <Match when={it.k === "text" && P(it.id).trace && it}>
+            <Match when={is(item(), "text") && P(item().id).trace ? is(item(), "text") : false}>
               {(t) => <div class="ti tsay" classList={{ tend: P(t().id).end, live: t().open }} innerHTML={renderMarkdown(t().text).replace(/^<p>|<\/p>$/g, "")} />}
             </Match>
-            <Match when={it.k === "user" && it}>
+            <Match when={is(item(), "user")}>
               {(u) => (
                 <div class="msg user" classList={{ steered: !!u().steered }}>
                   <MsgActions chat={chat} id={u().id} text={u().text} last={lastTurn() === u().id} />
@@ -274,7 +276,7 @@ export function Thread(props: {
                 </div>
               )}
             </Match>
-            <Match when={it.k === "text" && it}>
+            <Match when={is(item(), "text")}>
               {(t) => (
                 <div class="msg agent" classList={{ settle: !!t().settled }}>
                   <Show when={!t().open}>
@@ -290,7 +292,7 @@ export function Thread(props: {
                 </div>
               )}
             </Match>
-            <Match when={it.k === "think" && it}>
+            <Match when={is(item(), "think")}>
               {(t) => (
                 <>
                   <div
@@ -312,16 +314,16 @@ export function Thread(props: {
                 </>
               )}
             </Match>
-            <Match when={it.k === "approval" && it}>
+            <Match when={is(item(), "approval")}>
               {(a) => <ApprovalCard title={a().title} tool={a().tool} detail={a().detail} jump={props.jump} onDecide={(d) => chat.approve(a().id, d)} />}
             </Match>
-            <Match when={it.k === "propose" && it}>
+            <Match when={is(item(), "propose")}>
               {(p) => <ProposalCard path={p().path} detail={p().detail} state={p().state} error={p().error} jump={props.jump} onDecide={(ok) => void decideInit(chat, p().id, ok)} />}
             </Match>
-            <Match when={it.k === "question" && it}>
+            <Match when={is(item(), "question")}>
               {(q) => <QuestionCard question={q().question} options={q().options} done={q().done} answer={q().answer} expired={q().expired} onAnswer={(v) => chat.answer(q().id, v)} />}
             </Match>
-            <Match when={it.k === "divider" && it}>
+            <Match when={is(item(), "divider")}>
               {(c) => (
                 <div class="cdiv" role="separator">
                   <span>
@@ -330,7 +332,7 @@ export function Thread(props: {
                 </div>
               )}
             </Match>
-            <Match when={it.k === "error" && it}>
+            <Match when={is(item(), "error")}>
               {(e) => (
                 <div class="errc" role="alert">
                   <b>{t(e().message.startsWith(ENV_FAIL) ? "Setting up the environment failed" : (ERR_TITLE[e().kind] ?? ERR_TITLE.internal))}</b>
@@ -353,7 +355,7 @@ export function Thread(props: {
                 </div>
               )}
             </Match>
-            <Match when={it.k === "note" && it}>
+            <Match when={is(item(), "note")}>
               {(n) => (
                 <div class="note">
                   <div class="md" innerHTML={renderMarkdown(threadNote(n().text))} />
@@ -367,13 +369,13 @@ export function Thread(props: {
                 </div>
               )}
             </Match>
-            <Match when={it.k === "shot" && it}>
+            <Match when={is(item(), "shot")}>
               {(s) => <ShotCard file={s().file} caption={s().caption} url={s().url} read={props.readShot ?? (async () => "")} open={props.openShot ?? (() => {})} />}
             </Match>
-            <Match when={it.k === "site" && it}>
+            <Match when={is(item(), "site")}>
               {(s) => <SiteCard id={s().id} origin={s().origin} decision={s().decision} expired={s().expired} decide={props.decideSite} />}
             </Match>
-            <Match when={it.k === "goalturn" && it}>
+            <Match when={is(item(), "goalturn")}>
               {(g) => {
                 const label = () => goalLabel(g().text);
                 return (
@@ -384,7 +386,7 @@ export function Thread(props: {
                 );
               }}
             </Match>
-            <Match when={it.k === "comment" && it}>
+            <Match when={is(item(), "comment")}>
               {(c) => (
                 <div class="cmtc" role="note" aria-label={t("review comment on {path} line {line}", { path: c().path, line: String(c().line) })}>
                   <button class="lnk2 cmtloc" data-tip={t("open this line")} onClick={() => props.jump(c().path, c().line)}>
@@ -394,7 +396,7 @@ export function Thread(props: {
                 </div>
               )}
             </Match>
-            <Match when={it.k === "memory" && it}>
+            <Match when={is(item(), "memory")}>
               {(m) => (
                 <div class="memchip" role="status">
                   <span class="chip mem">
@@ -405,7 +407,7 @@ export function Thread(props: {
             </Match>
           </Switch>
         )}
-      </For>
+      </Index>
     </div>
   );
 }
