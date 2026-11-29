@@ -47,6 +47,51 @@ const reply = (text: string) =>
     yield { type: "text", delta: text };
   };
 
+describe("a reply that stops the task too early", () => {
+  const empty = async function* (): AsyncGenerator<Chunk> {
+    yield { type: "thinking", delta: "next I will wire the stream" };
+    yield { type: "finish", reason: "stop" };
+  };
+  const cut = async function* (): AsyncGenerator<Chunk> {
+    yield { type: "text", delta: "Here is the first half of the" };
+    yield { type: "finish", reason: "length" };
+  };
+
+  it("asks the model to continue after an empty reply instead of finishing", async () => {
+    const s = scripted([empty, reply("Done: the stream is wired.")]);
+    const { eng, events } = engine(s.model);
+    await eng.send("go", []);
+    expect(s.calls()).toBe(2);
+    expect(events.some((e) => e.t === "error")).toBe(false);
+    expect(eng.messages.some((m) => m.role === "user" && /last reply was empty/.test(String(m.content)))).toBe(true);
+    expect(eng.messages.some((m) => m.role === "assistant" && !m.content && !m.toolCalls)).toBe(false);
+  });
+
+  it("asks it to go on after a reply cut at the output limit", async () => {
+    const s = scripted([cut, reply(" sentence.")]);
+    const { eng } = engine(s.model);
+    await eng.send("go", []);
+    expect(s.calls()).toBe(2);
+    expect(eng.messages.some((m) => m.role === "user" && /cut off at the output limit/.test(String(m.content)))).toBe(true);
+  });
+
+  it("says the task may not be finished when the replies stay empty", async () => {
+    const s = scripted([empty]);
+    const { eng, events } = engine(s.model);
+    await eng.send("go", []);
+    expect(s.calls()).toBe(3);
+    expect((events.find((e) => e.t === "error") as { message: string }).message).toMatch(/stopped without a reply 3 times/);
+    expect(events.at(-1)).toMatchObject({ t: "done", reason: "error" });
+  });
+
+  it("a normal final answer ends the turn at once", async () => {
+    const s = scripted([reply("All done.")]);
+    const { eng } = engine(s.model);
+    await eng.send("go", []);
+    expect(s.calls()).toBe(1);
+  });
+});
+
 describe("model calls after a dropped connection", () => {
   it("names the reason Node keeps in cause", () => {
     expect(errorText(dropped())).toBe("fetch failed (UND_ERR_SOCKET: other side closed)");

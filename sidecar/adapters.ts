@@ -202,6 +202,7 @@ export class OpenAIModel implements ChatModel {
     if (req.signal.aborted) return;
     if (!ended && !finish) throw new Error(CUT);
     for (const [i, c] of calls.entries()) yield { type: "tool_call", call: toCall(c.id, c.name, c.args, finish === "length", i === calls.length - 1) };
+    if (finish) yield { type: "finish", reason: finish };
   }
 }
 

@@ -58,7 +58,15 @@ export type Chunk =
   | { type: "text"; delta: string }
   | { type: "thinking"; delta: string }
   | { type: "tool_call"; call: ToolCall }
-  | { type: "usage"; input: number; output: number };
+  | { type: "usage"; input: number; output: number }
+  /** Why the reply ended, when the provider says ("stop", "length", "tool_calls"). */
+  | { type: "finish"; reason: string };
+
+/** Sent when a reply ends with no text and no tool call, or is cut at the output limit. */
+export const CONTINUE_EMPTY = "Your last reply was empty. Continue the task: call the next tool, or give your final answer if the task is done.";
+export const CONTINUE_CUT = "Your last reply was cut off at the output limit. Continue exactly where it stopped.";
+/** How often one turn sends those before it gives up. */
+const MAX_CONTINUES = 2;
 
 export interface ModelRequest {
   model: string;
@@ -453,11 +461,22 @@ export class NativeEngine implements Engine {
     let reason: "end" | "interrupted" | "error" = "end";
     try {
       const max = this.o.maxSteps ?? 60;
+      let continues = 0;
       for (let step = 0; step < max; step++) {
         this.drainSteers();
         const r = await this.callModelRetrying(ctl.signal, output).catch((e) => this.retryAfterOverflow(e, ctl.signal, output));
         output = r.output;
-        this.history.push({ role: "assistant", content: r.text, toolCalls: r.calls.length ? r.calls : undefined });
+        // A reply with nothing in it (reasoning only, or nothing) or one cut at the output
+        // limit is not the end of the task: ask the model to go on instead of finishing.
+        const stalled = r.calls.length ? null : !r.text.trim() ? "empty" : r.finish === "length" ? "cut" : null;
+        if (r.text.trim() || r.calls.length) this.history.push({ role: "assistant", content: r.text, toolCalls: r.calls.length ? r.calls : undefined });
+        if (stalled && continues < MAX_CONTINUES && step < max - 1) {
+          continues++;
+          this.emit({ t: "log", level: "warn", message: `the model's reply was ${stalled === "empty" ? "empty" : "cut off"}; asked it to continue (${continues} of ${MAX_CONTINUES})` });
+          this.history.push({ role: "user", content: stalled === "empty" ? CONTINUE_EMPTY : CONTINUE_CUT });
+          continue;
+        }
+        if (stalled === "empty") throw new Error(`The model stopped without a reply ${MAX_CONTINUES + 1} times in a row, so the task may not be finished. Send a message to let it continue.`);
         if (!r.calls.length) break;
         for (const call of r.calls) {
           const content = await this.runCall(call, ctl.signal);
@@ -572,6 +591,7 @@ export class NativeEngine implements Engine {
     let lastTick = 0;
     const used = this.callIds();
     let sawUsage = false;
+    let finish: string | null = null;
     const endThinking = () => {
       if (thinkId) {
         this.replyShown = true;
@@ -619,6 +639,8 @@ export class NativeEngine implements Engine {
           sawUsage = true;
         }
         output = outSoFar + ch.output;
+      } else if (ch.type === "finish") {
+        finish = ch.reason;
       }
       const now = Date.now();
       if (now - lastTick > 250) {
@@ -633,7 +655,7 @@ export class NativeEngine implements Engine {
     // of this call's prompt, so the meter and auto-compact still follow the history.
     if (!sawUsage) this.lastContext = estTokens(JSON.stringify(this.history)) + estTokens(JSON.stringify(tools));
     this.usage(output);
-    return { text, calls, output };
+    return { text, calls, output, finish };
   }
 
   /**
