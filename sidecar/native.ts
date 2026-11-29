@@ -183,7 +183,9 @@ export const isContextError = (e: unknown) =>
 
 /** A dropped connection or a busy server: worth another try while none of the reply was shown. */
 export const isTransient = (e: unknown) =>
-  !isContextError(e) && (errorKind(e) === "offline" || /\bHTTP (429|500|502|503|504|529)\b|overloaded/i.test(String((e as Error)?.message ?? e)));
+  !isContextError(e) &&
+  (errorKind(e) === "offline" ||
+    /\bHTTP (429|500|502|503|504|529)\b|overloaded|failed to generate|internal (server )?error|server_error|temporarily unavailable|try again later/i.test(String((e as Error)?.message ?? e)));
 
 /** Waits before each new try of a model call that failed in a transient way. */
 export const RETRY_DELAYS_MS = [2_000, 6_000];

@@ -101,6 +101,8 @@ describe("model calls after a dropped connection", () => {
   it("knows which errors are worth another try", () => {
     expect(isTransient(dropped())).toBe(true);
     expect(isTransient(new Error("chat request failed: HTTP 503 Service Unavailable"))).toBe(true);
+    expect(isTransient(new Error("The model failed to generate a response."))).toBe(true);
+    expect(isTransient(new Error("Internal server error"))).toBe(true);
     expect(isTransient(new Error("chat request failed: HTTP 400 bad tool schema"))).toBe(false);
     expect(isTransient(new Error("The provider rejected the key (HTTP 401)"))).toBe(false);
     expect(isTransient(new Error("chat request failed: HTTP 429 context length exceeded"))).toBe(false);
@@ -114,6 +116,14 @@ describe("model calls after a dropped connection", () => {
     expect(events.some((e) => e.t === "error")).toBe(false);
     expect(events.some((e) => e.t === "status" && /trying again 1 of 2/.test(e.target ?? ""))).toBe(true);
     expect(events.filter((e) => e.t === "text").map((e) => (e as { delta: string }).delta)).toEqual(["Done."]);
+  });
+
+  it("tries again when the provider reports a failed generation inside the stream", async () => {
+    const s = scripted([fail(new Error("The model failed to generate a response.")), reply("Done.")]);
+    const { eng, events } = engine(s.model);
+    await eng.send("go", []);
+    expect(s.calls()).toBe(2);
+    expect(events.some((e) => e.t === "error")).toBe(false);
   });
 
   it("gives up after three tries with the reason and the count", async () => {
