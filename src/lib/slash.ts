@@ -47,6 +47,20 @@ export function slashMatches(q: string): SlashCommand[] {
   return SLASH.filter((c) => c.name.startsWith(lower));
 }
 
+/**
+ * Enabled skills as "/name" entries for the menu, after the built-in commands. A skill
+ * named like a command is left out: the command wins. Sending "/name" loads the skill.
+ */
+export function skillMatches(q: string, skills: readonly { name: string; description: string; dir: string }[], off: readonly string[] = []): { name: string; desc: string }[] {
+  const lower = q.toLowerCase();
+  const taken = new Set(SLASH.map((c) => c.name));
+  const offSet = new Set(off);
+  return skills
+    .filter((s) => /^[\w.-]+$/.test(s.name) && !offSet.has(s.dir))
+    .map((s) => ({ name: `/${s.name}`, desc: s.description }))
+    .filter((s) => !taken.has(s.name.toLowerCase()) && s.name.toLowerCase().startsWith(lower));
+}
+
 /** A typed command with its argument: "/effort max" → { name: "/effort", arg: "max" }. */
 export function parseSlash(text: string): { name: string; arg: string } | null {
   const m = /^(\/[a-z]+)(?:\s+(.*))?$/i.exec(text.trim());

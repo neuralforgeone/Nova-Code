@@ -94,6 +94,7 @@ export const TR_SESSIONS: Record<string, string> = {
   "rename this session: /rename new name": "bu oturumu yeniden adlandır: /rename yeni ad",
   "see and edit saved memories": "kayıtlı bellekleri gör ve düzenle",
   "manage skills": "skill'leri yönet",
+  "skill": "skill",
   "manage MCP servers": "MCP sunucularını yönet",
   "change what the agent may do without asking": "agent'ın sormadan yapabileceklerini değiştir",
   "open a page in the Browser tab: /browse localhost:3000": "Tarayıcı sekmesinde bir sayfa aç: /browse localhost:3000",

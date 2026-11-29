@@ -13,7 +13,7 @@ import { imagesOf } from "./images.ts";
 import type { Approvals, Attachment, Decision, Effort, HookSpec, ImageRef, Instructions, McpServerSpec, ProjectAllow, RoleSpec, SkillRef, StatusKind, StepDetail, StepKind } from "./protocol.ts";
 import { runHooks, withHookContext } from "./hooks.ts";
 import { McpHub } from "./mcp.ts";
-import { SKILL_TOOL, loadSkill, skillsPrompt } from "./skills.ts";
+import { SKILL_TOOL, loadSkill, skillCommand, skillsPrompt } from "./skills.ts";
 import { COMMENT_TOOL, lineOf, powerPrompt } from "./power.ts";
 import {
   TOOL_SPECS,
@@ -453,7 +453,7 @@ export class NativeEngine implements Engine {
     }
     const ctl = (this.ctl = new AbortController());
     const images = imagesOf(attachments);
-    const userContent = withHookContext(withAttachments(text, attachments), [
+    const userContent = withHookContext(withAttachments(skillCommand(text, this.o.skills), attachments), [
       { event: "session_start", text: this.startContext },
       { event: "prompt_submit", text: promptContext },
     ]);

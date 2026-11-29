@@ -16,7 +16,7 @@ import { BROWSER_PROMPT, BROWSER_TOOLS, BrowserBridge, toolText } from "./browse
 import { z } from "zod";
 import { diffDetail, projectPath, ToolError } from "./tools.ts";
 import { runHooks, withHookContext } from "./hooks.ts";
-import { SKILL_TOOL, loadSkill, skillsPrompt } from "./skills.ts";
+import { SKILL_TOOL, loadSkill, skillCommand, skillsPrompt } from "./skills.ts";
 import { COMMENT_TOOL, lineOf, powerPrompt } from "./power.ts";
 import { instructionsPrompt } from "./instructions.ts";
 import { commandEnv } from "./session.ts";
@@ -569,7 +569,7 @@ export class SdkEngine implements Engine {
       this.turn = null;
     }
     try {
-      const hooked = withHookContext(withAttachments(text, atts), [
+      const hooked = withHookContext(withAttachments(skillCommand(text, this.o.skills), atts), [
         { event: "session_start", text: this.startContext },
         { event: "prompt_submit", text: pre.context },
       ]);

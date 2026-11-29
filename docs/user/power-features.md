@@ -44,6 +44,8 @@ A skill is a folder with a `SKILL.md` file. The file starts with a name and a de
 
 A skill folder can hold more than `SKILL.md`, such as `references/` notes, scripts and templates. When the agent reads a skill, it also gets the list of the other files in the folder (up to 100), and it can read any of them. It can read only text files of up to 200 KB inside that skill's folder. It cannot use a path with `..`, or a link that leads out of the folder.
 
+To use a skill yourself, type `/` and its name in the message box, for example `/caveman` or `/prompt-engineer write a prompt for my Discord bot`. Enabled skills show in the `/` menu after the built-in commands. The agent loads the skill first: for that request when you add one, otherwise for the rest of the conversation. A skill named like a built-in command, such as `/review`, does not show there; the command runs instead.
+
 The description in the front matter can be on one line or spread over several. Block styles such as `description: >` or `description: |` work, and the list shows the description as one line.
 
 - **Global skills** live in NovaCode's app data folder.

@@ -8,7 +8,7 @@ import { APPROVALS, EFFORTS, type Approvals } from "../../../sidecar/protocol.ts
 import { offered, reportedWindow, windowOf } from "../../lib/agentcfg";
 import { fmtWindow, isContributor } from "../../../sidecar/modelinfo.ts";
 import { chipText } from "../../lib/queue";
-import { fuzzyFiles, mentionAt, slashMatches, slashQuery } from "../../lib/slash";
+import { fuzzyFiles, mentionAt, skillMatches, slashMatches, slashQuery } from "../../lib/slash";
 import { contextPct } from "../../lib/thread";
 import { toast } from "../../lib/toast";
 import type { AppState } from "../../state";
@@ -112,7 +112,14 @@ export function Composer(props: { app: AppState; chat: Chat }): JSX.Element {
   const suggestions = createMemo((): MenuItem[] => {
     const tx = text();
     const sq = slashQuery(tx);
-    if (sq !== null) return slashMatches(sq).map((c) => ({ key: c.name, label: c.name, desc: t(c.desc), arg: c.arg }));
+    if (sq !== null) {
+      // Skills follow the commands; picking one fills "/name " so a request can follow.
+      const skills = skillMatches(sq, app.power.skills()[app.projectRoot() ?? ""] ?? [], app.power.power().skillsOff);
+      return [
+        ...slashMatches(sq).map((c) => ({ key: c.name, label: c.name, desc: t(c.desc), arg: c.arg })),
+        ...skills.slice(0, 40).map((s) => ({ key: s.name, label: s.name, desc: `${t("skill")} · ${s.desc.length > 90 ? `${s.desc.slice(0, 89)}…` : s.desc}`, arg: true })),
+      ];
+    }
     const m = mentionAt(tx, caret());
     if (m) return fuzzyFiles(m.query, chat.files(), 8).map((f) => ({ key: "@" + f, label: "@" + f.split("/").pop(), desc: f }));
     return [];
@@ -247,6 +254,8 @@ export function Composer(props: { app: AppState; chat: Chat }): JSX.Element {
     }
   };
   onMount(() => {
+    // The / menu lists the enabled skills; a session start loads them too.
+    if (!app.power.skills()[app.projectRoot() ?? ""]) void app.power.loadSkills(app.projectRoot());
     document.addEventListener("mousedown", onDocDown, true);
     document.addEventListener("keydown", onDocKey, true);
   });

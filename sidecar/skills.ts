@@ -104,6 +104,19 @@ const find = (skills: readonly SkillRef[] | undefined, name: string) =>
   (skills ?? []).find((x) => x.name === name) ?? (skills ?? []).find((x) => x.name.toLowerCase() === name.trim().toLowerCase());
 
 /**
+ * A message that starts with "/name" of an enabled skill, as the model gets it: an order to
+ * load that skill first, then the rest of the message. Any other message is unchanged.
+ */
+export function skillCommand(text: string, skills: readonly SkillRef[] | undefined): string {
+  const m = /^\/([\w.-]+)(?:\s+([\s\S]*))?$/.exec(text.trim());
+  const s = m ? find(skills, m[1]) : undefined;
+  if (!m || !s) return text;
+  const rest = (m[2] ?? "").trim();
+  const order = `The user picked the "${s.name}" skill. Call load_skill with the name "${s.name}" before anything else, then follow its instructions`;
+  return rest ? `${order} for this request:\n\n${rest}` : `${order} from now on in this conversation.`;
+}
+
+/**
  * The skill's SKILL.md text (without its front matter) and the list of its other
  * files, or with `file` one of those files. Errors come back as text the model can read.
  */
