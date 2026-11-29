@@ -5,9 +5,10 @@
 import { For, Show, createSignal, onMount, type JSX } from "solid-js";
 import type { McpToolCfg } from "../../sidecar/protocol.ts";
 import { envApi } from "../lib/agentapi";
+import { browserApi } from "../lib/browserapi";
 import { folderName } from "../lib/paths";
 import { trustText } from "../lib/power";
-import { newCfgId, repoServerId, type McpCfg, type RepoMcp } from "../lib/powercfg";
+import { bearerValue, newCfgId, repoServerId, tokenPage, type McpCfg, type RepoMcp } from "../lib/powercfg";
 import { toast } from "../lib/toast";
 import { t, tn } from "../lib/i18n";
 import { errText } from "../lib/errtext";
@@ -42,9 +43,13 @@ const vars = (text: string) =>
       .map((l) => [l.slice(0, l.indexOf("=")).trim(), l.slice(l.indexOf("=") + 1).trim()]),
   );
 
-function ServerForm(props: { app: AppState; server?: McpCfg; onDone: () => void }): JSX.Element {
+function ServerForm(props: { app: AppState; server?: McpCfg; have?: Record<string, boolean>; focusToken?: boolean; onDone: () => void }): JSX.Element {
   const app = props.app;
   const s = props.server;
+  const [token, setToken] = createSignal("");
+  let tokenEl: HTMLInputElement | undefined;
+  onMount(() => props.focusToken && tokenEl?.focus());
+  const stored = (n: string) => props.have?.[n] !== false;
   const [name, setName] = createSignal(s?.name ?? "");
   const [type, setType] = createSignal<"stdio" | "http">(s?.type ?? "stdio");
   const [line, setLine] = createSignal(s ? joinCommand(s.command, s.args) : "");
@@ -64,6 +69,7 @@ function ServerForm(props: { app: AppState; server?: McpCfg; onDone: () => void 
     const id = s?.id ?? newCfgId(name(), p.mcp);
     // New secret values go straight to the keychain; only their names are kept.
     const fresh = vars(secretNew());
+    if (type() === "http" && token().trim()) fresh.Authorization = bearerValue(token());
     const bad = Object.keys(fresh).find((k) => !/^[A-Za-z_][\w-]{0,127}$/.test(k));
     if (bad) return toast(t("{name} is not a valid variable or header name", { name: bad }));
     try {
@@ -103,7 +109,42 @@ function ServerForm(props: { app: AppState; server?: McpCfg; onDone: () => void 
           HTTP
         </button>
       </div>
-      <Show when={type() === "stdio"} fallback={<><span>URL</span><input class="sin" aria-label={t("server URL")} value={url()} onInput={(e) => setUrl(e.currentTarget.value)} placeholder="http://127.0.0.1:4319/mcp" /></>}>
+      <Show
+        when={type() === "stdio"}
+        fallback={
+          <>
+            <span>URL</span>
+            <input class="sin" aria-label={t("server URL")} value={url()} onInput={(e) => setUrl(e.currentTarget.value)} placeholder="http://127.0.0.1:4319/mcp" />
+            <span>{t("access token")}</span>
+            <div>
+              <input
+                ref={tokenEl}
+                class="sin"
+                type="password"
+                autocomplete="off"
+                aria-label={t("access token")}
+                value={token()}
+                onInput={(e) => setToken(e.currentTarget.value)}
+                placeholder={secretNames().includes("Authorization") && stored("Authorization") ? t("stored; paste a new one to replace it") : t("paste the token only")}
+              />
+              <small class="pst">
+                {t("Sent as Authorization: Bearer <token> and kept in the OS keychain.")}
+                <Show when={tokenPage(url())}>
+                  {(page) => (
+                    <>
+                      {" "}
+                      {t("Create one at")}{" "}
+                      <a href={page()} onClick={(e) => (e.preventDefault(), void browserApi().openExternal(page()).catch((err) => toast(errText(err))))}>
+                        {page().replace(/^https:\/\//, "")}
+                      </a>
+                    </>
+                  )}
+                </Show>
+              </small>
+            </div>
+          </>
+        }
+      >
         <span>{t("command")}</span>
         <input class="sin" aria-label={t("server command")} value={line()} onInput={(e) => setLine(e.currentTarget.value)} placeholder="node test-fixtures/mcp-echo/server.mjs" />
       </Show>
@@ -114,7 +155,7 @@ function ServerForm(props: { app: AppState; server?: McpCfg; onDone: () => void 
         <For each={secretNames()}>
           {(n) => (
             <div class="rtool">
-              <code>{n}</code> {t("stored in the keychain")}
+              <code>{n}</code> <span classList={{ pst: true, bad: !stored(n) }}>{stored(n) ? t("stored in the keychain") : t("no value yet")}</span>
               <button
                 class="btn"
                 onClick={async () => {
@@ -206,8 +247,19 @@ export function McpSettings(props: { app: AppState }): JSX.Element {
   const repo = () => (project() ? app.power.repo()[project()!]?.mcp : null);
   const trusted = () => !!project() && app.power.trusted(project()!, "mcp");
   const mine = () => p().mcp.filter((m) => m.project === null || m.project === project());
+  // Which listed secret names really have a value in the keychain, per server.
+  const [have, setHave] = createSignal<Record<string, Record<string, boolean>>>({});
+  const loadHave = async () => {
+    const out: Record<string, Record<string, boolean>> = {};
+    for (const m of mine()) if (m.secrets.length) out[m.id] = await envApi.secretHas(`mcp-${m.id}`, m.secrets).catch(() => ({}));
+    setHave(out);
+  };
+  const [tokenFor, setTokenFor] = createSignal<string | null>(null);
+  const closeForm = () => (setForm(null), setTokenFor(null), void loadHave());
+  const missing = (m: McpCfg) => m.secrets.filter((n) => have()[m.id]?.[n] === false);
   onMount(() => {
     if (project()) void app.power.loadRepo(project()!);
+    void loadHave();
   });
   const root = () => project() ?? ".";
   const setTools = (id: string, tools: Record<string, McpToolCfg>) => app.power.setPower({ mcp: p().mcp.map((m) => (m.id === id ? { ...m, tools } : m)) });
@@ -259,7 +311,11 @@ export function McpSettings(props: { app: AppState }): JSX.Element {
                   {m.name}
                   <small>
                     {m.type === "http" ? m.url : joinCommand(m.command, m.args)} · {m.project ? folderName(m.project) : t("all projects")}
-                    {m.secrets.length ? ` · ${tn(m.secrets.length, "{n} secret in the keychain", "{n} secrets in the keychain")}` : ""}
+                    {m.secrets.length > missing(m).length ? ` · ${tn(m.secrets.length - missing(m).length, "{n} secret in the keychain", "{n} secrets in the keychain")}` : ""}
+                    <Show when={missing(m).length}>
+                      {" · "}
+                      <span class="pst bad">{missing(m).length === 1 ? t("{names} has no value", { names: missing(m)[0] }) : t("{names} have no value", { names: missing(m).join(", ") })}</span>
+                    </Show>
                   </small>
                 </span>
                 <span>
@@ -272,7 +328,7 @@ export function McpSettings(props: { app: AppState }): JSX.Element {
                   <button class="btn" aria-expanded={open() === m.id} onClick={() => setOpen(open() === m.id ? null : m.id)}>
                     {t("tools")}
                   </button>
-                  <button class="btn" onClick={() => setForm(form() === m.id ? null : m.id)}>
+                  <button class="btn" onClick={() => (setTokenFor(null), setForm(form() === m.id ? null : m.id))}>
                     {t("edit")}
                   </button>
                   <button
@@ -289,13 +345,20 @@ export function McpSettings(props: { app: AppState }): JSX.Element {
                 </span>
                 <Show when={app.power.status()[m.id]?.state === "error"}>
                   <div class="perr">{(app.power.status()[m.id] as { error: string }).error}</div>
+                  <Show when={m.type === "http" && /HTTP 40[13]\b/.test((app.power.status()[m.id] as { error: string }).error) && form() !== m.id}>
+                    <div class="acts">
+                      <button class="btn pri" onClick={() => (setTokenFor(m.id), setForm(m.id))}>
+                        {t("add access token")}
+                      </button>
+                    </div>
+                  </Show>
                 </Show>
                 <Show when={open() === m.id}>
                   <Tools app={app} id={m.id} tools={m.tools} set={(tl) => setTools(m.id, tl)} />
                 </Show>
               </div>
               <Show when={form() === m.id}>
-                <ServerForm app={app} server={m} onDone={() => setForm(null)} />
+                <ServerForm app={app} server={m} have={have()[m.id]} focusToken={tokenFor() === m.id} onDone={closeForm} />
               </Show>
             </>
           )}
@@ -334,7 +397,7 @@ export function McpSettings(props: { app: AppState }): JSX.Element {
         </Show>
       </div>
       <Show when={form() === "new"} fallback={<div class="acts" style={{ "margin-top": "10px" }}><button class="btn" onClick={() => setForm("new")}>{t("add server")}</button></div>}>
-        <ServerForm app={app} onDone={() => setForm(null)} />
+        <ServerForm app={app} onDone={closeForm} />
       </Show>
     </>
   );

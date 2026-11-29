@@ -8,8 +8,24 @@ import { DEFAULT_AGENT, sanitizeAgent, type AgentSettings } from "./agentcfg";
 import type { AgentApi } from "./agentapi";
 import { createChat, goalVerdict } from "./chat";
 import { createPower, type PowerApi } from "./power";
-import { BUILTIN_ROLES, effectiveRole, hooksFor, mcpFor, parseRepoHooks, parseRepoMcp, roleSpec, sanitizePower, trustHash } from "./powercfg";
+import { BUILTIN_ROLES, bearerValue, effectiveRole, hooksFor, mcpFor, parseRepoHooks, parseRepoMcp, roleSpec, sanitizePower, tokenPage, trustHash } from "./powercfg";
 import { createProviders } from "./providers";
+
+describe("MCP access tokens", () => {
+  it("adds the Bearer scheme to a bare token and keeps one that names its scheme", () => {
+    expect(bearerValue("  tok-123\n")).toBe("Bearer tok-123");
+    expect(bearerValue("Bearer tok-123")).toBe("Bearer tok-123");
+    expect(bearerValue("bearer   x")).toBe("bearer   x");
+    expect(bearerValue("Basic dXNlcjpwYXNz")).toBe("Basic dXNlcjpwYXNz");
+    expect(bearerValue("Bearer")).toBe("Bearer Bearer");
+  });
+  it("knows where Supabase and GitHub hand out tokens", () => {
+    expect(tokenPage("https://mcp.supabase.com/mcp?read_only=true")).toBe("https://supabase.com/dashboard/account/tokens");
+    expect(tokenPage("https://api.githubcopilot.com/mcp/")).toBe("https://github.com/settings/personal-access-tokens");
+    expect(tokenPage("https://mcp.supabase.com.evil.test/mcp")).toBeNull();
+    expect(tokenPage("http://127.0.0.1:8225/mcp")).toBeNull();
+  });
+});
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 

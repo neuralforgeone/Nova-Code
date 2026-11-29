@@ -68,7 +68,9 @@ MCP servers give the agent extra tools. Add them in **Settings › MCP**.
 - Each tool has its own switch and an approval setting: **ask** or **auto**. A tool set to ask shows an approval card with its arguments, unless the session is in full auto.
 - Secret variables and headers are stored in your system keychain. Settings keep only their names.
 - A command, its arguments, the URL and the values can use `${VAR}`, `${env:VAR}` or `${VAR:-default}`. On Windows, `npx` and other `.cmd` launchers work, also from a folder with spaces in its name.
-- NovaCode speaks Streamable HTTP. A server that needs OAuth sign-in, or speaks only the older SSE transport, cannot be used yet, and **check** says which. If the server takes a token, add it as a secret `Authorization` header instead.
+- An HTTP server that takes an access token (Supabase, GitHub and many others) has an **access token** field under **edit**. Paste the token alone; NovaCode sends it as `Authorization: Bearer <token>` and keeps it in the keychain. When a server answers 401 or 403, its row offers **add access token**.
+- A secret name with nothing stored in the keychain says "has no value" instead of counting as stored.
+- NovaCode speaks Streamable HTTP. A server that needs OAuth sign-in, or speaks only the older SSE transport, cannot be used yet, and **check** says which.
 
 ### A project's own MCP servers
 

@@ -350,6 +350,20 @@ export async function trustHash(text: string): Promise<string> {
 
 export const repoServerId = (name: string) => `repo-${name.toLowerCase().replace(/[^a-z0-9_-]+/g, "-").slice(0, 40)}`;
 
+/** Authorization header value for a pasted access token; a value that already names its scheme is kept. */
+export function bearerValue(token: string): string {
+  const v = token.trim();
+  return /^(bearer|basic|token)\s+\S/i.test(v) ? v : `Bearer ${v}`;
+}
+
+const TOKEN_PAGES: [RegExp, string][] = [
+  [/^https:\/\/mcp\.supabase\.com\//i, "https://supabase.com/dashboard/account/tokens"],
+  [/^https:\/\/api\.githubcopilot\.com\/mcp/i, "https://github.com/settings/personal-access-tokens"],
+];
+
+/** Where a known MCP host hands out access tokens, or null. */
+export const tokenPage = (url: string): string | null => TOKEN_PAGES.find(([re]) => re.test(url.trim()))?.[1] ?? null;
+
 /** The MCP servers a session in `project` gets: enabled global and project ones, plus trusted repo ones. */
 export function mcpFor(p: PowerSettings, project: string, repo: { servers: RepoMcp[]; trusted: boolean } | null, role: RoleSpec): McpServerSpec[] {
   const ok = (id: string) => role.tools.mcp === "all" || role.tools.mcp.includes(id);

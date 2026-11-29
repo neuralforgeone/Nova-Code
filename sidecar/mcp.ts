@@ -330,7 +330,7 @@ export function spawnLine(command: string, args: string[], env: Record<string, s
 /** What an HTTP error from an MCP server most likely means, in words. */
 export function httpProblem(status: number, url: string): string {
   if (status === 401 || status === 403)
-    return `The server answered HTTP ${status}: it needs sign-in. NovaCode does not do OAuth sign-in for MCP servers yet; if the server accepts a token, add it as a secret header (for example Authorization: Bearer <token>) in Settings › MCP.`;
+    return `The server answered HTTP ${status}: it needs sign-in. NovaCode does not do OAuth sign-in for MCP servers yet. If the server accepts an access token, paste it under edit › access token in Settings › MCP (in .nova/mcp.json, an Authorization: Bearer header).`;
   if (status === 405 || (status === 404 && /\/sse\/?$/i.test(url)))
     return `The server answered HTTP ${status} to a Streamable HTTP request. It may only speak the older SSE transport, which NovaCode does not support; check whether it also offers a /mcp address.`;
   return `The server answered HTTP ${status}.`;

@@ -102,7 +102,7 @@ describe.runIf(process.platform === "win32")("cmd launchers on Windows", () => {
 
 describe("HTTP servers that cannot be used as they are", () => {
   it("say why: sign-in, or the older SSE transport", async () => {
-    expect(httpProblem(401, "http://x/mcp")).toMatch(/needs sign-in.*Authorization: Bearer/);
+    expect(httpProblem(401, "http://x/mcp")).toMatch(/needs sign-in.*access token/);
     expect(httpProblem(405, "http://x/sse")).toMatch(/older SSE transport/);
     expect(httpProblem(500, "http://x/mcp")).toBe("The server answered HTTP 500.");
     for (const status of [401, 405]) {
