@@ -393,6 +393,23 @@ describe("sessions", () => {
     expect(JSON.parse(h.files["state:sessions"]).sessions.find((s: { id: string }) => s.id === "l").project).toBe("C:/w/nova");
   });
 
+  it("the empty draft behind the composer is not a listed session until it is used", async () => {
+    const h = harness();
+    await h.api.attach(h.s.dispatch);
+    await h.s.load();
+    const m = (await h.s.newSession())!;
+    expect(h.s.blank(h.s.meta(m.id)!)).toBe(true);
+    h.s.chatFor(m.id).setDraft("fix the login");
+    expect(h.s.blank(h.s.meta(m.id)!)).toBe(false);
+    h.s.chatFor(m.id).setDraft("");
+    expect(h.s.blank(h.s.meta(m.id)!)).toBe(true);
+    h.s.rename(m.id, "Login");
+    expect(h.s.blank(h.s.meta(m.id)!)).toBe(false);
+    const n = (await h.s.newSession())!;
+    await h.s.chatFor(n.id).send("go");
+    expect(h.s.blank(h.s.meta(n.id)!)).toBe(false);
+  });
+
   it("rename, archive, change counts and the meta line", async () => {
     const h = harness();
     await h.api.attach(h.s.dispatch);

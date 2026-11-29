@@ -963,6 +963,17 @@ export function createSessions(d: SessionsDeps) {
     return s;
   }
 
+  /**
+   * The project's empty draft: nothing typed, sent, queued or changed yet. It only holds the
+   * composer, so lists leave it out; deleting the last session would just make another.
+   */
+  function blank(m: SessionMeta): boolean {
+    if (!untouchedMeta(m, d.defaultEnv())) return false;
+    chatsVersion();
+    const c = chats.get(m.id);
+    return !c || (!c.thread().items.length && !c.draft().trim() && !c.queue().length);
+  }
+
   /** A new session in the open project (ctrl n). */
   async function newSession(): Promise<SessionMeta | null> {
     const p = d.project();
@@ -971,11 +982,7 @@ export function createSessions(d: SessionsDeps) {
       return null;
     }
     // One empty draft per project: ctrl n goes back to it instead of making another.
-    const empty = list().find((m) => {
-      if (m.project !== p || !untouchedMeta(m, d.defaultEnv())) return false;
-      const c = chats.get(m.id);
-      return !c || (!c.thread().items.length && !c.draft().trim() && !c.queue().length);
-    });
+    const empty = list().find((m) => m.project === p && blank(m));
     if (empty) {
       await open(empty.id);
       d.ui.focusComposer?.();
@@ -1268,6 +1275,7 @@ export function createSessions(d: SessionsDeps) {
     load,
     save,
     newSession,
+    blank,
     retire,
     open,
     openProject,

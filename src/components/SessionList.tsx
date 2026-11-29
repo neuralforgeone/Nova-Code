@@ -29,8 +29,9 @@ export function SessionList(props: { app: AppState }): JSX.Element {
   const [menuMode, setMenuMode] = createSignal<"items" | "tag">("items");
   const [tagText, setTagText] = createSignal("");
 
-  // A multi-run's runs show in its compare view, not as sessions of their own.
-  const mine = createMemo(() => s.list().filter((m) => m.project === app.projectRoot() && !m.runOf));
+  // A multi-run's runs show in its compare view, not as sessions of their own; the empty draft
+  // behind the composer is not a session yet.
+  const mine = createMemo(() => s.list().filter((m) => m.project === app.projectRoot() && !m.runOf && !s.blank(m)));
   const dayStart = () => {
     const d = new Date();
     d.setHours(0, 0, 0, 0);
@@ -123,7 +124,7 @@ export function SessionList(props: { app: AppState }): JSX.Element {
         <input class="sin" placeholder={t("Search sessions")} aria-label={t("search sessions")} value={q()} onInput={(e) => setQ(e.currentTarget.value)} />
       </div>
       <Show when={app.projectRoot()} fallback={<div class="empty sm">{t("Open a folder to start sessions.")}</div>}>
-        <Show when={shown().length} fallback={<div class="empty sm">{q() ? t("No session matches.") : t("No sessions in this project yet. Start one with New session.")}</div>}>
+        <Show when={shown().length} fallback={<div class="empty sm">{q() ? t("No session matches.") : t("No sessions in this project yet. Describe a task in the message box to start one.")}</div>}>
           <For each={shown()}>
             {(m, i) => {
               const state = () => s.state(m);

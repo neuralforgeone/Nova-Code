@@ -4,7 +4,7 @@ A session is one task with its own chat, its own agent and its own place to work
 
 ## Start a session
 
-1. Press **ctrl n** to start a new session. This opens a draft.
+1. Press **ctrl n** to start a new session. This opens a draft. An empty draft is not listed under Sessions; it shows up once you type, send or change one of its settings.
 2. Check the bar above the message box. It reads "run in [environment] from [base branch]".
 3. Type your task and send it. The first message names the session and creates its worktree.
 

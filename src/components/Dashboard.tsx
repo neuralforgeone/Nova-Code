@@ -11,7 +11,7 @@ export function Dashboard(props: { app: AppState }): JSX.Element {
   const app = props.app;
   const s = app.sessions;
   let done!: HTMLButtonElement;
-  const live = createMemo(() => s.list().filter((m) => !m.archived && !m.runOf));
+  const live = createMemo(() => s.list().filter((m) => !m.archived && !m.runOf && !s.blank(m)));
   // What the user has to act on: each waiting run of a multi-run, not its parent too (same count as the footer).
   const need = () => app.waitingOn().filter((m) => !m.archived);
   const work = () => live().filter((m) => s.state(m) === "working");

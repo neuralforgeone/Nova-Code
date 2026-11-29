@@ -386,7 +386,7 @@ export const TR_CHAT: Record<string, string> = {
   "search sessions": "oturum ara",
   "Open a folder to start sessions.": "Oturum başlatmak için bir klasör aç.",
   "No session matches.": "Eşleşen oturum yok.",
-  "No sessions in this project yet. Start one with New session.": "Bu projede henüz oturum yok. Yeni oturum ile bir tane başlat.",
+  "No sessions in this project yet. Describe a task in the message box to start one.": "Bu projede henüz oturum yok. Başlamak için mesaj kutusuna bir görev yaz.",
   "today": "bugün",
   "earlier": "daha önce",
   "archived": "arşivlendi",
