@@ -4,7 +4,7 @@ NovaCode is a desktop app for running AI coding agents in parallel. Every sessio
 
 ![NovaCode with a finished session, its diff and the chat](docs/images/novacode.png)
 
-> Status: 0.1, early. Windows is the tested platform. macOS and Linux build in CI but have not been tested by hand. There are no signed release builds yet, so for now you build it from source.
+> Status: 0.1, early. Windows is the tested platform. macOS and Linux build in CI but have not been tested by hand. A Windows installer is on the [Releases](https://github.com/neuralforgeone/Nova-Code/releases) page. It is not code-signed yet, so SmartScreen warns on first run. On macOS and Linux, build from source.
 
 ## What it does
 
