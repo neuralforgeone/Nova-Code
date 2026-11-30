@@ -1,7 +1,7 @@
 // The chat thread as data: a pure reducer from agent events to the items the
 // chat draws, plus the status line state. Persisted per project (see chat.ts).
 
-import type { AgentEvent, Decision, QuestionOption, StatusKind, StepDetail, StepKind, Usage } from "../../sidecar/protocol.ts";
+import type { AgentEvent, Decision, QuestionOption, StatusKind, StepDetail, StepKind, SubLine, Usage } from "../../sidecar/protocol.ts";
 import { narrationShape } from "../../sidecar/narration.ts";
 
 export type Item =
@@ -18,7 +18,7 @@ export type Item =
       settled?: boolean;
     }
   | { k: "think"; id: string; ms: number; summary: string }
-  | { k: "step"; id: string; kind: StepKind; target: string; state: "run" | "ok" | "fail"; meta: string; detail?: StepDetail }
+  | { k: "step"; id: string; kind: StepKind; target: string; state: "run" | "ok" | "fail"; meta: string; detail?: StepDetail; /** An agent step: what its subagent wrote and did, the newest SUB_LOG lines. */ log?: SubLine[] }
   | { k: "approval"; id: string; tool: "edit" | "command" | "mcp"; title: string; detail?: StepDetail }
   | { k: "question"; id: string; question: string; options: QuestionOption[]; answer?: string | null; done: boolean; /** The run ended (NovaCode closed) before it was answered. */ expired?: boolean }
   | { k: "divider"; id: string; before: number; after: number; auto: boolean }
@@ -58,6 +58,9 @@ export const emptyThread = (): ThreadState => ({ items: [], running: false, stat
 
 let seq = 0;
 const uid = (p: string) => `${p}-${Date.now().toString(36)}-${(seq++).toString(36)}`;
+
+/** A subagent's log keeps this many lines; older ones drop off the top. */
+export const SUB_LOG = 300;
 
 const replace = (items: Item[], id: string, f: (i: Item) => Item | null): Item[] => {
   const out: Item[] = [];
@@ -124,6 +127,16 @@ export function reduce(s: ThreadState, e: AgentEvent, now: number): ThreadState 
       return {
         ...s,
         items: replace(s.items, e.id, (i) => (i.k === "step" ? { ...i, state: e.ok ? "ok" : "fail", meta: e.meta, detail: e.detail ?? i.detail } : i)),
+      };
+    case "sub":
+      return {
+        ...s,
+        items: replace(s.items, e.parent, (i) => {
+          if (i.k !== "step") return i;
+          const log = i.log ?? [];
+          const at = log.findIndex((l) => l.id === e.line.id);
+          return { ...i, log: at >= 0 ? log.map((l, n) => (n === at ? e.line : l)) : [...log, e.line].slice(-SUB_LOG) };
+        }),
       };
     case "approval":
       return { ...s, items: [...s.items, { k: "approval", id: e.id, tool: e.tool, title: e.title, detail: e.detail }] };

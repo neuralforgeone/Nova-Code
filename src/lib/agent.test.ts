@@ -9,7 +9,7 @@ import { renderMarkdown } from "./markdown";
 import { chipText, editQueued, enqueue, removeQueued, takeNext } from "./queue";
 import { sanitizeSettings } from "./settings";
 import { fuzzyFiles, fuzzyScore, mentionAt, mentionedFiles, parseSlash, slashMatches, slashQuery } from "./slash";
-import { contextPct, emptyThread, persistable, reduce, restore, titleOf, userSends } from "./thread";
+import { SUB_LOG, contextPct, emptyThread, persistable, reduce, restore, titleOf, userSends } from "./thread";
 
 describe("thread reducer", () => {
   const run = (events: AgentEvent[]) => events.reduce((s, e) => reduce(s, e, 1000), userSends(emptyThread(), "add rate limiting", [], 0));
@@ -38,6 +38,21 @@ describe("thread reducer", () => {
     expect(s.items.map((i) => i.k)).toEqual(["user", "step", "question"]);
     expect(s.items[1]).toMatchObject({ state: "ok", meta: "+3" });
     expect(s.items[2]).toMatchObject({ done: true, answer: "5" });
+  });
+  it("collects a subagent's lines on its agent step while it keeps running", () => {
+    let s = run([
+      { t: "step", id: "ag", kind: "agent", target: "find callers" },
+      { t: "sub", parent: "ag", line: { id: "x1", k: "text", text: "Searching." } },
+      { t: "sub", parent: "ag", line: { id: "g", k: "step", kind: "grep", target: "login", state: "run", meta: "" } },
+      { t: "sub", parent: "ag", line: { id: "g", k: "step", kind: "grep", target: "login", state: "ok", meta: "2 matches" } },
+      { t: "sub", parent: "nope", line: { id: "x2", k: "text", text: "lost" } },
+    ]);
+    expect(s.items[1]).toMatchObject({ state: "run", log: [{ id: "x1", k: "text", text: "Searching." }, { id: "g", state: "ok", meta: "2 matches" }] });
+    for (let i = 0; i < SUB_LOG + 5; i++) s = reduce(s, { t: "sub", parent: "ag", line: { id: `n${i}`, k: "text", text: String(i) } }, 0);
+    const log = (s.items[1] as { log: { id: string }[] }).log;
+    expect(log).toHaveLength(SUB_LOG);
+    expect(log[log.length - 1].id).toBe(`n${SUB_LOG + 4}`);
+    expect(persistable(s).items[1]).toMatchObject({ log: expect.any(Array) });
   });
   it("interrupt closes open steps and says what happened", () => {
     const s = run([{ t: "step", id: "s1", kind: "run", target: "cargo test" }, { t: "approval", id: "p", tool: "command", title: "x" }, { t: "done", reason: "interrupted" }]);

@@ -79,6 +79,12 @@
 .tdet .more{display:block;width:100%;padding:5px;font-size:11px;color:var(--acc);border-top:1px solid var(--line);background:var(--s1);text-align:center}
 .tdet .more:hover{background:var(--s2)}
 .tdet .txt{padding:8px 10px;font-family:var(--prose);font-size:12.5px;color:var(--mid);line-height:1.55;white-space:pre-wrap}
+.tdet .subtx{padding:6px 10px;font-family:var(--prose);font-size:12.5px;color:var(--mid);line-height:1.55;overflow-wrap:anywhere}
+.tdet .subtx p{margin:0 0 4px}.tdet .subtx p:last-child{margin:0}
+.tdet .subst{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:8px;padding:1px 10px;white-space:nowrap}
+.tdet .subst .v{color:var(--dim)}
+.tdet .subst .p{color:var(--mid);overflow:hidden;text-overflow:ellipsis}
+.tdet .subst .m{color:var(--dim)}.tdet .subst .m.no{color:var(--del)}
 .tdet .io2{display:grid;grid-template-columns:38px minmax(0,1fr);white-space:pre-wrap;font-size:11.5px}
 .tdet .io2 b{font-weight:400;color:var(--dim);padding:5px 8px;background:var(--s2)}
 .tdet .io2 span{padding:5px 8px;color:var(--mid);word-break:break-word}
@@ -245,6 +251,11 @@
 .an .ah{display:flex;gap:8px;align-items:baseline}
 .an .ah b{font-weight:500;color:var(--fg);font-family:var(--prose);font-size:13px}
 .an .ah .m{color:var(--dim)}
+.an button.ah{width:100%;text-align:left}
+.an button.ah::after{content:"›";margin-left:auto;color:var(--faint)}
+.an button.ah[aria-expanded="true"]::after{content:"⌄"}
+.an button.ah:hover b{color:var(--acc)}
+.an .tdet{margin:8px 0 0;max-width:none}
 /* The thread never scrolls sideways: long targets and results end in an ellipsis
    (full text in the tooltip and in the expanded row). */
 .thread{overflow-x:hidden}

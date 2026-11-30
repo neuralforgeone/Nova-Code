@@ -261,6 +261,7 @@ export const TR_CHAT: Record<string, string> = {
   "exit {code}": "çıkış {code}",
   "(no output)": "(çıktı yok)",
   "Subagent": "Alt agent",
+  "The subagent has not written anything yet.": "Alt agent henüz bir şey yazmadı.",
   "Skill": "Skill",
   "Result": "Sonuç",
   "Done.": "Bitti.",

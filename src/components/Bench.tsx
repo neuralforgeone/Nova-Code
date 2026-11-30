@@ -18,6 +18,10 @@ import { createHealth, diagnostics, type Health, type McpEntry } from "../lib/he
 import { repoServerId } from "../lib/powercfg";
 import { osLine } from "../lib/crash";
 import { toast } from "../lib/toast";
+import type { Item } from "../lib/thread";
+import { DetailCard, SubLogCard } from "./chat/Cards";
+
+type AgentStep = Extract<Item, { k: "step" }>;
 
 const TABS: [BottomTab, string][] = [
   ["terminal", "Terminal"],
@@ -205,6 +209,17 @@ export function BottomPanel(props: { app: AppState; onDragging: (on: boolean) =>
   // Made the first time the Status tab shows, then kept (results stay while you switch tabs).
   let made: Health | undefined;
   const health = () => (made ??= healthFor(app));
+  // Agents tab: the subagents whose work is unfolded.
+  const [openSub, setOpenSub] = createSignal(new Set<string>());
+  const toggleSub = (id: string) => {
+    const s = new Set(openSub());
+    if (!s.delete(id)) s.add(id);
+    setOpenSub(s);
+  };
+  const jump = (p: string, line: number) => {
+    if (app.chatFocus()) app.setChatFocus(false);
+    void app.ws.openAt(p, line);
+  };
 
   const onTabKey = (e: KeyboardEvent) => {
     if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
@@ -306,13 +321,19 @@ export function BottomPanel(props: { app: AppState; onDragging: (on: boolean) =>
                     <span class="m">{t("main agent · {state}", { state: app.chat()?.thread().running ? t("working") : t("idle") })}</span>
                   </div>
                 </div>
-                <For each={(app.chat()?.thread().items ?? []).filter((i) => i.k === "step" && i.kind === "agent") as { id: string; target: string; state: string; meta: string }[]}>
+                <For each={(app.chat()?.thread().items ?? []).filter((i): i is AgentStep => i.k === "step" && i.kind === "agent")}>
                   {(s) => (
                     <div class="an child">
-                      <div class="ah">
+                      <button class="ah" aria-expanded={openSub().has(s.id)} onClick={() => toggleSub(s.id)}>
                         <b>{s.target}</b>
                         <span class="m">{t("subagent · {state}", { state: s.state === "run" ? t("working") : s.state === "ok" ? t("done") : stepMeta(s.meta) })}</span>
-                      </div>
+                      </button>
+                      <Show when={openSub().has(s.id)}>
+                        <SubLogCard name={s.target} log={s.log ?? []} running={s.state === "run"} />
+                        <Show when={s.state !== "run" && s.detail}>
+                          {(d) => <DetailCard d={d()} kind="agent" jump={jump} />}
+                        </Show>
+                      </Show>
                     </div>
                   )}
                 </For>
