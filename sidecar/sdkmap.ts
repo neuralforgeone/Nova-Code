@@ -2,7 +2,7 @@
 // injected file reader, so it is tested with recorded message fixtures.
 
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
-import { estTokens, isNarration } from "./engine.ts";
+import { estTokens, isNarration, newId } from "./engine.ts";
 import type { AgentEvent, StatusKind, StepDetail, StepKind } from "./protocol.ts";
 import { diffDetail } from "./tools.ts";
 
@@ -63,7 +63,6 @@ export class SdkMapper {
   private thinking: { id: string; start: number; text: string } | null = null;
   private steps = new Map<string, { name: string; input: Record<string, unknown>; before?: string; path?: string }>();
   private subagents = new Map<string, string>();
-  private n = 0;
   output = 0;
   sessionId: string | null = null;
   /** An error card already went out this turn (so the result does not repeat it). */
@@ -120,12 +119,12 @@ export class SdkMapper {
         const b = ev.content_block!;
         if (b.type === "text") {
           out.push(...this.flushText(false));
-          this.textId = `tx${++this.n}`;
+          this.textId = newId("tx");
           this.text = "";
           out.push({ t: "status", kind: "reply" });
         } else if (b.type === "thinking") {
           out.push(...this.flushText(false));
-          this.thinking = { id: `th${++this.n}`, start: Date.now(), text: "" };
+          this.thinking = { id: newId("th"), start: Date.now(), text: "" };
           out.push({ t: "status", kind: "think" });
         } else if (b.type === "tool_use") {
           out.push(...this.flushText(true));

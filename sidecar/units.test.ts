@@ -274,6 +274,14 @@ describe("SDK path", () => {
     expect(end.detail).toMatchObject({ kind: "diff", path: "src/a.rs", added: 1, removed: 1 });
     expect(out).toContainEqual({ t: "compacted", before: 900000, after: 40000, auto: true });
   });
+  it("gives a restarted engine's text new ids, so a reply never joins an old one", () => {
+    const start = { type: "stream_event", parent_tool_use_id: null, event: { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } } } as unknown as SDKMessage;
+    const id = (m: SdkMapper) => (m.map(start).find((e) => e.t === "status") ? (m as unknown as { textId: string }).textId : "");
+    const a = id(new SdkMapper({ root: "/p", window: 1000, readNow: () => "" }));
+    const b = id(new SdkMapper({ root: "/p", window: 1000, readNow: () => "" }));
+    expect(a).toMatch(/^tx/);
+    expect(a).not.toBe(b);
+  });
   it("maps subagent and command results", () => {
     const m = new SdkMapper({ root: "/p", window: 200000, readNow: () => "" });
     const ev = (x: unknown) => m.map(x as SDKMessage);
