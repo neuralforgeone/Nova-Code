@@ -3,10 +3,11 @@
 // path opens the real file at that line.
 
 import { For, Match, Show, Switch, createSignal, onMount, type JSX } from "solid-js";
-import type { DiffLine, QuestionOption, StepDetail } from "../../../sidecar/protocol.ts";
+import type { DiffLine, QuestionOption, StepDetail, SubLine } from "../../../sidecar/protocol.ts";
 import type { Decision } from "../../lib/thread";
-import { esc } from "../../lib/markdown";
+import { esc, renderMarkdown } from "../../lib/markdown";
 import { t } from "../../lib/i18n";
+import { stepMeta, stepTarget } from "../../lib/stepmeta";
 
 /** Light syntax colors for code in cards: keywords, strings, comments. */
 const KW =
@@ -270,6 +271,44 @@ export function DetailCard(props: { d: StepDetail; kind: string; jump: Jump }): 
         )}
       </Match>
     </Switch>
+  );
+}
+
+/** What a subagent wrote and did, oldest first. `running`: its agent step is still going. */
+export function SubLogCard(props: { name: string; log: SubLine[]; running: boolean }): JSX.Element {
+  return (
+    <Card
+      lines={props.log.length}
+      head={
+        <>
+          <b>{t("Subagent")}</b>
+          <span class="pt">{props.name}</span>
+          <Show when={props.running}>
+            <span class="st2">{t("working")}</span>
+          </Show>
+        </>
+      }
+    >
+      <Show when={props.log.length} fallback={<div class="txt">{t("The subagent has not written anything yet.")}</div>}>
+        <For each={props.log}>
+          {(l) =>
+            l.k === "text" ? (
+              <div class="subtx" innerHTML={renderMarkdown(l.text)} />
+            ) : (
+              <div class="subst">
+                <span class="v">{t(l.kind)}</span>
+                <span class="p" data-tip={l.target}>
+                  {stepTarget(l.kind, l.target)}
+                </span>
+                <span class="m" classList={{ no: l.state === "fail" }}>
+                  {l.state === "run" ? (props.running ? "…" : stepMeta("not finished")) : stepMeta(l.meta)}
+                </span>
+              </div>
+            )
+          }
+        </For>
+      </Show>
+    </Card>
   );
 }
 

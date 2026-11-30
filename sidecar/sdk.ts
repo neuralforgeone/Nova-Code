@@ -94,6 +94,12 @@ export function guardPath(root: string, tool: string, input: Record<string, unkn
   }
 }
 
+/** The engine's own end-of-turn signal: it comes after the background subagents settle. */
+const isIdle = (m: SDKMessage) => {
+  const s = m as unknown as { type: string; subtype?: string; state?: string };
+  return s.type === "system" && s.subtype === "session_state_changed" && s.state === "idle";
+};
+
 /** Replaces the SDK engine's product name in messages shown to the user. */
 export const unbrand = (s: string) => s.replace(/Claude Code/g, "the agent engine");
 
@@ -489,7 +495,14 @@ export class SdkEngine implements Engine {
           this.emit(e);
         }
         if (this.mapper.sessionId) this.session = this.mapper.sessionId;
-        if (m.type === "result") this.turn?.done();
+        if (m.type === "result") {
+          // Background subagents still at work: the engine goes on with their results, so the turn does too.
+          const bg = this.mapper.background();
+          if (bg.length && this.turn && !this.turn.ctl.signal.aborted) {
+            this.held = true;
+            this.emit({ t: "status", kind: "agent", target: bg.map((a) => a.name).join(", ") });
+          } else this.endTurn();
+        } else if (this.held && isIdle(m)) this.endTurn();
       }
     } catch (e) {
       if (!this.turn?.ctl.signal.aborted) this.emit({ t: "error", kind: errorKind(e), message: (e as Error).message ?? String(e) });
@@ -498,8 +511,16 @@ export class SdkEngine implements Engine {
         this.q = null;
         this.inbox = null;
       }
-      this.turn?.done();
+      this.endTurn();
     }
+  }
+
+  /** A result came while background subagents ran; the turn ends with a later result or when the engine goes idle. */
+  private held = false;
+
+  private endTurn() {
+    this.held = false;
+    this.turn?.done();
   }
 
   private async runTurn(text: string, images: ImageRef[] = []) {
@@ -511,6 +532,7 @@ export class SdkEngine implements Engine {
     }
     if (!this.q) await this.open();
     const ctl = new AbortController();
+    this.held = false;
     const finished = new Promise<void>((done) => (this.turn = { done, ctl }));
     this.emit({ t: "status", kind: "think" });
     this.inbox!.push(text, images);
@@ -615,6 +637,9 @@ export class SdkEngine implements Engine {
   interrupt() {
     this.turn?.ctl.abort();
     void this.q?.interrupt().catch(() => {});
+    // Stop ends the background subagents too; each one's task_notification closes its step.
+    for (const a of this.mapper.background()) if (a.task) void this.q?.stopTask(a.task).catch(() => {});
+    if (this.held) this.endTurn();
   }
   approve(id: string, d: Decision) {
     this.approvals.resolve(id, d);

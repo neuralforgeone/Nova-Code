@@ -60,6 +60,11 @@ export type StepDetail =
   | { kind: "run"; command: string; output: string; code: number | null }
   | { kind: "text"; text: string };
 
+/** One line of a subagent's own work: its text, or a tool step and its result. A line with a known id replaces it. */
+export type SubLine =
+  | { id: string; k: "text"; text: string }
+  | { id: string; k: "step"; kind: StepKind; target: string; state: "run" | "ok" | "fail"; meta: string };
+
 export interface QuestionOption {
   label: string;
   description?: string;
@@ -87,6 +92,8 @@ export type AgentEvent =
   | { t: "thinking"; id: string; ms: number; summary: string }
   | { t: "step"; id: string; kind: StepKind; target: string; parent?: string }
   | { t: "step_end"; id: string; ok: boolean; meta: string; detail?: StepDetail }
+  /** A line of the subagent that the agent step `parent` started. */
+  | { t: "sub"; parent: string; line: SubLine }
   | { t: "approval"; id: string; tool: "edit" | "command" | "mcp"; title: string; detail?: StepDetail }
   | { t: "approval_end"; id: string; decision: Decision }
   | { t: "question"; id: string; question: string; options: QuestionOption[] }

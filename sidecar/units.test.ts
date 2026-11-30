@@ -287,10 +287,63 @@ describe("SDK path", () => {
     const ev = (x: unknown) => m.map(x as SDKMessage);
     const a = ev({ type: "assistant", parent_tool_use_id: null, message: { content: [{ type: "tool_use", id: "ag", name: "Agent", input: { description: "find callers" } }, { type: "tool_use", id: "b", name: "Bash", input: { command: "cargo test" } }] } });
     expect(a).toContainEqual({ t: "status", kind: "agent", target: "find callers" });
-    expect(ev({ type: "assistant", parent_tool_use_id: "ag", message: { content: [{ type: "tool_use", id: "x", name: "Read", input: { file_path: "/p/a" } }] } })).toEqual([{ t: "status", kind: "agent", target: "find callers" }]);
+    expect(ev({ type: "assistant", parent_tool_use_id: "ag", message: { content: [{ type: "tool_use", id: "x", name: "Read", input: { file_path: "/p/a" } }] } })).toEqual([
+      { t: "status", kind: "agent", target: "find callers" },
+      { t: "sub", parent: "ag", line: { id: "x", k: "step", kind: "read", target: "a", state: "run", meta: "" } },
+    ]);
     const r = ev({ type: "user", parent_tool_use_id: null, message: { content: [{ type: "tool_result", tool_use_id: "ag", content: [{ type: "text", text: "3 callers" }] }, { type: "tool_result", tool_use_id: "b", content: "test result: ok. 6 passed; 0 failed" }] } });
     expect(r).toContainEqual({ t: "status", kind: "agentread", target: "find callers" });
+    expect(r).toContainEqual(expect.objectContaining({ t: "step_end", id: "ag", ok: true }));
     expect(r).toContainEqual(expect.objectContaining({ t: "step_end", id: "b", ok: true, meta: "6 passed" }));
+  });
+  it("keeps a background subagent's step open until its task_notification", () => {
+    const m = new SdkMapper({ root: "/p", window: 200000, readNow: () => "" });
+    const ev = (x: unknown) => m.map(x as SDKMessage);
+    ev({ type: "assistant", parent_tool_use_id: null, message: { content: [{ type: "tool_use", id: "ag", name: "Agent", input: { description: "find callers", prompt: "…" } }] } });
+    ev({ type: "system", subtype: "task_started", task_id: "k1", tool_use_id: "ag", description: "find callers", is_backgrounded: true });
+    // The launch returns at once: not the end of the step.
+    const launch = ev({ type: "user", parent_tool_use_id: null, message: { content: [{ type: "tool_result", tool_use_id: "ag", content: "Agent launched in the background." }] } });
+    expect(launch.filter((e) => e.t === "step_end")).toEqual([]);
+    expect(m.background()).toEqual([{ id: "ag", name: "find callers", task: "k1" }]);
+    // Its own text and steps go to its log.
+    const said = ev({ type: "assistant", parent_tool_use_id: "ag", message: { content: [{ type: "text", text: "Searching now." }, { type: "tool_use", id: "g", name: "Grep", input: { pattern: "login" } }] } });
+    expect(said).toContainEqual({ t: "sub", parent: "ag", line: { id: expect.any(String), k: "text", text: "Searching now." } });
+    expect(said).toContainEqual({ t: "sub", parent: "ag", line: { id: "g", k: "step", kind: "grep", target: "login", state: "run", meta: "" } });
+    const found = ev({ type: "user", parent_tool_use_id: "ag", message: { content: [{ type: "tool_result", tool_use_id: "g", content: "a.ts\nb.ts" }] } });
+    expect(found).toContainEqual({ t: "sub", parent: "ag", line: { id: "g", k: "step", kind: "grep", target: "login", state: "ok", meta: "2 matches" } });
+    expect(found.filter((e) => e.t === "step_end")).toEqual([]);
+    // The notification ends it.
+    const end = ev({ type: "system", subtype: "task_notification", task_id: "k1", tool_use_id: "ag", status: "completed", output_file: "", summary: "3 callers" });
+    expect(end).toContainEqual({ t: "step_end", id: "ag", ok: true, meta: "done", detail: { kind: "text", text: "3 callers" } });
+    expect(m.background()).toEqual([]);
+  });
+  it("ends a stopped background subagent as failed, and ignores a launch result that comes after", () => {
+    const m = new SdkMapper({ root: "/p", window: 200000, readNow: () => "" });
+    const ev = (x: unknown) => m.map(x as SDKMessage);
+    ev({ type: "assistant", parent_tool_use_id: null, message: { content: [{ type: "tool_use", id: "ag", name: "Agent", input: { description: "d", run_in_background: true } }] } });
+    expect(ev({ type: "system", subtype: "task_notification", task_id: "k1", tool_use_id: "ag", status: "stopped", output_file: "", summary: "" })).toContainEqual(
+      expect.objectContaining({ t: "step_end", id: "ag", ok: false, meta: "stopped" }),
+    );
+    expect(ev({ type: "user", parent_tool_use_id: null, message: { content: [{ type: "tool_result", tool_use_id: "ag", content: "launched" }] } })).toEqual([]);
+  });
+  it("ends a foreground subagent with its result, not its notification", () => {
+    const m = new SdkMapper({ root: "/p", window: 200000, readNow: () => "" });
+    const ev = (x: unknown) => m.map(x as SDKMessage);
+    ev({ type: "assistant", parent_tool_use_id: null, message: { content: [{ type: "tool_use", id: "ag", name: "Agent", input: { description: "d", run_in_background: false } }] } });
+    ev({ type: "system", subtype: "task_started", task_id: "k1", tool_use_id: "ag", description: "d", is_backgrounded: false });
+    expect(ev({ type: "system", subtype: "task_notification", task_id: "k1", tool_use_id: "ag", status: "completed", output_file: "", summary: "s" })).toEqual([]);
+    expect(ev({ type: "user", parent_tool_use_id: null, message: { content: [{ type: "tool_result", tool_use_id: "ag", content: "the answer" }] } })).toContainEqual(
+      expect.objectContaining({ t: "step_end", id: "ag", ok: true, detail: { kind: "text", text: "the answer" } }),
+    );
+  });
+  it("treats a subagent moved to the background later as a background one", () => {
+    const m = new SdkMapper({ root: "/p", window: 200000, readNow: () => "" });
+    const ev = (x: unknown) => m.map(x as SDKMessage);
+    ev({ type: "assistant", parent_tool_use_id: null, message: { content: [{ type: "tool_use", id: "ag", name: "Agent", input: { description: "d" } }] } });
+    ev({ type: "system", subtype: "task_started", task_id: "k1", tool_use_id: "ag", description: "d", is_backgrounded: false });
+    ev({ type: "system", subtype: "task_updated", task_id: "k1", patch: { is_backgrounded: true } });
+    expect(ev({ type: "user", parent_tool_use_id: null, message: { content: [{ type: "tool_result", tool_use_id: "ag", content: "running in the background" }] } }).filter((e) => e.t === "step_end")).toEqual([]);
+    expect(m.background()).toEqual([{ id: "ag", name: "d", task: "k1" }]);
   });
 });
 

@@ -3,7 +3,7 @@
 
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import { estTokens, isNarration, newId } from "./engine.ts";
-import type { AgentEvent, StatusKind, StepDetail, StepKind } from "./protocol.ts";
+import type { AgentEvent, StatusKind, StepDetail, StepKind, SubLine } from "./protocol.ts";
 import { diffDetail } from "./tools.ts";
 
 /** SDK tool name to step kind, status and the input field that names the target. */
@@ -43,6 +43,9 @@ export interface MapperDeps {
 
 type Block = { type: string; [k: string]: unknown };
 
+/** A subagent text line is kept to this many characters. */
+const SUB_TEXT = 4000;
+
 const rel = (root: string, p: string) => {
   const r = root.replace(/\\/g, "/").replace(/\/+$/, "");
   const q = p.replace(/\\/g, "/");
@@ -61,8 +64,13 @@ export class SdkMapper {
   private text = "";
   private pendingEnd: { id: string; text: string } | null = null;
   private thinking: { id: string; start: number; text: string } | null = null;
-  private steps = new Map<string, { name: string; input: Record<string, unknown>; before?: string; path?: string }>();
-  private subagents = new Map<string, string>();
+  /** Tool calls waiting for their result. `sub`: a subagent's call, drawn in that subagent's log. */
+  private steps = new Map<string, { name: string; input: Record<string, unknown>; before?: string; path?: string; sub?: { parent: string; kind: StepKind; target: string } }>();
+  /**
+   * Agent steps still going, by tool_use id. A background subagent's tool call
+   * returns at once; its step ends with the task_notification, not that result.
+   */
+  private agents = new Map<string, { name: string; task?: string; bg: boolean }>();
   output = 0;
   sessionId: string | null = null;
   /** An error card already went out this turn (so the result does not repeat it). */
@@ -80,6 +88,55 @@ export class SdkMapper {
       s.before = this.deps.readNow(r);
       s.path = r;
     } else this.steps.set(toolUseId, { name: "", input: {}, before: this.deps.readNow(r), path: r });
+  }
+
+  /** Background subagents that have not finished yet. */
+  background(): { id: string; name: string; task?: string }[] {
+    return [...this.agents].filter(([, a]) => a.bg).map(([id, a]) => ({ id, name: a.name, task: a.task }));
+  }
+
+  private agentName(id: string) {
+    return this.agents.get(id)?.name ?? "subagent";
+  }
+
+  /** task_started, task_updated and task_notification for the Agent tool's subagents. */
+  private task(m: { subtype: string; task_id: string; tool_use_id?: string; is_backgrounded?: boolean; patch?: { is_backgrounded?: boolean }; status?: string; summary?: string }): AgentEvent[] {
+    const id = m.tool_use_id ?? [...this.agents].find(([, a]) => a.task === m.task_id)?.[0];
+    const a = id ? this.agents.get(id) : undefined;
+    if (!id || !a) return [];
+    if (m.subtype === "task_started") {
+      a.task = m.task_id;
+      if (m.is_backgrounded !== undefined) a.bg = m.is_backgrounded;
+      return [];
+    }
+    if (m.subtype === "task_updated") {
+      if (m.patch?.is_backgrounded !== undefined) a.bg = m.patch.is_backgrounded;
+      return [];
+    }
+    // A foreground subagent ends with its tool result, which carries its answer.
+    if (m.subtype !== "task_notification" || !a.bg) return [];
+    this.agents.delete(id);
+    // The launch result may still be on its way; it must not end the step a second time.
+    this.steps.delete(id);
+    const ok = m.status === "completed";
+    return [
+      { t: "step_end", id, ok, meta: ok ? "done" : (m.status ?? "failed"), detail: { kind: "text", text: m.summary ?? "" } },
+      { t: "status", kind: "agentread", target: a.name },
+    ];
+  }
+
+  private subLine(parent: string, line: SubLine): AgentEvent {
+    return { t: "sub", parent, line };
+  }
+
+  /** The step kind, status and target a tool call shows as; null: no row. */
+  private callOf(name: string, input: Record<string, unknown>): { kind: StepKind; status: StatusKind; target: string } | null {
+    const mc = mcpStep(name, input);
+    if (mc !== undefined) return mc;
+    const info = SDK_TOOLS[name];
+    let target = info ? String(input[info.field] ?? "") : name;
+    if (info && (info.kind === "read" || info.kind === "edit" || info.kind === "write")) target = rel(this.deps.root, target);
+    return { kind: info?.kind ?? "skill", status: info?.status ?? "think", target: target || name };
   }
 
   private flushText(narration: boolean): AgentEvent[] {
@@ -102,6 +159,9 @@ export class SdkMapper {
       const why = r.error_status === null ? "no connection" : `HTTP ${r.error_status}`;
       out.push({ t: "status", kind: "think", target: `${why}, trying again in ${Math.max(1, Math.round(r.retry_delay_ms / 1000))} s (${r.attempt} of ${r.max_retries})` });
       return out;
+    }
+    if (m.type === "system" && ["task_started", "task_updated", "task_notification"].includes((m as { subtype?: string }).subtype ?? "")) {
+      return this.task(m as unknown as Parameters<SdkMapper["task"]>[0]);
     }
     if (m.type === "system" && m.subtype === "compact_boundary") {
       const md = m.compact_metadata;
@@ -161,30 +221,30 @@ export class SdkMapper {
         return out;
       }
       for (const b of (m.message.content ?? []) as unknown as Block[]) {
+        if (sub && b.type === "text" && String(b.text ?? "").trim()) {
+          // Inside a subagent: its text goes to that subagent's log, never into the chat.
+          const text = String(b.text).trim();
+          out.push(this.subLine(sub, { id: newId("sx"), k: "text", text: text.length > SUB_TEXT ? text.slice(0, SUB_TEXT) + "…" : text }));
+          continue;
+        }
         if (b.type !== "tool_use") continue;
         const name = String(b.name);
         const input = (b.input ?? {}) as Record<string, unknown>;
-        const info = SDK_TOOLS[name];
-        let target = info ? String(input[info.field] ?? "") : name;
-        if (info && (info.kind === "read" || info.kind === "edit" || info.kind === "write")) target = rel(this.deps.root, target);
-        if (sub) {
-          // A subagent's own steps drive the status line only.
-          out.push({ t: "status", kind: "agent", target: this.subagents.get(sub) ?? "subagent" });
-          continue;
-        }
         if (name === "AskUserQuestion") continue; // drawn as a question card
-        const prev = this.steps.get(String(b.id));
-        this.steps.set(String(b.id), { name, input, before: prev?.before, path: prev?.path });
-        if (info?.kind === "agent") this.subagents.set(String(b.id), target || "subagent");
-        const mc = mcpStep(name, input);
-        if (mc === null) continue;
-        if (mc) {
-          out.push({ t: "status", kind: mc.status, target: mc.target });
-          out.push({ t: "step", id: String(b.id), kind: mc.kind, target: mc.target });
+        const call = this.callOf(name, input);
+        if (!call) continue;
+        const id = String(b.id);
+        const prev = this.steps.get(id);
+        if (sub) {
+          this.steps.set(id, { name, input, before: prev?.before, path: prev?.path, sub: { parent: sub, kind: call.kind, target: call.target } });
+          out.push({ t: "status", kind: "agent", target: this.agentName(sub) });
+          out.push(this.subLine(sub, { id, k: "step", kind: call.kind, target: call.target, state: "run", meta: "" }));
           continue;
         }
-        out.push({ t: "status", kind: info?.status ?? "think", target });
-        out.push({ t: "step", id: String(b.id), kind: info?.kind ?? "skill", target: target || name });
+        this.steps.set(id, { name, input, before: prev?.before, path: prev?.path });
+        if (call.kind === "agent") this.agents.set(id, { name: call.target, bg: input.run_in_background === true });
+        out.push({ t: "status", kind: call.status, target: call.target });
+        out.push({ t: "step", id, kind: call.kind, target: call.target });
       }
       const u = (m.message as { usage?: { input_tokens?: number; cache_read_input_tokens?: number; cache_creation_input_tokens?: number } }).usage;
       if (u && !sub) {
@@ -205,11 +265,25 @@ export class SdkMapper {
         const text = resultText(b.content);
         const ok = !b.is_error;
         const { meta, detail } = this.describe(s, text, ok);
-        out.push({ t: "step_end", id, ok, meta, detail });
+        if (s.sub) {
+          out.push(this.subLine(s.sub.parent, { id, k: "step", kind: s.sub.kind, target: s.sub.target, state: ok ? "ok" : "fail", meta }));
+          out.push({ t: "status", kind: "agent", target: this.agentName(s.sub.parent) });
+          continue;
+        }
         if (SDK_TOOLS[s.name]?.kind === "agent") {
-          out.push({ t: "status", kind: "agentread", target: this.subagents.get(id) ?? "subagent" });
-          this.subagents.delete(id);
-        } else out.push({ t: "status", kind: "think" });
+          const name = this.agentName(id);
+          if (ok && this.agents.get(id)?.bg) {
+            // Only the launch returned: the subagent works on in the background.
+            out.push({ t: "status", kind: "agent", target: name });
+            continue;
+          }
+          this.agents.delete(id);
+          out.push({ t: "step_end", id, ok, meta, detail });
+          out.push({ t: "status", kind: "agentread", target: name });
+          continue;
+        }
+        out.push({ t: "step_end", id, ok, meta, detail });
+        out.push({ t: "status", kind: "think" });
       }
       return out;
     }
