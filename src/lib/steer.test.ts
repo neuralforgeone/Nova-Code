@@ -94,3 +94,45 @@ describe("steering from the chat", () => {
     expect(h.chat.queue().map((q) => q.text)).toEqual(["steer me", "after this"]);
   });
 });
+
+describe("attachments on a message sent during a run", () => {
+  const shot = (file: string) => ({ file, mime: "image/png", name: `${file}.png`, size: 10, url: "data:image/png;base64,AA" });
+  const lastSend = (h: Awaited<ReturnType<typeof running>>) => h.sent.filter((c) => c.c === "send").at(-1) as Extract<AgentCommand, { c: "send" }>;
+
+  it("a queued message takes its image with it, and the composer empties", async () => {
+    const h = await running();
+    h.chat.addImage(shot("s1/1"));
+    await h.chat.send("look at this", { later: true });
+    expect(h.chat.images()).toEqual([]);
+    expect(h.chat.queue()).toEqual([{ id: expect.any(String), text: "look at this", carry: { files: [], extras: [], images: [{ file: "s1/1", mime: "image/png", name: "s1/1.png" }] } }]);
+    // A new image in the box while it waits stays there and does not go with the queued message.
+    h.chat.addImage(shot("s1/2"));
+    h.event({ t: "done", reason: "end" });
+    await wait(450);
+    const out = lastSend(h);
+    expect(out.text).toBe("look at this");
+    expect(out.attachments.map((a) => a.image?.file)).toEqual(["s1/1"]);
+    expect(h.chat.images().map((i) => i.file)).toEqual(["s1/2"]);
+    expect(h.chat.thread().items.filter((i) => i.k === "user").at(-1)).toMatchObject({ imgs: [{ file: "s1/1", name: "s1/1.png" }] });
+  });
+
+  it("enter with an image queues instead of steering, since a steer is text only", async () => {
+    const h = await running();
+    h.chat.addImage(shot("s1/1"));
+    await h.chat.send("what about this?");
+    expect(h.sent.some((c) => c.c === "steer")).toBe(false);
+    expect(h.chat.steers()).toEqual([]);
+    expect(h.chat.queue()[0]).toMatchObject({ text: "what about this?", carry: { images: [{ file: "s1/1" }] } });
+    expect(h.chat.images()).toEqual([]);
+  });
+
+  it("a queued message without attachments does not pick up what is in the box", async () => {
+    const h = await running();
+    await h.chat.send("plain follow-up", { later: true });
+    h.chat.addImage(shot("s1/3"));
+    h.event({ t: "done", reason: "end" });
+    await wait(450);
+    expect(lastSend(h)).toMatchObject({ text: "plain follow-up", attachments: [] });
+    expect(h.chat.images().map((i) => i.file)).toEqual(["s1/3"]);
+  });
+});

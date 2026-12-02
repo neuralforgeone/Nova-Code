@@ -139,6 +139,9 @@ export const TR_CHAT: Record<string, string> = {
   // Chat store
   "Connect a model provider first": "Önce bir model sağlayıcısı bağla",
   "Queued. NovaCode reads it after the current run": "Sıraya alındı. NovaCode bunu süren çalışmadan sonra okur",
+  "Queued with its attachments. NovaCode sends it after the current run": "Ekleriyle birlikte sıraya alındı. NovaCode bunu süren çalışmadan sonra gönderir",
+  "+ {n} attachment": "+ {n} ek",
+  "+ {n} attachments": "+ {n} ek",
   "Wait for the run to finish, or stop it first": "Çalışmanın bitmesini bekle ya da önce durdur",
   "Nothing to compact yet": "Henüz sıkıştırılacak bir şey yok",
   "compacting the conversation": "konuşma sıkıştırılıyor",

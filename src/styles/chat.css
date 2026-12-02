@@ -146,6 +146,7 @@
 .chip.att{color:var(--acc);border-color:var(--acc);animation:rise .3s var(--ease)}
 .qchip{border-style:dashed;padding:0}
 .qchip .qt{padding:3px 0 3px 9px;color:inherit}
+.qchip .qatt{margin-left:6px;color:var(--dim)}
 .qchip .k{padding:3px 9px 3px 4px}
 .qchip .k:hover{color:var(--fg)}
 .sin.qedit{min-width:260px;font-size:11.5px;padding:3px 9px;margin:2px 4px 2px 0}

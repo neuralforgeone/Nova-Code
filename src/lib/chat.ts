@@ -9,7 +9,7 @@ import { en, MUSE_INSTRUCTIONS, GOAL_LIMIT_NOTE, GOAL_MET_MANY, GOAL_MET_ONE, GO
 import { isWaiting, type AgentCommand, type AgentEvent, type Approvals, type Attachment, type Decision, type Effort, type Envelope, type StartOptions, type StepDetail } from "../../sidecar/protocol.ts";
 import { providerRef, resolveModel, windowOf, type AgentSettings, type ModelEntry, type ProviderConfig } from "./agentcfg";
 import type { AgentApi } from "./agentapi";
-import { enqueue, editQueued, removeQueued, takeNext, type Queued } from "./queue";
+import { NOTHING, carries, enqueue, editQueued, removeQueued, restoreQueued, takeNext, type Carried, type Queued } from "./queue";
 import { mentionedFiles, parseSlash } from "./slash";
 import { imageApi, imageAttachment, rememberImage, type PendingImage } from "./images";
 import { addNote, canResume, carryOver, emptyThread, persistable, quietSends, reduce, restore, userSends, type ThreadState } from "./thread";
@@ -161,7 +161,7 @@ export function createChat(d: ChatDeps) {
     batch(() => {
       setThreadRaw(restore(raw));
       setDraftRaw(typeof raw?.draft === "string" ? raw.draft : "");
-      setQueueRaw(Array.isArray(raw?.queue) ? (raw!.queue as Queued[]).filter((q) => q && typeof q.text === "string" && typeof q.id === "string") : []);
+      setQueueRaw(Array.isArray(raw?.queue) ? raw.queue.map(restoreQueued).filter((q): q is Queued => q !== null) : []);
       // A goal never picks itself up after a restart: it waits for the user.
       const g = restoreGoal(raw?.goal);
       setGoalRaw(g && g.state === "active" && (restore(raw).interrupted || restore(raw).running) ? { ...g, state: "stopped" } : g);
@@ -213,7 +213,7 @@ export function createChat(d: ChatDeps) {
       if (left.length) {
         setSteers([]);
         if (e.reason === "end") {
-          setTimeout(() => void send(left.map((s) => s.text).join("\n\n")), 350);
+          setTimeout(() => void send(left.map((s) => s.text).join("\n\n"), { carry: NOTHING }), 350);
           void save();
           return;
         }
@@ -230,7 +230,8 @@ export function createChat(d: ChatDeps) {
       const [nx, rest] = takeNext(queue());
       if (nx) {
         setQueue(rest);
-        setTimeout(() => void send(nx.text), 350);
+        // It goes out with what it was queued with, never with what is in the box now.
+        setTimeout(() => void send(nx.text, { carry: nx.carry ?? NOTHING }), 350);
         return;
       }
       if (g?.state === "active") goalStep(g);
@@ -354,15 +355,29 @@ export function createChat(d: ChatDeps) {
     }
   }
 
-  async function attachmentsFor(text: string): Promise<Attachment[]> {
-    const paths = [...new Set([...attached(), ...mentionedFiles(text, new Set(files()))])];
+  /** What the composer holds besides its text. */
+  const inBox = (): Carried => ({ files: attached(), extras: extras().map((x) => ({ label: x.label, text: x.text })), images: images().map((im) => ({ file: im.file, mime: im.mime, name: im.name })) });
+
+  /** Empties the composer's files, chips and images (the image files stay: a queued message still needs them). */
+  function takeBox(): Carried {
+    const c = inBox();
+    batch(() => {
+      setAttached([]);
+      setExtras([]);
+      setImages([]);
+    });
+    return c;
+  }
+
+  async function attachmentsFor(text: string, carry: Carried): Promise<Attachment[]> {
+    const paths = [...new Set([...carry.files, ...mentionedFiles(text, new Set(files()))])];
     const out: Attachment[] = [];
     for (const p of paths) {
       const t = await d.fileText(p);
       if (t !== null) out.push({ path: p, text: t.length > 200_000 ? t.slice(0, 200_000) + "\n…(cut at 200 kB)" : t });
     }
-    for (const x of extras()) out.push({ path: x.label, text: x.text });
-    for (const im of images()) out.push(imageAttachment(im));
+    for (const x of carry.extras) out.push({ path: x.label, text: x.text });
+    for (const im of carry.images) out.push(imageAttachment(im));
     if (d.hooks?.attachments) out.push(...(await d.hooks.attachments().catch(() => [])));
     return out;
   }
@@ -373,8 +388,12 @@ export function createChat(d: ChatDeps) {
     d.hooks?.onActivity?.(e);
   }
 
-  /** Sends a message, runs a slash command, or queues while a run is going. */
-  async function send(text: string, opts: { quiet?: string; later?: boolean } = {}): Promise<boolean> {
+  /**
+   * Sends a message, runs a slash command, or queues while a run is going.
+   * `carry`: the files and images that go with it (a queued message's own);
+   * without it, what is in the composer goes, and the composer empties.
+   */
+  async function send(text: string, opts: { quiet?: string; later?: boolean; carry?: Carried } = {}): Promise<boolean> {
     const t = text.trim();
     if (!t) return false;
     // Never race the chat file: a send before it loaded would be overwritten.
@@ -382,9 +401,11 @@ export function createChat(d: ChatDeps) {
     const slash = parseSlash(t);
     if (slash) return runSlash(slash.name, slash.arg);
     if (thread().running) {
-      if (opts.later) {
-        setQueue(enqueue(queue(), t));
-        d.toast(tr("Queued. NovaCode reads it after the current run"));
+      // A steer reaches the running agent as text only, so a message with files or images waits for the next turn.
+      const withAtts = carries(opts.carry ?? inBox());
+      if (opts.later || withAtts) {
+        setQueue(enqueue(queue(), t, opts.carry ?? takeBox()));
+        d.toast(opts.later || !withAtts ? tr("Queued. NovaCode reads it after the current run") : tr("Queued with its attachments. NovaCode sends it after the current run"));
         return true;
       }
       // Steer: the running agent reads it after its current step, without stopping.
@@ -402,12 +423,13 @@ export function createChat(d: ChatDeps) {
     }
     if (!canSend()) return false;
     try {
-      const atts = await attachmentsFor(t);
+      const carry = opts.carry ?? inBox();
+      const atts = await attachmentsFor(t, carry);
+      // The composer's thumbnails are already loaded; the thread reuses them.
+      if (!opts.carry) for (const im of images()) rememberImage(im.file, im.url);
       batch(() => {
-        setThread({ ...(opts.quiet ? quietSends(thread(), opts.quiet, now()) : userSends(thread(), t, atts.filter((a) => !a.image).map((a) => a.path), now(), images().map((im) => (rememberImage(im.file, im.url), { file: im.file, name: im.name })))), interrupted: false });
-        setAttached([]);
-        setExtras([]);
-        setImages([]);
+        setThread({ ...(opts.quiet ? quietSends(thread(), opts.quiet, now()) : userSends(thread(), t, atts.filter((a) => !a.image).map((a) => a.path), now(), carry.images.map((im) => ({ file: im.file, name: im.name })))), interrupted: false });
+        if (!opts.carry) takeBox();
       });
       // Write-ahead: the message is on disk before it goes anywhere.
       await save();
@@ -435,6 +457,13 @@ export function createChat(d: ChatDeps) {
       inject({ t: "done", reason: "error" });
       return false;
     }
+  }
+
+  /** Sets the queue; when `id` left it, its images are deleted, as when they come off the composer. */
+  function dropQueued(id: string, next: Queued[]) {
+    const gone = next.some((q) => q.id === id) ? undefined : queue().find((q) => q.id === id);
+    setQueue(next);
+    for (const im of gone?.carry?.images ?? []) void imageApi.delete(im.file).catch(() => {});
   }
 
   /** After a restart: picks an interrupted run up again. */
@@ -714,8 +743,8 @@ export function createChat(d: ChatDeps) {
       scheduleSave(300);
       void d.api.send({ sid, c: "unsteer", id }).catch(() => {});
     },
-    editQueued: (id: string, text: string) => setQueue(editQueued(queue(), id, text)),
-    removeQueued: (id: string) => setQueue(removeQueued(queue(), id)),
+    editQueued: (id: string, text: string) => dropQueued(id, editQueued(queue(), id, text)),
+    removeQueued: (id: string) => dropQueued(id, removeQueued(queue(), id)),
     toggle: (id: string, def: boolean) => setExpanded({ ...expanded(), [id]: !(expanded()[id] ?? def) }),
     isOpen: (id: string, def: boolean) => expanded()[id] ?? def,
     /** Dev only: feeds recorded events into the thread without the sidecar. */
