@@ -6,7 +6,7 @@ import type { AgentApi } from "./agentapi";
 import { createChat } from "./chat";
 import { createProviders } from "./providers";
 import { renderMarkdown } from "./markdown";
-import { chipText, editQueued, enqueue, removeQueued, takeNext } from "./queue";
+import { chipText, editQueued, enqueue, removeQueued, restoreQueued, takeNext } from "./queue";
 import { sanitizeSettings } from "./settings";
 import { fuzzyFiles, fuzzyScore, mentionAt, mentionedFiles, parseSlash, slashMatches, slashQuery } from "./slash";
 import { contextPct, emptyThread, persistable, reduce, restore, titleOf, userSends } from "./thread";
@@ -112,6 +112,13 @@ describe("follow-up queue", () => {
     expect(rest.map((x) => x.text)).toEqual(["third"]);
     expect(removeQueued(rest, rest[0].id)).toEqual([]);
     expect(chipText("x".repeat(60))).toHaveLength(39);
+  });
+  it("reads queued entries back from the chat file with image references only", () => {
+    const img = { file: "s/1", mime: "image/png", name: "a.png" };
+    expect(restoreQueued({ id: "q1", text: "hi" })).toEqual({ id: "q1", text: "hi" });
+    expect(restoreQueued({ id: "q1", text: "hi", carry: { files: ["a.ts", 3], extras: [], images: [{ ...img, url: "data:x" }, { file: 1 }] } })).toEqual({ id: "q1", text: "hi", carry: { files: ["a.ts"], extras: [], images: [img] } });
+    expect(restoreQueued({ id: "q1", text: "hi", carry: { files: [], extras: [], images: [] } })).toEqual({ id: "q1", text: "hi" });
+    expect(restoreQueued({ text: "no id" })).toBeNull();
   });
 });
 

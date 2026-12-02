@@ -15,7 +15,7 @@ import type { AppState } from "../../state";
 import type { Chat } from "../../lib/chat";
 import { Icon } from "../Icon";
 import { fmtTokens } from "./StatusLine";
-import { t } from "../../lib/i18n";
+import { t, tn } from "../../lib/i18n";
 import { errText } from "../../lib/errtext";
 import { providerHint } from "../../lib/labels";
 import { IMAGE_EXTS, fileBase64, imageApi, imageBlock, imageProblem, imageRoom } from "../../lib/images";
@@ -451,6 +451,7 @@ export function Composer(props: { app: AppState; chat: Chat }): JSX.Element {
                 <span class="chip qchip" data-tip={q.text}>
                   <button type="button" class="qt" aria-label={t("edit queued message")} onClick={() => setEditing(q.id)}>
                     {t("queued: {text}", { text: chipText(q.text) })}
+                    <Show when={q.carry}>{(c) => <span class="qatt">{tn(c().files.length + c().extras.length + c().images.length, "+ {n} attachment", "+ {n} attachments")}</span>}</Show>
                   </button>
                   <button type="button" class="k" aria-label={t("remove queued message")} onClick={() => chat.removeQueued(q.id)}>
                     ×
