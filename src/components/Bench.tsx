@@ -329,7 +329,7 @@ export function BottomPanel(props: { app: AppState; onDragging: (on: boolean) =>
                         <span class="m">{t("subagent · {state}", { state: s.state === "run" ? t("working") : s.state === "ok" ? t("done") : stepMeta(s.meta) })}</span>
                       </button>
                       <Show when={openSub().has(s.id)}>
-                        <SubLogCard name={s.target} log={s.log ?? []} running={s.state === "run"} />
+                        <SubLogCard name={s.target} log={s.log ?? []} running={s.state === "run"} prompt={s.prompt} />
                         <Show when={s.state !== "run" && s.detail}>
                           {(d) => <DetailCard d={d()} kind="agent" jump={jump} />}
                         </Show>

@@ -203,8 +203,9 @@ export function Thread(props: {
 
   const Row = (rp: { it: Extract<Item, { k: "step" }>; last: boolean }) => {
     const def = rp.it.kind === "edit" || rp.it.kind === "write";
-    // A subagent's log opens while it still works.
-    const can = () => (rp.it.state !== "run" && !!rp.it.detail) || !!rp.it.log?.length;
+    // A subagent's card opens while it still works: its prompt first, then its log.
+    const sub = () => !!rp.it.log?.length || !!rp.it.prompt;
+    const can = () => (rp.it.state !== "run" && !!rp.it.detail) || sub();
     const open = () => can() && chat.isOpen(rp.it.id, def);
     const toggle = () => can() && chat.toggle(rp.it.id, def);
     return (
@@ -232,8 +233,8 @@ export function Thread(props: {
             <Meta it={rp.it} frame={frame()} />
           </span>
         </div>
-        <Show when={open() && rp.it.log?.length}>
-          <SubLogCard name={rp.it.target} log={rp.it.log!} running={rp.it.state === "run"} />
+        <Show when={open() && sub()}>
+          <SubLogCard name={rp.it.target} log={rp.it.log ?? []} running={rp.it.state === "run"} prompt={rp.it.prompt} />
         </Show>
         <Show when={open() && rp.it.state !== "run" && rp.it.detail}>
           {(d) => <DetailCard d={d()} kind={rp.it.kind} jump={props.jump} />}

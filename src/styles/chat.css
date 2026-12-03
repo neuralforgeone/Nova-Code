@@ -84,6 +84,10 @@
 .tdet .txt{padding:8px 10px;font-family:var(--prose);font-size:12.5px;color:var(--mid);line-height:1.55;white-space:pre-wrap}
 .tdet .subtx{padding:6px 10px;font-family:var(--prose);font-size:12.5px;color:var(--mid);line-height:1.55;overflow-wrap:anywhere}
 .tdet .subtx p{margin:0 0 4px}.tdet .subtx p:last-child{margin:0}
+.tdet .dh .ptog{flex:none;font-size:inherit;color:var(--dim);border:1px solid var(--line2);border-radius:var(--r2);padding:0 7px}
+.tdet .dh .ptog:hover,.tdet .dh .ptog[aria-pressed="true"]{color:var(--acc);border-color:var(--acc)}
+.tdet .subpr{padding:6px 10px 8px;border-bottom:1px solid var(--line);font-family:var(--prose);font-size:12.5px;color:var(--mid);line-height:1.55;white-space:pre-wrap;overflow-wrap:anywhere}
+.tdet .subpr b{display:block;font-family:var(--ui);font-size:11px;font-weight:400;color:var(--dim)}
 .tdet .subst{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:8px;padding:1px 10px;white-space:nowrap}
 .tdet .subst .v{color:var(--dim)}
 .tdet .subst .p{color:var(--mid);overflow:hidden;text-overflow:ellipsis}

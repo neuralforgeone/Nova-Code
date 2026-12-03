@@ -238,6 +238,7 @@ export const TR_CHAT: Record<string, string> = {
   // Cards
   "show less": "daha az göster",
   "show all {n} lines": "{n} satırın hepsini göster",
+  "show all": "hepsini göster",
   "open in the editor": "editörde aç",
   "{n} added": "{n} eklendi",
   "{n} removed": "{n} silindi",
@@ -265,6 +266,7 @@ export const TR_CHAT: Record<string, string> = {
   "(no output)": "(çıktı yok)",
   "Subagent": "Alt agent",
   "The subagent has not written anything yet.": "Alt agent henüz bir şey yazmadı.",
+  "what the main agent asked it to do": "ana agent'ın ondan istediği",
   "Skill": "Skill",
   "Result": "Sonuç",
   "Done.": "Bitti.",

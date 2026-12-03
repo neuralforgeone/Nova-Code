@@ -296,6 +296,15 @@ describe("SDK path", () => {
     expect(r).toContainEqual(expect.objectContaining({ t: "step_end", id: "ag", ok: true }));
     expect(r).toContainEqual(expect.objectContaining({ t: "step_end", id: "b", ok: true, meta: "6 passed" }));
   });
+  it("gives an agent step the prompt the subagent was given, and no other step one", () => {
+    const m = new SdkMapper({ root: "/p", window: 200000, readNow: () => "" });
+    const ev = (x: unknown) => m.map(x as SDKMessage);
+    const out = ev({ type: "assistant", parent_tool_use_id: null, message: { content: [{ type: "tool_use", id: "ag", name: "Agent", input: { description: "find callers", prompt: "  Find every call to login.  " } }, { type: "tool_use", id: "b", name: "Bash", input: { command: "ls", prompt: "x" } }] } });
+    expect(out).toContainEqual({ t: "step", id: "ag", kind: "agent", target: "find callers", prompt: "Find every call to login." });
+    expect(out).toContainEqual({ t: "step", id: "b", kind: "run", target: "ls" });
+    const long = ev({ type: "assistant", parent_tool_use_id: null, message: { content: [{ type: "tool_use", id: "ag2", name: "Agent", input: { description: "d", prompt: "x".repeat(9000) } }] } });
+    expect((long.find((e) => e.t === "step") as { prompt: string }).prompt).toHaveLength(8001);
+  });
   it("keeps a background subagent's step open until its task_notification", () => {
     const m = new SdkMapper({ root: "/p", window: 200000, readNow: () => "" });
     const ev = (x: unknown) => m.map(x as SDKMessage);

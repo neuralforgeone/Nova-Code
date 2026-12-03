@@ -45,6 +45,8 @@ type Block = { type: string; [k: string]: unknown };
 
 /** A subagent text line is kept to this many characters. */
 const SUB_TEXT = 4000;
+/** A subagent's prompt is kept to this many characters. */
+const SUB_PROMPT = 8000;
 
 const rel = (root: string, p: string) => {
   const r = root.replace(/\\/g, "/").replace(/\/+$/, "");
@@ -243,8 +245,9 @@ export class SdkMapper {
         }
         this.steps.set(id, { name, input, before: prev?.before, path: prev?.path });
         if (call.kind === "agent") this.agents.set(id, { name: call.target, bg: input.run_in_background === true });
+        const prompt = call.kind === "agent" && typeof input.prompt === "string" ? input.prompt.trim() : "";
         out.push({ t: "status", kind: call.status, target: call.target });
-        out.push({ t: "step", id, kind: call.kind, target: call.target });
+        out.push({ t: "step", id, kind: call.kind, target: call.target, ...(prompt ? { prompt: prompt.length > SUB_PROMPT ? prompt.slice(0, SUB_PROMPT) + "…" : prompt } : {}) });
       }
       const u = (m.message as { usage?: { input_tokens?: number; cache_read_input_tokens?: number; cache_creation_input_tokens?: number } }).usage;
       if (u && !sub) {

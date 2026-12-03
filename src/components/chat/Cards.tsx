@@ -2,7 +2,7 @@
 // plus the approval and question cards. Clicking a diff line, read line, match or card
 // path opens the real file at that line.
 
-import { For, Match, Show, Switch, createSignal, onMount, type JSX } from "solid-js";
+import { For, Match, Show, Switch, createSignal, onCleanup, onMount, type JSX } from "solid-js";
 import type { DiffLine, QuestionOption, StepDetail, SubLine } from "../../../sidecar/protocol.ts";
 import type { Decision } from "../../lib/thread";
 import { esc, renderMarkdown } from "../../lib/markdown";
@@ -40,11 +40,22 @@ type Jump = (path: string, line: number) => void;
 
 function Card(props: { head: JSX.Element; lines: number; children: JSX.Element }): JSX.Element {
   const [full, setFull] = createSignal(false);
-  const long = () => props.lines > 12;
+  // A few long lines (a subagent's text, a long result) pass the height cap as surely as many
+  // short ones, so the rendered height counts too.
+  const [clipped, setClipped] = createSignal(false);
+  let body!: HTMLDivElement;
+  onMount(() => {
+    const ro = new ResizeObserver(() => {
+      if (!full()) setClipped(body.scrollHeight > body.clientHeight + 1);
+    });
+    ro.observe(body);
+    onCleanup(() => ro.disconnect());
+  });
+  const long = () => props.lines > 12 || clipped();
   return (
     <div class="tdet" classList={{ full: full() }}>
       <div class="dh">{props.head}</div>
-      <div class="db" classList={{ long: long() }}>
+      <div class="db" ref={body} classList={{ long: long() }}>
         {props.children}
       </div>
       <Show when={long()}>
@@ -55,7 +66,7 @@ function Card(props: { head: JSX.Element; lines: number; children: JSX.Element }
             setFull(!full());
           }}
         >
-          {full() ? t("show less") : t("show all {n} lines", { n: props.lines })}
+          {full() ? t("show less") : props.lines > 12 ? t("show all {n} lines", { n: props.lines }) : t("show all")}
         </button>
       </Show>
     </div>
@@ -274,8 +285,10 @@ export function DetailCard(props: { d: StepDetail; kind: string; jump: Jump }): 
   );
 }
 
-/** What a subagent wrote and did, oldest first. `running`: its agent step is still going. */
-export function SubLogCard(props: { name: string; log: SubLine[]; running: boolean }): JSX.Element {
+/** What a subagent was asked, then what it wrote and did, oldest first. `running`: its agent step is still going. */
+export function SubLogCard(props: { name: string; log: SubLine[]; running: boolean; prompt?: string }): JSX.Element {
+  // The task opens with the card until the subagent has something to show.
+  const [asked, setAsked] = createSignal(!props.log.length);
   return (
     <Card
       lines={props.log.length}
@@ -283,12 +296,31 @@ export function SubLogCard(props: { name: string; log: SubLine[]; running: boole
         <>
           <b>{t("Subagent")}</b>
           <span class="pt">{props.name}</span>
+          <Show when={props.prompt}>
+            <button
+              class="ptog"
+              aria-pressed={asked()}
+              data-tip={t("what the main agent asked it to do")}
+              onClick={(e) => {
+                e.stopPropagation();
+                setAsked(!asked());
+              }}
+            >
+              {t("prompt")}
+            </button>
+          </Show>
           <Show when={props.running}>
             <span class="st2">{t("working")}</span>
           </Show>
         </>
       }
     >
+      <Show when={asked() && props.prompt}>
+        <div class="subpr">
+          <b>{t("prompt")}</b>
+          {props.prompt}
+        </div>
+      </Show>
       <Show when={props.log.length} fallback={<div class="txt">{t("The subagent has not written anything yet.")}</div>}>
         <For each={props.log}>
           {(l) =>

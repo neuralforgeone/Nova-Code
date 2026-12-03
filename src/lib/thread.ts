@@ -18,7 +18,7 @@ export type Item =
       settled?: boolean;
     }
   | { k: "think"; id: string; ms: number; summary: string }
-  | { k: "step"; id: string; kind: StepKind; target: string; state: "run" | "ok" | "fail"; meta: string; detail?: StepDetail; /** An agent step: what its subagent wrote and did, the newest SUB_LOG lines. */ log?: SubLine[] }
+  | { k: "step"; id: string; kind: StepKind; target: string; state: "run" | "ok" | "fail"; meta: string; detail?: StepDetail; /** An agent step: what its subagent wrote and did, the newest SUB_LOG lines. */ log?: SubLine[]; /** An agent step: the task the subagent was given. */ prompt?: string }
   | { k: "approval"; id: string; tool: "edit" | "command" | "mcp"; title: string; detail?: StepDetail }
   | { k: "question"; id: string; question: string; options: QuestionOption[]; answer?: string | null; done: boolean; /** The run ended (NovaCode closed) before it was answered. */ expired?: boolean }
   | { k: "divider"; id: string; before: number; after: number; auto: boolean }
@@ -122,7 +122,7 @@ export function reduce(s: ThreadState, e: AgentEvent, now: number): ThreadState 
       return { ...s, items: [...s.items, { k: "think", id: e.id, ms: e.ms, summary: e.summary }] };
     case "step":
       if (s.items.some((i) => i.id === e.id)) return s;
-      return { ...s, items: [...s.items, { k: "step", id: e.id, kind: e.kind, target: e.target, state: "run", meta: "" }] };
+      return { ...s, items: [...s.items, { k: "step", id: e.id, kind: e.kind, target: e.target, state: "run", meta: "", ...(e.prompt ? { prompt: e.prompt } : {}) }] };
     case "step_end":
       return {
         ...s,

@@ -54,6 +54,12 @@ describe("thread reducer", () => {
     expect(log[log.length - 1].id).toBe(`n${SUB_LOG + 4}`);
     expect(persistable(s).items[1]).toMatchObject({ log: expect.any(Array) });
   });
+  it("keeps an agent step's prompt, and survives a save and restore", () => {
+    const s = run([{ t: "step", id: "ag", kind: "agent", target: "find callers", prompt: "Find every call to login." }, { t: "step", id: "r", kind: "run", target: "ls" }]);
+    expect(s.items[1]).toMatchObject({ k: "step", prompt: "Find every call to login." });
+    expect(s.items[2]).not.toHaveProperty("prompt");
+    expect(restore(persistable(s)).items[1]).toMatchObject({ prompt: "Find every call to login." });
+  });
   it("interrupt closes open steps and says what happened", () => {
     const s = run([{ t: "step", id: "s1", kind: "run", target: "cargo test" }, { t: "approval", id: "p", tool: "command", title: "x" }, { t: "done", reason: "interrupted" }]);
     expect(s.running).toBe(false);

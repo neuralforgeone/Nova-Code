@@ -90,7 +90,8 @@ export type AgentEvent =
   /** A steer message reached the running agent, at this point of the turn. */
   | { t: "steered"; id: string; text: string }
   | { t: "thinking"; id: string; ms: number; summary: string }
-  | { t: "step"; id: string; kind: StepKind; target: string; parent?: string }
+  /** `prompt`: an agent step's task, as the main agent wrote it for the subagent. */
+  | { t: "step"; id: string; kind: StepKind; target: string; parent?: string; prompt?: string }
   | { t: "step_end"; id: string; ok: boolean; meta: string; detail?: StepDetail }
   /** A line of the subagent that the agent step `parent` started. */
   | { t: "sub"; parent: string; line: SubLine }
