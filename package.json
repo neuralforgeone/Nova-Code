@@ -1,7 +1,7 @@
 {
   "name": "novacode",
   "private": true,
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "A desktop workspace where several AI agent sessions work in parallel, each in its own git worktree.",
   "license": "Apache-2.0",
   "repository": "github:neuralforgeone/Nova-Code",
