@@ -197,6 +197,8 @@ export function createChat(d: ChatDeps) {
       d.hooks?.onEnvReady?.();
       return;
     }
+    // A status with no run going would stay on screen: nothing after it clears it.
+    if (e.t === "status" && !thread().running) return;
     if (e.t === "status" && holdStatus(e)) return;
     if (e.t !== "status" && e.t !== "text" && e.t !== "usage") flushHeld(e.t === "done");
     setThread(reduce(thread(), e, now()));

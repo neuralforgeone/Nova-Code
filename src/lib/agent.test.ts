@@ -314,6 +314,18 @@ describe("chat store: stops, errors and restarts", () => {
     expect(chat.queue().map((q) => q.text)).toEqual(["then this"]);
   });
 
+  it("a status that comes after the run ended does not stay on screen", async () => {
+    const { f, chat, providers, listen } = makeChat();
+    await listen();
+    await providers.addProvider("anthropic", { key: "k-123456789" });
+    await chat.send("go");
+    f.emit({ t: "status", kind: "reply" }, chat.sid);
+    expect(chat.thread().status?.kind).toBe("reply");
+    f.emit({ t: "done", reason: "end" }, chat.sid);
+    f.emit({ t: "status", kind: "reply" }, chat.sid);
+    expect(chat.thread().status).toBeNull();
+  });
+
   it("starts the session again after the sidecar died while idle", async () => {
     const { f, chat, providers, listen } = makeChat();
     await listen();

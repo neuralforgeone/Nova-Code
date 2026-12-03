@@ -482,9 +482,12 @@ export class SdkEngine implements Engine {
   }
 
   private async pump(q: Query) {
+    this.engineState = null;
     try {
       for await (const m of q as AsyncIterable<SDKMessage>) {
         if (this.offlineStop(m, q)) continue;
+        const st = m as unknown as { type: string; subtype?: string; state?: string };
+        if (st.type === "system" && st.subtype === "session_state_changed" && st.state) this.engineState = st.state;
         for (const e of this.mapper.map(m)) {
           if (e.t === "usage") this.context = e.usage.context;
           if (e.t === "error") {
@@ -495,12 +498,16 @@ export class SdkEngine implements Engine {
           this.emit(e);
         }
         if (this.mapper.sessionId) this.session = this.mapper.sessionId;
+        const bg = this.mapper.background();
+        if (bg.length) this.hadBackground = true;
         if (m.type === "result") {
           // Background subagents still at work: the engine goes on with their results, so the turn does too.
-          const bg = this.mapper.background();
-          if (bg.length && this.turn && !this.turn.ctl.signal.aborted) {
+          // After background work the engine may still owe an answer to a subagent that just finished;
+          // when it reports its state, only idle ends the turn.
+          const owes = this.hadBackground && this.engineState !== null && this.engineState !== "idle";
+          if ((bg.length || owes) && this.turn && !this.turn.ctl.signal.aborted) {
             this.held = true;
-            this.emit({ t: "status", kind: "agent", target: bg.map((a) => a.name).join(", ") });
+            if (bg.length) this.emit({ t: "status", kind: "agent", target: bg.map((a) => a.name).join(", ") });
           } else this.endTurn();
         } else if (this.held && isIdle(m)) this.endTurn();
       }
@@ -517,9 +524,14 @@ export class SdkEngine implements Engine {
 
   /** A result came while background subagents ran; the turn ends with a later result or when the engine goes idle. */
   private held = false;
+  /** This turn started background subagents. */
+  private hadBackground = false;
+  /** The engine's last reported session state ("running", "idle", "requires_action"); null until it reports one. */
+  private engineState: string | null = null;
 
   private endTurn() {
     this.held = false;
+    this.hadBackground = false;
     this.turn?.done();
   }
 
@@ -533,6 +545,7 @@ export class SdkEngine implements Engine {
     if (!this.q) await this.open();
     const ctl = new AbortController();
     this.held = false;
+    this.hadBackground = false;
     const finished = new Promise<void>((done) => (this.turn = { done, ctl }));
     this.emit({ t: "status", kind: "think" });
     this.inbox!.push(text, images);

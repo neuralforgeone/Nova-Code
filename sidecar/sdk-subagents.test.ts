@@ -86,6 +86,30 @@ describe("background subagents (SDK path)", () => {
     await h.close();
   });
 
+  it("waits for the engine to go idle when the last subagent finishes while it is still answering", async () => {
+    const h = engine();
+    const running = { type: "system", subtype: "session_state_changed", state: "running" };
+    const idle = { type: "system", subtype: "session_state_changed", state: "idle" };
+    const two = [
+      running,
+      { type: "assistant", parent_tool_use_id: null, message: { content: [{ type: "tool_use", id: "a1", name: "Agent", input: { description: "first", run_in_background: true } }, { type: "tool_use", id: "a2", name: "Agent", input: { description: "second", run_in_background: true } }] } },
+      { type: "user", parent_tool_use_id: null, message: { content: [{ type: "tool_result", tool_use_id: "a1", content: "launched" }, { type: "tool_result", tool_use_id: "a2", content: "launched" }] } },
+      result,
+    ];
+    const done = (id: string) => ({ type: "system", subtype: "task_notification", task_id: id, tool_use_id: id, status: "completed", output_file: "", summary: "ok" });
+    const reply = (id: string) => [
+      { type: "stream_event", parent_tool_use_id: null, event: { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } } },
+      { type: "stream_event", parent_tool_use_id: null, event: { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: `about ${id}` } } },
+      { type: "stream_event", parent_tool_use_id: null, event: { type: "content_block_stop", index: 0 } },
+    ];
+    await h.push(...two, done("a1"), ...reply("a1"), done("a2"), result);
+    // The engine still has the second subagent's answer to write.
+    expect(h.ended()).toBe(0);
+    await h.push(...reply("a2"), result, idle);
+    expect(h.ended()).toBe(1);
+    await h.close();
+  });
+
   it("ends a turn with no background work at its result", async () => {
     const h = engine();
     await h.push(result);
