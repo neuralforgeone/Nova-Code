@@ -320,6 +320,24 @@ describe("chat store: stops, errors and restarts", () => {
     expect(chat.queue().map((q) => q.text)).toEqual(["then this"]);
   });
 
+  it("shows a run the engine started by itself, and ends it with its done", async () => {
+    const { f, chat, providers, listen } = makeChat();
+    await listen();
+    await providers.addProvider("anthropic", { key: "k-123456789" });
+    await chat.send("go");
+    f.emit({ t: "done", reason: "end" }, chat.sid);
+    expect(chat.thread().running).toBe(false);
+    f.emit({ t: "woke" }, chat.sid);
+    expect(chat.thread().running).toBe(true);
+    f.emit({ t: "status", kind: "reply" }, chat.sid);
+    f.emit({ t: "text", id: "w1", delta: "The build passed." }, chat.sid);
+    expect(chat.thread().status?.kind).toBe("reply");
+    f.emit({ t: "done", reason: "end" }, chat.sid);
+    expect(chat.thread().running).toBe(false);
+    expect(chat.thread().status).toBeNull();
+    expect(chat.thread().items.at(-1)).toMatchObject({ k: "text", text: "The build passed.", open: false });
+  });
+
   it("a status that comes after the run ended does not stay on screen", async () => {
     const { f, chat, providers, listen } = makeChat();
     await listen();

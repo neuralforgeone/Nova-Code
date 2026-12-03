@@ -100,6 +100,12 @@ const isIdle = (m: SDKMessage) => {
   return s.type === "system" && s.subtype === "session_state_changed" && s.state === "idle";
 };
 
+/** The main agent's own model output (not a subagent's, not a system notice). */
+const selfStarted = (m: SDKMessage) => {
+  const s = m as unknown as { type: string; parent_tool_use_id?: string | null };
+  return (s.type === "stream_event" || s.type === "assistant") && !s.parent_tool_use_id;
+};
+
 /** Replaces the SDK engine's product name in messages shown to the user. */
 export const unbrand = (s: string) => s.replace(/Claude Code/g, "the agent engine");
 
@@ -488,6 +494,7 @@ export class SdkEngine implements Engine {
         if (this.offlineStop(m, q)) continue;
         const st = m as unknown as { type: string; subtype?: string; state?: string };
         if (st.type === "system" && st.subtype === "session_state_changed" && st.state) this.engineState = st.state;
+        if (!this.turnOn && !this.turn && selfStarted(m)) this.wake();
         for (const e of this.mapper.map(m)) {
           if (e.t === "usage") this.context = e.usage.context;
           if (e.t === "error") {
@@ -533,6 +540,29 @@ export class SdkEngine implements Engine {
     this.held = false;
     this.hadBackground = false;
     this.turn?.done();
+  }
+
+  /**
+   * The engine answers on its own after the turn ended (a background command or subagent
+   * finished): open a turn for it, so the app shows the run, steer messages reach it and
+   * it ends with a done like any other.
+   */
+  private wake() {
+    const ctl = new AbortController();
+    this.turnOn = true;
+    this.steers = [];
+    this.turnFailed = false;
+    this.offline = false;
+    this.held = false;
+    this.hadBackground = false;
+    this.turn = {
+      ctl,
+      done: () => {
+        this.turn = null;
+        this.finish(ctl.signal.aborted ? "interrupted" : this.turnFailed ? "error" : "end");
+      },
+    };
+    this.emit({ t: "woke" });
   }
 
   private async runTurn(text: string, images: ImageRef[] = []) {

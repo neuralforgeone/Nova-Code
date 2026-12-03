@@ -539,6 +539,11 @@ export function createSessions(d: SessionsDeps) {
       patch(id, { last: "running", note: "", title, updatedAt: Date.now() }, true);
       return;
     }
+    // The engine went on by itself (a background task finished): the session is running again.
+    if (e.t === "woke") {
+      patch(id, { last: "running", note: "", updatedAt: Date.now() }, true);
+      return;
+    }
     // Only a run in progress ends: a late "done" (closing an idle engine) never overwrites a finished state.
     if (e.t === "done" && m.last === "running") {
       const last = e.reason === "end" ? "done" : e.reason === "interrupted" ? "stopped" : "failed";

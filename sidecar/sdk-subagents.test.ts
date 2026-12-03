@@ -15,7 +15,7 @@ const notify = { type: "system", subtype: "task_notification", task_id: "k1", to
 const result = { type: "result", subtype: "success", is_error: false, result: "", modelUsage: {} };
 
 /** An engine fed by a message queue the test pushes to; `ended` counts finished turns. */
-function engine() {
+function engine(o: { idle?: boolean } = {}) {
   const events: AgentEvent[] = [];
   const eng = new SdkEngine({ provider: { id: "a", kind: "anthropic" }, model: "m", window: 1000, effort: "high", approvals: "ask", root: ".", compactAt: 0.85 } as never, (e) => events.push(e));
   const queue: unknown[] = [];
@@ -33,8 +33,8 @@ function engine() {
     { interrupt: async () => {}, stopTask: async (id: string) => void stopped.push(id) },
   );
   let ended = 0;
-  const e = eng as unknown as { turn: unknown; q: unknown; pump(q: unknown): Promise<void> };
-  e.turn = { done: () => void ended++, ctl: new AbortController() };
+  const e = eng as unknown as { turn: unknown; q: unknown; pump(q: unknown): Promise<void>; turnOn: boolean };
+  if (!o.idle) e.turn = { done: () => void ended++, ctl: new AbortController() };
   e.q = q;
   const pumped = e.pump(q);
   const tick = () => new Promise((r) => setTimeout(r, 0));
@@ -106,6 +106,35 @@ describe("background subagents (SDK path)", () => {
     // The engine still has the second subagent's answer to write.
     expect(h.ended()).toBe(0);
     await h.push(...reply("a2"), result, idle);
+    expect(h.ended()).toBe(1);
+    await h.close();
+  });
+
+  it("opens a turn when the engine answers on its own after the turn ended, and ends it with done", async () => {
+    const h = engine({ idle: true });
+    // A background task's notice alone is not a run.
+    await h.push({ type: "system", subtype: "task_notification", task_id: "b1", status: "completed", output_file: "", summary: "build finished" });
+    expect(h.events.filter((e) => e.t === "woke")).toEqual([]);
+    await h.push(
+      { type: "stream_event", parent_tool_use_id: null, event: { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } } },
+      { type: "stream_event", parent_tool_use_id: null, event: { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "The build passed." } } },
+      { type: "stream_event", parent_tool_use_id: null, event: { type: "content_block_stop", index: 0 } },
+    );
+    expect(h.events.filter((e) => e.t === "woke")).toHaveLength(1);
+    expect(h.events).toContainEqual(expect.objectContaining({ t: "text", delta: "The build passed." }));
+    await h.push(result);
+    expect(h.events.at(-1)).toEqual({ t: "done", reason: "end" });
+    // The next self-started answer opens a new turn.
+    await h.push({ type: "assistant", parent_tool_use_id: null, message: { content: [{ type: "text", text: "Also done." }] } }, result);
+    expect(h.events.filter((e) => e.t === "woke")).toHaveLength(2);
+    expect(h.events.filter((e) => e.t === "done")).toHaveLength(2);
+    await h.close();
+  });
+
+  it("does not open a second turn while one is going", async () => {
+    const h = engine();
+    await h.push({ type: "stream_event", parent_tool_use_id: null, event: { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } } }, result);
+    expect(h.events.filter((e) => e.t === "woke")).toEqual([]);
     expect(h.ended()).toBe(1);
     await h.close();
   });

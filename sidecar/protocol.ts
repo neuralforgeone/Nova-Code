@@ -87,6 +87,8 @@ export type AgentEvent =
   | { t: "text"; id: string; delta: string }
   /** The text block ended. `narration` marks a short line between steps. */
   | { t: "text_end"; id: string; narration: boolean }
+  /** The engine started working on its own (a background task finished after the turn ended): a run begins with no message. */
+  | { t: "woke" }
   /** A steer message reached the running agent, at this point of the turn. */
   | { t: "steered"; id: string; text: string }
   | { t: "thinking"; id: string; ms: number; summary: string }

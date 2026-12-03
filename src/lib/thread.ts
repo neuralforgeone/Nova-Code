@@ -114,6 +114,8 @@ export function reduce(s: ThreadState, e: AgentEvent, now: number): ThreadState 
         // becomes prose once, here. A reply never goes back to narration.
         items: replace(s.items, e.id, (i) => (i.k === "text" ? (i.text.trim() ? { ...i, narration: i.narration && e.narration, open: false, ...(i.narration && !e.narration ? { settled: true } : {}) } : null) : i)),
       };
+    case "woke":
+      return s.running ? s : { ...s, running: true, status: { kind: "think", target: "", since: now }, tokens: 0 };
     case "steered":
       if (s.items.some((i) => i.id === e.id)) return s;
       return { ...s, items: [...s.items, { k: "user", id: e.id, text: e.text, atts: [], steered: true }] };
