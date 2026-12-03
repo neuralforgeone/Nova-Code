@@ -19,6 +19,7 @@ import { Icon } from "./Icon";
 import { fill } from "./chat/Thread";
 import { titleText } from "../lib/sessions";
 import { t } from "../lib/i18n";
+import { layer } from "../lib/layers";
 import { displayCombo } from "../lib/keybindings";
 
 export function Chat(props: { app: AppState }): JSX.Element {
@@ -364,7 +365,7 @@ function EnvBar(props: { app: AppState; meta: SessionMeta }): JSX.Element {
         <span class="k envbr">{local() ? (m().envType === "ssh" ? t("runs on the SSH host") : t("works on your current branch")) : t("branch named from your first message")}</span>
       </div>
       <Show when={menu() === "env"}>
-        <div class="pop menu envpop" ref={(el) => requestAnimationFrame(() => place(el, envBtn))} role="menu" aria-label={t("environment")}>
+        <div class="pop menu envpop" ref={(el) => (layer(), requestAnimationFrame(() => place(el, envBtn)))} role="menu" aria-label={t("environment")}>
           <div class="h">{t("run this session in")}</div>
           <For each={app.settings().environments}>
             {(e) => (
@@ -398,7 +399,7 @@ function EnvBar(props: { app: AppState; meta: SessionMeta }): JSX.Element {
         </div>
       </Show>
       <Show when={menu() === "base"}>
-        <div class="pop menu envpop" ref={(el) => requestAnimationFrame(() => place(el, baseBtn))} role="menu" aria-label={t("base branch")}>
+        <div class="pop menu envpop" ref={(el) => (layer(), requestAnimationFrame(() => place(el, baseBtn)))} role="menu" aria-label={t("base branch")}>
           <div class="h">{t("start from")}</div>
           <For each={branches()?.branches ?? []} fallback={<div class="h">{t("No branches found.")}</div>}>
             {(b) => (

@@ -3,6 +3,7 @@
 
 import { For, Show, onCleanup, onMount, type JSX } from "solid-js";
 import { t } from "../lib/i18n";
+import { layer } from "../lib/layers";
 import { closeTextMenu, runTextAction, textMenu, type TextAction } from "../lib/textmenu";
 
 const ITEMS: { a: TextAction; label: string; keys: string }[] = [
@@ -54,7 +55,7 @@ export function TextMenu(): JSX.Element {
         const left = () => Math.max(8, Math.min(m().x, window.innerWidth - W - 8));
         const top = () => Math.max(8, m().y + H > window.innerHeight - 8 ? m().y - H : m().y);
         return (
-          <div class="pop menu textmenu" ref={el} role="menu" aria-label={t("text actions")} style={{ left: `${left()}px`, top: `${top()}px`, width: `${W}px` }}>
+          <div class="pop menu textmenu" ref={(x) => ((el = x), layer())} role="menu" aria-label={t("text actions")} style={{ left: `${left()}px`, top: `${top()}px`, width: `${W}px` }}>
             <For each={m().kind === "terminal" ? ITEMS.filter((i) => i.a !== "cut") : ITEMS}>
               {(i) => (
                 <button class="it2" role="menuitem" disabled={!enabled(i.a)} onMouseDown={(e) => e.preventDefault()} onClick={() => void runTextAction(m(), i.a)}>

@@ -8,6 +8,7 @@ import { changesText, runState, titleText } from "../lib/sessions";
 import type { SessionMeta } from "../lib/sessions";
 import type { AppState } from "../state";
 import { t } from "../lib/i18n";
+import { layer } from "../lib/layers";
 import { placeMenu, type MenuAnchor } from "../lib/menupos";
 
 type Group = "pinned" | "today" | "earlier" | "archived";
@@ -264,7 +265,7 @@ export function SessionList(props: { app: AppState }): JSX.Element {
           };
           return (
             <Portal>
-              <div class="pop menu rowpop" ref={(el) => (popEl = el)} style={{ left: "0px", top: "0px", visibility: "hidden" }} role="menu" aria-label={t("session actions")}>
+              <div class="pop menu rowpop" ref={(el) => ((popEl = el), layer())} style={{ left: "0px", top: "0px", visibility: "hidden" }} role="menu" aria-label={t("session actions")}>
                 <Show
                   when={menuMode() === "tag"}
                   fallback={

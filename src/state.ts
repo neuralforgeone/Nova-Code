@@ -36,6 +36,7 @@ import { createBrowser } from "./lib/browser";
 import { browserApi } from "./lib/browserapi";
 import type { BrowserSettings } from "./lib/browsercfg";
 import { dialogState } from "./lib/dialog";
+import { layerOpen } from "./lib/layers";
 import { createDrafts, shipApi } from "./lib/shipapi";
 import type { GitSettings } from "./lib/gitcfg";
 import { SLASH } from "./lib/slash";
@@ -405,9 +406,9 @@ export function createAppState(store: SettingsStore) {
       actions.show("bottom", true);
     },
     toast,
-    covered: () => settingsOpen() || paletteOpen() || dashOpen() || !!dialogState.current() || !!chatMenu(),
+    covered: () => settingsOpen() || paletteOpen() || dashOpen() || !!dialogState.current() || !!chatMenu() || layerOpen(),
   });
-  createEffect(on(() => [settingsOpen(), paletteOpen(), dashOpen(), dialogState.current(), chatMenu()], () => void browser.sync(), { defer: true }));
+  createEffect(on(() => [settingsOpen(), paletteOpen(), dashOpen(), dialogState.current(), chatMenu(), layerOpen()], () => void browser.sync(), { defer: true }));
   createEffect(on(() => sessions.currentId(), () => void ship.refresh()));
   // Preferences take effect at once: language, motion, density, editor.
   createEffect(() => {

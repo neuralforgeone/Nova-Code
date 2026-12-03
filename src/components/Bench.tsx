@@ -4,6 +4,7 @@
 
 import { For, Match, Show, Switch, createEffect, createSignal, on, onCleanup, onMount, type JSX } from "solid-js";
 import { t } from "../lib/i18n";
+import { layer } from "../lib/layers";
 import { stepMeta } from "../lib/stepmeta";
 import { displayCombo } from "../lib/keybindings";
 import { LIMITS, bottomMax } from "../lib/layout";
@@ -101,7 +102,7 @@ function TerminalTabs(props: { app: AppState }): JSX.Element {
         <Icon name="chev" size={12} />
       </button>
       <Show when={menu()}>
-        <div class="pop menu shellpop" role="menu" style={pos()}>
+        <div class="pop menu shellpop" ref={(el) => layer(el)} role="menu" style={pos()}>
           <div class="h">{t("new terminal")}</div>
           <For each={terms.shells()} fallback={<div class="h">{t("no shells found")}</div>}>
             {(s) => (

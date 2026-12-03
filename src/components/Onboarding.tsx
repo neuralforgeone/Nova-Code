@@ -6,6 +6,7 @@ import { For, Show, createEffect, createSignal, onMount, type JSX } from "solid-
 import { APPROVALS, type Approvals } from "../../sidecar/protocol.ts";
 import { noModelsText } from "../lib/agentcfg";
 import { LANGS, t, type Lang } from "../lib/i18n";
+import { layer } from "../lib/layers";
 import { errText } from "../lib/errtext";
 import { ACCENTS, LOOKS } from "../lib/theme";
 import { toast } from "../lib/toast";
@@ -106,7 +107,7 @@ export function Onboarding(props: { app: AppState; onDone: () => void }): JSX.El
   };
 
   return (
-    <div class="onb" role="dialog" aria-modal="true" aria-labelledby="onbh" onKeyDown={(e) => {
+    <div class="onb" ref={(el) => layer(el)} role="dialog" aria-modal="true" aria-labelledby="onbh" onKeyDown={(e) => {
         if (e.key === "Escape") return finish();
         // Keep keyboard focus inside the dialog.
         if (e.key !== "Tab") return;

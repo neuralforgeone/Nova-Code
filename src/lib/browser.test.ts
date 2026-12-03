@@ -6,7 +6,8 @@ import { addressOf, DEFAULT_BROWSER, isLocalOrigin, sanitizeBrowser, siteVerdict
 
 const SNAP = { url: "http://127.0.0.1:4317/login", title: "Sign in", lines: ['textbox "Email" [ref=e1]', 'textbox "Password" [ref=e2] (password)', 'button "Sign in" [ref=e3]'] };
 
-function harness(o: { url?: string; testExternal?: string | null; dev?: boolean } = {}) {
+function harness(o: { url?: string; testExternal?: string | null; dev?: boolean; covered?: () => boolean } = {}) {
+  const places: boolean[] = [];
   let settings: BrowserSettings = { ...DEFAULT_BROWSER, sites: {} };
   const cdp: { method: string; params: Record<string, unknown> }[] = [];
   const answers: { sid: string; id: string; a: BrowserAnswer }[] = [];
@@ -17,7 +18,7 @@ function harness(o: { url?: string; testExternal?: string | null; dev?: boolean 
   let devCb: ((e: Record<string, unknown>) => void) | null = null;
   const api: BrowserApi = {
     open: async (url) => void (page = url),
-    place: async () => {},
+    place: async (_b, visible) => void places.push(visible),
     close: async () => {},
     cdp: async (method, params) => {
       cdp.push({ method, params });
@@ -57,7 +58,7 @@ function harness(o: { url?: string; testExternal?: string | null; dev?: boolean 
       showTab: () => {},
       showDevLogs: () => {},
       toast: () => {},
-      covered: () => false,
+      covered: o.covered ?? (() => false),
       sleep: () => new Promise((r) => setTimeout(r, 0)),
     }),
   );
@@ -68,7 +69,7 @@ function harness(o: { url?: string; testExternal?: string | null; dev?: boolean 
     await b.handle({ sid: "s1", t: "browser_call", id, op, args } as Envelope<Extract<AgentEvent, { t: "browser_call" }>>);
     return answers.find((x) => x.id === id)!.a;
   };
-  return { b, call, cdp, answers, injected, extras, settings: () => settings, setPassword: (v: boolean) => (passwordField = v), devCb: () => devCb, setPage: (u: string) => (page = u) };
+  return { b, places, call, cdp, answers, injected, extras, settings: () => settings, setPassword: (v: boolean) => (passwordField = v), devCb: () => devCb, setPage: (u: string) => (page = u) };
 }
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
@@ -95,6 +96,34 @@ describe("site rules", () => {
     expect(addressOf("localhost:4317/login")).toBe("http://localhost:4317/login");
     expect(addressOf("example.com")).toBe("https://example.com");
     expect(addressOf("javascript:alert(1)")).toBeNull();
+  });
+});
+
+describe("placing the page over the tab", () => {
+  it("moves the native webview only when the tab really moved", async () => {
+    const h = harness();
+    expect((await h.call("browser_navigate", { url: "http://127.0.0.1:4317/login" })).ok).toBe(true);
+    await tick();
+    const before = h.places.length;
+    // The tab is measured every 500 ms; the same bounds must not reach the core.
+    h.b.setHost({ x: 300, y: 80, w: 900, h: 600 });
+    h.b.setHost({ x: 300, y: 80, w: 900, h: 600 });
+    await tick();
+    expect(h.places.length).toBe(before);
+    h.b.setHost({ x: 320, y: 80, w: 880, h: 600 });
+    await tick();
+    expect(h.places.length).toBe(before + 1);
+  });
+
+  it("hides the page while an app layer covers it", async () => {
+    const { layer, layerOpen } = await import("./layers");
+    const h = harness({ covered: layerOpen });
+    expect((await h.call("browser_navigate", { url: "http://127.0.0.1:4317/login" })).ok).toBe(true);
+    expect(h.b.visible()).toBe(true);
+    const dispose = createRoot((d) => (layer(), d));
+    expect(h.b.visible()).toBe(false);
+    dispose();
+    expect(h.b.visible()).toBe(true);
   });
 });
 

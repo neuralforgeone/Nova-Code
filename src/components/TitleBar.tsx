@@ -6,6 +6,7 @@ import { displayCombo } from "../lib/keybindings";
 import { folderName } from "../lib/paths";
 import { windowControls } from "../lib/platform";
 import { t } from "../lib/i18n";
+import { layer } from "../lib/layers";
 import type { AppState } from "../state";
 import { resizeEdge } from "../lib/layout";
 import { folderName as basename } from "../lib/paths";
@@ -94,7 +95,7 @@ export function TitleBar(props: { app: AppState }): JSX.Element {
           <span aria-hidden="true">▾</span>
         </button>
         <Show when={projOpen()}>
-          <div class="pop menu projpop" role="menu" aria-label={t("projects")} style={projPos()}>
+          <div class="pop menu projpop" ref={(el) => layer(el)} role="menu" aria-label={t("projects")} style={projPos()}>
             <Show when={app.settings().recentProjects.length}>
               <div class="h">{t("recent")}</div>
               <For each={app.settings().recentProjects}>

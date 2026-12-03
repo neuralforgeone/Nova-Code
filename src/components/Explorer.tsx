@@ -4,6 +4,7 @@
 
 import { For, Show, createMemo, createSignal, onCleanup, type JSX } from "solid-js";
 import { t } from "../lib/i18n";
+import { layer } from "../lib/layers";
 import { errText } from "../lib/errtext";
 import type { Entry } from "../lib/ipc";
 import { dirname, join } from "../lib/paths";
@@ -304,7 +305,7 @@ export function Explorer(props: { app: AppState }): JSX.Element {
       </div>
       <Show when={menu()}>
         {(m) => (
-          <div class="pop menu ctxmenu" role="menu" style={{ left: `${m().x}px`, top: `${m().y}px` }}>
+          <div class="pop menu ctxmenu" ref={(el) => layer(el)} role="menu" style={{ left: `${m().x}px`, top: `${m().y}px` }}>
             <button class="it2" role="menuitem" onClick={menuAct(() => void startNew(false, m().entry ? (m().entry!.dir ? m().entry!.path : dirname(m().entry!.path)) : ""))}>
               {t("New file")}
             </button>

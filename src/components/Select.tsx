@@ -8,6 +8,7 @@ import { Icon } from "./Icon";
 import { placeMenu } from "../lib/menupos";
 import { edgeIndex, stepIndex, typeAhead } from "../lib/selectnav";
 import { locale } from "../lib/i18n";
+import { layer } from "../lib/layers";
 
 export interface SelectOption {
   value: string;
@@ -180,7 +181,7 @@ export function Select(props: {
             (the dialog has no transform, so fixed placement is unchanged). */}
         <Portal mount={trigger?.closest("[role=dialog], [role=alertdialog]") ?? document.body}>
           <div
-            ref={list}
+            ref={(x) => ((list = x), layer())}
             id={`${id}-list`}
             class="pop menu selpop"
             role="listbox"

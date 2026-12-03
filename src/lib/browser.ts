@@ -633,6 +633,9 @@ export function createBrowser(d: BrowserDeps) {
     setAddress,
     host,
     setHost: (b: Bounds | null) => {
+      // The tab is measured every 500 ms: only a real move reaches the native webview.
+      const h = host();
+      if (b === h || (b && h && b.x === h.x && b.y === h.y && b.w === h.w && b.h === h.h)) return;
       setHost(b);
       void sync();
     },
