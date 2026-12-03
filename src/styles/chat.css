@@ -3,6 +3,9 @@
 
 .chatcol{display:flex;flex-direction:column;flex:1;min-height:0}
 .thread{scroll-behavior:auto;user-select:text}
+/* Addition: the composer growing or shrinking as you type must not lay out the
+   whole thread again. Its size comes from the column (flex:1), never its content. */
+.thread{contain:strict}
 
 .convo code,.tdet code,.approve code{font-family:var(--ui);font-size:.92em;background:var(--s3);padding:1px 5px;border-radius:4px;color:var(--fg)}
 .convo code.path{cursor:pointer}
