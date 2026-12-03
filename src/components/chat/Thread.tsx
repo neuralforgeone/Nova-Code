@@ -262,7 +262,12 @@ export function Thread(props: {
               )}
             </Match>
             <Match when={is(item(), "text") && P(item().id).trace ? is(item(), "text") : false}>
-              {(t) => <div class="ti tsay" classList={{ tend: P(t().id).end, live: t().open }} innerHTML={renderMarkdown(t().text).replace(/^<p>|<\/p>$/g, "")} />}
+              {(t) => (
+                // One box for the text: the line is a flex row (dot, text), and loose text and code would each be an item.
+                <div class="ti tsay" classList={{ tend: P(t().id).end, live: t().open }}>
+                  <div class="tsx" innerHTML={renderMarkdown(t().text).replace(/^<p>|<\/p>$/g, "")} />
+                </div>
+              )}
             </Match>
             <Match when={is(item(), "user")}>
               {(u) => (
