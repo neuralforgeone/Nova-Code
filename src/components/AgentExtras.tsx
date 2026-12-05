@@ -1,6 +1,6 @@
 // Settings › Agent, below approvals, effort and auto-compact: project and
-// global instructions, the always / never allowed command lists and the
-// turn limit for session goals.
+// global instructions, the always / never allowed command lists, files outside
+// the project in full auto, and the turn limit for session goals.
 
 import { For, Show, createEffect, createSignal, onCleanup, type JSX } from "solid-js";
 import { cleanList } from "../../sidecar/cmdlist.ts";
@@ -115,6 +115,13 @@ export function AgentExtras(props: { app: AppState }): JSX.Element {
         items={agent().commands.deny}
         onChange={(deny) => set({ commands: { ...agent().commands, deny } })}
       />
+      <div class="sr2">
+        <div>
+          <div class="l">{t("Files outside the project in full auto")}</div>
+          <div class="d">{t("In full auto, the agent can read and change files anywhere on this computer, not only in the project folder. Claude models only; other providers keep to the project folder. Role limits and never allowed commands still apply.")}</div>
+        </div>
+        <button class="tg" role="switch" aria-checked={agent().outsideFolder} aria-label={t("files outside the project in full auto")} onClick={() => set({ outsideFolder: !agent().outsideFolder })} />
+      </div>
       <div class="sr2">
         <div>
           <div class="l">{t("Turn limit for session goals")}</div>

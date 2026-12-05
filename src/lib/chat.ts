@@ -298,8 +298,8 @@ export function createChat(d: ChatDeps) {
     if (!cur || !root) return false;
     const extras = (await d.hooks?.startExtras?.()) ?? {};
     // A changed role, skill, MCP server or hook starts the engine again (the thread carries over).
-    // So do changed instructions and command lists (Settings › Agent).
-    const power = JSON.stringify([extras.role ?? null, extras.skills ?? [], extras.mcp ?? [], extras.hooks ?? [], !!extras.browser, extras.instructions ?? null, extras.commands ?? null]);
+    // So do changed instructions, command lists and the outside-folder switch (Settings › Agent).
+    const power = JSON.stringify([extras.role ?? null, extras.skills ?? [], extras.mcp ?? [], extras.hooks ?? [], !!extras.browser, extras.instructions ?? null, extras.commands ?? null, !!extras.outside]);
     const key = `${startKey(cur.provider, cur.model)}|${root}|${power}`;
     if (started === key) {
       // A window detected again on "refresh models" reaches the running engine (the ring and auto-compact use it).

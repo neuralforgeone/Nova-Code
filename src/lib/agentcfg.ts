@@ -51,6 +51,8 @@ export interface AgentSettings {
   commands: { allow: string[]; deny: string[] };
   /** Settings › Agent: the turn limit new session goals start with. */
   goalLimit: number;
+  /** Settings › Agent: in full auto, file tools may reach files outside the project folder (Claude models). */
+  outsideFolder: boolean;
 }
 
 /** load NOVA.md, AGENTS.md and CLAUDE.md · ask once per project · ignore */
@@ -140,6 +142,7 @@ export const DEFAULT_AGENT: Readonly<AgentSettings> = Object.freeze({
   instructions: { ...DEFAULT_INSTRUCTIONS, trust: {} },
   commands: { allow: [], deny: [...DEFAULT_COMMANDS.deny] },
   goalLimit: GOAL_TURNS.default,
+  outsideFolder: false,
 });
 
 export interface CatalogEntry {
@@ -240,6 +243,7 @@ export function sanitizeAgent(raw: unknown): AgentSettings {
     instructions: sanitizeInstructions(r.instructions),
     commands: sanitizeCommands(r.commands),
     goalLimit: typeof r.goalLimit === "number" && Number.isFinite(r.goalLimit) ? Math.min(GOAL_TURNS.max, Math.max(GOAL_TURNS.min, Math.round(r.goalLimit))) : GOAL_TURNS.default,
+    outsideFolder: r.outsideFolder === true,
   };
 }
 

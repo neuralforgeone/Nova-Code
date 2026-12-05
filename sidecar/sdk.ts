@@ -186,12 +186,22 @@ export class SdkEngine implements Engine {
       window: o.window,
       readNow: (rel) => {
         try {
-          return readFileSync(path.join(o.root, rel), "utf8").replace(/^﻿/, "").replace(/\r\n/g, "\n");
+          // An absolute path is a file outside the project (full auto with Settings › Agent allowing it).
+          return readFileSync(path.resolve(o.root, rel), "utf8").replace(/^﻿/, "").replace(/\r\n/g, "\n");
         } catch {
           return "";
         }
       },
     });
+  }
+
+  /**
+   * The project-folder guard for file tools. Settings › Agent can let full auto reach files
+   * outside the project; role limits and the never-allowed commands still apply.
+   */
+  private folderGuard(tool: string, input: Record<string, unknown>): string | null {
+    if (this.o.outside && this.policy.mode === "full auto") return null;
+    return guardPath(this.o.root, tool, input);
   }
 
   /** Tool calls NovaCode already approved in the PreToolUse hook. */
@@ -204,7 +214,7 @@ export class SdkEngine implements Engine {
    * "ask" and "auto edits" never let the SDK decide a command by itself.
    */
   async approveCall(tool: string, input: Record<string, unknown>, signal: AbortSignal): Promise<{ ok: boolean; reason?: string; stopped?: boolean }> {
-    const bad = guardPath(this.o.root, tool, input);
+    const bad = this.folderGuard(tool, input);
     if (bad) return { ok: false, reason: bad };
     const cls = classOf(tool);
     const why = this.limit(tool, input);
@@ -314,7 +324,7 @@ export class SdkEngine implements Engine {
   /** The SDK's prompt callback: questions, and anything the hook left to it. */
   private canUseTool: CanUseTool = async (tool, input, opts) => {
     const signal = this.turn?.ctl.signal ?? opts.signal;
-    const bad = guardPath(this.o.root, tool, input);
+    const bad = this.folderGuard(tool, input);
     if (bad) return { behavior: "deny", message: bad };
     if (classOf(tool) === "question") return this.askQuestions(input, signal);
     if (this.cleared.delete(opts.toolUseID)) return { behavior: "allow", updatedInput: input };
@@ -348,7 +358,7 @@ export class SdkEngine implements Engine {
     if (input.hook_event_name !== "PreToolUse") return {};
     const ti = (input.tool_input ?? {}) as Record<string, unknown>;
     const deny = (reason: string) => ({ hookSpecificOutput: { hookEventName: "PreToolUse" as const, permissionDecision: "deny" as const, permissionDecisionReason: reason } });
-    const bad = guardPath(this.o.root, input.tool_name, ti);
+    const bad = this.folderGuard(input.tool_name, ti);
     if (bad) return deny(bad);
     const cls = classOf(input.tool_name);
     // Role limits first, for every tool: no approval mode or "always" answer gets past them.

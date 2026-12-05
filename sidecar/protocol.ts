@@ -219,7 +219,7 @@ export interface StartOptions {
   window: number;
   effort: Effort;
   approvals: Approvals;
-  /** Absolute project folder. File tools never leave it. */
+  /** Absolute project folder. File tools never leave it, except in full auto with `outside`. */
   root: string;
   /** Auto-compact when the context passes this share (0.5 to 0.98). */
   compactAt: number;
@@ -252,6 +252,8 @@ export interface StartOptions {
   instructions?: Instructions;
   /** Settings › Agent: always and never allowed commands. */
   commands?: { allow: string[]; deny: string[] };
+  /** Settings › Agent: in full auto, file tools may leave `root` (the Claude engine only). */
+  outside?: boolean;
 }
 
 export interface Instructions {

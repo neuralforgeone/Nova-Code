@@ -512,6 +512,7 @@ export function createSessions(d: SessionsDeps) {
           memory: memoryFor(d.agent().memory, m.project, m.noMemory),
           allow: d.agent().projectAllow[m.project] ?? { edits: false, commands: [] },
           browser: d.browserEnabled?.() ?? false,
+          outside: d.agent().outsideFolder,
           ...(pw ?? {}),
         };
       },

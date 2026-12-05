@@ -19,10 +19,10 @@ const pre = (tool: string, input: Record<string, unknown>, id = "tu1"): Pre => (
 });
 type HookOut = { hookSpecificOutput?: { permissionDecision?: string; permissionDecisionReason?: string } };
 
-function make(approvals: "ask" | "auto edits" | "full auto") {
+function make(approvals: "ask" | "auto edits" | "full auto", extra: Record<string, unknown> = {}) {
   const events: AgentEvent[] = [];
   const e = new SdkEngine(
-    { provider: { id: "anthropic", kind: "anthropic", key: "k" }, model: "claude-opus-5-5", window: 1_000_000, effort: "high", approvals, root: process.cwd(), compactAt: 0.85 },
+    { provider: { id: "anthropic", kind: "anthropic", key: "k" }, model: "claude-opus-5-5", window: 1_000_000, effort: "high", approvals, root: process.cwd(), compactAt: 0.85, ...extra },
     (x) => events.push(x),
   );
   const call = (input: Pre) => e.preToolUse(input as never, input.tool_use_id, { signal: new AbortController().signal }) as Promise<HookOut>;
@@ -71,6 +71,20 @@ describe("SDK approvals go through NovaCode, never the SDK alone", () => {
     expect(await call(pre("Read", { file_path: "README.md" }))).toEqual({});
     expect(decision(await call(pre("Write", { file_path: "../escape.txt", content: "x" })))).toBe("deny");
     expect(events.some((x) => x.t === "approval")).toBe(false);
+  });
+
+  it("Settings › Agent lets full auto reach files outside the project, and nothing else", async () => {
+    const out = { file_path: "../escape.txt", content: "x" };
+    const on = make("full auto", { outside: true });
+    expect(decision(await on.call(pre("Write", out)))).toBe("allow");
+    expect(decision(await on.call(pre("Read", { file_path: "../escape.txt" }, "tu2")))).toBeUndefined();
+    expect(await on.e["canUseTool"]("Read", { file_path: "../escape.txt" }, { signal: new AbortController().signal, toolUseID: "tu3" } as never)).toMatchObject({ behavior: "allow" });
+    // Switching away from full auto puts the folder guard back.
+    on.e.set({ approvals: "auto edits" });
+    expect(decision(await on.call(pre("Write", out, "tu4")))).toBe("deny");
+    // A role without edits still refuses, outside or not.
+    const plan = make("full auto", { outside: true, role: { id: "plan", name: "Plan", prompt: "", tools: { read: true, edit: false, shell: false, browser: false, mcp: "none" }, subagents: false, comments: false } });
+    expect(decision(await plan.call(pre("Write", out)))).toBe("deny");
   });
 });
 

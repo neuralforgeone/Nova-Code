@@ -156,6 +156,10 @@ describe("agent settings", () => {
       compactAt: 2,
     });
     expect(JSON.stringify(a)).not.toContain("secret");
+    // Files outside the project stay off unless the setting is exactly true.
+    expect(a.outsideFolder).toBe(false);
+    expect(sanitizeAgent({ outsideFolder: "yes" }).outsideFolder).toBe(false);
+    expect(sanitizeAgent({ outsideFolder: true }).outsideFolder).toBe(true);
     expect(a.providers).toHaveLength(1);
     expect(a.providers[0].models[0]).toEqual({ id: "claude-opus-5-5", name: "Opus 5.5", window: undefined, on: true });
     expect(a.effort).toBe("max");
