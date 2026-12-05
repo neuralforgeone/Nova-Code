@@ -209,6 +209,7 @@ export class NativeEngine implements Engine {
     this.emit = emit;
     this.policy = new Policy(o.approvals, o.allow, o.role, o.commands);
     this.history = o.history?.length ? [...o.history] : [{ role: "system", content: systemFor(o) }];
+    this.startDue = !o.history?.length;
     // A resumed history gets a fresh system message: the memory index (and the
     // switches) are this start's, never the ones saved with an older run.
     if (this.history[0]?.role === "system") this.history[0] = { role: "system", content: systemFor(o) };
@@ -241,8 +242,8 @@ export class NativeEngine implements Engine {
   private hub = new McpHub();
   private powerReady = false;
 
-  /** First turn only: connects the MCP servers and runs the session-start hooks. */
-  private async initPower(signal: AbortSignal) {
+  /** First turn only: connects the MCP servers. */
+  private async initPower() {
     if (this.powerReady) return;
     this.powerReady = true;
     const servers = (this.o.mcp ?? []).filter((s) => this.policy.roleAllowsServer(s.id));
@@ -257,10 +258,14 @@ export class NativeEngine implements Engine {
         this.policy.addMcpTool(full, t.server, spec?.tools[t.tool.name] ?? { on: true, approval: "ask" });
       }
     }
-    this.startContext = (await runHooks(this.o.hooks, "session_start", {}, this.hookCtx(signal))).context ?? "";
   }
 
-  /** What session-start hooks printed, sent with the first message. */
+  /**
+   * Session-start hooks are due: a new conversation, or one a compaction summarized (the
+   * summary may leave out what they printed). A resumed history already has it.
+   */
+  private startDue: boolean;
+  /** What session-start hooks printed, sent with the next message. */
   private startContext = "";
 
   private hookCtx(signal?: AbortSignal) {
@@ -387,6 +392,7 @@ export class NativeEngine implements Engine {
   }
   clear() {
     this.history = [{ role: "system", content: systemFor(this.o) }];
+    this.startDue = true;
     this.policy.reset();
     this.lastContext = 0;
     this.checkpoint();
@@ -429,7 +435,11 @@ export class NativeEngine implements Engine {
     let promptContext = "";
     {
       const ctl = (this.ctl = new AbortController());
-      await this.initPower(ctl.signal).catch((e) => this.emit({ t: "log", level: "warn", message: `setup failed: ${e}` }));
+      await this.initPower().catch((e) => this.emit({ t: "log", level: "warn", message: `setup failed: ${e}` }));
+      if (this.startDue) {
+        this.startDue = false;
+        this.startContext = (await runHooks(this.o.hooks, "session_start", {}, this.hookCtx(ctl.signal))).context ?? "";
+      }
       const h = await runHooks(this.o.hooks, "prompt_submit", { prompt: text }, this.hookCtx(ctl.signal));
       promptContext = h.context ?? "";
       this.ctl = null;
@@ -910,6 +920,7 @@ export class NativeEngine implements Engine {
       { role: "assistant", content: "Understood. I will continue from this summary." },
     ];
     this.lastContext = estTokens(JSON.stringify(this.history));
+    this.startDue = true;
     this.emit({ t: "compacted", before, after: this.lastContext, auto });
     this.usage(0);
     this.checkpoint();

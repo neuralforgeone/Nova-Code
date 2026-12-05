@@ -180,6 +180,7 @@ export class SdkEngine implements Engine {
     this.policy = new Policy(o.approvals, o.allow, o.role, o.commands);
     const r = o.resume as { sdk?: string } | undefined;
     this.session = r?.sdk ?? null;
+    this.startDue = !this.session;
     if (!this.session && o.carry) this.carry = o.carry;
     this.mapper = new SdkMapper({
       root: o.root,
@@ -507,6 +508,7 @@ export class SdkEngine implements Engine {
         if (!this.turnOn && !this.turn && selfStarted(m)) this.wake();
         for (const e of this.mapper.map(m)) {
           if (e.t === "usage") this.context = e.usage.context;
+          if (e.t === "compacted") this.startDue = true;
           if (e.t === "error") {
             // A stopped turn ends in a non-success result; that is not an error.
             if (this.turn?.ctl.signal.aborted || this.offline) continue;
@@ -606,9 +608,12 @@ export class SdkEngine implements Engine {
     return out;
   }
 
-  /** Session-start hooks ran (once per engine). */
-  private started = false;
-  /** What they printed, sent with the first message. */
+  /**
+   * Session-start hooks are due: a new conversation, or one a compaction summarized (the
+   * summary may leave out what they printed). A resumed conversation already has it.
+   */
+  private startDue = true;
+  /** What they printed, sent with the next message. */
   private startContext = "";
 
   async send(text: string, atts: Attachment[]) {
@@ -618,8 +623,8 @@ export class SdkEngine implements Engine {
     this.turnFailed = false;
     this.offline = false;
     // Same order as NovaCode's own loop: session start once, then prompt submit.
-    if (!this.started) {
-      this.started = true;
+    if (this.startDue) {
+      this.startDue = false;
       this.startContext = (await runHooks(this.o.hooks, "session_start", {}, this.hookCtx())).context ?? "";
     }
     const pre = await runHooks(this.o.hooks, "prompt_submit", { prompt: text }, this.hookCtx());
@@ -716,6 +721,7 @@ export class SdkEngine implements Engine {
   clear() {
     this.close();
     this.session = null;
+    this.startDue = true;
     this.policy.reset();
     this.emit({ t: "checkpoint", state: { sdk: null } });
   }

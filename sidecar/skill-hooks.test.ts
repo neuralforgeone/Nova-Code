@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { CONTEXT_CAP, hookContext, runHooks, withHookContext } from "./hooks.ts";
-import { NativeEngine } from "./native.ts";
+import { NativeEngine, type ChatModel } from "./native.ts";
 import type { AgentEvent, HookSpec, SkillRef } from "./protocol.ts";
 import { ScriptedModel } from "./scripted.ts";
 import { SdkEngine } from "./sdk.ts";
@@ -183,6 +183,64 @@ describe("hook context", () => {
     expect(sent[0]).toMatch(/PROMPT-CTX\n<\/hook-context>\n\nfirst$/);
     expect(sent[1]).not.toContain("START-CTX");
     expect(sent[1]).toMatch(/PROMPT-CTX\n<\/hook-context>\n\nsecond$/);
+    eng.close();
+  }, 60_000);
+
+  it("a resumed SDK conversation skips session-start hooks until it is compacted", async () => {
+    const events: AgentEvent[] = [];
+    const eng = new SdkEngine({ provider: { id: "a", kind: "anthropic" }, model: "m", window: 1000, effort: "high", approvals: "ask", root: tmp("nova-hooksdk-"), compactAt: 0.85, hooks: hooks(), resume: { sdk: "earlier-session" } }, (e) => events.push(e));
+    const sent: string[] = [];
+    const stub = eng as unknown as { runTurn(t: string): Promise<boolean>; refreshUsage(): Promise<void>; pump(q: unknown): Promise<void> };
+    stub.runTurn = async (t: string) => {
+      sent.push(t);
+      return false;
+    };
+    stub.refreshUsage = async () => {};
+    await eng.send("first", []);
+    // Its history already holds what they printed the first time.
+    expect(sent[0]).not.toContain("START-CTX");
+    expect(sent[0]).toMatch(/PROMPT-CTX\n<\/hook-context>\n\nfirst$/);
+    // A compaction summary may leave it out: the next message brings it back.
+    await stub.pump(
+      (async function* () {
+        yield { type: "system", subtype: "compact_boundary", compact_metadata: { trigger: "manual", pre_tokens: 900, post_tokens: 100 } };
+      })(),
+    );
+    await eng.send("second", []);
+    expect(sent[1]).toContain('<hook-context event="session_start">\nSTART-CTX\n</hook-context>');
+    await eng.send("third", []);
+    expect(sent[2]).not.toContain("START-CTX");
+    // A new conversation starts empty: it gets the text again.
+    eng.clear();
+    await eng.send("fourth", []);
+    expect(sent[3]).toContain("START-CTX");
+    eng.close();
+  }, 60_000);
+
+  it("a resumed native conversation skips session-start hooks until it is compacted", async () => {
+    const reply: ChatModel = {
+      async *stream() {
+        yield { type: "text", delta: "ok" };
+        yield { type: "usage", input: 10, output: 1 };
+      },
+    };
+    const history = [
+      { role: "system" as const, content: "old system" },
+      { role: "user" as const, content: '<hook-context event="session_start">\nSTART-CTX\n</hook-context>\n\nearlier' },
+      { role: "assistant" as const, content: "done" },
+    ];
+    const eng = new NativeEngine(reply, { model: "m", window: 200_000, effort: "high", approvals: "full auto", root: tmp("nova-hooknative-"), compactAt: 0.85, env: process.env, hooks: hooks(), history }, () => {});
+    const lastUser = () => eng.messages.filter((m) => m.role === "user").at(-1)!.content as string;
+    await eng.send("first", []);
+    expect(lastUser()).toBe('<hook-context event="prompt_submit">\nPROMPT-CTX\n</hook-context>\n\nfirst');
+    await eng.compact(false);
+    await eng.send("second", []);
+    expect(lastUser()).toContain('<hook-context event="session_start">\nSTART-CTX\n</hook-context>');
+    await eng.send("third", []);
+    expect(lastUser()).not.toContain("START-CTX");
+    eng.clear();
+    await eng.send("fourth", []);
+    expect(lastUser()).toContain("START-CTX");
     eng.close();
   }, 60_000);
 });
