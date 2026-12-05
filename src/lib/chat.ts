@@ -681,6 +681,8 @@ export function createChat(d: ChatDeps) {
 
   const api = {
     sid,
+    /** The folder the session works in (its worktree, or the project). */
+    root: d.root,
     /** Starts receiving sidecar events (single-chat use; the session store routes events itself). */
     listen: () => d.api.attach(onEvent),
     load,

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-path-open-in"
+description = "Enables the path_open_in command without any pre-configured scope."
+commands.allow = ["path_open_in"]
+
+[[permission]]
+identifier = "deny-path-open-in"
+description = "Denies the path_open_in command without any pre-configured scope."
+commands.deny = ["path_open_in"]

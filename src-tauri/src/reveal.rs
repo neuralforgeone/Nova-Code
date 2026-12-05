@@ -1,0 +1,132 @@
+//! Opening a file named in the chat: show it in the file manager, or open it in
+//! a text editor. Nothing here runs the file itself: a path the agent wrote can
+//! point at a program, and a click must never start it.
+
+use std::path::PathBuf;
+use std::process::Command;
+
+/// An existing absolute path in this OS's own form, or why it cannot be used.
+fn checked(path: &str) -> Result<PathBuf, String> {
+    let s = path.trim();
+    // A quote or a line break is never part of a real path, and would break the
+    // command line explorer.exe parses by itself.
+    if s.is_empty() || s.contains(['"', '\n', '\r', '\0']) {
+        return Err("not a valid path".into());
+    }
+    #[cfg(windows)]
+    let s = s.replace('/', "\\");
+    let p = PathBuf::from(s);
+    if !p.is_absolute() {
+        return Err("not an absolute path".into());
+    }
+    if !p.exists() {
+        return Err(format!("{} does not exist", p.display()));
+    }
+    Ok(p)
+}
+
+/// Shows a file selected in its folder (a folder opens as itself).
+#[tauri::command]
+pub fn path_reveal(path: String) -> Result<(), String> {
+    let p = checked(&path)?;
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let mut c = Command::new("explorer");
+        // explorer.exe reads `/select,"path"` itself; the standard quoting would break it.
+        if p.is_dir() {
+            c.arg(&p);
+        } else {
+            c.raw_arg(format!("/select,\"{}\"", p.display()));
+        }
+        c.spawn().map_err(|e| e.to_string())?;
+    }
+    #[cfg(target_os = "macos")]
+    Command::new("open").arg("-R").arg(&p).spawn().map_err(|e| e.to_string())?;
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let dir = if p.is_dir() { p.clone() } else { p.parent().map(|d| d.to_path_buf()).unwrap_or(p.clone()) };
+        Command::new("xdg-open").arg(dir).spawn().map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+/// Opens a file or folder in VS Code, or a file in the system's plain text editor.
+#[tauri::command]
+pub fn path_open_in(path: String, app: String) -> Result<(), String> {
+    let p = checked(&path)?;
+    match app.as_str() {
+        "vscode" => {
+            let code = vscode().ok_or("VS Code was not found on this computer")?;
+            Command::new(code).arg(&p).spawn().map_err(|e| e.to_string())?;
+        }
+        "notepad" => {
+            if p.is_dir() {
+                return Err("that is a folder, not a file".into());
+            }
+            #[cfg(windows)]
+            Command::new("notepad.exe").arg(&p).spawn().map_err(|e| e.to_string())?;
+            #[cfg(target_os = "macos")]
+            Command::new("open").arg("-t").arg(&p).spawn().map_err(|e| e.to_string())?;
+            #[cfg(all(unix, not(target_os = "macos")))]
+            return Err("no plain text editor is set up for this".into());
+        }
+        _ => return Err(format!("unknown app: {app}")),
+    }
+    Ok(())
+}
+
+/// VS Code's own program. On Windows that is Code.exe, never the `code.cmd`
+/// script (a .cmd goes through cmd.exe, which would read the path as a command).
+fn vscode() -> Option<PathBuf> {
+    #[cfg(windows)]
+    {
+        let mut tries: Vec<PathBuf> = Vec::new();
+        for (var, rel) in [("LOCALAPPDATA", r"Programs\Microsoft VS Code\Code.exe"), ("ProgramFiles", r"Microsoft VS Code\Code.exe"), ("ProgramFiles(x86)", r"Microsoft VS Code\Code.exe")] {
+            if let Some(base) = std::env::var_os(var) {
+                tries.push(PathBuf::from(base).join(rel));
+            }
+        }
+        // Installed elsewhere: `bin\code.cmd` on PATH sits one folder below Code.exe.
+        if let Some(paths) = std::env::var_os("PATH") {
+            for dir in std::env::split_paths(&paths) {
+                if dir.join("code.cmd").is_file() {
+                    if let Some(root) = dir.parent() {
+                        tries.push(root.join("Code.exe"));
+                    }
+                }
+            }
+        }
+        tries.into_iter().find(|p| p.is_file())
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let app = PathBuf::from("/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code");
+        Some(if app.is_file() { app } else { PathBuf::from("code") })
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        Some(PathBuf::from("code"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn refuses_relative_missing_and_odd_paths() {
+        assert!(checked("src/main.rs").is_err());
+        assert!(checked("").is_err());
+        assert!(checked("C:\\a\"b").is_err());
+        assert!(checked("/no/such/file/anywhere.txt").is_err());
+        let here = std::env::current_dir().unwrap();
+        assert!(checked(&here.display().to_string()).is_ok());
+    }
+
+    #[test]
+    fn unknown_app_is_refused() {
+        let here = std::env::current_dir().unwrap().display().to_string();
+        assert!(path_open_in(here, "calc".into()).is_err());
+    }
+}

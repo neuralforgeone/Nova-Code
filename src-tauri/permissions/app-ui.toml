@@ -113,6 +113,8 @@ permissions = [
   "allow-browser-screenshot",
   "allow-shot-read",
   "allow-browser-open-external",
+  "allow-path-reveal",
+  "allow-path-open-in",
   "allow-browser-clear-data",
   "allow-browser-test-external",
   "allow-devserver-start",

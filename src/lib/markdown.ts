@@ -2,6 +2,8 @@
 // first; only the constructs below become markup. No raw HTML, no images,
 // links shown as text with their address (nothing in the chat navigates).
 
+import { isAbsPath } from "./pathmenu";
+
 export const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
 /** Looks like a project file path, so inline code can jump to it. */
@@ -14,7 +16,10 @@ function inline(s: string): string {
     .map((p) => {
       if (p.length > 1 && p.startsWith("`") && p.endsWith("`")) {
         const c = p.slice(1, -1);
-        return PATHISH.test(c) && c.includes("/") ? `<code class="path" data-path="${esc(c)}">${esc(c)}</code>` : `<code>${esc(c)}</code>`;
+        if (PATHISH.test(c) && c.includes("/")) return `<code class="path" data-path="${esc(c)}">${esc(c)}</code>`;
+        // A full path: a click shows it in its folder (lib/pathmenu.ts).
+        if (isAbsPath(c)) return `<code class="path" data-abs="${esc(c)}">${esc(c)}</code>`;
+        return `<code>${esc(c)}</code>`;
       }
       return esc(p)
         .replace(/\*\*([^*\n]+)\*\*/g, "<b>$1</b>")

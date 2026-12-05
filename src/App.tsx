@@ -5,6 +5,7 @@ import { Dialog } from "./components/Dialog";
 import { Boot } from "./components/Boot";
 import { languageName } from "./editor/languages";
 import { Palette } from "./components/Palette";
+import { PathMenu } from "./components/PathMenu";
 import { Resizer } from "./components/Resizer";
 import { Sidebar } from "./components/Sidebar";
 import { TitleBar } from "./components/TitleBar";
@@ -225,6 +226,7 @@ export function App(props: { app: AppState }): JSX.Element {
         )}
       </Show>
       <Tooltips />
+      <PathMenu app={app} />
       <div class="toast" classList={{ on: toastState.visible(), act: !!toastState.action() }} role="status">
         {toastState.message()}
         <Show when={toastState.action()}>

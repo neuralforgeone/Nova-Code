@@ -13,6 +13,7 @@ mod power;
 mod github;
 mod pty;
 mod redact;
+mod reveal;
 mod search;
 mod secrets;
 mod sessions;
@@ -213,6 +214,8 @@ pub fn run() {
             browser::browser_screenshot,
             browser::shot_read,
             browser::browser_open_external,
+            reveal::path_reveal,
+            reveal::path_open_in,
             browser::browser_clear_data,
             browser::browser_test_external,
             devserver::devserver_start,
