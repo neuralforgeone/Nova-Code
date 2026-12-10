@@ -31,6 +31,16 @@
 .mdcode .lang{position:absolute;top:4px;right:8px;font:10.5px var(--ui);color:var(--dim)}
 .mdcode pre{margin:0;padding:10px 12px;overflow:auto;font:12px/1.6 var(--ui);color:var(--mid)}
 .mdcode pre code{background:none;padding:0;color:inherit;font-size:inherit}
+/* Copy: top right, on hover, always on keyboard focus and while it says "copied". The language label makes room. */
+.cpy{position:absolute;top:4px;right:4px;z-index:1;padding:2px 8px;border:1px solid var(--line);border-radius:var(--r2);background:var(--s3);color:var(--mid);font:10.5px var(--ui);opacity:0;pointer-events:none;user-select:none;transition:opacity .15s}
+.cpy:hover{color:var(--fg)}
+.cpy.done{color:var(--acc)}
+/* Hidden, it takes no clicks: a drag-select starting under it still selects. */
+.mdcode:hover .cpy,.io2:hover .cpy,.tdet .txt:hover .cpy,.tdet:hover > .dh .cpy,.apwrap:hover .cpy,.cpy:focus-visible,.cpy.done{opacity:1;pointer-events:auto}
+.mdcode:hover .lang,.mdcode:focus-within .lang{opacity:0}
+.tdet .io2,.tdet .txt,.apwrap{position:relative}
+/* In a card's head it sits after the count, not over it. */
+.tdet .dh .cpy{position:static;flex:none;margin-left:6px}
 .md + .cur{margin-left:0}
 .note{max-width:720px;margin:0 0 16px;font-family:var(--prose);font-size:13.5px;color:var(--mid);animation:rise .35s var(--ease) backwards}
 

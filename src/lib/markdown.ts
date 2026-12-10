@@ -2,6 +2,7 @@
 // first; only the constructs below become markup. No raw HTML, no images,
 // links shown as text with their address (nothing in the chat navigates).
 
+import { t } from "./i18n";
 import { isAbsPath } from "./pathmenu";
 
 export const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -30,6 +31,22 @@ function inline(s: string): string {
     .join("");
 }
 
+/** A code block with its copy button (lib/copycode.ts copies the code element's text). */
+export const codeBlock = (code: string, lang = "") =>
+  `<div class="mdcode">${lang ? `<span class="lang">${esc(lang)}</span>` : ""}${copyButton()}<pre><code>${esc(code)}</code></pre></div>`;
+
+export const copyButton = () => `<button type="button" class="cpy" data-copy aria-label="${esc(t("Copy code"))}">${esc(t("copy"))}</button>`;
+
+/**
+ * An opening code fence: three or more backticks or tildes, then an info string whose first
+ * word is the language (```js title=x, ```{.python}). A backtick fence takes no backtick in it.
+ */
+function openFence(l: string): { indent: number; fence: string; lang: string } | null {
+  const m = /^([ \t]*)(`{3,}|~{3,})(.*)$/.exec(l);
+  if (!m || (m[2][0] === "`" && m[3].includes("`"))) return null;
+  return { indent: m[1].length, fence: m[2], lang: (m[3].trim().split(/\s+/)[0] ?? "").replace(/[^\w+#.-]/g, "").replace(/^\.+/, "") };
+}
+
 /** Markdown to HTML. `open` keeps an unclosed code fence open (while streaming). */
 export function renderMarkdown(src: string): string {
   const lines = src.replace(/\r\n/g, "\n").split("\n");
@@ -42,15 +59,18 @@ export function renderMarkdown(src: string): string {
   };
   while (i < lines.length) {
     const l = lines[i];
-    const fence = /^\s*```\s*([\w+#.-]*)\s*$/.exec(l);
+    // The closing fence is the same character, at least as long, so a ``` block inside a
+    // ```` block stays inside it. The opening fence's indent comes off every line of the code.
+    const fence = openFence(l);
     if (fence) {
       flush();
-      const lang = fence[1];
+      const close = new RegExp(`^[ \\t]*${fence.fence[0] === "`" ? "`" : "~"}{${fence.fence.length},}\\s*$`);
+      const dedent = new RegExp(`^[ \\t]{0,${fence.indent}}`);
       const body: string[] = [];
       i++;
-      while (i < lines.length && !/^\s*```\s*$/.test(lines[i])) body.push(lines[i++]);
+      while (i < lines.length && !close.test(lines[i])) body.push(lines[i++].replace(dedent, ""));
       i++;
-      out.push(`<div class="mdcode">${lang ? `<span class="lang">${esc(lang)}</span>` : ""}<pre><code>${esc(body.join("\n"))}</code></pre></div>`);
+      out.push(codeBlock(body.join("\n"), fence.lang));
       continue;
     }
     const h = /^(#{1,4})\s+(.*)$/.exec(l);
@@ -63,21 +83,24 @@ export function renderMarkdown(src: string): string {
     if (/^\s*([-*+]|\d+[.)])\s+/.test(l)) {
       flush();
       const ordered = /^\s*\d+[.)]\s+/.test(l);
+      const start = Number(/^\s*(\d+)/.exec(l)?.[1] ?? 1);
       const items: string[] = [];
       while (i < lines.length && /^\s*([-*+]|\d+[.)])\s+/.test(lines[i])) {
         let t = lines[i].replace(/^\s*([-*+]|\d+[.)])\s+/, "");
         i++;
-        while (i < lines.length && /^\s{2,}\S/.test(lines[i]) && !/^\s*([-*+]|\d+[.)])\s+/.test(lines[i])) t += " " + lines[i++].trim();
+        // A fence under an item ends the list here: it renders as a code block, and the list goes on after it.
+        while (i < lines.length && /^\s{2,}\S/.test(lines[i]) && !/^\s*([-*+]|\d+[.)])\s+/.test(lines[i]) && !openFence(lines[i])) t += " " + lines[i++].trim();
         items.push(`<li>${inline(t)}</li>`);
       }
-      out.push(ordered ? `<ol>${items.join("")}</ol>` : `<ul>${items.join("")}</ul>`);
+      out.push(ordered ? `<ol${start > 1 ? ` start="${start}"` : ""}>${items.join("")}</ol>` : `<ul>${items.join("")}</ul>`);
       continue;
     }
     if (/^\s*>\s?/.test(l)) {
       flush();
       const q: string[] = [];
       while (i < lines.length && /^\s*>\s?/.test(lines[i])) q.push(lines[i++].replace(/^\s*>\s?/, ""));
-      out.push(`<blockquote>${inline(q.join(" "))}</blockquote>`);
+      // A quote with a code fence in it renders its blocks; a plain quote stays one line of text.
+      out.push(`<blockquote>${q.some((x) => openFence(x)) ? renderMarkdown(q.join("\n")) : inline(q.join(" "))}</blockquote>`);
       continue;
     }
     if (!l.trim()) {

@@ -6,6 +6,7 @@ import { For, Match, Show, Switch, createSignal, onCleanup, onMount, type JSX } 
 import type { DiffLine, QuestionOption, StepDetail, SubLine } from "../../../sidecar/protocol.ts";
 import type { Decision } from "../../lib/thread";
 import { esc, renderMarkdown } from "../../lib/markdown";
+import { copyFrom } from "../../lib/copycode";
 import { t } from "../../lib/i18n";
 import { stepMeta, stepTarget } from "../../lib/stepmeta";
 
@@ -38,7 +39,7 @@ function firstChange(lines: DiffLine[]): number {
 
 type Jump = (path: string, line: number) => void;
 
-function Card(props: { head: JSX.Element; lines: number; children: JSX.Element }): JSX.Element {
+function Card(props: { head: JSX.Element; lines: number; children: JSX.Element; copy?: { text: string; label: string } }): JSX.Element {
   const [full, setFull] = createSignal(false);
   // A few long lines (a subagent's text, a long result) pass the height cap as surely as many
   // short ones, so the rendered height counts too.
@@ -54,7 +55,12 @@ function Card(props: { head: JSX.Element; lines: number; children: JSX.Element }
   const long = () => props.lines > 12 || clipped();
   return (
     <div class="tdet" classList={{ full: full() }}>
-      <div class="dh">{props.head}</div>
+      <div class="dh">
+        {props.head}
+        <Show when={props.copy?.text}>
+          <CopyButton text={props.copy!.text} label={props.copy!.label} />
+        </Show>
+      </div>
       <div class="db" ref={body} classList={{ long: long() }}>
         {props.children}
       </div>
@@ -151,6 +157,7 @@ export function DetailCard(props: { d: StepDetail; kind: string; jump: Jump }): 
         {(d) => (
           <Card
             lines={d().lines.length}
+            copy={{ text: d().lines.join("\n"), label: t("Copy output") }}
             head={
               <>
                 <b>{t("Read")}</b>
@@ -182,6 +189,7 @@ export function DetailCard(props: { d: StepDetail; kind: string; jump: Jump }): 
         {(d) => (
           <Card
             lines={d().matches.length}
+            copy={{ text: d().matches.map((m) => `${m.path}:${m.line}: ${m.text}`).join("\n"), label: t("Copy output") }}
             head={
               <>
                 <b>{t("Search")}</b>
@@ -219,6 +227,7 @@ export function DetailCard(props: { d: StepDetail; kind: string; jump: Jump }): 
         {(d) => (
           <Card
             lines={d().paths.length}
+            copy={{ text: d().paths.join("\n"), label: t("Copy output") }}
             head={
               <>
                 <b>{t("Files")}</b>
@@ -264,11 +273,15 @@ export function DetailCard(props: { d: StepDetail; kind: string; jump: Jump }): 
             <div class="io2">
               <b>IN</b>
               <span>{d().command}</span>
+              <CopyButton text={d().command} label={t("Copy command")} />
             </div>
             <Show when={d().output || d().code !== null}>
               <div class="io2">
                 <b>OUT</b>
                 <span>{d().output || t("(no output)")}</span>
+                <Show when={d().output}>
+                  <CopyButton text={d().output} label={t("Copy output")} />
+                </Show>
               </div>
             </Show>
           </Card>
@@ -277,11 +290,33 @@ export function DetailCard(props: { d: StepDetail; kind: string; jump: Jump }): 
       <Match when={props.d.kind === "text" && (props.d as Extract<StepDetail, { kind: "text" }>)}>
         {(d) => (
           <Card lines={1} head={<b>{t(props.kind === "agent" ? "Subagent" : props.kind === "skill" ? "Skill" : "Result")}</b>}>
-            <div class="txt">{d().text || t("Done.")}</div>
+            <div class="txt">
+              {d().text || t("Done.")}
+              <Show when={d().text}>
+                <CopyButton text={d().text} label={t("Copy output")} />
+              </Show>
+            </div>
           </Card>
         )}
       </Match>
     </Switch>
+  );
+}
+
+/** Copies `text` as it is, from a step card (lib/copycode.ts). */
+function CopyButton(props: { text: string; label: string }): JSX.Element {
+  return (
+    <button
+      type="button"
+      class="cpy"
+      aria-label={props.label}
+      onClick={(e) => {
+        e.stopPropagation();
+        void copyFrom(e.currentTarget, props.text);
+      }}
+    >
+      {t("copy")}
+    </button>
   );
 }
 
@@ -379,7 +414,10 @@ export function ApprovalCard(props: { title: string; tool: "edit" | "command" | 
         </div>
       </Show>
       <Show when={props.detail && props.detail.kind === "text"}>
-        <pre class="apargs">{(props.detail as { text: string }).text}</pre>
+        <div class="apwrap">
+          <pre class="apargs">{(props.detail as { text: string }).text}</pre>
+          <CopyButton text={(props.detail as { text: string }).text} label={t("Copy command")} />
+        </div>
       </Show>
       <div class="acts">
         <button ref={first} class="btn pri" onClick={() => props.onDecide("once")}>

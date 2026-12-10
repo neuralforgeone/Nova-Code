@@ -191,7 +191,7 @@ describe("markdown", () => {
     expect(h).toContain("<b>bold</b>");
     expect(h).toContain('data-path="src/login.rs"');
     expect(h).toContain("<ul><li>one</li><li>two</li></ul>");
-    expect(h).toContain('<span class="lang">rust</span><pre><code>fn a() {}</code></pre>');
+    expect(h).toMatch(/<span class="lang">rust<\/span><button [^>]*class="cpy"[^>]*>copy<\/button><pre><code>fn a\(\) \{\}<\/code><\/pre>/);
     expect(renderMarkdown('[x](javascript:alert(1))')).not.toContain("<a");
   });
 });

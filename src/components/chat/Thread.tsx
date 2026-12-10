@@ -5,6 +5,7 @@
 import { Index, Match, Show, Switch, createMemo, createResource, type JSX } from "solid-js";
 import type { Chat } from "../../lib/chat";
 import { renderMarkdown } from "../../lib/markdown";
+import { onCopyClick } from "../../lib/copycode";
 import { createTicker } from "../../lib/motion";
 import type { Item } from "../../lib/thread";
 import { lastTurnIndex } from "../../lib/sessions";
@@ -196,6 +197,7 @@ export function Thread(props: {
   });
 
   const onClick = (e: MouseEvent) => {
+    if (onCopyClick(e)) return;
     const c = (e.target as HTMLElement).closest?.("code.path") as HTMLElement | null;
     // A full path shows in its folder; a project path opens in the editor.
     if (c?.dataset.abs) return void pathApi.reveal(splitLine(c.dataset.abs).path).catch((err) => toast(pathError(err)));

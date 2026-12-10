@@ -4,6 +4,7 @@
 
 import { For, Show, createMemo, createResource, createSignal, onCleanup, onMount, type JSX } from "solid-js";
 import { renderMarkdown } from "../lib/markdown";
+import { onCopyClick } from "../lib/copycode";
 import type { RunView } from "../lib/multirun";
 import type { AppState } from "../state";
 import { modelOptions } from "./AgentsSettings";
@@ -76,7 +77,7 @@ function RunCol(props: { app: AppState; r: RunView; picked: boolean; canKeep: bo
         <b>{fmtMs(r().ms)}</b>
       </div>
       <Show when={why()}>
-        <div class="rwhy md" innerHTML={renderMarkdown(why())} />
+        <div class="rwhy md" onClick={onCopyClick} innerHTML={renderMarkdown(why())} />
       </Show>
       <Show when={!r().running} fallback={<pre class="rdiff"><span class="h">{t("the diff shows when the run is done")}</span></pre>}>
         <DiffText text={diff() ?? ""} />

@@ -4,6 +4,7 @@
 import { For, Show, createMemo, createSignal, onCleanup, onMount, type JSX } from "solid-js";
 import { lang, setLang, t } from "../lib/i18n";
 import { renderMarkdown } from "../lib/markdown";
+import { onCopyClick } from "../lib/copycode";
 import { MINI_CMD, MINI_STATE, type MiniCmd, type MiniSnapshot } from "../lib/mini";
 import { localTitle } from "./chat/Cards";
 import { StatusLine } from "./chat/StatusLine";
@@ -101,7 +102,7 @@ export function MiniApp(): JSX.Element {
               fallback={
                 <Show
                   when={s().question}
-                  fallback={<Show when={s().last} fallback={<div class="dim">{s().meta}</div>}>{(l) => <div class="md" innerHTML={renderMarkdown(l())} />}</Show>}
+                  fallback={<Show when={s().last} fallback={<div class="dim">{s().meta}</div>}>{(l) => <div class="md" onClick={onCopyClick} innerHTML={renderMarkdown(l())} />}</Show>}
                 >
                   {(q) => (
                     <div>

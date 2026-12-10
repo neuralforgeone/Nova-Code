@@ -10,6 +10,16 @@ import { t } from "../../lib/i18n";
 const HL = () => (typeof CSS !== "undefined" && "highlights" in CSS ? (CSS as unknown as { highlights: Map<string, unknown> }).highlights : null);
 const Highlight = (globalThis as unknown as { Highlight?: new (...r: Range[]) => unknown }).Highlight;
 
+/** The text nodes a reader sees in a thread item, without the copy buttons' labels or the message actions (copy, fork…). */
+function readText(el: HTMLElement): Text[] {
+  const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, {
+    acceptNode: (n) => (n.parentElement?.closest(".cpy, [role=toolbar]") ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT),
+  });
+  const out: Text[] = [];
+  for (let n = w.nextNode(); n; n = w.nextNode()) out.push(n as Text);
+  return out;
+}
+
 export interface FindApi {
   focus(): void;
 }
@@ -33,8 +43,7 @@ export function FindBar(props: { root: () => HTMLElement | null; watch: () => un
     const all: Range[] = [];
     const now: Range[] = [];
     hits().forEach((el, i) => {
-      const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
-      for (let n = w.nextNode(); n; n = w.nextNode()) {
+      for (const n of readText(el)) {
         for (const [a, b] of textSpans(n.nodeValue ?? "", q())) {
           const r = document.createRange();
           r.setStart(n, a);
@@ -65,7 +74,7 @@ export function FindBar(props: { root: () => HTMLElement | null; watch: () => un
     }
     const items = [...root.children].filter((el) => !el.classList.contains("empty")) as HTMLElement[];
     const found = matchItems(
-      items.map((el) => el.textContent ?? ""),
+      items.map((el) => readText(el).map((n) => n.nodeValue ?? "").join("")),
       q(),
     ).map((i) => items[i]);
     found.forEach((h) => h.classList.add("hitm"));
