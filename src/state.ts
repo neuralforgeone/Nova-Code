@@ -388,6 +388,7 @@ export function createAppState(store: SettingsStore) {
     inject: (sid, e) => sessions.chatFor(sid).inject(e),
     addExtra: (x) => sessions.chat(sessions.currentId() ?? "")?.addExtra(x),
     currentSid: () => sessions.currentId(),
+    approvals: (sid) => sessions.effectiveAgent(sid).approvals,
     titleOf: (sid) => sessions.meta(sid)?.title ?? "another session",
     devFor: async (sid) => {
       const m = sessions.meta(sid);

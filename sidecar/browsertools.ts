@@ -9,7 +9,7 @@ const S = (props: Record<string, unknown>, required: string[] = []) => ({ type: 
 
 export const BROWSER_TOOLS = [
   { name: "dev_server_start", description: "Start this session's dev server (the environment's dev-server command) if it is not running, and return the address it serves.", parameters: S({}) },
-  { name: "browser_navigate", description: "Open an address in NovaCode's browser. localhost is always allowed; other sites need the user's permission.", parameters: S({ url: { type: "string" } }, ["url"]) },
+  { name: "browser_navigate", description: "Open an address in NovaCode's browser. localhost is always allowed; other sites need the user's permission unless the session runs in full auto.", parameters: S({ url: { type: "string" } }, ["url"]) },
   { name: "browser_snapshot", description: "Read the page as text: headings, text, links, buttons and form fields, each interactive element with a ref like e7 to use in other browser tools.", parameters: S({}) },
   { name: "browser_click", description: "Click the element with this ref (from browser_snapshot).", parameters: S({ ref: { type: "string" } }, ["ref"]) },
   { name: "browser_type", description: "Type text into the field with this ref. submit presses Enter afterwards.", parameters: S({ ref: { type: "string" }, text: { type: "string" }, submit: { type: "boolean" } }, ["ref", "text"]) },

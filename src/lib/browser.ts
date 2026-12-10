@@ -3,7 +3,7 @@
 // visible cursor), the element picker, screenshots and per-session dev servers.
 
 import { createSignal } from "solid-js";
-import type { AgentEvent, BrowserOp, Envelope, ImageRef } from "../../sidecar/protocol.ts";
+import type { AgentEvent, Approvals, BrowserOp, Envelope, ImageRef } from "../../sidecar/protocol.ts";
 import { stepLabel } from "../../sidecar/browsertools.ts";
 import { isLocalOrigin, originOf, siteVerdict, VIEWPORTS, type BrowserSettings, type Viewport } from "./browsercfg";
 import { t } from "./i18n";
@@ -91,6 +91,8 @@ export interface BrowserDeps {
   /** Adds a chip to the composer of the session on screen. */
   addExtra: (x: Extra) => void;
   currentSid: () => string | null;
+  /** A session's approvals: in full auto the agent opens sites without asking (blocked sites stay blocked). */
+  approvals?: (sid: string) => Approvals;
   /** A session's title, for "Browser busy with …". */
   titleOf?: (sid: string) => string;
   /** The folder, dev command and variables for a session's dev server. */
@@ -358,7 +360,7 @@ export function createBrowser(d: BrowserDeps) {
     const o = originOf(target);
     if (!o) return "block";
     let v = siteVerdict(target, d.settings(), testExternal());
-    if (v === "ask" && onceAllowed.get(sid)?.has(o)) v = "allow";
+    if (v === "ask" && (onceAllowed.get(sid)?.has(o) || d.approvals?.(sid) === "full auto")) v = "allow";
     if (v === "ask") {
       const decision = await askSite(sid, o);
       if (decision === "once") onceAllowed.set(sid, new Set([...(onceAllowed.get(sid) ?? []), o]));

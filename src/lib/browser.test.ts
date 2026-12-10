@@ -1,12 +1,12 @@
 import { createRoot } from "solid-js";
 import { describe, expect, it } from "vitest";
-import type { AgentEvent, BrowserOp, Envelope } from "../../sidecar/protocol.ts";
+import type { AgentEvent, Approvals, BrowserOp, Envelope } from "../../sidecar/protocol.ts";
 import { createBrowser, type BrowserAnswer, type BrowserApi, type Extra } from "./browser";
 import { addressOf, DEFAULT_BROWSER, isLocalOrigin, sanitizeBrowser, siteVerdict, type BrowserSettings } from "./browsercfg";
 
 const SNAP = { url: "http://127.0.0.1:4317/login", title: "Sign in", lines: ['textbox "Email" [ref=e1]', 'textbox "Password" [ref=e2] (password)', 'button "Sign in" [ref=e3]'] };
 
-function harness(o: { url?: string; testExternal?: string | null; dev?: boolean; covered?: () => boolean } = {}) {
+function harness(o: { url?: string; testExternal?: string | null; dev?: boolean; covered?: () => boolean; approvals?: Approvals } = {}) {
   const places: boolean[] = [];
   let settings: BrowserSettings = { ...DEFAULT_BROWSER, sites: {} };
   const cdp: { method: string; params: Record<string, unknown> }[] = [];
@@ -53,6 +53,7 @@ function harness(o: { url?: string; testExternal?: string | null; dev?: boolean;
       inject: (_sid, e) => void injected.push(e),
       addExtra: (x) => void extras.push(x),
       currentSid: () => "s1",
+      approvals: () => o.approvals ?? "ask",
       titleOf: (sid) => (sid === "s1" ? "the first session" : "another"),
       devFor: async () => ({ cwd: "C:/w/wt", command: "npm run dev", vars: {} }),
       showTab: () => {},
@@ -171,6 +172,27 @@ describe("the agent's browser calls", () => {
     const before = cards();
     expect((await h.call("browser_navigate", { url: "https://bad.example/again" })).ok).toBe(false);
     expect(cards()).toBe(before);
+  });
+
+  it("full auto opens any site without asking; a site the user blocked stays blocked", async () => {
+    const h = harness({ approvals: "full auto" });
+    expect((await h.call("browser_navigate", { url: "https://docs.example.com/" })).ok).toBe(true);
+    expect(h.injected.some((e) => e.t === "site")).toBe(false);
+    h.settings().sites["https://bad.example"] = "block";
+    expect((await h.call("browser_navigate", { url: "https://bad.example/" })).ok).toBe(false);
+    // Typing a password into a site off this computer is still refused.
+    h.setPage("https://docs.example.com/login");
+    expect((await h.call("browser_type", { ref: "e2", text: "hunter2" })).text).toMatch(/does not type into password fields/);
+  });
+
+  it("other modes still ask", async () => {
+    for (const approvals of ["ask", "auto edits"] as const) {
+      const h = harness({ approvals });
+      void h.call("browser_navigate", { url: "https://docs.example.com/" });
+      await tick();
+      await tick();
+      expect(h.injected.some((e) => e.t === "site"), approvals).toBe(true);
+    }
   });
 
   it("a click that lands on another site asks before the next page call", async () => {
