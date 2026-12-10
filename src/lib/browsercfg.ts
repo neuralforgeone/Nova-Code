@@ -93,3 +93,46 @@ export function addressOf(text: string): string | null {
   if (/^[\w-]+(\.[\w-]+)+(:\d+)?(\/|$)/.test(t)) return `https://${t}`;
   return null;
 }
+
+export interface Box {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+
+/**
+ * The part of `r` that the boxes clipping it (its scrolling or overflow-hidden ancestors)
+ * leave visible. The native browser webview cannot be clipped by CSS, so it is placed here.
+ */
+export function visibleBox(r: Box, clips: Box[]): Box | null {
+  let { left, top, right, bottom } = r;
+  for (const c of clips) {
+    left = Math.max(left, c.left);
+    top = Math.max(top, c.top);
+    right = Math.min(right, c.right);
+    bottom = Math.min(bottom, c.bottom);
+  }
+  return right - left > 4 && bottom - top > 4 ? { left, top, right, bottom } : null;
+}
+
+/** The boxes of the ancestors that clip `el` (any overflow but visible), nearest first. */
+export function clipBoxes(el: { parentElement: Element | null }, style: (e: Element) => { overflowX: string; overflowY: string } = getComputedStyle): Box[] {
+  const out: Box[] = [];
+  for (let p = el.parentElement; p; p = p.parentElement) {
+    const s = style(p);
+    if (s.overflowX !== "visible" || s.overflowY !== "visible") out.push(p.getBoundingClientRect());
+  }
+  return out;
+}
+
+/**
+ * A box as the webview's bounds, rounded inward on whole device pixels: the core turns the
+ * position and the size into device pixels one by one, so a box rounded in CSS pixels could
+ * still cover one device pixel of the panel next to it at 125% or 150% scaling.
+ */
+export function inward(r: Box, scale: number): { x: number; y: number; w: number; h: number } {
+  const x = Math.ceil(r.left * scale) / scale;
+  const y = Math.ceil(r.top * scale) / scale;
+  return { x, y, w: Math.floor(r.right * scale) / scale - x, h: Math.floor(r.bottom * scale) / scale - y };
+}

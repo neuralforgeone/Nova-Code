@@ -3,7 +3,7 @@
 // webview the core keeps on top of this element; nothing here renders it).
 
 import { For, Show, createEffect, onCleanup, onMount, type JSX } from "solid-js";
-import { addressOf, COOKIE_LABEL, COOKIE_MODES, VIEWPORTS } from "../lib/browsercfg";
+import { addressOf, COOKIE_LABEL, COOKIE_MODES, VIEWPORTS, clipBoxes, inward, visibleBox } from "../lib/browsercfg";
 import { confirmAction } from "../lib/dialog";
 import { t, tn } from "../lib/i18n";
 import { errText } from "../lib/errtext";
@@ -20,9 +20,21 @@ export function BrowserView(props: { app: AppState }): JSX.Element {
 
   const measure = () => {
     if (!host) return;
-    const r = host.getBoundingClientRect();
-    b.setHost(r.width > 4 && r.height > 4 ? { x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height) } : null);
+    // Only what the panes around it show: the native webview would otherwise cover the chat.
+    const r = visibleBox(host.getBoundingClientRect(), clipBoxes(host));
+    b.setHost(r ? inward(r, devicePixelRatio || 1) : null);
   };
+  /** Keeps an open menu inside the editor column: when the wrapped toolbar puts its button near an edge, it moves over. */
+  const fit = (el: HTMLElement) =>
+    requestAnimationFrame(() => {
+      const col = el.closest(".editor")?.getBoundingClientRect();
+      if (!col) return;
+      el.style.maxWidth = el.style.minWidth = "";
+      if (col.width - 8 < el.offsetWidth) el.style.maxWidth = el.style.minWidth = `${col.width - 8}px`;
+      const r = el.getBoundingClientRect();
+      const dx = r.right > col.right - 4 ? col.right - 4 - r.right : r.left < col.left + 4 ? col.left + 4 - r.left : 0;
+      el.style.transform = dx ? `translateX(${Math.round(dx)}px)` : "";
+    });
   onMount(() => {
     const ro = new ResizeObserver(measure);
     ro.observe(host);
@@ -105,7 +117,7 @@ export function BrowserView(props: { app: AppState }): JSX.Element {
             {viewportLabel()} <Icon name="chev" size={12} />
           </button>
           <Show when={b.menu() === "viewport"}>
-            <div class="pvpop" role="menu">
+            <div class="pvpop" role="menu" ref={fit}>
               <For each={[...VIEWPORTS]}>
                 {(v) => (
                   <button
@@ -140,7 +152,7 @@ export function BrowserView(props: { app: AppState }): JSX.Element {
             <Icon name="more" />
           </button>
           <Show when={b.menu() === "settings"}>
-            <div class="pvpop right" role="menu">
+            <div class="pvpop right" role="menu" ref={fit}>
               <button type="button" role="menuitem" disabled={!b.opened()} onClick={() => { menuOff(); void b.openExternal(b.url()).catch((e) => toast(errText(e))); }}>
                 {t("open in default browser")}
               </button>

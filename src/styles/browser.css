@@ -2,11 +2,12 @@
    webview covers, screenshot and site cards, composer chips, Dev server tab,
    Settings › Browser and the screenshot lightbox. */
 
-.bview{display:flex;flex-direction:column;height:100%;min-height:0;background:var(--bg)}
-.pvbar{display:flex;align-items:center;gap:4px;padding:6px 8px;border-bottom:1px solid var(--line);background:var(--s1);flex:none}
+/* A narrow pane never grows past its column (the webview follows this box): the toolbar wraps instead. */
+.bview{display:flex;flex-direction:column;height:100%;min-height:0;min-width:0;background:var(--bg)}
+.pvbar{display:flex;align-items:center;gap:4px;padding:6px 8px;border-bottom:1px solid var(--line);background:var(--s1);flex:none;min-width:0;flex-wrap:wrap}
 .pvbar .ib:disabled{opacity:.4;cursor:default}
 .pvbar .ib[aria-pressed="true"]{color:var(--acc);background:var(--accbg)}
-.pvaddr{flex:1;min-width:120px;background:var(--bg);border:1px solid var(--line);border-radius:var(--r2);color:var(--fg);font:12.5px var(--ui);padding:5px 10px;outline:0}
+.pvaddr{flex:1;min-width:60px;background:var(--bg);border:1px solid var(--line);border-radius:var(--r2);color:var(--fg);font:12.5px var(--ui);padding:5px 10px;outline:0}
 .pvaddr:focus{border-color:var(--acc)}
 .pvm{position:relative}
 .csel{display:inline-flex;align-items:center;gap:4px;border:1px solid var(--line);border-radius:var(--r2);padding:4px 8px;color:var(--mid);font:12px var(--ui);background:transparent;white-space:nowrap}
