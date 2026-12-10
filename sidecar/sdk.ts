@@ -5,7 +5,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import type { CanUseTool, HookCallback, Options, Query, SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
-import { Interrupted, Waiters, carryIntro, errorKind, fitCarry, newId, withAttachments, type Emit, type Engine } from "./engine.ts";
+import { CONTINUE_OVERFLOW, Interrupted, Waiters, carryIntro, compactPct, errorKind, fitCarry, isContextError, newId, withAttachments, type Emit, type Engine } from "./engine.ts";
 import { Policy, type ToolClass } from "./policy.ts";
 import type { Approvals, Attachment, Decision, Effort, ImageRef, StartOptions, StepDetail } from "./protocol.ts";
 import { anthropicContent, imagesOf, readImage, type ImageLoader } from "./images.ts";
@@ -457,8 +457,9 @@ export class SdkEngine implements Engine {
       tools: plan.tools,
       ...(plan.disallowed.length ? { disallowedTools: plan.disallowed } : {}),
       settingSources: [],
-      settings: { autoCompactEnabled: false },
-      env: { ...sdkEnv(process.env, key, configDir), ...envVars(this.o.env) },
+      // The engine compacts between steps of a long turn, at NovaCode's compactAt.
+      settings: { autoCompactEnabled: true },
+      env: { ...sdkEnv(process.env, key, configDir), ...envVars(this.o.env), CLAUDE_AUTOCOMPACT_PCT_OVERRIDE: String(compactPct(this.o.compactAt)) },
       ...(nova || plan.servers.length ? { mcpServers: { ...(nova ? { nova } : {}), ...external } as Options["mcpServers"], allowedTools: novaAllowed } : {}),
       includePartialMessages: true,
       canUseTool: this.canUseTool,
@@ -512,6 +513,11 @@ export class SdkEngine implements Engine {
           if (e.t === "error") {
             // A stopped turn ends in a non-success result; that is not an error.
             if (this.turn?.ctl.signal.aborted || this.offline) continue;
+            // The prompt no longer fits: send() compacts and goes on once, without showing it.
+            if (this.catchOverflow && isContextError(e.message)) {
+              this.overflowed = e.message;
+              continue;
+            }
             this.turnFailed = true;
           }
           this.emit(e);
@@ -567,11 +573,20 @@ export class SdkEngine implements Engine {
     this.offline = false;
     this.held = false;
     this.hadBackground = false;
+    this.overflowed = null;
+    this.catchOverflow = true;
     this.turn = {
       ctl,
       done: () => {
         this.turn = null;
-        this.finish(ctl.signal.aborted ? "interrupted" : this.turnFailed ? "error" : "end");
+        this.catchOverflow = false;
+        // A turn the engine started by itself that no longer fits is compacted and goes on once too.
+        if (this.overflowed && !ctl.signal.aborted)
+          void this.afterOverflow().then(
+            (r) => this.finish(r),
+            (e) => (this.emit({ t: "error", kind: errorKind(e), message: (e as Error).message ?? String(e) }), this.finish("error")),
+          );
+        else this.finish(ctl.signal.aborted ? "interrupted" : this.turnFailed ? "error" : "end");
       },
     };
     this.emit({ t: "woke" });
@@ -654,7 +669,11 @@ export class SdkEngine implements Engine {
         { event: "prompt_submit", text: pre.context },
       ]);
       this.startContext = "";
-      if (await this.runTurn(this.withCarry(hooked), imagesOf(atts))) reason = "interrupted";
+      this.overflowed = null;
+      this.catchOverflow = true;
+      const stopped = await this.runTurn(this.withCarry(hooked), imagesOf(atts)).finally(() => (this.catchOverflow = false));
+      if (stopped) reason = "interrupted";
+      else if (this.overflowed) reason = await this.afterOverflow();
       else if (this.turnFailed) reason = "error";
       await this.refreshUsage();
     } catch (e) {
@@ -664,6 +683,30 @@ export class SdkEngine implements Engine {
     if (reason === "end" && this.o.window && this.context / this.o.window >= this.o.compactAt) await this.compact(true).catch(() => {});
     await runHooks(this.o.hooks, "stop", { result: reason }, this.hookCtx()).catch(() => ({}));
     this.finish(reason);
+  }
+
+  /** The provider's "prompt is too long" for this turn, held back while send() compacts and tries once more. */
+  private overflowed: string | null = null;
+  /** Only the user's turn holds an overflow back; the compact and the one more try show their errors as they are. */
+  private catchOverflow = false;
+
+  private async afterOverflow(): Promise<"end" | "interrupted" | "error"> {
+    const said = this.overflowed;
+    this.overflowed = null;
+    this.turnFailed = false;
+    // A /compact that overflows too is said once, below.
+    this.catchOverflow = true;
+    const stopped = await this.runTurn("/compact").finally(() => (this.catchOverflow = false));
+    await this.refreshUsage();
+    if (stopped) return "interrupted";
+    if (this.overflowed) {
+      this.overflowed = null;
+      this.emit({ t: "error", kind: "provider", message: `The conversation does not fit this model's context window, and compacting it failed. The provider said: ${said}` });
+      return "error";
+    }
+    if (this.turnFailed) return "error";
+    if (await this.runTurn(CONTINUE_OVERFLOW)) return "interrupted";
+    return this.turnFailed ? "error" : "end";
   }
 
   private async refreshUsage() {
@@ -707,7 +750,10 @@ export class SdkEngine implements Engine {
   }
   set(o: { model?: string; window?: number; effort?: Effort; approvals?: Approvals; compactAt?: number }) {
     if (o.approvals) this.policy.mode = o.approvals;
-    if (o.compactAt) this.o.compactAt = o.compactAt;
+    if (o.compactAt && o.compactAt !== this.o.compactAt) {
+      this.o.compactAt = o.compactAt;
+      this.restart = true; // the engine reads its compact threshold at start; resume picks the thread up
+    }
     if (o.window) this.o.window = o.window;
     if (o.model && o.model !== this.o.model) {
       this.o.model = o.model;

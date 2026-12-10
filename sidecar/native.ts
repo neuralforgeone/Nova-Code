@@ -2,7 +2,7 @@
 // OpenAI-compatible endpoints, Ollama, and the scripted demo model. It runs the
 // same tools and emits the same events as the SDK path.
 
-import { Interrupted, Waiters, carryIntro, errorKind, errorText, estTokens, isNarration, newId, sleep, withAttachments, type Emit, type Engine } from "./engine.ts";
+import { CONTINUE_OVERFLOW, Interrupted, Waiters, carryIntro, errorKind, errorText, estTokens, fitCarry, isContextError, isNarration, newId, sleep, withAttachments, type Emit, type Engine } from "./engine.ts";
 import { Policy, type ToolClass } from "./policy.ts";
 import type { CommandLists } from "./cmdlist.ts";
 import { instructionsPrompt } from "./instructions.ts";
@@ -65,6 +65,7 @@ export type Chunk =
 /** Sent when a reply ends with no text and no tool call, or is cut at the output limit. */
 export const CONTINUE_EMPTY = "Your last reply was empty. Continue the task: call the next tool, or give your final answer if the task is done.";
 export const CONTINUE_CUT = "Your last reply was cut off at the output limit. Continue exactly where it stopped.";
+export const CONTINUE_COMPACTED = "The conversation was compacted during this task to stay within the model's context window. Continue the task from the summary; do not redo finished steps.";
 /** How often one turn sends those before it gives up. */
 const MAX_CONTINUES = 2;
 
@@ -175,11 +176,6 @@ const STEP: Record<string, { kind: StepKind; status: StatusKind }> = {
 };
 
 const str = (v: unknown) => (typeof v === "string" ? v : v == null ? "" : String(v));
-
-/** A provider's "the prompt is longer than the context" error, in the wordings servers use
- * (OpenAI, vLLM, llama.cpp, LM Studio, Anthropic, Gemini). */
-export const isContextError = (e: unknown) =>
-  /context[ _-]?(length|window|size)|maximum context|too many tokens|(prompt|input) is too long|exceeds the maximum number of tokens/i.test(String((e as Error)?.message ?? e));
 
 /** A dropped connection or a busy server: worth another try while none of the reply was shown. */
 export const isTransient = (e: unknown) =>
@@ -468,13 +464,17 @@ export class NativeEngine implements Engine {
       { event: "prompt_submit", text: promptContext },
     ]);
     this.startContext = "";
-    this.history.push({ role: "user", content: userContent, ...(images.length ? { images } : {}) });
+    const request: Msg = { role: "user", content: userContent, ...(images.length ? { images } : {}) };
+    this.history.push(request);
+    this.midRunFailed = false;
+    this.midRunAt = -1;
     let output = 0;
     let reason: "end" | "interrupted" | "error" = "end";
     try {
       const max = this.o.maxSteps ?? 60;
       let continues = 0;
       for (let step = 0; step < max; step++) {
+        if (step > 0) await this.compactMidRun(ctl.signal, request, step);
         this.drainSteers();
         const r = await this.callModelRetrying(ctl.signal, output).catch((e) => this.retryAfterOverflow(e, ctl.signal, output));
         output = r.output;
@@ -511,7 +511,7 @@ export class NativeEngine implements Engine {
     }
     this.checkpoint();
     this.usage(output);
-    if (reason === "end" && this.o.window && this.lastContext / this.o.window >= this.o.compactAt) {
+    if (reason === "end" && !this.midRunFailed && this.o.window && this.lastContext / this.o.window >= this.o.compactAt) {
       await this.compact(true).catch((e) => this.emit({ t: "log", level: "warn", message: `auto-compact failed: ${e}` }));
     }
     await runHooks(this.o.hooks, "stop", { result: reason }, this.hookCtx()).catch(() => ({}));
@@ -531,6 +531,40 @@ export class NativeEngine implements Engine {
       }
       if (m.role === "user") break;
     }
+  }
+
+  /** A compaction failed during this turn, or could not bring the context under compactAt: it is not tried again until the next turn. */
+  private midRunFailed = false;
+  /** The step of this turn's last mid-run compaction. */
+  private midRunAt = -1;
+
+  /**
+   * Between two steps of a turn: past compactAt, the history is summarized and the turn goes on
+   * from the summary, with the turn's own request (and its images) again when it is small.
+   */
+  private async compactMidRun(signal: AbortSignal, request: Msg, step: number) {
+    if (this.midRunFailed || !this.o.window || this.lastContext / this.o.window < this.o.compactAt) return;
+    // Still past compactAt right after a compaction: summarizing again would only wear the summary down.
+    if (this.midRunAt === step - 1) {
+      this.midRunFailed = true;
+      this.emit({ t: "log", level: "warn", message: "compacting did not bring the context under the auto-compact threshold; not compacting again this turn" });
+      return;
+    }
+    this.midRunAt = step;
+    try {
+      if (!(await this.summarize(true, signal))) return;
+    } catch (e) {
+      if (e instanceof Interrupted || signal.aborted) throw new Interrupted();
+      this.midRunFailed = true;
+      this.emit({ t: "error", kind: "internal", message: `Could not compact the conversation during the run (${errorText(e)}). The run goes on, but it may hit the context limit.` });
+      return;
+    }
+    const again = request.role === "user" && estTokens(request.content) < this.o.window * 0.25;
+    this.history.push(
+      again && request.role === "user"
+        ? { role: "user", content: `${CONTINUE_COMPACTED}\n\nThe request this turn started with:\n${request.content}`, ...(request.images ? { images: request.images } : {}) }
+        : { role: "user", content: CONTINUE_COMPACTED },
+    );
   }
 
   /**
@@ -554,7 +588,7 @@ export class NativeEngine implements Engine {
       if (c instanceof Interrupted || signal.aborted) throw new Interrupted();
       throw tooLong(`, and compacting it failed (${(c as Error).message ?? c})`);
     }
-    this.history.push({ role: "user", content: "The conversation was compacted because it no longer fit the model's context window. Continue with my last request from the summary." });
+    this.history.push({ role: "user", content: CONTINUE_OVERFLOW });
     try {
       return await this.callModel(signal, output);
     } catch (again) {
@@ -867,26 +901,33 @@ export class NativeEngine implements Engine {
 
   /** Replaces older turns with a model-written summary. Inside a turn, `turn` is the turn's
    * signal: Stop then stops both, and the turn keeps its own controller. */
-  async compact(auto: boolean, turn?: AbortSignal) {
+  async compact(auto: boolean, turn?: AbortSignal): Promise<void> {
+    await this.summarize(auto, turn);
+  }
+
+  /** compact(), saying whether the history was replaced (false: too short to summarize). */
+  private async summarize(auto: boolean, turn?: AbortSignal): Promise<boolean> {
     const before = this.lastContext || estTokens(JSON.stringify(this.history));
     const body = this.history.filter((m) => m.role !== "system");
     if (body.length < 2) {
       this.emit({ t: "compacted", before, after: before, auto });
-      return;
+      return false;
     }
     const own = turn ? null : new AbortController();
     if (own) this.ctl = own;
     const signal = turn ?? own!.signal;
     this.emit({ t: "status", kind: "think", target: "compacting the conversation" });
-    const transcript = body
-      .map((m) =>
-        m.role === "tool"
-          ? `[tool ${m.name}] ${m.content.slice(0, 1500)}`
-          : m.role === "assistant"
-            ? `[assistant] ${m.content}${m.toolCalls ? " " + m.toolCalls.map((c) => `${c.name}(${JSON.stringify(c.args).slice(0, 300)})`).join(" ") : ""}`
-            : `[${m.role}] ${m.content.slice(0, 4000)}${m.role === "user" && m.images?.length ? ` (attached images: ${m.images.map((i) => i.name).join(", ")})` : ""}`,
-      )
-      .join("\n");
+    const lines = body.map((m) =>
+      m.role === "tool"
+        ? `[tool ${m.name}] ${m.content.slice(0, 1500)}`
+        : m.role === "assistant"
+          ? `[assistant] ${m.content}${m.toolCalls ? " " + m.toolCalls.map((c) => `${c.name}(${JSON.stringify(c.args).slice(0, 300)})`).join(" ") : ""}`
+          : `[${m.role}] ${m.content.slice(0, 4000)}${m.role === "user" && m.images?.length ? ` (attached images: ${m.images.map((i) => i.name).join(", ")})` : ""}`,
+    );
+    // The summary request must fit the window itself: the first entry (the task, or the last
+    // summary) stays, and the oldest of the rest go first.
+    const budget = Math.floor((this.o.window || 200_000) * 0.6) - estTokens(lines[0]);
+    const transcript = `${lines[0]}\n${fitCarry(lines.slice(1).join("\n"), Math.max(1000, budget))}`;
     let summary = "";
     try {
       for await (const ch of this.model.stream({
@@ -924,5 +965,6 @@ export class NativeEngine implements Engine {
     this.emit({ t: "compacted", before, after: this.lastContext, auto });
     this.usage(0);
     this.checkpoint();
+    return true;
   }
 }

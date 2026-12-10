@@ -76,6 +76,86 @@ describe("context without a usage chunk", () => {
   });
 });
 
+describe("auto-compact during a run", () => {
+  it("compacts between steps of one turn once the context passes compactAt, and the turn goes on", async () => {
+    let reads = 0;
+    const s = await serve(({ body }, res) => {
+      if (isSummary(body)) return sse(res, [text("SUMMARY: read big.txt twice so far"), "[DONE]"]);
+      // Three reads in one turn, then the answer.
+      if (reads < 3) {
+        reads++;
+        return sse(res, [read("big.txt"), "[DONE]"]);
+      }
+      sse(res, [text("done reading"), "[DONE]"]);
+    });
+    const { eng, events } = engine(new OpenAIModel(s.url), { window: 20_000, compactAt: 0.5, files: { "big.txt": big } });
+    await eng.send("read big.txt three times", []);
+    const compactedAt = events.findIndex((e) => e.t === "compacted" && e.auto);
+    const doneAt = events.findIndex((e) => e.t === "done");
+    expect(compactedAt).toBeGreaterThan(-1);
+    // Inside the turn, not after it.
+    expect(compactedAt).toBeLessThan(doneAt);
+    expect(events.slice(0, compactedAt).filter((e) => e.t === "step" && e.kind === "read")).toHaveLength(3);
+    expect(events.slice(compactedAt).some((e) => e.t === "text")).toBe(true);
+    expect(events.at(-1)).toEqual({ t: "done", reason: "end" });
+    // The call after the compaction starts from the summary and is told to go on.
+    const after = s.bodies.filter((b) => !isSummary(b)).at(-1);
+    expect(JSON.stringify(after.messages)).toContain("SUMMARY: read big.txt twice so far");
+    expect(JSON.stringify(after.messages)).toContain("compacted during this task");
+  });
+});
+
+describe("auto-compact during a run: failures and the turn's request", () => {
+  it("a failed compaction is tried once per turn and shown", async () => {
+    let reads = 0;
+    const s = await serve(({ body }, res) => {
+      if (isSummary(body)) return sse(res, [text(" "), "[DONE]"]);
+      if (reads < 6) {
+        reads++;
+        return sse(res, [read("big.txt"), "[DONE]"]);
+      }
+      sse(res, [text("done"), "[DONE]"]);
+    });
+    const { eng, events } = engine(new OpenAIModel(s.url), { window: 100_000, compactAt: 0.1, files: { "big.txt": big } });
+    await eng.send("read it six times", []);
+    expect(s.bodies.filter(isSummary)).toHaveLength(1);
+    expect(events.filter((e) => e.t === "error")).toEqual([expect.objectContaining({ message: expect.stringMatching(/Could not compact the conversation during the run/) })]);
+    expect(events.at(-1)).toEqual({ t: "done", reason: "end" });
+  });
+
+  it("stops compacting for the turn when a compaction cannot bring the context under compactAt", async () => {
+    let calls = 0;
+    const s = await serve(({ body }, res) => {
+      if (isSummary(body)) return sse(res, [text("SUMMARY"), "[DONE]"]);
+      if (calls++ < 7) return sse(res, [read("big.txt"), "[DONE]"]);
+      sse(res, [text("done"), "[DONE]"]);
+    });
+    // A request of about 4.9k tokens in a 20k window, compacting at 26%: the request alone keeps it over.
+    const { eng, events } = engine(new OpenAIModel(s.url), { window: 20_000, compactAt: 0.26, files: { "big.txt": "line\n".repeat(50) } });
+    await eng.send("x".repeat(19_600), []);
+    expect(s.bodies.filter(isSummary).length).toBeLessThanOrEqual(1);
+    expect(events.at(-1)).toEqual({ t: "done", reason: "end" });
+  });
+
+  it("the turn's own request goes on after the summary", async () => {
+    let reads = 0;
+    const s = await serve(({ body }, res) => {
+      if (isSummary(body)) return sse(res, [text("SUMMARY"), "[DONE]"]);
+      if (reads < 3) {
+        reads++;
+        return sse(res, [read("big.txt"), "[DONE]"]);
+      }
+      sse(res, [text("done"), "[DONE]"]);
+    });
+    const { eng } = engine(new OpenAIModel(s.url), { window: 20_000, compactAt: 0.5, files: { "big.txt": big } });
+    await eng.send("count the lines of big.txt", []);
+    const after = s.bodies.filter((b) => !isSummary(b)).at(-1);
+    const last = after.messages.filter((m: { role: string }) => m.role === "user").at(-1);
+    expect(JSON.stringify(last.content)).toContain("The request this turn started with:");
+    expect(JSON.stringify(last.content)).toContain("count the lines of big.txt");
+  });
+});
+
 describe("context-length errors", () => {
   const tooLong = (res: http.ServerResponse) => {
     res.writeHead(400, { "content-type": "application/json" });
@@ -108,6 +188,23 @@ describe("context-length errors", () => {
     const k = events.length;
     await eng.send("and now?", []);
     expect(events.slice(k).filter((e) => e.t === "done")).toEqual([{ t: "done", reason: "end" }]);
+  });
+
+  it("the summary request itself fits the window, however long the history got", async () => {
+    // Window 4,096 tokens (about 16k chars). Each reply is 6k chars, so the fourth turn overflows it.
+    const s = await serve(({ body }, res) => {
+      if (JSON.stringify(body).length > 16_000) return tooLong(res);
+      if (isSummary(body)) return sse(res, [text("SUMMARY"), "[DONE]"]);
+      sse(res, [text("y".repeat(6_000)), "[DONE]"]);
+    });
+    const { eng, events } = engine(new OpenAIModel(s.url), { window: 4_096, compactAt: 0.99, files: {} });
+    for (const t of ["one", "two", "three", "four"]) await eng.send(t, []);
+    expect(events.some((e) => e.t === "error")).toBe(false);
+    expect(events.some((e) => e.t === "compacted" && e.auto)).toBe(true);
+    const sum = s.bodies.find(isSummary);
+    expect(JSON.stringify(sum).length).toBeLessThanOrEqual(16_000);
+    // The task stays in what gets summarized.
+    expect(JSON.stringify(sum)).toContain("[user] one");
   });
 
   it("a second refusal after compacting is a clear error", async () => {

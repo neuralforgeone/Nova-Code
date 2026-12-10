@@ -67,6 +67,17 @@ export class Waiters<T> {
 let n = 0;
 export const newId = (p: string) => `${p}${Date.now().toString(36)}${(n++).toString(36)}`;
 
+/** A provider's "the prompt is longer than the context" error, in the wordings servers use
+ * (OpenAI, vLLM, llama.cpp, LM Studio, Anthropic, Gemini). */
+export const isContextError = (e: unknown) =>
+  /context[ _-]?(length|window|size)|maximum context|too many tokens|(prompt|input) is too long|exceeds the maximum number of tokens/i.test(String((e as Error)?.message ?? e));
+
+/** What the model reads after a compaction made room for the turn that overflowed. */
+export const CONTINUE_OVERFLOW = "The conversation was compacted because it no longer fit the model's context window. Continue with my last request from the summary.";
+
+/** compactAt (0 to 1) as the whole percent an engine's own auto-compact takes. */
+export const compactPct = (f: number) => Math.min(100, Math.max(1, Math.round(f * 100)));
+
 /** About 4 characters per token: good enough for a live counter. */
 export const estTokens = (s: string) => Math.ceil(s.length / 4);
 

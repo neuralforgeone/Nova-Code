@@ -6,7 +6,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { existsSync, readdirSync } from "node:fs";
 import path from "node:path";
-import { Waiters, carryIntro, fitCarry, newId, withAttachments, type Emit, type Engine } from "./engine.ts";
+import { CONTINUE_OVERFLOW, Waiters, carryIntro, fitCarry, isContextError, newId, withAttachments, type Emit, type Engine } from "./engine.ts";
 import { Policy } from "./policy.ts";
 import { instructionsPrompt } from "./instructions.ts";
 import type { Approvals, Attachment, Decision, Effort, ModelInfo, StartOptions, StepKind } from "./protocol.ts";
@@ -189,10 +189,7 @@ export class MuseEngine implements Engine {
     if (!exe) throw new Error("Muse is not installed on this computer.");
     const c = new MspClient(exe, ["serve", "--preset", "native-basic"], this.o.root);
     c.onMessage = (m, p, id) => this.onMessage(m, p, id);
-    c.onExit = () => {
-      this.c = null;
-      this.turnDone?.();
-    };
+    c.onExit = () => this.exited();
     await c.initialize();
     const base = { permissionProfile: ":ask-me", config: { mcpServers: {} }, modelId: this.o.model };
     let r: { session?: { sessionId: string } } | undefined;
@@ -236,6 +233,33 @@ export class MuseEngine implements Engine {
         this.emit({ t: "text_end", id: iid, narration: false });
       } else if (item.kind === "reasoning" && done) {
         this.emit({ t: "thinking", id: iid, ms: 0, summary: item.text ?? "" });
+      } else if (item.kind === "compaction") {
+        const c = item as { outcome?: string; tokensBefore?: number; tokensAfter?: number; trigger?: string; reason?: string };
+        if (method === "item/started") {
+          // Muse's own auto-compact counts too: no second one is asked for while it runs.
+          this.compacting = true;
+          this.emit({ t: "status", kind: "think", target: "compacting the conversation" });
+        }
+        if (done) {
+          if (c.outcome === "compacted") {
+            const before = c.tokensBefore ?? this.context;
+            this.context = c.tokensAfter ?? this.context;
+            this.emit({ t: "compacted", before, after: this.context, auto: c.trigger === "auto" || this.autoAsked });
+          } else if (c.outcome === "failed") this.emit({ t: "error", kind: "provider", message: `Muse could not compact the conversation${c.reason ? ` (${c.reason})` : ""}. The run goes on, but it may hit the context limit.` });
+          this.compacting = false;
+          for (const f of [...this.onCompacted]) f();
+        }
+      }
+      return;
+    }
+    if (method === "session/contextUsage") {
+      this.context = Number(p.usedTokens) || 0;
+      if (typeof p.windowTokens === "number" && p.windowTokens > 0) this.o.window = p.windowTokens;
+      this.emit({ t: "usage", usage: { context: this.context, window: this.o.window, output: 0 } });
+      // Past compactAt during a turn: Muse compacts between the turn's steps (asked once per turn).
+      if (this.turnDone && !this.compacting && !this.askedThisTurn && this.o.window && this.context / this.o.window >= this.o.compactAt) {
+        this.askedThisTurn = true;
+        void this.requestCompact(true);
       }
       return;
     }
@@ -250,7 +274,11 @@ export class MuseEngine implements Engine {
       return;
     }
     if (method === "turn/completed") {
-      if (p.error) this.emit({ t: "error", kind: "provider", message: String((p.error as { message?: string }).message ?? p.error) });
+      if (p.error) {
+        const err = p.error as { kind?: string; message?: string };
+        this.turnError = String(err.message ?? p.error);
+        this.overflow = err.kind === "contextOverflow" || isContextError(this.turnError);
+      }
       this.turnDone?.();
       return;
     }
@@ -329,25 +357,105 @@ export class MuseEngine implements Engine {
     return out;
   }
 
+  /** Tokens in Muse's context, from its session/contextUsage. */
+  private context = 0;
+  /** A compaction is running (one NovaCode asked for, or Muse's own) and its item has not completed yet. */
+  private compacting = false;
+  /** Called when the running compaction's item completes (or Muse exits). */
+  private onCompacted: (() => void)[] = [];
+  /** The session/compact NovaCode is waiting on; a second ask joins it. */
+  private asking: Promise<void> | null = null;
+  /** The provider error the last turn ended with, and whether it was a context overflow. */
+  private turnError: string | null = null;
+  private overflow = false;
+  /** NovaCode asked for the running compaction itself (past compactAt or after an overflow). */
+  private autoAsked = false;
+  /** The mid-run compaction was asked for in this turn already: a failed one is not asked for again. */
+  private askedThisTurn = false;
+
+  /** The Muse process exited: the turn ends, and a compaction it was running died with it. */
+  private exited() {
+    this.c = null;
+    this.turnDone?.();
+    this.compacting = false;
+    for (const f of [...this.onCompacted]) f();
+  }
+
+  /** Resolves when the running compaction's item completes, on Stop, or after 5 minutes. */
+  private untilCompacted(): Promise<void> {
+    const signal = this.ctl?.signal;
+    return new Promise<void>((resolve) => {
+      const done = () => {
+        clearTimeout(timer);
+        signal?.removeEventListener("abort", done);
+        this.onCompacted = this.onCompacted.filter((f) => f !== done);
+        resolve();
+      };
+      // A compaction item that never comes must not block compacting for the rest of the session.
+      const timer = setTimeout(() => ((this.compacting = false), done()), 300_000);
+      signal?.addEventListener("abort", done, { once: true });
+      this.onCompacted.push(done);
+    });
+  }
+
+  /** Asks Muse to compact and waits for it; joins a compaction already running (NovaCode's or Muse's own). */
+  private requestCompact(auto: boolean): Promise<void> {
+    if (this.asking) return this.asking;
+    if (this.compacting) return this.untilCompacted();
+    const c = this.c;
+    if (!c || !this.sessionId) return Promise.resolve();
+    this.compacting = true;
+    this.autoAsked = auto;
+    const wait = this.untilCompacted();
+    this.asking = c
+      .request<{ status?: string }>("session/compact", { commandId: uuidv7(), sessionId: this.sessionId }, 20_000)
+      .then((r) => {
+        if (r?.status !== "noop") return wait;
+        this.compacting = false;
+        for (const f of [...this.onCompacted]) f();
+      })
+      .catch((e) => {
+        this.compacting = false;
+        for (const f of [...this.onCompacted]) f();
+        this.emit({ t: "log", level: "warn", message: `Muse compact: ${(e as Error).message}` });
+      })
+      .finally(() => {
+        this.asking = null;
+        this.autoAsked = false;
+      });
+    return this.asking;
+  }
+
+  /** One Muse turn; resolves when it completes. */
+  private async turn(c: MspClient, input: unknown[]) {
+    const finished = new Promise<void>((r) => (this.turnDone = r));
+    const commandId = uuidv7();
+    this.turnId = commandId;
+    this.turnError = null;
+    this.overflow = false;
+    const ack = await c.request<{ turnId?: string }>("turn/start", { commandId, sessionId: this.sessionId, input, ifBusy: "queue", reasoningEffort: this.o.effort });
+    if (ack?.turnId) this.turnId = ack.turnId;
+    await finished;
+  }
+
   async send(text: string, atts: Attachment[]) {
     this.ctl = new AbortController();
+    this.askedThisTurn = false;
     let reason: "end" | "interrupted" | "error" = "end";
     try {
       const c = await this.ensure();
       this.emit({ t: "status", kind: "think" });
-      const finished = new Promise<void>((r) => (this.turnDone = r));
-      const commandId = uuidv7();
-      this.turnId = commandId;
-      const ack = await c.request<{ turnId?: string }>("turn/start", {
-        commandId,
-        sessionId: this.sessionId,
-        input: [{ type: "text", text: this.withCarry(withAttachments(text, atts)) }],
-        ifBusy: "queue",
-        reasoningEffort: this.o.effort,
-      });
-      if (ack?.turnId) this.turnId = ack.turnId;
-      await finished;
+      await this.turn(c, [{ type: "text", text: this.withCarry(withAttachments(text, atts)) }]);
+      // The prompt no longer fit: compact, then let the turn go on once more.
+      if (this.overflow && !this.ctl.signal.aborted) {
+        await this.requestCompact(true);
+        if (!this.ctl.signal.aborted) await this.turn(c, [{ type: "text", text: CONTINUE_OVERFLOW }]);
+      }
       if (this.ctl.signal.aborted) reason = "interrupted";
+      else if (this.turnError) {
+        reason = "error";
+        this.emit({ t: "error", kind: "provider", message: this.turnError });
+      }
     } catch (e) {
       reason = "error";
       this.emit({ t: "error", kind: "provider", message: (e as Error).message });
@@ -372,6 +480,7 @@ export class MuseEngine implements Engine {
   }
   set(o: { model?: string; effort?: Effort; approvals?: Approvals; compactAt?: number }) {
     if (o.effort) this.o.effort = o.effort;
+    if (o.compactAt) this.o.compactAt = o.compactAt;
     if (o.approvals) {
       this.policy.mode = o.approvals;
       void this.c?.request("session/setApprovalMode", { sessionId: this.sessionId, mode: this.museMode(o.approvals) }).catch(() => {});
@@ -382,7 +491,10 @@ export class MuseEngine implements Engine {
     }
   }
   async compact() {
-    this.emit({ t: "log", level: "warn", message: "Muse manages its own context; /compact is not available for Muse sessions yet." });
+    if (!this.sessionId) return;
+    this.ctl = new AbortController();
+    await this.ensure();
+    await this.requestCompact(false);
   }
   clear() {
     this.close();
