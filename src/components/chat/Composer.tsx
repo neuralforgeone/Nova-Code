@@ -193,7 +193,7 @@ export function Composer(props: { app: AppState; chat: Chat }): JSX.Element {
     autosize();
     // Several models picked: the message starts one run per model instead.
     const many = runModels();
-    const ok = many.length >= 2 && !msg.startsWith("/") && !running() ? await app.multi.start(chat.sid, msg, many).then((r) => (r && setRunModels([]), r)) : await chat.send(msg, { later });
+    const ok = many.length >= 2 && !msg.startsWith("/") && !running() ? await app.multi.start(chat.sid, msg, many).then((r) => (r && setRunModels([]), r)) : await chat.send(msg, { later, behind: later });
     if (!ok && !msg.startsWith("/")) {
       // Keep what was typed when it could not go out.
       setText(msg);
@@ -443,6 +443,11 @@ export function Composer(props: { app: AppState; chat: Chat }): JSX.Element {
             </span>
           )}
         </For>
+        <Show when={chat.queuePaused() && chat.queue().length && !running()}>
+          <button type="button" class="chip qchip qnext" data-tip={t("The queue waits after a stop, an error or a restart")} onClick={() => chat.sendQueued()}>
+            {t("paused · Send next")}
+          </button>
+        </Show>
         <For each={chat.queue()}>
           {(q) => (
             <Show

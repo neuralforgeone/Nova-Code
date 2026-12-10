@@ -23,8 +23,11 @@ export const carries = (c: Carried | undefined): c is Carried => !!c && (c.files
 
 let n = 0;
 
+// The launch time keeps ids apart from those of a queue saved before a restart.
+const launch = Date.now().toString(36);
+
 export const enqueue = (q: readonly Queued[], text: string, carry?: Carried): Queued[] =>
-  text.trim() ? [...q, { id: `q${++n}`, text: text.trim(), ...(carries(carry) ? { carry } : {}) }] : [...q];
+  text.trim() ? [...q, { id: `q${launch}-${++n}`, text: text.trim(), ...(carries(carry) ? { carry } : {}) }] : [...q];
 
 /** A queued entry from the chat file, or null when it is not one. Only image references are kept, never image data. */
 export function restoreQueued(raw: unknown): Queued | null {

@@ -112,6 +112,11 @@ export function createChat(d: ChatDeps) {
   const [images, setImages] = createSignal<PendingImage[]>([]);
   const [expanded, setExpanded] = createSignal<Record<string, boolean>>({});
   const [goal, setGoalRaw] = createSignal<Goal | null>(null);
+  /** After a stop, an error or a restart the queue waits: "send next", or a turn the user sends that ends normally, picks it up again. */
+  const [paused, setPaused] = createSignal(false);
+  /** A message is on its way out but the thread does not show it running yet. */
+  let sending = false;
+  let drainTimer: ReturnType<typeof setTimeout> | undefined;
   let started = ""; // what the sidecar session was started with
   let sentWindow = 0; // the context window the engine was last given
   let saveTimer: ReturnType<typeof setTimeout> | undefined;
@@ -121,6 +126,7 @@ export function createChat(d: ChatDeps) {
   const setThread = (t: ThreadState) => setThreadRaw(t);
   const setQueue = (q: Queued[]) => {
     setQueueRaw(q);
+    if (!q.length) setPaused(false);
     scheduleSave(300);
   };
 
@@ -161,7 +167,9 @@ export function createChat(d: ChatDeps) {
     batch(() => {
       setThreadRaw(restore(raw));
       setDraftRaw(typeof raw?.draft === "string" ? raw.draft : "");
-      setQueueRaw(Array.isArray(raw?.queue) ? raw.queue.map(restoreQueued).filter((q): q is Queued => q !== null) : []);
+      const q = Array.isArray(raw?.queue) ? raw.queue.map(restoreQueued).filter((q): q is Queued => q !== null) : [];
+      setQueueRaw(q);
+      setPaused(q.length > 0);
       // A goal never picks itself up after a restart: it waits for the user.
       const g = restoreGoal(raw?.goal);
       setGoalRaw(g && g.state === "active" && (restore(raw).interrupted || restore(raw).running) ? { ...g, state: "stopped" } : g);
@@ -214,26 +222,20 @@ export function createChat(d: ChatDeps) {
       const left = steers();
       if (left.length) {
         setSteers([]);
-        if (e.reason === "end") {
-          setTimeout(() => void send(left.map((s) => s.text).join("\n\n"), { carry: NOTHING }), 350);
-          void save();
-          return;
-        }
-        setQueue([...left, ...queue()]);
+        // Enter sends now, so steer messages typed during a run go out even when the queue is held.
+        if (e.reason === "end") setPaused(false);
+        setQueue(e.reason === "end" ? [{ id: left[0].id, text: left.map((s) => s.text).join("\n\n") }, ...queue()] : [...left, ...queue()]);
       }
       void save();
       const g = goal();
-      // A stop or an error pauses the goal; the user picks it up with a message.
+      // A stop or an error pauses the goal and the queue; the user picks them up.
       if (e.reason !== "end") {
+        if (queue().length) setPaused(true);
         if (g?.state === "active") setGoal({ ...g, state: "stopped" });
         return;
       }
-      // Queued follow-ups wait after a stop or an error; only a finished run sends the next.
-      const [nx, rest] = takeNext(queue());
-      if (nx) {
-        setQueue(rest);
-        // It goes out with what it was queued with, never with what is in the box now.
-        setTimeout(() => void send(nx.text, { carry: nx.carry ?? NOTHING }), 350);
+      if (queue().length) {
+        if (!paused()) drainSoon();
         return;
       }
       if (g?.state === "active") goalStep(g);
@@ -395,18 +397,24 @@ export function createChat(d: ChatDeps) {
    * `carry`: the files and images that go with it (a queued message's own);
    * without it, what is in the composer goes, and the composer empties.
    */
-  async function send(text: string, opts: { quiet?: string; later?: boolean; carry?: Carried } = {}): Promise<boolean> {
+  async function send(text: string, opts: { quiet?: string; later?: boolean; behind?: boolean; carry?: Carried } = {}): Promise<boolean> {
     const t = text.trim();
     if (!t) return false;
     // Never race the chat file: a send before it loaded would be overwritten.
     await load();
     const slash = parseSlash(t);
     if (slash) return runSlash(slash.name, slash.arg);
-    if (thread().running) {
+    if (thread().running || sending) {
       // A steer reaches the running agent as text only, so a message with files or images waits for the next turn.
+      // So does one typed while the turn is still starting: there is no running agent to steer yet.
       const withAtts = carries(opts.carry ?? inBox());
-      if (opts.later || withAtts) {
-        setQueue(enqueue(queue(), t, opts.carry ?? takeBox()));
+      if (opts.later || withAtts || sending) {
+        const q = enqueue(queue(), t, opts.carry ?? takeBox());
+        // On a held queue only Alt+Enter waits behind it; anything else goes first and picks the queue up.
+        if (paused() && !opts.behind) {
+          setPaused(false);
+          setQueue([q[q.length - 1], ...q.slice(0, -1)]);
+        } else setQueue(q);
         d.toast(opts.later || !withAtts ? tr("Queued. NovaCode reads it after the current run") : tr("Queued with its attachments. NovaCode sends it after the current run"));
         return true;
       }
@@ -423,14 +431,51 @@ export function createChat(d: ChatDeps) {
       }
       return true;
     }
-    if (!canSend()) return false;
+    // Queued messages go first: one waiting to go out next takes this one behind it, and so does
+    // a held queue for the composer's Alt+Enter. Anything else on a held queue sends now and
+    // leaves the queue to follow.
+    if (queue().length && (opts.behind || !paused())) {
+      setQueue(enqueue(queue(), t, opts.carry ?? takeBox()));
+      d.toast(paused() ? tr("Queued behind the paused messages. Send next picks the queue up") : tr("Queued. NovaCode reads it after the current run"));
+      if (!paused()) drainSoon();
+      return true;
+    }
+    const held = paused();
+    setPaused(false);
+    const r = await deliver(t, opts);
+    if (r === "refused" && held) setPaused(true);
+    return r === "sent";
+  }
+
+  /**
+   * Puts a message in the thread and starts its turn. "refused": it never went in (no folder or
+   * model). "changed": its queue chip was edited or removed while it was being prepared.
+   */
+  async function deliver(t: string, opts: { quiet?: string; carry?: Carried; queued?: Queued }): Promise<"sent" | "refused" | "failed" | "changed"> {
+    if (!canSend()) return "refused";
+    sending = true;
+    let added: string | undefined;
+    const fail = (): "failed" => {
+      // A queued message whose turn could not start goes back to the front of the queue, out of the thread.
+      if (opts.queued && added) {
+        const q = opts.queued;
+        setThread({ ...thread(), items: thread().items.filter((i) => i.id !== added) });
+        setQueue([q, ...queue()]);
+      }
+      return failed();
+    };
     try {
       const carry = opts.carry ?? inBox();
       const atts = await attachmentsFor(t, carry);
       // The composer's thumbnails are already loaded; the thread reuses them.
       if (!opts.carry) for (const im of images()) rememberImage(im.file, im.url);
+      const q = opts.queued;
+      if (q && queue().find((x) => x.id === q.id)?.text !== q.text) return "changed";
       batch(() => {
         setThread({ ...(opts.quiet ? quietSends(thread(), opts.quiet, now()) : userSends(thread(), t, atts.filter((a) => !a.image).map((a) => a.path), now(), carry.images.map((im) => ({ file: im.file, name: im.name })))), interrupted: false });
+        added = thread().items.at(-1)?.id;
+        // Off the queue in the same save that puts it in the thread: a crash never loses it.
+        if (opts.queued) setQueue(removeQueued(queue(), opts.queued.id));
         if (!opts.carry) takeBox();
       });
       // Write-ahead: the message is on disk before it goes anywhere.
@@ -441,24 +486,50 @@ export function createChat(d: ChatDeps) {
       if (g?.state === "stopped") setGoal({ ...g, state: "active" });
       // Every send checks the folder: a worktree that failed (or was cut short
       // by a crash) is made now, never silently replaced by the project folder.
-      if (d.hooks?.beforeSend && !(await d.hooks.beforeSend(t, api))) {
-        inject({ t: "done", reason: "error" });
-        return false;
-      }
-      if (!(await ensureStarted())) {
-        inject({ t: "done", reason: "error" });
-        return false;
-      }
+      if (d.hooks?.beforeSend && !(await d.hooks.beforeSend(t, api))) return fail();
+      if (!(await ensureStarted())) return fail();
       const gl = goal();
       await d.api.send({ sid, c: "send", text: gl?.state === "active" ? t + goalSuffix(gl) : t, attachments: atts });
-      return true;
+      return "sent";
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       started = "";
       inject({ t: "error", kind: "internal", message: msg });
-      inject({ t: "done", reason: "error" });
-      return false;
+      return fail();
+    } finally {
+      sending = false;
     }
+  }
+
+  /** The turn could not start: it ends as an error, and the queue waits as after any error. */
+  function failed(): "failed" {
+    inject({ t: "done", reason: "error" });
+    if (queue().length) setPaused(true);
+    return "failed";
+  }
+
+  function drainSoon() {
+    clearTimeout(drainTimer);
+    drainTimer = setTimeout(() => void drain(), 350);
+  }
+
+  /** Sends the next queued message once nothing runs: one at a time, in the order typed. */
+  async function drain() {
+    await load();
+    if (thread().running || sending || paused()) return;
+    const [nx] = takeNext(queue());
+    if (!nx) return;
+    // It goes out with what it was queued with, never with what is in the box now.
+    const r = await deliver(nx.text, { carry: nx.carry ?? NOTHING, queued: nx });
+    if (r === "refused") setPaused(true);
+    // Edited or removed while it was being prepared: the queue as it is now goes out instead.
+    if (r === "changed") drainSoon();
+  }
+
+  /** "Send next" on a held queue: sends its first message now; the rest follow as turns end. */
+  function sendQueued() {
+    setPaused(false);
+    if (!thread().running) void drain();
   }
 
   /** Sets the queue; when `id` left it, its images are deleted, as when they come off the composer. */
@@ -505,6 +576,7 @@ export function createChat(d: ChatDeps) {
     started = "";
     setThread(emptyThread());
     setQueueRaw([]);
+    setPaused(false);
     setExpanded({});
     await save();
   }
@@ -656,7 +728,7 @@ export function createChat(d: ChatDeps) {
     }
     setGoal({ ...g, turns });
     setTimeout(() => {
-      if (goal()?.state === "active" && !thread().running) void send(`Continue toward the goal (turn ${turns + 1} of ${g.limit}).${v?.left ? ` Left last time: ${v.left}` : ""}`, { quiet: en(GOAL_TURN, { turn: turns + 1, limit: g.limit }) });
+      if (goal()?.state === "active" && !thread().running && !sending && !queue().length) void send(`Continue toward the goal (turn ${turns + 1} of ${g.limit}).${v?.left ? ` Left last time: ${v.left}` : ""}`, { quiet: en(GOAL_TURN, { turn: turns + 1, limit: g.limit }) });
     }, 400);
   }
 
@@ -688,6 +760,8 @@ export function createChat(d: ChatDeps) {
     load,
     thread,
     queue,
+    queuePaused: paused,
+    sendQueued,
     draft,
     setDraft: (t: string) => {
       setDraftRaw(t);
