@@ -211,6 +211,8 @@ export interface ImageRef {
   file: string;
   mime: string;
   name: string;
+  /** "shots": a browser screenshot (app data shots/); otherwise an attached image (chats/images/). */
+  dir?: "shots";
 }
 
 export interface StartOptions {
@@ -279,7 +281,7 @@ export type AgentCommand =
   /** "Remember this" from the chat: saves a memory without a model turn. */
   | { c: "remember"; text: string }
   /** The UI's answer to a `browser_call`. */
-  | { c: "browser_result"; id: string; ok: boolean; text: string; page?: { origin: string; text: string } }
+  | { c: "browser_result"; id: string; ok: boolean; text: string; page?: { origin: string; text: string }; image?: ImageRef }
   /** Settings › MCP: connect to one server, list its tools, disconnect. */
   | { c: "mcp_probe"; id: string; server: McpServerSpec; root: string }
   /** A commit message, pull request or walkthrough: one model call, outside the thread. */

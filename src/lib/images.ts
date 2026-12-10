@@ -54,7 +54,10 @@ export function imageBlock(images: number, model: { kind: ProviderKind; id: stri
 }
 
 /** The sidecar attachment for a pending image: a reference, no bytes. */
-export const imageAttachment = (p: ImageRef): Attachment => ({ path: p.name, text: "", image: { file: p.file, mime: p.mime, name: p.name } });
+export const imageAttachment = (p: ImageRef): Attachment => ({ path: p.name, text: "", image: { file: p.file, mime: p.mime, name: p.name, ...(p.dir ? { dir: p.dir } : {}) } });
+
+/** A browser screenshot (app data shots/<sid>/<n>.png) as an image reference. */
+export const shotRef = (file: string): ImageRef => ({ file, mime: "image/png", name: file.split("/").pop() ?? "screenshot.png", dir: "shots" });
 
 /** Base64 of a pasted file, without the data URL prefix. */
 export function fileBase64(f: Blob): Promise<string> {

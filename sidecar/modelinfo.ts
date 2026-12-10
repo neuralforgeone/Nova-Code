@@ -25,6 +25,10 @@ export function windowField(m: Record<string, unknown>): number | undefined {
 /** Image, voice, transcription, embedding, speech and segmentation models cannot run a chat. */
 export const isChatModel = (id: string) => !/image|voice|transcri|embed|tts|whisper|(^|[-_/.])sam([-_.\d]|$)/i.test(id);
 
+/** Meta's models that take the "max" effort (muse-wonder-1.0, muse-spark-1.3, muse-ember-1.x); not
+ * muse-spark-1.2, 1.1 or 1.3-contributor (dev.meta.ai/docs/choose-a-model). */
+export const takesMax = (id: string) => /(^|\/)muse-(wonder|ember|spark-1\.3)/i.test(id) && !isContributor(id);
+
 /** Meta's contributor tier: cheaper, and Meta may use the prompts for training. */
 export const isContributor = (id: string) => /-contributor($|[-_.])/i.test(id);
 

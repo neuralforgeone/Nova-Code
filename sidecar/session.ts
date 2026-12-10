@@ -170,7 +170,7 @@ export class Session {
         return;
       }
       case "browser_result": {
-        this.engine?.browserResult?.(cmd.id, { ok: cmd.ok, text: cmd.text, page: cmd.page });
+        this.engine?.browserResult?.(cmd.id, { ok: cmd.ok, text: cmd.text, page: cmd.page, image: cmd.image });
         return;
       }
       case "draft": {

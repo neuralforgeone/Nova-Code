@@ -68,7 +68,10 @@ describe("which models take images", () => {
       expect(takesImages(id.includes(":") ? "ollama" : "openai", id), id).toBe(false);
     expect(takesImages("scripted", "scripted-demo")).toBe(true);
     expect(takesImages("scripted", "scripted-strict")).toBe(false);
-    expect(takesImages("muse", "anything")).toBe(false);
+    // Muse: Meta's Wonder, Spark and Ember take images, in the Muse app and on the Model API.
+    for (const id of ["meta/muse-spark-1.3", "meta/muse-wonder-1.0", "meta/muse-ember-1.1"]) expect(takesImages("muse", id), id).toBe(true);
+    for (const id of ["muse-spark-1.3-contributor", "muse-spark-1.2", "muse-ember-1.0"]) expect(takesImages("openai", id), id).toBe(true);
+    expect(takesImages("muse", "local/qwen2.5-coder")).toBe(false);
   });
 });
 

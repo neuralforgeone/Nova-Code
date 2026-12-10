@@ -6,7 +6,7 @@ import type { ChatModel, Chunk, ModelRequest, Msg, ToolCall } from "./native.ts"
 import type { Effort, ModelInfo, ProviderRef } from "./protocol.ts";
 import { ollamaContent, openaiContent, readImage, type ImageLoader } from "./images.ts";
 import { takesImages } from "./vision.ts";
-import { knownWindow, windowField } from "./modelinfo.ts";
+import { knownWindow, takesMax, windowField } from "./modelinfo.ts";
 
 export type Fetch = typeof fetch;
 
@@ -116,9 +116,10 @@ export function toOpenAI(messages: Msg[], o: { vision?: boolean; load?: ImageLoa
   });
 }
 
-/** NovaCode's effort as an OpenAI-style `reasoning_effort` (minimal…xhigh): "max" has no
- * equal there, so it goes as the highest, xhigh. */
-export const reasoningEffort = (e: Effort | undefined): "low" | "medium" | "high" | "xhigh" => (e === "max" || e === "xhigh" ? "xhigh" : e === "low" || e === "medium" ? e : "high");
+/** NovaCode's effort as an OpenAI-style `reasoning_effort` (minimal…xhigh): "max" goes as the
+ * highest the model takes, xhigh unless it takes max. */
+export const reasoningEffort = (e: Effort | undefined, model = ""): "low" | "medium" | "high" | "xhigh" | "max" =>
+  e === "max" ? (takesMax(model) ? "max" : "xhigh") : e === "xhigh" ? "xhigh" : e === "low" || e === "medium" ? e : "high";
 
 export class OpenAIModel implements ChatModel {
   private base: string;
@@ -145,7 +146,7 @@ export class OpenAIModel implements ChatModel {
         stream_options: { include_usage: true },
         messages: toOpenAI(req.messages, { vision: takesImages("openai", req.model) }),
         ...(req.tools.length ? { tools: req.tools.map((t) => ({ type: "function", function: t })) } : {}),
-        ...(this.reasoning ? { reasoning_effort: reasoningEffort(req.effort) } : {}),
+        ...(this.reasoning ? { reasoning_effort: reasoningEffort(req.effort, req.model) } : {}),
       }),
     });
     if (!r.ok || !r.body) await fail(r, "chat request failed");
@@ -288,11 +289,12 @@ export class OllamaModel implements ChatModel {
 
 /** Known Anthropic windows, used only when /v1/models does not say. */
 const ANTHROPIC_WINDOW = (id: string) => {
-  // "claude-opus-5-5", "claude-haiku-4-5-20251001": the version is the two numbers after the
-  // family name. 5.x and 4.6 or later have the 1M window; earlier models 200k.
-  const v = /-(\d+)-(\d+)(?:-\d{8})?$/.exec(id);
+  // "claude-opus-5-5", "claude-opus-5", "claude-haiku-4-5-20251001": the version is the one or
+  // two short numbers after the family name (never the date). 5.x and 4.6 or later have the 1M
+  // window; earlier models, and "claude-3-5-sonnet-20241022" style ids, 200k.
+  const v = /-(\d{1,2})(?:-(\d{1,2}))?(?:-\d{8})?$/.exec(id);
   const major = v ? Number(v[1]) : 0;
-  const minor = v ? Number(v[2]) : 0;
+  const minor = v?.[2] ? Number(v[2]) : 0;
   return major >= 5 || (major === 4 && minor >= 6) ? 1_000_000 : 200_000;
 };
 

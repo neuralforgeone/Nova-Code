@@ -8,7 +8,7 @@ import type { CommandLists } from "./cmdlist.ts";
 import { instructionsPrompt } from "./instructions.ts";
 import { makeEnvironment, type Environment } from "./env.ts";
 import { MEMORY_TOOL, memoryPrompt, type MemoryStore } from "./memory.ts";
-import { BROWSER_PROMPT, BROWSER_TOOLS, BROWSER_TOOL_NAMES, BrowserBridge, stepLabel, toolText } from "./browsertools.ts";
+import { BROWSER_PROMPT, BROWSER_TOOLS, BROWSER_TOOL_NAMES, BrowserBridge, stepLabel, toolText, type BrowserAnswer } from "./browsertools.ts";
 import { imagesOf } from "./images.ts";
 import type { Approvals, Attachment, Decision, Effort, HookSpec, ImageRef, Instructions, McpServerSpec, ProjectAllow, RoleSpec, SkillRef, StatusKind, StepDetail, StepKind } from "./protocol.ts";
 import { runHooks, withHookContext } from "./hooks.ts";
@@ -65,6 +65,9 @@ export type Chunk =
 /** Sent when a reply ends with no text and no tool call, or is cut at the output limit. */
 export const CONTINUE_EMPTY = "Your last reply was empty. Continue the task: call the next tool, or give your final answer if the task is done.";
 export const CONTINUE_CUT = "Your last reply was cut off at the output limit. Continue exactly where it stopped.";
+export const SHOTS_NOTE = "The screenshot from browser_screenshot, so you can see the page:";
+const SHOTS_GONE = "(An earlier screenshot was here; it was left out to save context.)";
+const SHOTS_KEPT = 2;
 export const CONTINUE_COMPACTED = "The conversation was compacted during this task to stay within the model's context window. Continue the task from the summary; do not redo finished steps.";
 /** How often one turn sends those before it gives up. */
 const MAX_CONTINUES = 2;
@@ -269,7 +272,7 @@ export class NativeEngine implements Engine {
   }
 
   private bridge = new BrowserBridge((e) => this.emit(e));
-  browserResult(id: string, a: { ok: boolean; text: string; page?: { origin: string; text: string } }) {
+  browserResult(id: string, a: BrowserAnswer) {
     this.bridge.resolve(id, a);
   }
 
@@ -299,7 +302,34 @@ export class NativeEngine implements Engine {
     }
     const r = await this.bridge.call(call.name as never, a, signal);
     this.emit({ t: "step_end", id, ok: r.ok, meta: r.ok ? (r.text.split("\n")[0] ?? "").slice(0, 60) : "failed", detail: { kind: "text", text: toolText(r).slice(0, 4000) } });
+    if (r.image) this.shots.push(r.image);
     return toolText(r);
+  }
+
+  /** Screenshots taken in this step, for the message after its tool results. */
+  private shots: ImageRef[] = [];
+
+  /**
+   * Tool results are text only, so the screenshots of a step go in as a user message after
+   * them. Only the newest SHOTS_KEPT pictures stay in the history; older ones become a line.
+   */
+  private addShots() {
+    if (!this.shots.length) return;
+    const all = this.shots.splice(0);
+    const fresh = all.slice(-SHOTS_KEPT);
+    // More screenshots in one step than are kept: the model is told the earlier ones are left out.
+    if (all.length > fresh.length) this.history.push({ role: "user", content: SHOTS_GONE });
+    let room = SHOTS_KEPT - fresh.length;
+    for (let i = this.history.length - 1; i >= 0; i--) {
+      const m = this.history[i];
+      if (m.role !== "user" || m.content !== SHOTS_NOTE || !m.images) continue;
+      if (room >= m.images.length) room -= m.images.length;
+      else if (room > 0) {
+        this.history[i] = { ...m, images: m.images.slice(-room) };
+        room = 0;
+      } else this.history[i] = { role: "user", content: SHOTS_GONE };
+    }
+    this.history.push({ role: "user", content: SHOTS_NOTE, images: fresh });
   }
 
   /** Loads the memory index into the system prompt, once per engine. */
@@ -468,6 +498,7 @@ export class NativeEngine implements Engine {
     this.history.push(request);
     this.midRunFailed = false;
     this.midRunAt = -1;
+    this.shots = [];
     let output = 0;
     let reason: "end" | "interrupted" | "error" = "end";
     try {
@@ -494,6 +525,7 @@ export class NativeEngine implements Engine {
           const content = await this.runCall(call, ctl.signal);
           this.history.push({ role: "tool", toolCallId: call.id, name: call.name, content });
         }
+        this.addShots();
         this.checkpoint();
         if (step === max - 1) this.emit({ t: "log", level: "warn", message: `stopped after ${max} steps` });
       }

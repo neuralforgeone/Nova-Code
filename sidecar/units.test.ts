@@ -231,6 +231,16 @@ describe("Anthropic model list (mock HTTP)", () => {
     expect(f.calls[1].url).toContain("after_id=claude-opus-5-5");
     await expect(listModels({ id: "anthropic", kind: "anthropic" }, f)).rejects.toThrow(/No API key/);
   });
+
+  it("knows the window of an id with one version number (claude-opus-5) when the list leaves it out", async () => {
+    const f = mockFetch({
+      "/v1/models": () =>
+        Response.json({ data: ["claude-opus-5", "claude-sonnet-4-6", "claude-haiku-4-5-20251001", "claude-sonnet-4-5", "claude-3-5-sonnet-20241022", "claude-3-7-sonnet-20250219", "claude-sonnet-4-20250514"].map((id) => ({ id, display_name: id })), has_more: false }),
+    });
+    const ms = await listModels({ id: "anthropic", kind: "anthropic", key: "sk-ant-x" }, f);
+    // The date is never read as a version.
+    expect(ms.map((m) => m.window)).toEqual([1_000_000, 1_000_000, 200_000, 200_000, 200_000, 200_000, 200_000]);
+  });
 });
 
 describe("SDK path", () => {

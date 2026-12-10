@@ -11,7 +11,9 @@ import { Policy } from "./policy.ts";
 import { instructionsPrompt } from "./instructions.ts";
 import type { Approvals, Attachment, Decision, Effort, ModelInfo, StartOptions, StepKind } from "./protocol.ts";
 import { killTree } from "./tools.ts";
-import { knownWindow } from "./modelinfo.ts";
+import { knownWindow, takesMax } from "./modelinfo.ts";
+import { imagesOf, museContent } from "./images.ts";
+import { takesImages } from "./vision.ts";
 
 /** UUID v7 (MSP requires v7 command ids). */
 export function uuidv7(now = Date.now()): string {
@@ -191,6 +193,8 @@ export class MuseEngine implements Engine {
     c.onMessage = (m, p, id) => this.onMessage(m, p, id);
     c.onExit = () => this.exited();
     await c.initialize();
+    // Not waited for: until Muse lists the efforts, museEffort goes by the documented ids.
+    void this.loadEfforts(c);
     const base = { permissionProfile: ":ask-me", config: { mcpServers: {} }, modelId: this.o.model };
     let r: { session?: { sessionId: string } } | undefined;
     if (this.sessionId) {
@@ -433,7 +437,7 @@ export class MuseEngine implements Engine {
     this.turnId = commandId;
     this.turnError = null;
     this.overflow = false;
-    const ack = await c.request<{ turnId?: string }>("turn/start", { commandId, sessionId: this.sessionId, input, ifBusy: "queue", reasoningEffort: this.o.effort });
+    const ack = await c.request<{ turnId?: string }>("turn/start", { commandId, sessionId: this.sessionId, input, ifBusy: "queue", reasoningEffort: museEffort(this.o.effort, this.efforts, this.o.model) });
     if (ack?.turnId) this.turnId = ack.turnId;
     await finished;
   }
@@ -445,7 +449,7 @@ export class MuseEngine implements Engine {
     try {
       const c = await this.ensure();
       this.emit({ t: "status", kind: "think" });
-      await this.turn(c, [{ type: "text", text: this.withCarry(withAttachments(text, atts)) }]);
+      await this.turn(c, museContent(this.withCarry(withAttachments(text, atts)), imagesOf(atts), takesImages("muse", this.o.model)));
       // The prompt no longer fit: compact, then let the turn go on once more.
       if (this.overflow && !this.ctl.signal.aborted) {
         await this.requestCompact(true);
@@ -488,7 +492,17 @@ export class MuseEngine implements Engine {
     if (o.model) {
       this.o.model = o.model;
       void this.c?.request("session/setModel", { sessionId: this.sessionId, model: { modelId: o.model } }).catch(() => {});
+      this.efforts = null;
+      if (this.c) void this.loadEfforts(this.c);
     }
+  }
+
+  /** The efforts Muse lists for the session's model (model/list `variants`); null when it says nothing. */
+  private efforts: string[] | null = null;
+  private async loadEfforts(c: MspClient) {
+    const r = await c.request<{ models?: { modelId: string; variants?: unknown }[] }>("model/list", {}, 20_000).catch(() => null);
+    const v = r?.models?.find((m) => m.modelId === this.o.model)?.variants;
+    this.efforts = Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : null;
   }
   async compact() {
     if (!this.sessionId) return;
@@ -506,4 +520,16 @@ export class MuseEngine implements Engine {
     this.c?.kill();
     this.c = null;
   }
+}
+
+const EFFORTS = ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"];
+
+/** The effort to send: the one asked for when the model lists it, else the highest it lists below it.
+ * Before Muse has listed them, "max" goes only to the models documented to take it. */
+export function museEffort(want: string, listed: string[] | null, model = ""): string {
+  if (!listed?.length) return want === "max" && !takesMax(model) ? "xhigh" : want;
+  if (listed.includes(want)) return want;
+  const at = EFFORTS.indexOf(want);
+  const below = listed.filter((v) => EFFORTS.indexOf(v) >= 0 && EFFORTS.indexOf(v) <= at).sort((a, b) => EFFORTS.indexOf(b) - EFFORTS.indexOf(a));
+  return below[0] ?? listed[0];
 }

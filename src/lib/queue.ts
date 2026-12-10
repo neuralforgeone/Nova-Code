@@ -6,7 +6,8 @@ import type { ImageRef } from "../../sidecar/protocol.ts";
 /** What a message takes with it besides its text: attached files, chips, images (by reference). */
 export interface Carried {
   files: string[];
-  extras: { label: string; text: string }[];
+  /** `image`: a browser screenshot of the chip (app data shots/), sent as a picture. */
+  extras: { label: string; text: string; image?: string }[];
   images: ImageRef[];
 }
 
@@ -38,7 +39,7 @@ export function restoreQueued(raw: unknown): Queued | null {
     Array.isArray(v) ? v.filter((x) => x && typeof x === "object" && ok(x as Record<string, unknown>)).map((x) => pick(x as Record<string, unknown>)) : [];
   const carry: Carried = {
     files: Array.isArray(r.carry?.files) ? r.carry.files.filter((f): f is string => typeof f === "string") : [],
-    extras: list(r.carry?.extras, (x) => typeof x.label === "string" && typeof x.text === "string", (x) => ({ label: String(x.label), text: String(x.text) })),
+    extras: list(r.carry?.extras, (x) => typeof x.label === "string" && typeof x.text === "string", (x) => ({ label: String(x.label), text: String(x.text), ...(typeof x.image === "string" ? { image: x.image } : {}) })),
     images: list(r.carry?.images, (x) => typeof x.file === "string" && typeof x.mime === "string" && typeof x.name === "string", (x) => ({ file: String(x.file), mime: String(x.mime), name: String(x.name) })),
   };
   return { id: r.id, text: r.text, ...(carries(carry) ? { carry } : {}) };

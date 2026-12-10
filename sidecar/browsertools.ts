@@ -3,7 +3,7 @@
 // and runs it, then answers with `browser_result`. Page text comes back untrusted.
 
 import { Waiters } from "./engine.ts";
-import type { AgentEvent, BrowserOp } from "./protocol.ts";
+import type { AgentEvent, BrowserOp, ImageRef } from "./protocol.ts";
 
 const S = (props: Record<string, unknown>, required: string[] = []) => ({ type: "object", properties: props, required });
 
@@ -39,6 +39,8 @@ export interface BrowserAnswer {
   text: string;
   /** Text that came from the page itself, when the call read it. */
   page?: { origin: string; text: string };
+  /** browser_screenshot: the picture, so the model sees the page and not only this text. */
+  image?: ImageRef;
 }
 
 /** What a tool call returns to the model. */

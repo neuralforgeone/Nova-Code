@@ -1,6 +1,7 @@
 // What every agent path implements, and the small helpers they share.
 
 import type { AgentEvent, Approvals, Attachment, Decision, Effort } from "./protocol.ts";
+import type { BrowserAnswer } from "./browsertools.ts";
 
 export type Emit = (e: AgentEvent) => void;
 
@@ -23,7 +24,7 @@ export interface Engine {
   /** Takes back a waiting steer message; false when it already reached the agent. */
   unsteer?(id: string): boolean;
   /** The UI's answer to a browser call (engines with browser tools). */
-  browserResult?(id: string, a: { ok: boolean; text: string; page?: { origin: string; text: string } }): void;
+  browserResult?(id: string, a: BrowserAnswer): void;
 }
 
 export class Interrupted extends Error {

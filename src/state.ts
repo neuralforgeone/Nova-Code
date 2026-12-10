@@ -384,7 +384,7 @@ export function createAppState(store: SettingsStore) {
     api: browserApi(),
     settings: () => settings().browser,
     setSettings: (b) => update({ browser: b }),
-    answer: (sid, id, a) => aapi.send({ sid, c: "browser_result", id, ok: a.ok, text: a.text, page: a.page }),
+    answer: (sid, id, a) => aapi.send({ sid, c: "browser_result", id, ok: a.ok, text: a.text, page: a.page, image: a.image }),
     inject: (sid, e) => sessions.chatFor(sid).inject(e),
     addExtra: (x) => sessions.chat(sessions.currentId() ?? "")?.addExtra(x),
     currentSid: () => sessions.currentId(),

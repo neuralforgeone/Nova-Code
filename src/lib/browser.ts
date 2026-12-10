@@ -3,10 +3,11 @@
 // visible cursor), the element picker, screenshots and per-session dev servers.
 
 import { createSignal } from "solid-js";
-import type { AgentEvent, BrowserOp, Envelope } from "../../sidecar/protocol.ts";
+import type { AgentEvent, BrowserOp, Envelope, ImageRef } from "../../sidecar/protocol.ts";
 import { stepLabel } from "../../sidecar/browsertools.ts";
 import { isLocalOrigin, originOf, siteVerdict, VIEWPORTS, type BrowserSettings, type Viewport } from "./browsercfg";
 import { t } from "./i18n";
+import { shotRef } from "./images";
 import { centerJs, CURSOR_HIDE_JS, cursorJs, focusJs, hasTextJs, keyEvents, PAGE_INFO_JS, PICK_CANCEL_JS, PICK_POLL_JS, PICK_START_JS, SNAPSHOT_JS } from "./pagejs";
 
 export interface Bounds {
@@ -37,6 +38,39 @@ export interface BrowserAnswer {
   ok: boolean;
   text: string;
   page?: { origin: string; text: string };
+  /** browser_screenshot: the saved picture, which the engine shows the model. */
+  image?: ImageRef;
+}
+
+/** Widest screenshot the model gets, in pixels: readable, and a few thousand tokens at most. */
+const SHOT_MAX_W = 1280;
+
+/** Page.getLayoutMetrics, the parts a capture clip needs. */
+type Metrics = { cssVisualViewport?: { pageX: number; pageY: number; clientWidth: number; clientHeight: number }; visualViewport?: { clientWidth: number } } | null;
+
+/** The display scale: the deprecated viewport is in device pixels, the css one in CSS pixels. */
+const dprOf = (m: Metrics) => (m?.visualViewport?.clientWidth && m.cssVisualViewport?.clientWidth ? m.visualViewport.clientWidth / m.cssVisualViewport.clientWidth : 1);
+
+/** The visible page as a capture clip (document coordinates), scaled down to SHOT_MAX_W pixels wide. Null: capture as it is. */
+export function shotClip(m: Metrics) {
+  const css = m?.cssVisualViewport;
+  if (!css?.clientWidth || !css.clientHeight) return null;
+  return { x: css.pageX, y: css.pageY, width: css.clientWidth, height: css.clientHeight, scale: Math.min(1, SHOT_MAX_W / (css.clientWidth * dprOf(m))) };
+}
+
+/**
+ * A picked element's capture clip. The element's box is relative to the visible area; a clip
+ * is in document coordinates, so the page's scroll is added. Scaled down like shotClip.
+ */
+export function elementClip(r: { x: number; y: number; width: number; height: number }, m: Metrics, pad = 6) {
+  const width = Math.max(4, r.width + pad * 2);
+  return {
+    x: Math.max(0, r.x - pad) + (m?.cssVisualViewport?.pageX ?? 0),
+    y: Math.max(0, r.y - pad) + (m?.cssVisualViewport?.pageY ?? 0),
+    width,
+    height: Math.max(4, r.height + pad * 2),
+    scale: Math.min(1, SHOT_MAX_W / (width * dprOf(m))),
+  };
 }
 
 export interface Extra {
@@ -424,7 +458,10 @@ export function createBrowser(d: BrowserDeps) {
         await evalJs(CURSOR_HIDE_JS).catch(() => {});
         const shot = await d.api.screenshot(sid, null);
         d.inject(sid, { t: "shot", id: `shot-${shot.file}`, file: shot.file, caption: s("caption").slice(0, 200), url: url() });
-        return { ok: true, text: `Posted the screenshot of ${url()} in the chat.` };
+        // The chat keeps the full picture; the model gets one scaled down to SHOT_MAX_W.
+        const clip = shotClip(await metrics());
+        const small = clip && clip.scale < 1 ? await d.api.screenshot(sid, clip).catch(() => shot) : shot;
+        return { ok: true, text: `Posted the screenshot of ${url()} in the chat; it is attached here too.`, image: shotRef(small.file) };
       }
       case "browser_console": {
         const lines = consoleLines().slice(-30);
@@ -568,10 +605,13 @@ export function createBrowser(d: BrowserDeps) {
     patchDev(sid, (s) => ({ ...s, running: false }));
   }
 
+  const metrics = () => d.api.cdp("Page.getLayoutMetrics", {}).catch(() => null) as Promise<Metrics>;
+
   async function screenshotToChat() {
     const sid = d.currentSid();
     if (!sid || !opened()) return d.toast(t("Open a page first"));
-    const shot = await d.api.screenshot(sid, null);
+    // The chip's picture goes to the model: scaled down like the agent's own screenshots.
+    const shot = await d.api.screenshot(sid, shotClip(await metrics()));
     d.addExtra({ id: shot.file, label: t("screenshot · {site}", { site: (originOf(url()) ?? url()).replace(/^https?:\/\//, "") }), text: `A screenshot of ${url()} (“${title()}”), saved by NovaCode as ${shot.file}.`, image: shot.file });
     d.toast(t("Screenshot attached to your message"));
   }
@@ -599,9 +639,7 @@ export function createBrowser(d: BrowserDeps) {
         const p = await evalJs<{ cancelled?: boolean; selector: string; html: string; text: string; rect: { x: number; y: number; width: number; height: number }; url: string }>(PICK_POLL_JS).catch(() => null);
         if (!p) continue;
         if (p.cancelled) return;
-        const pad = 6;
-        const clip = { x: Math.max(0, p.rect.x - pad), y: Math.max(0, p.rect.y - pad), width: Math.max(4, p.rect.width + pad * 2), height: Math.max(4, p.rect.height + pad * 2), scale: 1 };
-        const shot = await d.api.screenshot(sid, clip).catch(() => null);
+        const shot = await d.api.screenshot(sid, elementClip(p.rect, await metrics())).catch(() => null);
         d.addExtra({
           id: `pick-${now()}`,
           label: p.selector.length > 40 ? "…" + p.selector.slice(-39) : p.selector,

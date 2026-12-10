@@ -8,11 +8,11 @@ import type { CanUseTool, HookCallback, Options, Query, SDKMessage, SDKUserMessa
 import { CONTINUE_OVERFLOW, Interrupted, Waiters, carryIntro, compactPct, errorKind, fitCarry, isContextError, newId, withAttachments, type Emit, type Engine } from "./engine.ts";
 import { Policy, type ToolClass } from "./policy.ts";
 import type { Approvals, Attachment, Decision, Effort, ImageRef, StartOptions, StepDetail } from "./protocol.ts";
-import { anthropicContent, imagesOf, readImage, type ImageLoader } from "./images.ts";
+import { anthropicContent, imageNote, imagesOf, readImage, type ImageLoader } from "./images.ts";
 import { SdkMapper } from "./sdkmap.ts";
 import { envVars, makeEnvironment } from "./env.ts";
 import { MEMORY_TOOL, MEMORY_TYPES, memoryFor, memoryPrompt } from "./memory.ts";
-import { BROWSER_PROMPT, BROWSER_TOOLS, BrowserBridge, toolText } from "./browsertools.ts";
+import { BROWSER_PROMPT, BROWSER_TOOLS, BrowserBridge, toolText, type BrowserAnswer } from "./browsertools.ts";
 import { z } from "zod";
 import { diffDetail, projectPath, ToolError } from "./tools.ts";
 import { runHooks, withHookContext } from "./hooks.ts";
@@ -421,7 +421,11 @@ export class SdkEngine implements Engine {
       ? BROWSER_TOOLS.map((t) =>
           tool(t.name, t.description, shape[t.name], async (args) => {
             const r = await this.bridge.call(t.name as never, args as Record<string, unknown>, this.browserSignal.signal);
-            return { content: [{ type: "text", text: toolText(r) }], ...(r.ok ? {} : { isError: true }) };
+            // A screenshot goes back as a picture the model sees, not only as text.
+            const shot = r.image ? readImage(r.image) : null;
+            const text = r.image && !shot ? `${toolText(r)}\n${imageNote(r.image, "missing")}` : toolText(r);
+            const content = [{ type: "text" as const, text }, ...(shot && r.image ? [{ type: "image" as const, data: shot, mimeType: r.image.mime }] : [])];
+            return { content, ...(r.ok ? {} : { isError: true }) };
           }),
         )
       : [];
@@ -731,7 +735,7 @@ export class SdkEngine implements Engine {
 
   private bridge = new BrowserBridge((e) => this.emit(e));
   private browserSignal = new AbortController();
-  browserResult(id: string, a: { ok: boolean; text: string; page?: { origin: string; text: string } }) {
+  browserResult(id: string, a: BrowserAnswer) {
     this.bridge.resolve(id, a);
   }
 

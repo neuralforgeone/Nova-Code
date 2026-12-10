@@ -61,7 +61,7 @@ NovaCode never uses credentials from other tools on the machine.
 
 ## The native path
 
-- **Adapters:** the OpenAI-compatible adapter covers OpenAI, Meta (Muse Spark models; effort goes as `reasoning_effort`, with max sent as xhigh), OpenRouter, LM Studio and any `/v1` endpoint, through streaming chat completions with function tools. The Ollama adapter uses `/api/chat` with tools and sets `num_ctx`.
+- **Adapters:** the OpenAI-compatible adapter covers OpenAI, Meta (Muse Spark models; effort goes as `reasoning_effort`, with max sent as xhigh to the models that do not take max), OpenRouter, LM Studio and any `/v1` endpoint, through streaming chat completions with function tools. The Ollama adapter uses `/api/chat` with tools and sets `num_ctx`.
 - **Context windows** are detected when the models load, in this order:
   1. The list's own fields: OpenAI-compatible window fields (`context_length`, `context_window`, `top_provider.context_length` and similar) and Anthropic's `max_input_tokens`.
   2. The provider's own endpoint: LM Studio's `/api/v0/models` for a server on this computer, Ollama's `/api/show` (`<arch>.context_length`; a Modelfile `num_ctx` wins), and the Muse app's `contextLimit`.

@@ -11,7 +11,7 @@ import { providerRef, resolveModel, windowOf, type AgentSettings, type ModelEntr
 import type { AgentApi } from "./agentapi";
 import { NOTHING, carries, enqueue, editQueued, removeQueued, restoreQueued, takeNext, type Carried, type Queued } from "./queue";
 import { mentionedFiles, parseSlash } from "./slash";
-import { imageApi, imageAttachment, rememberImage, type PendingImage } from "./images";
+import { imageApi, imageAttachment, rememberImage, shotRef, type PendingImage } from "./images";
 import { addNote, canResume, carryOver, emptyThread, persistable, quietSends, reduce, restore, userSends, type ThreadState } from "./thread";
 
 export interface ChatHooks {
@@ -360,7 +360,7 @@ export function createChat(d: ChatDeps) {
   }
 
   /** What the composer holds besides its text. */
-  const inBox = (): Carried => ({ files: attached(), extras: extras().map((x) => ({ label: x.label, text: x.text })), images: images().map((im) => ({ file: im.file, mime: im.mime, name: im.name })) });
+  const inBox = (): Carried => ({ files: attached(), extras: extras().map((x) => ({ label: x.label, text: x.text, ...(x.image ? { image: x.image } : {}) })), images: images().map((im) => ({ file: im.file, mime: im.mime, name: im.name })) });
 
   /** Empties the composer's files, chips and images (the image files stay: a queued message still needs them). */
   function takeBox(): Carried {
@@ -380,7 +380,11 @@ export function createChat(d: ChatDeps) {
       const t = await d.fileText(p);
       if (t !== null) out.push({ path: p, text: t.length > 200_000 ? t.slice(0, 200_000) + "\n…(cut at 200 kB)" : t });
     }
-    for (const x of carry.extras) out.push({ path: x.label, text: x.text });
+    for (const x of carry.extras) {
+      out.push({ path: x.label, text: x.text });
+      // A screenshot chip goes as a picture too, not only as its file name.
+      if (x.image) out.push(imageAttachment(shotRef(x.image)));
+    }
     for (const im of carry.images) out.push(imageAttachment(im));
     if (d.hooks?.attachments) out.push(...(await d.hooks.attachments().catch(() => [])));
     return out;

@@ -41,8 +41,10 @@ describe("Meta Model API", () => {
     expect(seen.find((s) => s.path === "/v1/models")?.auth).toBe(`Bearer ${KEY}`);
   });
 
-  it("maps effort to reasoning_effort; max goes as xhigh", () => {
-    expect((["low", "medium", "high", "xhigh", "max"] as Effort[]).map(reasoningEffort)).toEqual(["low", "medium", "high", "xhigh", "xhigh"]);
+  it("maps effort to reasoning_effort; max goes as max only to the models Meta documents with it", () => {
+    expect((["low", "medium", "high", "xhigh", "max"] as Effort[]).map((e) => reasoningEffort(e))).toEqual(["low", "medium", "high", "xhigh", "xhigh"]);
+    for (const m of ["muse-spark-1.3", "muse-wonder-1.0", "muse-ember-1.1", "muse-ember-1.0", "meta/muse-spark-1.3"]) expect(reasoningEffort("max", m), m).toBe("max");
+    for (const m of ["muse-spark-1.3-contributor", "muse-wonder-1.0-contributor", "muse-ember-1.1-contributor", "muse-spark-1.2", "muse-spark-1.1", "gpt-5"]) expect(reasoningEffort("max", m), m).toBe("xhigh");
   });
 
   it("sends reasoning_effort only for providers that take it", async () => {

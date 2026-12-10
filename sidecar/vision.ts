@@ -35,19 +35,22 @@ const VISION = [
   /grok-(2-vision|4)/,
   /phi-?3\.5-vision|phi-?4-multimodal/,
   /internvl/,
+  // Meta documents text, image, video, audio and PDF input for Muse Wonder, Spark and Ember,
+  // contributor variants included (dev.meta.ai/docs/choose-a-model).
+  /(^|[/:])muse-(spark|ember|wonder)/,
 ];
 
 /**
  * By provider kind and model id, with no per-model setting. Every Claude model
- * takes images; OpenAI-compatible and Ollama ids must match a vision family
- * above; Muse is text only. Of the scripted models only "scripted-demo" does,
- * so the text-only note can be seen without a key.
+ * takes images; OpenAI-compatible, Ollama and Muse app ids must match a vision
+ * family above ("meta/muse-spark-1.3" in the Muse app). Of the scripted models
+ * only "scripted-demo" does, so the text-only note can be seen without a key.
  */
 export function takesImages(kind: ProviderKind | undefined, model: string | undefined): boolean {
   const id = (model ?? "").toLowerCase();
   if (kind === "anthropic") return true;
   if (kind === "scripted") return id === "scripted-demo";
-  if (kind === "openai" || kind === "ollama") {
+  if (kind === "openai" || kind === "ollama" || kind === "muse") {
     // o1-mini, o1-preview and o3-mini take no images.
     if (/(^|[/:])(o1-(mini|preview)|o3-mini)/.test(id)) return false;
     return VISION.some((r) => r.test(id));
