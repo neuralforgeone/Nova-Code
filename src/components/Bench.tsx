@@ -245,6 +245,7 @@ export function BottomPanel(props: { app: AppState; onDragging: (on: boolean) =>
         if (!visible || !inTauri()) return;
         app.terms.ensure();
         app.terms.fit();
+        app.terms.showActive();
       },
     ),
   );

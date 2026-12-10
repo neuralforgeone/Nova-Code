@@ -39,6 +39,14 @@ interface Instance {
   fit: FitAddon;
   el: HTMLDivElement;
   ptyId: number | null;
+  /** The shell it was started with (null: the default), for starting it again. */
+  shell: string | null;
+  /** A shell is being started for it: a second one never starts. */
+  spawning?: boolean;
+  /** Its last start failed: it does not start again by itself, only with Enter. */
+  failed?: boolean;
+  /** Closed: a shell that starts after this is killed at once. */
+  disposed?: boolean;
 }
 
 /** ANSI colors per look; the UI colors come from tokens.css. */
@@ -141,6 +149,16 @@ export function createTerminals(opts: TerminalOptions) {
   }
 
   async function spawn(inst: Instance, shellId: string | null) {
+    if (inst.spawning) return;
+    inst.spawning = true;
+    try {
+      await start(inst, shellId);
+    } finally {
+      inst.spawning = false;
+    }
+  }
+
+  async function start(inst: Instance, shellId: string | null) {
     await cleaned;
     const { Channel } = await import("@tauri-apps/api/core");
     const onData = new Channel<ArrayBuffer | number[]>();
@@ -164,10 +182,13 @@ export function createTerminals(opts: TerminalOptions) {
         onData,
         onExit,
       });
+      if (inst.disposed) return void invoke("pty_kill", { id: r.id }).catch(() => {});
       inst.ptyId = r.id;
+      inst.failed = false;
       // Short tab titles, like the mockup's terse labels: "pwsh", "cmd", "bash".
       update(inst.tab.key, { title: r.shell.id === "gitbash" ? "bash" : r.shell.id, exited: false });
     } catch (e) {
+      inst.failed = true;
       update(inst.tab.key, { exited: true });
       inst.term.write(`\x1b[31m${String(e)}\x1b[0m\r\n`);
       opts.onError(String(e));
@@ -197,7 +218,7 @@ export function createTerminals(opts: TerminalOptions) {
     el.className = "xt";
     host.appendChild(el);
     const tab: TermTab = { key, title: "terminal", exited: false, group: group() };
-    const inst: Instance = { tab, term, fit, el, ptyId: null };
+    const inst: Instance = { tab, term, fit, el, ptyId: null, shell: shellId };
     instances.set(key, inst);
     setTabs((ts) => [...ts, tab]);
     select(key);
@@ -249,12 +270,26 @@ export function createTerminals(opts: TerminalOptions) {
     for (const [k, i] of instances) i.el.hidden = k !== key;
     queueFit();
     requestAnimationFrame(() => instances.get(key)?.term.focus());
+    if (inst0) shown(inst0);
+  }
+
+  /**
+   * A terminal coming back on screen (a session switch, a tab click) is drawn again, and one
+   * whose shell ended starts a fresh shell by itself: a dead terminal is never left showing.
+   */
+  function shown(inst: Instance) {
+    requestAnimationFrame(() => !inst.disposed && inst.term.refresh(0, inst.term.rows - 1));
+    if (inst.ptyId !== null || inst.spawning || inst.failed || !allTabs().find((t) => t.key === inst.tab.key)?.exited) return;
+    // The old output and its exit line stay above the new prompt.
+    inst.term.write("\r\n");
+    void spawn(inst, inst.shell);
   }
 
   function close(key: number) {
     const inst = instances.get(key);
     if (!inst) return;
     if (inst.ptyId !== null) void invoke("pty_kill", { id: inst.ptyId }).catch(() => {});
+    inst.disposed = true;
     inst.term.dispose();
     inst.el.remove();
     instances.delete(key);
@@ -278,12 +313,21 @@ export function createTerminals(opts: TerminalOptions) {
     const k = activeBy()[g] ?? null;
     for (const [key, i] of instances) i.el.hidden = key !== k;
     if (k !== null) queueFit();
+    const inst = k !== null ? instances.get(k) : undefined;
+    if (inst) shown(inst);
   }
 
   /** Ends every terminal of a session (the session was deleted). */
   function dropGroup(g: string) {
     for (const t of allTabs().filter((x) => x.group === g)) close(t.key);
     contexts.delete(g);
+  }
+
+  /** The terminal on screen, shown again (the panel opened, the Terminal tab picked). */
+  function showActive() {
+    const k = active();
+    const inst = k !== null ? instances.get(k) : undefined;
+    if (inst) shown(inst);
   }
 
   /** The panel's terminal area mounts and unmounts its host element. */
@@ -331,6 +375,7 @@ export function createTerminals(opts: TerminalOptions) {
     fit: queueFit,
     focus: () => (active() !== null ? instances.get(active()!)?.term.focus() : undefined),
     /** Makes sure at least one terminal exists (first time the panel shows). */
+    showActive,
     ensure: () => {
       if (!tabs().length) create();
     },
