@@ -23,6 +23,8 @@ function shortPath(p: string): string {
 export function TitleBar(props: { app: AppState }): JSX.Element {
   const app = props.app;
   const l = () => app.layout();
+  /** What the dot on the project button says: a failure first. */
+  const elsewhere = () => ([...app.unseen().values()].includes("failed") ? t("a session failed in another project") : t("a session finished in another project"));
   /** The panel icons show the pane on the side of the editor it is on now (panes can be moved by their grip). */
   const side = (c: "sessions" | "convo") => (resizeEdge(l().order, c) === "r" ? "pleft" : "pright");
   const [projOpen, setProjOpen] = createSignal(false);
@@ -86,11 +88,16 @@ export function TitleBar(props: { app: AppState }): JSX.Element {
           class="proj"
           aria-haspopup="menu"
           aria-expanded={projOpen()}
+          aria-label={app.unseen().size ? `${app.projectRoot() ? basename(app.projectRoot()!) : t("no project")}${app.ws.branch() ? ` ${app.ws.branch()}` : ""} · ${elsewhere()}` : undefined}
+          data-tip={app.unseen().size ? elsewhere() : undefined}
           onClick={() => setProjOpen(!projOpen())}
         >
           <span class="pn">{app.projectRoot() ? basename(app.projectRoot()!) : t("no project")}</span>
           <Show when={app.ws.branch()}>
             <span class="br">{app.ws.branch()}</span>
+          </Show>
+          <Show when={app.unseen().size}>
+            <span class="unseen" aria-hidden="true" />
           </Show>
           <span aria-hidden="true">▾</span>
         </button>
@@ -113,7 +120,12 @@ export function TitleBar(props: { app: AppState }): JSX.Element {
                         if (app.projectRoot() !== p) void app.actions.openProjectPath(p);
                       }}
                     >
-                      <span class="rn">{folderName(p)}</span>
+                      <span class="rn">
+                        {folderName(p)}
+                        <Show when={app.unseen().get(p)}>
+                          {(st) => <span class="tag2">{st() === "failed" ? t("failed") : t("finished")}</span>}
+                        </Show>
+                      </span>
                       <span class="k rp">{missing()?.has(p) ? t("missing") : app.projectRoot() === p ? t("open") : shortPath(p)}</span>
                     </button>
                     <button class="rx" aria-label={t("remove {name} from recent", { name: folderName(p) })} data-tip={t("remove from recent")} onClick={() => app.actions.forgetRecent(p)}>

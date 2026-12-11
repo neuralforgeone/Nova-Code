@@ -1,7 +1,8 @@
 // App state: settings (persisted), plus window-derived measurements and UI flags
 // (not persisted). Components read signals from here and call the actions.
 
-import { createEffect, createMemo, createSignal, on } from "solid-js";
+import { createEffect, createMemo, createSignal, on, untrack } from "solid-js";
+import { finishedElsewhere } from "./lib/elsewhere";
 import { gotoLine } from "@codemirror/search";
 import type { EditorView } from "@codemirror/view";
 import { loadLanguage } from "./editor/languages";
@@ -327,6 +328,35 @@ export function createAppState(store: SettingsStore) {
   // Settings › Notifications: a session needs you, finished or failed while NovaCode is in the background.
   const running = (id: string) => !!sessions.chat(id)?.thread().running;
   const waitingOn = createMemo(() => needsYou(sessions.list(), sessions.state, running));
+  // A session in another project finished or failed: the project is marked until it is opened.
+  const [unseen, setUnseen] = createSignal<ReadonlyMap<string, "done" | "failed">>(new Map());
+  const lastStates = new Map<string, string>();
+  const unmark = (p: string) => setUnseen((u) => new Map([...u].filter(([x]) => x !== p)));
+  /** Called with the session states of each pass of the notifications below. */
+  const markElsewhere = (now: { id: string; project: string; state: string; run: boolean }[]) => {
+    // Only projects with a row in the projects menu, where the mark shows and is opened from.
+    const recent = new Set(untrack(() => settings().recentProjects));
+    const done = untrack(() => finishedElsewhere(lastStates, now, projectRoot())).filter((s) => recent.has(s.project));
+    if (!done.length) return;
+    // A failure stays a failure until the project is opened.
+    setUnseen((u) => new Map([...u, ...done.map((s) => [s.project, u.get(s.project) === "failed" ? "failed" : (s.state as "done" | "failed")] as const)]));
+    // One toast for the pass: a second would replace the first, and its "open" with it.
+    if (done.length > 1) return toast(tx("{n} sessions in other projects finished", { n: done.length }), { label: tx("Dashboard"), run: () => setDashOpen(true) });
+    const s = done[0];
+    toast(tx(s.state === "done" ? "“{title}” finished in {project}" : "“{title}” failed in {project}", { title: titleText(sessions.meta(s.id)?.title ?? ""), project: basename(s.project) }), {
+      label: tx("open"),
+      run: () => void actions.openProjectPath(s.project).then((ok) => void (ok && sessions.open(s.id))),
+    });
+  };
+  createEffect(() => {
+    const p = projectRoot();
+    if (p && untrack(unseen).has(p)) unmark(p);
+  });
+  // A project taken off the recent list has no row to show its mark on.
+  createEffect(() => {
+    const recent = new Set(settings().recentProjects);
+    for (const p of untrack(unseen).keys()) if (!recent.has(p)) unmark(p);
+  });
   const notify = createNotify({
     prefs: () => settings().prefs.notify,
     show: (kind, id) => {
@@ -340,7 +370,9 @@ export function createAppState(store: SettingsStore) {
   });
   createEffect(() => {
     const need = new Set(waitingOn().map((m) => m.id));
-    notify.update(sessions.list().map((m) => ({ id: m.id, run: !!m.runOf, state: snapState(sessions.state(m), need.has(m.id)) })));
+    const list = sessions.list().map((m) => ({ m, state: sessions.state(m) }));
+    notify.update(list.map(({ m, state }) => ({ id: m.id, run: !!m.runOf, state: snapState(state, need.has(m.id)) })));
+    markElsewhere(list.map(({ m, state }) => ({ id: m.id, project: m.project, state, run: !!m.runOf })));
   });
   const tray = createTray({
     on: () => settings().prefs.closeToTray,
@@ -828,6 +860,8 @@ export function createAppState(store: SettingsStore) {
     settingsOpen,
     findOpen,
     setResizing,
+    /** Projects with a session that finished or failed since they were last open. */
+    unseen,
     settingsSection,
     setSettingsSection,
     chatMenu,

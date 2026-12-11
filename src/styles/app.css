@@ -40,6 +40,8 @@ kbd{font:inherit}
 .proj{display:flex;align-items:center;gap:8px;color:var(--mid);padding:4px 8px;border-radius:var(--r2);transition:background .2s}
 .proj:hover{background:var(--s2)}
 .proj .br{color:var(--dim)}
+/* A session finished in another project: a dot until that project is opened. */
+.proj .unseen{width:7px;height:7px;border-radius:50%;background:var(--acc)}
 .cmdc{display:flex;align-items:center;gap:8px;width:min(440px,34vw);padding:5px 10px;border:1px solid var(--line);border-radius:var(--r2);background:var(--s1);color:var(--dim);font-family:var(--prose);font-size:12.5px;transition:border-color .2s,color .2s}
 .cmdc:hover{border-color:var(--line2);color:var(--fg)}
 .cmdc span{flex:1;text-align:left}
