@@ -1209,8 +1209,6 @@ export function createSessions(d: SessionsDeps) {
     // Let go of the folder first: the engine, its shells and the workspace.
     await d.api.send({ sid: id, c: "close" }).catch(() => {});
     await d.onRemove?.(id);
-    // Its turn snapshots go too (refs are shared by the repo and its worktrees).
-    await snapOf()?.drop(m.project, id).catch(() => {});
     if (currentId() === id) {
       await openNext(id);
       if (!currentId()) await d.showFolder(m.project).catch(() => {});
@@ -1219,6 +1217,9 @@ export function createSessions(d: SessionsDeps) {
       await new Promise((r) => setTimeout(r, 400)); // shells end a moment after they are told to
       if (!(await removeTree(m, force))) return false;
     }
+    // Its turn snapshots go too (refs are shared by the repo and its worktrees); only once the
+    // delete goes through, so a session kept after a failed removal can still rewind.
+    await snapOf()?.drop(m.project, id).catch(() => {});
     await d.api.chatSave(chatKey(id), "{}").catch(() => {});
     await snapOf()?.dropImages?.(id).catch(() => {});
     chats.delete(id);

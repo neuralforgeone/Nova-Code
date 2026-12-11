@@ -10,7 +10,7 @@ import { changesText, createSessions, isRetired, metaLine, restoreList, stateOf,
 
 type Branches = Awaited<ReturnType<SessionApi["branches"]>>;
 
-function harness(o: { dirty?: boolean; repo?: boolean | string; envs?: EnvConfig[]; files?: Record<string, string>; removeFails?: boolean | "unforced"; fetch?: "ok" | "fail" | "noremote"; branches?: Branches; reconnect?: string[]; name?: (id: string, thread: string) => Promise<string>; onRemove?: (id: string) => Promise<void> } = {}) {
+function harness(o: { dirty?: boolean; repo?: boolean | string; envs?: EnvConfig[]; files?: Record<string, string>; removeFails?: boolean | "unforced"; fetch?: "ok" | "fail" | "noremote"; branches?: Branches; reconnect?: string[]; name?: (id: string, thread: string) => Promise<string>; onRemove?: (id: string) => Promise<void>; snap?: boolean } = {}) {
   const sent: Envelope<AgentCommand>[] = [];
   const files: Record<string, string> = { ...(o.files ?? {}) };
   let cb: (e: Envelope<AgentEvent>) => void = () => {};
@@ -85,6 +85,8 @@ function harness(o: { dirty?: boolean; repo?: boolean | string; envs?: EnvConfig
       ...(o.fetch ? { fetchBase: () => ({ enabled: true, remote: "origin", api: null }) } : {}),
       ...(o.name ? { nameSession: o.name } : {}),
       ...(o.onRemove ? { onRemove: o.onRemove } : {}),
+      // Turn snapshots: every call answers; dropping them is logged.
+      ...(o.snap ? { snap: new Proxy({}, { get: (_t, k) => async (_f: string, sid: string) => void (k === "drop" && calls.push(`drop snapshots ${sid}`)) }) as never } : {}),
     }),
   );
   return { s, sent, files, calls, answers, shown, emit: (sid: string, e: AgentEvent) => cb({ sid, ...e } as Envelope<AgentEvent>), api, agent: () => agent, setAgent: (a: AgentSettings) => (agent = a) };
@@ -193,6 +195,19 @@ describe("after merge (retire)", () => {
     const starts = h.sent.filter((c) => c.c === "send").length;
     await h.s.chatFor(m.id).send("one more thing");
     expect(h.sent.filter((c) => c.c === "send").length).toBe(starts);
+  });
+
+  it("a delete the user cancels after a failed removal keeps the session's snapshots", async () => {
+    const h = harness({ removeFails: true, snap: true });
+    await h.api.attach(h.s.dispatch);
+    await h.s.load();
+    const m = (await h.s.newSession())!;
+    await h.s.chatFor(m.id).send("make a change");
+    h.emit(m.id, { t: "done", reason: "end" });
+    h.answers.push("delete", "cancel");
+    expect(await h.s.remove(m.id)).toBe(false);
+    expect(h.s.meta(m.id)).toBeDefined();
+    expect(h.calls.some((c) => c.startsWith("drop snapshots"))).toBe(false);
   });
 
   it("puts the folder back when the worktree cannot be removed", async () => {
