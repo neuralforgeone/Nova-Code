@@ -288,7 +288,7 @@ export class OllamaModel implements ChatModel {
 }
 
 /** Known Anthropic windows, used only when /v1/models does not say. */
-const ANTHROPIC_WINDOW = (id: string) => {
+export const ANTHROPIC_WINDOW = (id: string) => {
   // "claude-opus-5-5", "claude-opus-5", "claude-haiku-4-5-20251001": the version is the one or
   // two short numbers after the family name (never the date). 5.x and 4.6 or later have the 1M
   // window; earlier models, and "claude-3-5-sonnet-20241022" style ids, 200k.

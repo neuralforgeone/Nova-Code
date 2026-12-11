@@ -57,6 +57,32 @@ describe("SDK compaction", () => {
     await eng.send("hello", []);
     expect(state.options?.settings).toMatchObject({ autoCompactEnabled: true });
     expect(state.options?.env.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE).toBe("70");
+    expect(state.options?.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW).toBe("200000");
+  });
+
+  it("compacts at compactAt of the model's whole window, not of the CLI's 400K auto window or one set in the environment", async () => {
+    state.reply = () => [say("hi"), ok];
+    const start = (model: string, window: number, env?: Record<string, string>) => {
+      const eng = new SdkEngine({ provider: { id: "a", kind: "anthropic", key: "k" }, model, window, effort: "high", approvals: "full auto", root: ".", compactAt: 0.85, ...(env ? { env: { vars: env } } : {}) } as never, () => {});
+      return eng;
+    };
+    await start("claude-opus-5-5", 1_000_000, { CLAUDE_CODE_AUTO_COMPACT_WINDOW: "400000" }).send("hello", []);
+    expect(state.options?.env).toMatchObject({ CLAUDE_AUTOCOMPACT_PCT_OVERRIDE: "85", CLAUDE_CODE_AUTO_COMPACT_WINDOW: "1000000" });
+    // A model whose window was never detected (NovaCode falls back to 128K) still gets its Claude window.
+    await start("claude-opus-5-5", 128_000).send("hello", []);
+    expect(state.options?.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW).toBe("1000000");
+    await start("claude-sonnet-4-5", 128_000).send("hello", []);
+    expect(state.options?.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW).toBe("200000");
+  });
+
+  it("a model switch to another window starts the CLI again with that window", async () => {
+    state.reply = () => [say("hi"), ok];
+    const eng = new SdkEngine({ provider: { id: "a", kind: "anthropic", key: "k" }, model: "claude-sonnet-4-5", window: 200_000, effort: "high", approvals: "full auto", root: ".", compactAt: 0.85 } as never, () => {});
+    await eng.send("one", []);
+    expect(state.options?.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW).toBe("200000");
+    eng.set({ model: "claude-opus-5-5", window: 1_000_000 });
+    await eng.send("two", []);
+    expect(state.options?.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW).toBe("1000000");
   });
 
   it("a turn the provider refuses as too long is compacted and goes on once, with no error shown", async () => {

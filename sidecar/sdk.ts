@@ -16,6 +16,7 @@ import { BROWSER_PROMPT, BROWSER_TOOLS, BrowserBridge, toolText, type BrowserAns
 import { z } from "zod";
 import { diffDetail, projectPath, ToolError } from "./tools.ts";
 import { runHooks, withHookContext } from "./hooks.ts";
+import { ANTHROPIC_WINDOW } from "./adapters.ts";
 import { SKILL_TOOL, loadSkill, skillCommand, skillsPrompt } from "./skills.ts";
 import { COMMENT_TOOL, lineOf, powerPrompt } from "./power.ts";
 import { instructionsPrompt } from "./instructions.ts";
@@ -463,9 +464,16 @@ export class SdkEngine implements Engine {
       tools: plan.tools,
       ...(plan.disallowed.length ? { disallowedTools: plan.disallowed } : {}),
       settingSources: [],
-      // The engine compacts between steps of a long turn, at NovaCode's compactAt.
+      // The engine compacts between steps of a long turn, at NovaCode's compactAt. The percentage
+      // is of the CLI's auto-compact window (its own default is 400K on 1M models), so that window
+      // is set to the model's window.
       settings: { autoCompactEnabled: true },
-      env: { ...sdkEnv(process.env, key, configDir), ...envVars(this.o.env), CLAUDE_AUTOCOMPACT_PCT_OVERRIDE: String(compactPct(this.o.compactAt)) },
+      env: {
+        ...sdkEnv(process.env, key, configDir),
+        ...envVars(this.o.env),
+        CLAUDE_AUTOCOMPACT_PCT_OVERRIDE: String(compactPct(this.o.compactAt)),
+        CLAUDE_CODE_AUTO_COMPACT_WINDOW: String(this.compactWindow()),
+      },
       ...(nova || plan.servers.length ? { mcpServers: { ...(nova ? { nova } : {}), ...external } as Options["mcpServers"], allowedTools: novaAllowed } : {}),
       includePartialMessages: true,
       canUseTool: this.canUseTool,
@@ -785,7 +793,18 @@ export class SdkEngine implements Engine {
   answer(id: string, a: string | null) {
     this.answers.resolve(id, a);
   }
+  /**
+   * The auto-compact window the CLI is given: the model's window, at least its known Claude window
+   * (a model whose window was never detected falls back to 128K). The CLI caps it at the model's
+   * real context.
+   */
+  private compactWindow() {
+    return Math.max(this.o.window, ANTHROPIC_WINDOW(this.o.model));
+  }
+
   set(o: { model?: string; window?: number; effort?: Effort; approvals?: Approvals; compactAt?: number }) {
+    // The CLI reads its auto-compact window at start: a new one needs a restart (resume picks the thread up).
+    const window = this.compactWindow();
     if (o.approvals) this.policy.mode = o.approvals;
     if (o.compactAt && o.compactAt !== this.o.compactAt) {
       this.o.compactAt = o.compactAt;
@@ -800,6 +819,7 @@ export class SdkEngine implements Engine {
       this.o.effort = o.effort;
       this.restart = true; // effort is fixed per process; resume picks the thread up
     }
+    if (this.compactWindow() !== window) this.restart = true;
   }
   clear() {
     this.close();
