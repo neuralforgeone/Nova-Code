@@ -74,7 +74,7 @@ kbd{font:inherit}
 .sview{flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;display:flex;flex-direction:column}
 .vhead{color:var(--dim);font-size:11px;padding:8px 18px 0}
 .sidebot{border-top:1px solid var(--line);padding:6px;display:flex;gap:2px}
-.sidebot button{position:relative;display:grid;place-items:center;width:32px;height:30px;padding:0;border-radius:var(--r2);color:var(--dim);font-family:var(--prose);font-size:12.5px;transition:background .2s,color .2s}
+.sidebot button{position:relative;display:grid;place-items:center;flex:1;min-width:0;height:30px;padding:0;border-radius:var(--r2);color:var(--dim);font-family:var(--prose);font-size:12.5px;transition:background .2s,color .2s}
 .sidebot button:not(:disabled):hover{background:var(--s2);color:var(--fg)}
 .sidebot button:disabled{color:var(--faint)}
 
