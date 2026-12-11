@@ -1,6 +1,6 @@
 [package]
 name = "novacode"
-version = "0.1.4"
+version = "0.1.5"
 description = "NovaCode: a desktop workspace for parallel AI coding sessions"
 license = "Apache-2.0"
 repository = "https://github.com/neuralforgeone/Nova-Code"
