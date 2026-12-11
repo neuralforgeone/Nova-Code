@@ -191,7 +191,11 @@ export function createAppState(store: SettingsStore) {
     showFolder,
     toast,
     ask: (title, body, options) => ask({ title, body, cancelId: "cancel", options }),
-    onRemove: (id) => terms.dropGroup(id),
+    // Its dev server too: it would keep its port, and on Windows keep the worktree from being removed.
+    onRemove: async (id) => {
+      terms.dropGroup(id);
+      await browser.stopDev(id);
+    },
     branchPrefix: () => settings().git.prefix,
     fetchBase: () => ({ enabled: settings().git.fetchBase, remote: settings().git.remote, api: settings().git.api }),
     browserEnabled: () => settings().browser.enabled,

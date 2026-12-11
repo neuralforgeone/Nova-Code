@@ -198,8 +198,8 @@ export interface SessionsDeps {
   toast: (s: string) => void;
   ask: (title: string, body: string, options: { id: string; label: string; primary?: boolean; danger?: boolean }[]) => Promise<string>;
   ui: ChatDeps["ui"];
-  /** A session is being deleted: its terminals end. */
-  onRemove?: (id: string) => void;
+  /** A session is being deleted or let go of its worktree: its terminals and dev server end. */
+  onRemove?: (id: string) => void | Promise<void>;
   /** Settings › Git & GitHub: the prefix for session branches. */
   branchPrefix?: () => string;
   /** Settings › Browser: the agent gets the browser tools. */
@@ -1123,7 +1123,7 @@ export function createSessions(d: SessionsDeps) {
       if (choice !== "remove") return false;
     }
     await d.api.send({ sid: id, c: "close" }).catch(() => {});
-    d.onRemove?.(id);
+    await d.onRemove?.(id);
     // Move the session to the project folder first, so its terminal and the
     // workspace follow it there and nothing keeps the worktree open.
     patch(id, { folder: m.project, worktree: false, setupDone: false }, true);
@@ -1208,7 +1208,7 @@ export function createSessions(d: SessionsDeps) {
     }
     // Let go of the folder first: the engine, its shells and the workspace.
     await d.api.send({ sid: id, c: "close" }).catch(() => {});
-    d.onRemove?.(id);
+    await d.onRemove?.(id);
     // Its turn snapshots go too (refs are shared by the repo and its worktrees).
     await snapOf()?.drop(m.project, id).catch(() => {});
     if (currentId() === id) {

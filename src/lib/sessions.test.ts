@@ -10,7 +10,7 @@ import { changesText, createSessions, isRetired, metaLine, restoreList, stateOf,
 
 type Branches = Awaited<ReturnType<SessionApi["branches"]>>;
 
-function harness(o: { dirty?: boolean; repo?: boolean | string; envs?: EnvConfig[]; files?: Record<string, string>; removeFails?: boolean | "unforced"; fetch?: "ok" | "fail" | "noremote"; branches?: Branches; reconnect?: string[]; name?: (id: string, thread: string) => Promise<string> } = {}) {
+function harness(o: { dirty?: boolean; repo?: boolean | string; envs?: EnvConfig[]; files?: Record<string, string>; removeFails?: boolean | "unforced"; fetch?: "ok" | "fail" | "noremote"; branches?: Branches; reconnect?: string[]; name?: (id: string, thread: string) => Promise<string>; onRemove?: (id: string) => Promise<void> } = {}) {
   const sent: Envelope<AgentCommand>[] = [];
   const files: Record<string, string> = { ...(o.files ?? {}) };
   let cb: (e: Envelope<AgentEvent>) => void = () => {};
@@ -84,6 +84,7 @@ function harness(o: { dirty?: boolean; repo?: boolean | string; envs?: EnvConfig
       now: () => 0,
       ...(o.fetch ? { fetchBase: () => ({ enabled: true, remote: "origin", api: null }) } : {}),
       ...(o.name ? { nameSession: o.name } : {}),
+      ...(o.onRemove ? { onRemove: o.onRemove } : {}),
     }),
   );
   return { s, sent, files, calls, answers, shown, emit: (sid: string, e: AgentEvent) => cb({ sid, ...e } as Envelope<AgentEvent>), api, agent: () => agent, setAgent: (a: AgentSettings) => (agent = a) };
@@ -148,6 +149,18 @@ describe("change counts", () => {
 });
 
 describe("after merge (retire)", () => {
+  it("waits for the session's terminals and dev server to end before removing the worktree", async () => {
+    let stopped = () => {};
+    const h = harness({ onRemove: () => new Promise<void>((r) => (stopped = r)) });
+    const m = await merged(h);
+    const retiring = h.s.retire(m.id, "abc1234");
+    await new Promise((r) => setTimeout(r, 600));
+    expect(h.calls.some((c) => c.startsWith("remove"))).toBe(false);
+    stopped();
+    expect(await retiring).toBe(true);
+    expect(h.calls.some((c) => c === `remove ${m.folder} force=false`)).toBe(true);
+  });
+
   it("moves the session to the project, removes the worktree, then the branch at the merged head", async () => {
     const h = harness();
     const m = await merged(h);
@@ -323,6 +336,23 @@ describe("sessions", () => {
     await h.s.chatFor(m.id).send("Add rate limiting to login");
     expect(h.calls).toEqual([`create nova/add-rate-limiting from ${sha}`]);
     expect(h.s.meta(m.id)).toMatchObject({ base: sha, baseRef: null, worktree: true });
+  });
+
+  it("delete waits for the session's terminals and dev server to end before removing its worktree", async () => {
+    let stopped = () => {};
+    const h = harness({ onRemove: () => new Promise<void>((r) => (stopped = r)) });
+    await h.api.attach(h.s.dispatch);
+    await h.s.load();
+    const m = (await h.s.newSession())!;
+    await h.s.chatFor(m.id).send("make a change");
+    h.emit(m.id, { t: "done", reason: "end" });
+    h.answers.push("delete");
+    const removing = h.s.remove(m.id);
+    await new Promise((r) => setTimeout(r, 600));
+    expect(h.calls.some((c) => c.startsWith("remove"))).toBe(false);
+    stopped();
+    expect(await removing).toBe(true);
+    expect(h.calls.at(-1)).toBe("remove C:/w/nova-wt-1 force=false");
   });
 
   it("delete asks first, and asks louder for a dirty worktree; cancel keeps everything", async () => {
