@@ -799,6 +799,8 @@ export async function sdkDraft(provider: { key?: string }, model: string, system
     prompt: user,
     options: {
       model,
+      // A draft is a few lines: the lowest effort, as on the other providers (draft.ts).
+      effort: "low",
       tools: [],
       maxTurns: 1,
       settingSources: [],

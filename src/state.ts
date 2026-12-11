@@ -31,6 +31,7 @@ import { createUpdates, tauriUpdateApi } from "./lib/updates";
 import { createNotify, onNotifyOpen, snapState, systemNotify } from "./lib/notify";
 import { createTray } from "./lib/tray";
 import type { ModelRef } from "./lib/agentcfg";
+import { providerRef, resolveModel } from "./lib/agentcfg";
 import { createShip } from "./lib/ship";
 import { createBrowser } from "./lib/browser";
 import { browserApi } from "./lib/browserapi";
@@ -174,6 +175,11 @@ export function createAppState(store: SettingsStore) {
     diffOf: (m) => shipApi().rangeDiff(m.folder, m.baseRef ?? m.base ?? "HEAD", true),
     // Late-bound: the multi-run store is made after the sessions.
     discardRuns: (m) => multi.discardAll(m),
+    // Late-bound too: the drafts channel is made after the sessions.
+    nameSession: (id, thread) => {
+      const cur = resolveModel(sessions.effectiveAgent(id));
+      return cur ? drafts.request(providerRef(cur.provider), cur.model.id, "title", { diff: "", thread }) : Promise.reject(new Error("no model"));
+    },
     sapi: sessionApi(),
     providers,
     agent: () => settings().agent,

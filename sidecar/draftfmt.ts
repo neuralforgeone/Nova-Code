@@ -4,7 +4,7 @@
 
 import { checkSteps, countLines, jsonArray, newRange, parseDiff, promptDiff, type FileDiff, type WalkStep } from "./hunks.ts";
 
-export type DraftKind = "commit" | "pr" | "walkthrough";
+export type DraftKind = "commit" | "pr" | "walkthrough" | "title";
 
 export interface DraftInput {
   /** Unified diff of the session's changes. */
@@ -41,6 +41,11 @@ export function draftPrompt(kind: DraftKind, input: DraftInput): { system: strin
           (input.thread ? `Conversation:\n${input.thread.slice(-6000)}\n\n` : "") +
           `Diff (${input.branch ?? "branch"} into ${input.base ?? "main"}):\n${diff}`,
       };
+    case "title":
+      return {
+        system: `You name coding sessions. ${NO_TOOLS}`,
+        user: "Name this coding session in 3 to 6 words, from what the user asked for. Sentence case, no quotes, no period.\n\n" + (input.thread ?? "").slice(0, 3000),
+      };
     case "walkthrough":
       return {
         system: `You guide a reviewer through a change. ${NO_TOOLS}`,
@@ -51,6 +56,13 @@ export function draftPrompt(kind: DraftKind, input: DraftInput): { system: strin
           diff,
       };
   }
+}
+
+/** A session title from a model's answer: its first line, no quotes, fences or final period, at most 60 characters. */
+export function cleanTitle(text: string): string {
+  const line = text.replace(/^```[a-z]*\s*|```\s*$/gim, "").trim().split("\n")[0] ?? "";
+  const t = line.replace(/^(title|name)\s*:\s*/i, "").replace(/^["'“”‘’`*]+|["'“”‘’`*]+$/g, "").replace(/\.$/, "").trim();
+  return t.length > 60 ? t.slice(0, 59).trimEnd() + "…" : t;
 }
 
 /** A commit message from a model's answer: no fences or quotes, subject cut to 72. */
@@ -127,6 +139,8 @@ function firstUser(thread: string | undefined): string {
 }
 
 export function scriptedDraft(kind: DraftKind, input: DraftInput): string {
+  // The demo model has nothing better than the first message, which is already the title.
+  if (kind === "title") return "";
   const files = parseDiff(input.diff);
   if (kind === "commit") return scriptedSubject(files);
   if (kind === "walkthrough") return JSON.stringify(scriptedSteps(files));
@@ -151,6 +165,7 @@ export function scriptedDraft(kind: DraftKind, input: DraftInput): string {
 /** The final text the UI gets for each kind (walkthrough: checked JSON steps). */
 export function finishDraft(kind: DraftKind, text: string, input: DraftInput): string {
   if (kind === "commit") return cleanCommit(text);
+  if (kind === "title") return cleanTitle(text);
   if (kind === "pr") {
     const p = splitPr(text);
     return `${p.title}\n\n${p.body}`;

@@ -10,7 +10,7 @@ import { changesText, createSessions, isRetired, metaLine, restoreList, stateOf,
 
 type Branches = Awaited<ReturnType<SessionApi["branches"]>>;
 
-function harness(o: { dirty?: boolean; repo?: boolean | string; envs?: EnvConfig[]; files?: Record<string, string>; removeFails?: boolean | "unforced"; fetch?: "ok" | "fail" | "noremote"; branches?: Branches; reconnect?: string[] } = {}) {
+function harness(o: { dirty?: boolean; repo?: boolean | string; envs?: EnvConfig[]; files?: Record<string, string>; removeFails?: boolean | "unforced"; fetch?: "ok" | "fail" | "noremote"; branches?: Branches; reconnect?: string[]; name?: (id: string, thread: string) => Promise<string> } = {}) {
   const sent: Envelope<AgentCommand>[] = [];
   const files: Record<string, string> = { ...(o.files ?? {}) };
   let cb: (e: Envelope<AgentEvent>) => void = () => {};
@@ -83,6 +83,7 @@ function harness(o: { dirty?: boolean; repo?: boolean | string; envs?: EnvConfig
       ui: { openModelPicker: () => {}, openApprovals: () => {}, openHelp: () => {}, openProviders: () => {} },
       now: () => 0,
       ...(o.fetch ? { fetchBase: () => ({ enabled: true, remote: "origin", api: null }) } : {}),
+      ...(o.name ? { nameSession: o.name } : {}),
     }),
   );
   return { s, sent, files, calls, answers, shown, emit: (sid: string, e: AgentEvent) => cb({ sid, ...e } as Envelope<AgentEvent>), api, agent: () => agent, setAgent: (a: AgentSettings) => (agent = a) };
@@ -570,5 +571,50 @@ describe("recovery details", () => {
     expect(memoryFor(mem, "/p", false)).toEqual({ project: "/p", read: true, write: true });
     expect(memoryFor(mem, "/q", false)).toBeNull();
     expect(memoryFor(mem, "/p", true)).toBeNull();
+  });
+});
+
+describe("session names", () => {
+  it("after the first finished turn the model names the session, once", async () => {
+    const asked: string[] = [];
+    const h = harness({ name: async (_id, thread) => (asked.push(thread), "Rate limit the login route") });
+    await h.api.attach(h.s.dispatch);
+    await h.s.load();
+    const m = (await h.s.newSession())!;
+    await h.s.chatFor(m.id).send("Add rate limiting to login, 5 tries a minute per IP");
+    h.emit(m.id, { t: "text", id: "r1", delta: "Added a limiter in src/login.rs." });
+    h.emit(m.id, { t: "done", reason: "end" });
+    await tick();
+    expect(h.s.meta(m.id)!.title).toBe("Rate limit the login route");
+    expect(asked[0]).toContain("user: Add rate limiting to login");
+    expect(asked[0]).toContain("assistant: Added a limiter");
+    await h.s.chatFor(m.id).send("and log the blocked ones");
+    h.emit(m.id, { t: "done", reason: "end" });
+    await tick();
+    expect(asked).toHaveLength(1);
+  });
+
+  it("keeps a title the user gave, and the first-message title when the model cannot name it", async () => {
+    const h = harness({ name: async () => { throw new Error("no draft for this provider"); } });
+    await h.api.attach(h.s.dispatch);
+    await h.s.load();
+    const m = (await h.s.newSession())!;
+    await h.s.chatFor(m.id).send("Add rate limiting to login");
+    const auto = h.s.meta(m.id)!.title;
+    h.emit(m.id, { t: "done", reason: "end" });
+    await tick();
+    expect(h.s.meta(m.id)!.title).toBe(auto);
+
+    let resolve: (t: string) => void = () => {};
+    const h2 = harness({ name: () => new Promise((r) => (resolve = r)) });
+    await h2.api.attach(h2.s.dispatch);
+    await h2.s.load();
+    const m2 = (await h2.s.newSession())!;
+    await h2.s.chatFor(m2.id).send("Add rate limiting to login");
+    h2.emit(m2.id, { t: "done", reason: "end" });
+    h2.s.patch(m2.id, { title: "My own name" });
+    resolve("Model name");
+    await tick();
+    expect(h2.s.meta(m2.id)!.title).toBe("My own name");
   });
 });

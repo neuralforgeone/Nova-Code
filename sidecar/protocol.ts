@@ -285,7 +285,7 @@ export type AgentCommand =
   /** Settings › MCP: connect to one server, list its tools, disconnect. */
   | { c: "mcp_probe"; id: string; server: McpServerSpec; root: string }
   /** A commit message, pull request or walkthrough: one model call, outside the thread. */
-  | { c: "draft"; id: string; provider: ProviderRef; model: string; kind: "commit" | "pr" | "walkthrough"; input: { diff: string; commits?: string[]; thread?: string; branch?: string; base?: string } };
+  | { c: "draft"; id: string; provider: ProviderRef; model: string; kind: "commit" | "pr" | "walkthrough" | "title"; input: { diff: string; commits?: string[]; thread?: string; branch?: string; base?: string } };
 
 /** What a role may use. Plan and Review cannot edit or run commands. */
 export interface RoleTools {

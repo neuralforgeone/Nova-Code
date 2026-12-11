@@ -216,6 +216,8 @@ export interface SessionsDeps {
   snap?: SnapApi | null;
   /** Asks where to save a Markdown file and writes it; the path, or null when cancelled. */
   saveMarkdown?: (name: string, text: string) => Promise<string | null>;
+  /** A short title from the session's model, for its first finished turn (`thread`: the request and reply). */
+  nameSession?: (id: string, thread: string) => Promise<string>;
   now?: () => number;
 }
 
@@ -553,8 +555,34 @@ export function createSessions(d: SessionsDeps) {
       // A run keeps its tokens and time for the compare view.
       const parent = m.runOf ? meta(m.runOf) : undefined;
       if (parent?.multi) patch(id, { runStats: { tokens: (m.runStats?.tokens ?? 0) + (c.thread().usage?.output ?? 0), ms: Date.now() - (m.createdAt || parent.multi.startedAt) } }, true);
+      if (last === "done") autoName(id);
       void refreshChanges(id);
     } else if (e.t === "step_end" && e.detail?.kind === "diff") void refreshChanges(id);
+  }
+
+  /**
+   * After a session's first finished turn, its model names it in a few words. It is asked once;
+   * the title from the first message stays when the model cannot (no provider draft, an error),
+   * and a title the user gave, a run's or a scheduled task's is never replaced.
+   */
+  const named = new Set<string>();
+  function autoName(id: string) {
+    const m = meta(id);
+    const c = chats.get(id);
+    if (!m || !c || !d.nameSession || named.has(id) || m.runOf || m.tag) return;
+    named.add(id);
+    const auto = titleOf(c.thread().items);
+    if (m.title !== auto) return;
+    const items = c.thread().items;
+    const asked = items.find((i) => i.k === "user") as { text: string } | undefined;
+    const reply = items.find((i) => i.k === "text") as { text: string } | undefined;
+    if (!asked) return;
+    void d
+      .nameSession(id, `user: ${asked.text.slice(0, 2000)}\nassistant: ${(reply?.text ?? "").slice(0, 800)}`)
+      .then((title) => {
+        if (title.trim() && meta(id)?.title === auto) patch(id, { title: title.trim() }, true);
+      })
+      .catch(() => {});
   }
 
   async function refreshChanges(id: string) {
