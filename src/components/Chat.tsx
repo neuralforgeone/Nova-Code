@@ -64,11 +64,37 @@ function ChatView(props: { app: AppState; chat: ChatStore }): JSX.Element {
     void app.ws.openAt(p, line);
   };
 
-  // Follow the bottom while the user is near it.
+  // Follow the bottom until the user scrolls up; scrolling back to the bottom follows again.
+  // Only a move up stops it: the thread growing under a programmatic scroll never does.
   let stick = true;
+  let lastTop = 0;
+  const atBottom = (t: HTMLElement) => t.scrollHeight - t.scrollTop - t.clientHeight < 24;
   const onScroll = () => {
     const t = thread();
-    if (t) stick = t.scrollHeight - t.scrollTop - t.clientHeight < 80;
+    if (!t) return;
+    // Any move up counts, however slow (a touchpad moves a pixel or two per event).
+    // Still exactly at the bottom after a move up: the thread shrank under it, not the user.
+    if (t.scrollTop < lastTop - 0.5) stick = t.scrollHeight - t.scrollTop - t.clientHeight < 2;
+    else if (atBottom(t)) stick = true;
+    lastTop = t.scrollTop;
+  };
+  /**
+   * A wheel turned up stops following at once, before the scroll it causes. Not a zoom
+   * (ctrl), and not one that scrolls a box inside the thread (a long command in a card).
+   */
+  const onWheel = (e: WheelEvent) => {
+    const t = thread();
+    // A sideways swipe (a wide code block) often carries a stray deltaY: not a move up.
+    if (!t || e.deltaY >= 0 || e.ctrlKey || t.scrollTop <= 0 || Math.abs(e.deltaX) >= Math.abs(e.deltaY)) return;
+    for (let el = e.target as HTMLElement | null; el && el !== t; el = el.parentElement) {
+      if (el.scrollTop > 0 && el.scrollHeight > el.clientHeight && /auto|scroll/.test(getComputedStyle(el).overflowY)) return;
+    }
+    stick = false;
+  };
+  /** Scrolls to the bottom; the scroll event it causes is not read as the user moving. */
+  const follow = (t: HTMLElement) => {
+    t.scrollTop = t.scrollHeight;
+    lastTop = t.scrollTop;
   };
   // A card that waits on the user (approval, question, site) is always brought fully
   // into view, even when the user had scrolled up, and kept there while the thread
@@ -90,9 +116,39 @@ function ChatView(props: { app: AppState; chat: ChatStore }): JSX.Element {
     if (cr.height > tr.height - pad * 2) t.scrollTop += cr.top - tr.top - pad;
     else if (cr.bottom > tr.bottom - pad) t.scrollTop += cr.bottom - tr.bottom + pad;
     else if (cr.top < tr.top) t.scrollTop += cr.top - tr.top - pad;
-    stick = t.scrollHeight - t.scrollTop - t.clientHeight < 80;
+    lastTop = t.scrollTop;
+    stick = atBottom(t);
     return true;
   };
+  // The thread shrinks when the wait line shows or the window narrows: keep a waiting card visible.
+  const shrink = new ResizeObserver(() => {
+    const t = thread();
+    if (!t) return;
+    if (shown && shown.isConnected && shown.hasAttribute("data-wait")) reveal(true);
+    else if (stick) follow(t);
+  });
+  /**
+   * Listens on the thread on screen. It can mount after this view (a multi-run opens on its
+   * compare view), so every pass checks it is the one listened to.
+   */
+  let bound: HTMLElement | null = null;
+  const bind = (t: HTMLElement) => {
+    if (t === bound) return;
+    bound?.removeEventListener("scroll", onScroll);
+    bound?.removeEventListener("wheel", onWheel);
+    shrink.disconnect();
+    t.addEventListener("scroll", onScroll, { passive: true });
+    t.addEventListener("wheel", onWheel, { passive: true });
+    shrink.observe(t);
+    bound = t;
+    lastTop = t.scrollTop;
+  };
+  let watched: Element | null = null;
+  const grow = new ResizeObserver(() => {
+    const t = thread();
+    if (t && stick && !shown) follow(t);
+  });
+  onCleanup(() => grow.disconnect());
   createEffect(
     on(
       () => chat.thread().items,
@@ -100,10 +156,20 @@ function ChatView(props: { app: AppState; chat: ChatStore }): JSX.Element {
         requestAnimationFrame(() => {
           const t = thread();
           if (!t) return;
+          bind(t);
           const card = t.querySelectorAll("[data-wait]");
           const last = card.length ? card[card.length - 1] : null;
           if (last && last !== shown) return void reveal(true);
-          if (stick) t.scrollTop = t.scrollHeight;
+          // The card was answered: following is no longer held for it.
+          if (!last) shown = null;
+          if (stick) follow(t);
+          // The last item can still grow after this (its layout settling, an image loading).
+          const end = t.lastElementChild;
+          if (end && end !== watched) {
+            grow.disconnect();
+            grow.observe(end);
+            watched = end;
+          }
         });
       },
     ),
@@ -119,21 +185,19 @@ function ChatView(props: { app: AppState; chat: ChatStore }): JSX.Element {
   };
   onMount(() => {
     document.addEventListener("keydown", onKey);
-    thread()?.addEventListener("scroll", onScroll, { passive: true });
     requestAnimationFrame(() => {
       const t = thread();
-      if (t) t.scrollTop = t.scrollHeight;
+      if (t) {
+        bind(t);
+        follow(t);
+      }
       reveal(true);
     });
-    const t = thread();
-    if (t) {
-      // The thread shrinks when the wait line shows or the window narrows: keep a waiting card visible.
-      const ro = new ResizeObserver(() => {
-        if (shown && shown.isConnected && shown.hasAttribute("data-wait")) reveal(true);
-      });
-      ro.observe(t);
-      onCleanup(() => ro.disconnect());
-    }
+  });
+  onCleanup(() => {
+    bound?.removeEventListener("scroll", onScroll);
+    bound?.removeEventListener("wheel", onWheel);
+    shrink.disconnect();
   });
   onCleanup(() => document.removeEventListener("keydown", onKey));
 
