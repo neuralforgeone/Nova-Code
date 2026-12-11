@@ -1,2 +1,2 @@
-# Tauri rewrites these on every build with LF endings; a CRLF checkout would show them all as changed.
+# Tauri writes these with LF endings, and rewrites any copy that differs: a CRLF checkout shows them all as changed.
 src-tauri/permissions/** text eol=lf

@@ -1,7 +1,7 @@
 // `tauri build` for a release, with the build machine's paths taken out of the binary: rustc
 // keeps source paths (panic locations) of every crate, under the home folder, the Cargo home
 // and the repo. `trim-paths` would do this, but it is not stable Cargo yet.
-// Usage: node scripts/release.mjs <tauri build arguments>
+// Run it through `pnpm release` or `pnpm release:bundle`, which put `tauri` on the PATH.
 
 import { spawnSync } from "node:child_process";
 import os from "node:os";
