@@ -371,6 +371,8 @@ function restorePower(r: Partial<SessionMeta>): Partial<SessionMeta> {
 export function restoreList(raw: unknown): SessionMeta[] {
   const arr = raw && typeof raw === "object" && Array.isArray((raw as { sessions?: unknown }).sessions) ? (raw as { sessions: unknown[] }).sessions : [];
   const out: SessionMeta[] = [];
+  // One time for every entry that has none, so they tie and keep their stored order.
+  const now = Date.now();
   for (const x of arr) {
     if (!x || typeof x !== "object") continue;
     const r = x as Partial<SessionMeta>;
@@ -379,8 +381,8 @@ export function restoreList(raw: unknown): SessionMeta[] {
       id: r.id,
       project: r.project,
       title: typeof r.title === "string" ? r.title : "New session",
-      createdAt: Number(r.createdAt) || Date.now(),
-      updatedAt: Number(r.updatedAt) || Date.now(),
+      createdAt: Number(r.createdAt) || now,
+      updatedAt: Number(r.updatedAt) || now,
       envId: typeof r.envId === "string" ? r.envId : "local",
       envType: (["local", "worktree", "container", "ssh"] as const).includes(r.envType as never) ? (r.envType as SessionMeta["envType"]) : "local",
       envName: typeof r.envName === "string" ? r.envName : "This folder",

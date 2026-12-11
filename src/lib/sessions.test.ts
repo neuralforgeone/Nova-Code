@@ -1,5 +1,5 @@
 import { createRoot } from "solid-js";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { AgentCommand, AgentEvent, Envelope } from "../../sidecar/protocol.ts";
 import { DEFAULT_AGENT, memoryFor, sanitizeAgent, type AgentSettings } from "./agentcfg";
 import type { AgentApi } from "./agentapi";
@@ -547,6 +547,17 @@ describe("crash and restart recovery", () => {
     const send = h2.sent.filter((x) => x.c === "send").at(-1) as { text: string };
     expect(send.text).toMatch(/^Continue where you left off/);
     expect(c2.thread().interrupted).toBe(false);
+  });
+
+  it("restoreList gives entries without times one time, so they keep their stored order", () => {
+    let t = 1_000;
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => t++);
+    try {
+      const r = restoreList({ sessions: [{ id: "a", project: "p", folder: "f" }, { id: "b", project: "p", folder: "f" }] });
+      expect(r[0].updatedAt).toBe(r[1].updatedAt);
+    } finally {
+      clock.mockRestore();
+    }
   });
 
   it("restoreList drops bad entries and keeps good ones", () => {
