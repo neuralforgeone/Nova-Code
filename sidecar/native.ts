@@ -344,6 +344,13 @@ export class NativeEngine implements Engine {
     sys.content += "\n\n" + memoryPrompt(idx, m.write);
   }
   private memoryLoaded = false;
+  /** The memory section loadMemory added to the system message, or "". */
+  private memorySection(): string {
+    const sys = this.history[0];
+    if (sys?.role !== "system") return "";
+    const mem = /\n\n## Memory\n(What you remembered from earlier sessions:|No memories saved yet\.)/.exec(sys.content);
+    return mem ? sys.content.slice(mem.index) : "";
+  }
 
   private async saveMemory(call: ToolCall): Promise<string> {
     const m = this.o.memory;
@@ -370,11 +377,7 @@ export class NativeEngine implements Engine {
     const window = !!o.window && o.window !== this.o.window;
     if (o.window) this.o.window = o.window;
     if (o.model) this.o.model = o.model;
-    const sys = this.history[0];
-    if ((model || window) && sys?.role === "system") {
-      const mem = /\n\n## Memory\n(What you remembered from earlier sessions:|No memories saved yet\.)/.exec(sys.content);
-      this.history[0] = { role: "system", content: systemFor(this.o) + (mem ? sys.content.slice(mem.index) : "") };
-    }
+    if ((model || window) && this.history[0]?.role === "system") this.history[0] = { role: "system", content: systemFor(this.o) + this.memorySection() };
     if (o.effort) this.o.effort = o.effort;
     if (o.compactAt) this.o.compactAt = o.compactAt;
     if (o.approvals) this.policy.mode = o.approvals;
@@ -418,6 +421,8 @@ export class NativeEngine implements Engine {
   }
   clear() {
     this.history = [{ role: "system", content: systemFor(this.o) }];
+    // A fresh conversation reads the memories again (they may have changed since).
+    this.memoryLoaded = false;
     this.startDue = true;
     this.policy.reset();
     this.lastContext = 0;
@@ -988,7 +993,7 @@ export class NativeEngine implements Engine {
     // An empty reply (a cut stream, reasoning only) would replace the whole history with nothing.
     if (!summary.trim()) throw new Error("the model sent an empty summary, so the conversation was kept as it was");
     this.history = [
-      { role: "system", content: systemFor(this.o) },
+      { role: "system", content: systemFor(this.o) + this.memorySection() },
       { role: "user", content: `Summary of the conversation so far (older turns were compacted):\n${summary.trim()}` },
       { role: "assistant", content: "Understood. I will continue from this summary." },
     ];

@@ -100,6 +100,21 @@ describe("instructions in the system prompt", () => {
     expect(m.reqs[0].messages[0].content).toContain("likes tabs");
   });
 
+  it("native loop: the memory section survives a compaction, and /clear reads the memories again", async () => {
+    let idx = "- likes tabs (project, user)";
+    const store = { index: async () => idx, save: async () => ({ scope: "project" as const, updated: false }) };
+    const m = scripted([text("ok"), text("We talked about tabs."), text("still ok"), text("fresh")]);
+    const e = native(m, { memory: { store: store as never, read: true, write: false } });
+    await e.send("hi", []);
+    await e.compact(false);
+    await e.send("again", []);
+    expect(m.reqs.at(-1)!.messages[0].content).toContain("likes tabs");
+    idx = "- likes spaces (project, user)";
+    e.clear();
+    await e.send("new start", []);
+    expect(m.reqs.at(-1)!.messages[0].content).toContain("likes spaces");
+  });
+
   it("SDK path: the same text is appended to the prompt", () => {
     const plan = sdkPlan({ role: BUILD, instructions: INSTR }, false);
     expect(plan.prompt).toContain("### AGENTS.md\n\nRun `pnpm test` before you finish.");
