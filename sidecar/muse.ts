@@ -273,8 +273,7 @@ export class MuseEngine implements Engine {
             this.context = c.tokensAfter ?? this.context;
             this.emit({ t: "compacted", before, after: this.context, auto: c.trigger === "auto" || this.autoAsked });
           } else if (c.outcome === "failed") this.emit({ t: "error", kind: "provider", message: `Muse could not compact the conversation${c.reason ? ` (${c.reason})` : ""}. The run goes on, but it may hit the context limit.` });
-          this.compacting = false;
-          for (const f of [...this.onCompacted]) f();
+          this.compactionDone();
         }
       }
       return;
@@ -390,6 +389,10 @@ export class MuseEngine implements Engine {
   private compacting = false;
   /** Called when the running compaction's item completes (or Muse exits). */
   private onCompacted: (() => void)[] = [];
+  private compactionDone() {
+    this.compacting = false;
+    for (const f of [...this.onCompacted]) f();
+  }
   /** The session/compact NovaCode is waiting on; a second ask joins it. */
   private asking: Promise<void> | null = null;
   /** The provider error the last turn ended with, and whether it was a context overflow. */
@@ -401,13 +404,12 @@ export class MuseEngine implements Engine {
   private askedThisTurn = false;
 
   /** The Muse process exited: the turn ends, and a compaction it was running died with it. */
-  private exited(why = exitText(null, "")) {
+  private exited(why: string) {
     this.c = null;
     // Exited during a turn the user did not stop: the turn fails and says why.
     if (this.turnDone && !this.ctl?.signal.aborted) this.turnError = why;
     this.turnDone?.();
-    this.compacting = false;
-    for (const f of [...this.onCompacted]) f();
+    this.compactionDone();
   }
 
   /** Resolves when the running compaction's item completes, on Stop, or after 5 minutes. */
@@ -440,12 +442,10 @@ export class MuseEngine implements Engine {
       .request<{ status?: string }>("session/compact", { commandId: uuidv7(), sessionId: this.sessionId }, 20_000)
       .then((r) => {
         if (r?.status !== "noop") return wait;
-        this.compacting = false;
-        for (const f of [...this.onCompacted]) f();
+        this.compactionDone();
       })
       .catch((e) => {
-        this.compacting = false;
-        for (const f of [...this.onCompacted]) f();
+        this.compactionDone();
         this.emit({ t: "log", level: "warn", message: `Muse compact: ${(e as Error).message}` });
       })
       .finally(() => {
@@ -583,9 +583,7 @@ const EFFORTS = ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ul
 export function museEffort(want: string, listed: string[] | null, model = ""): string {
   if (!listed?.length) return want === "max" && !takesMax(model) ? "xhigh" : want;
   if (listed.includes(want)) return want;
-  const at = EFFORTS.indexOf(want);
-  const below = listed.filter((v) => EFFORTS.indexOf(v) >= 0 && EFFORTS.indexOf(v) <= at).sort((a, b) => EFFORTS.indexOf(b) - EFFORTS.indexOf(a));
-  return below[0] ?? listed[0];
+  return EFFORTS.slice(0, EFFORTS.indexOf(want) + 1).reverse().find((v) => listed.includes(v)) ?? listed[0];
 }
 
 /** Why Muse exited: its exit code and the last lines it printed on stderr. */

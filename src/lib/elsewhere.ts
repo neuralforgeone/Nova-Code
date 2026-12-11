@@ -1,7 +1,7 @@
 // Sessions in other projects keep running while one project is open. When one of them
 // finishes or fails, the project it belongs to is marked until it is opened again.
 
-export interface SessionState {
+interface SessionState {
   id: string;
   project: string;
   /** The session list state: "working", "waiting", "done", "failed", … */

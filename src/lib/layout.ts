@@ -79,7 +79,7 @@ export function moveCol(order: readonly Col[], col: Col, to: number): Col[] | nu
 }
 
 /** How far into a neighbouring column the pointer goes before the dragged column takes its place. */
-export const SWAP_AT = (width: number) => Math.min(width / 4, 120);
+const SWAP_AT = (width: number) => Math.min(width / 4, 120);
 
 /**
  * Where a dragged column lands, moved `dx` from where it was: the number of other columns it

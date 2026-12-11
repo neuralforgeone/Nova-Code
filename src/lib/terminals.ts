@@ -313,8 +313,7 @@ export function createTerminals(opts: TerminalOptions) {
     const k = activeBy()[g] ?? null;
     for (const [key, i] of instances) i.el.hidden = key !== k;
     if (k !== null) queueFit();
-    const inst = k !== null ? instances.get(k) : undefined;
-    if (inst) shown(inst);
+    showActive();
   }
 
   /** Ends every terminal of a session (the session was deleted). */
@@ -374,8 +373,8 @@ export function createTerminals(opts: TerminalOptions) {
     setScrollback,
     fit: queueFit,
     focus: () => (active() !== null ? instances.get(active()!)?.term.focus() : undefined),
-    /** Makes sure at least one terminal exists (first time the panel shows). */
     showActive,
+    /** Makes sure at least one terminal exists (first time the panel shows). */
     ensure: () => {
       if (!tabs().length) create();
     },

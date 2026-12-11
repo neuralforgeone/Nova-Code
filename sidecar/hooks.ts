@@ -319,7 +319,6 @@ export async function runHooks(
   const injects = event === "session_start" || event === "prompt_submit";
   const context: string[] = [];
   for (const h of list) {
-    // Stop pressed: the hooks after it do not run.
     if (ctx.signal?.aborted) break;
     const id = newId("hk");
     const label = `${event.replace("_", " ")}${payload.tool ? ` · ${payload.tool}` : ""}: ${h.command}`;

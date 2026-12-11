@@ -65,10 +65,11 @@ export type Chunk =
 /** Sent when a reply ends with no text and no tool call, or is cut at the output limit. */
 export const CONTINUE_EMPTY = "Your last reply was empty. Continue the task: call the next tool, or give your final answer if the task is done.";
 export const CONTINUE_CUT = "Your last reply was cut off at the output limit. Continue exactly where it stopped.";
-export const SHOTS_NOTE = "The screenshot from browser_screenshot, so you can see the page:";
+type UserMsg = Extract<Msg, { role: "user" }>;
+const SHOTS_NOTE = "The screenshot from browser_screenshot, so you can see the page:";
 const SHOTS_GONE = "(An earlier screenshot was here; it was left out to save context.)";
 const SHOTS_KEPT = 2;
-export const CONTINUE_COMPACTED = "The conversation was compacted during this task to stay within the model's context window. Continue the task from the summary; do not redo finished steps.";
+const CONTINUE_COMPACTED = "The conversation was compacted during this task to stay within the model's context window. Continue the task from the summary; do not redo finished steps.";
 /** How often one turn sends those before it gives up. */
 const MAX_CONTINUES = 2;
 
@@ -501,7 +502,7 @@ export class NativeEngine implements Engine {
       { event: "prompt_submit", text: promptContext },
     ]);
     this.startContext = "";
-    const request: Msg = { role: "user", content: userContent, ...(images.length ? { images } : {}) };
+    const request: UserMsg = { role: "user", content: userContent, ...(images.length ? { images } : {}) };
     this.history.push(request);
     this.midRunFailed = false;
     this.midRunAt = -1;
@@ -581,7 +582,7 @@ export class NativeEngine implements Engine {
    * Between two steps of a turn: past compactAt, the history is summarized and the turn goes on
    * from the summary, with the turn's own request (and its images) again when it is small.
    */
-  private async compactMidRun(signal: AbortSignal, request: Msg, step: number) {
+  private async compactMidRun(signal: AbortSignal, request: UserMsg, step: number) {
     if (this.midRunFailed || !this.o.window || this.lastContext / this.o.window < this.o.compactAt) return;
     // Still past compactAt right after a compaction: summarizing again would only wear the summary down.
     if (this.midRunAt === step - 1) {
@@ -598,9 +599,9 @@ export class NativeEngine implements Engine {
       this.emit({ t: "error", kind: "internal", message: `Could not compact the conversation during the run (${errorText(e)}). The run goes on, but it may hit the context limit.` });
       return;
     }
-    const again = request.role === "user" && estTokens(request.content) < this.o.window * 0.25;
+    const again = estTokens(request.content) < this.o.window * 0.25;
     this.history.push(
-      again && request.role === "user"
+      again
         ? { role: "user", content: `${CONTINUE_COMPACTED}\n\nThe request this turn started with:\n${request.content}`, ...(request.images ? { images: request.images } : {}) }
         : { role: "user", content: CONTINUE_COMPACTED },
     );

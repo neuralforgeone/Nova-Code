@@ -571,9 +571,9 @@ export function createSessions(d: SessionsDeps) {
     const c = chats.get(id);
     if (!m || !c || !d.nameSession || named.has(id) || m.runOf || m.tag) return;
     named.add(id);
-    const auto = titleOf(c.thread().items);
-    if (m.title !== auto) return;
     const items = c.thread().items;
+    const auto = titleOf(items);
+    if (m.title !== auto) return;
     const asked = items.find((i) => i.k === "user") as { text: string } | undefined;
     const reply = items.find((i) => i.k === "text") as { text: string } | undefined;
     if (!asked) return;

@@ -35,7 +35,7 @@ function inline(s: string): string {
 export const codeBlock = (code: string, lang = "") =>
   `<div class="mdcode">${lang ? `<span class="lang">${esc(lang)}</span>` : ""}${copyButton()}<pre><code>${esc(code)}</code></pre></div>`;
 
-export const copyButton = () => `<button type="button" class="cpy" data-copy aria-label="${esc(t("Copy code"))}">${esc(t("copy"))}</button>`;
+const copyButton = () => `<button type="button" class="cpy" data-copy aria-label="${esc(t("Copy code"))}">${esc(t("copy"))}</button>`;
 
 /**
  * An opening code fence: three or more backticks or tildes, then an info string whose first

@@ -465,8 +465,8 @@ export class SdkEngine implements Engine {
       ...(plan.disallowed.length ? { disallowedTools: plan.disallowed } : {}),
       settingSources: [],
       // The engine compacts between steps of a long turn, at NovaCode's compactAt. The percentage
-      // is of the CLI's auto-compact window (its own default is 400K on 1M models), so that window
-      // is set to the model's window.
+      // is of the CLI's auto-compact window, whose default is tuned per model and CLI version, not
+      // taken from NovaCode's window, so the window is set too.
       settings: { autoCompactEnabled: true },
       env: {
         ...sdkEnv(process.env, key, configDir),
@@ -615,15 +615,22 @@ export class SdkEngine implements Engine {
     this.restart = false;
   }
 
-  private async runTurn(text: string, images: ImageRef[] = []) {
+  /**
+   * Opens the CLI if it is not open (again after a restart), under a placeholder turn so Stop
+   * works meanwhile. True when Stop was pressed: nothing should be sent then.
+   */
+  private async openStoppable(): Promise<boolean> {
     this.closeForRestart();
+    if (this.q) return false;
     const ctl = new AbortController();
-    if (!this.q) {
-      // Stop works while it opens (a /compact after a restart): nothing is sent then.
-      this.turn = { done: () => {}, ctl };
-      await this.open().finally(() => (this.turn = null));
-      if (ctl.signal.aborted) return true;
-    }
+    this.turn = { done: () => {}, ctl };
+    await this.open().finally(() => (this.turn = null));
+    return ctl.signal.aborted;
+  }
+
+  private async runTurn(text: string, images: ImageRef[] = []) {
+    if (await this.openStoppable()) return true;
+    const ctl = new AbortController();
     this.held = false;
     this.hadBackground = false;
     const finished = new Promise<void>((done) => (this.turn = { done, ctl }));
@@ -697,20 +704,13 @@ export class SdkEngine implements Engine {
       this.turn = null;
     }
     try {
-      // Stop works while the engine opens (the first message starts the CLI), before the
-      // carried-over thread and the hooks' context are used up.
-      let opening: AbortController | null = null;
-      this.closeForRestart();
-      if (!this.q) {
-        opening = new AbortController();
-        this.turn = { done: () => {}, ctl: opening };
-        await this.open().finally(() => (this.turn = null));
-      }
+      // Opened before the carried-over thread and the hooks' context are used up, so a Stop
+      // while the CLI starts keeps them for the next message.
+      let stopped = await this.openStoppable();
       const hooked = withHookContext(withAttachments(skillCommand(text, this.o.skills), atts), [
         { event: "session_start", text: this.startContext },
         { event: "prompt_submit", text: pre.context },
       ]);
-      let stopped = !!opening?.signal.aborted;
       if (!stopped) {
         this.startContext = "";
         this.overflowed = null;
@@ -795,15 +795,14 @@ export class SdkEngine implements Engine {
   }
   /**
    * The auto-compact window the CLI is given: the model's window, at least its known Claude window
-   * (a model whose window was never detected falls back to 128K). The CLI caps it at the model's
-   * real context.
+   * (a model whose window was never detected falls back to 128K). Claude Code caps the window at
+   * the model's context window (code.claude.com/docs/en/settings-reference, autoCompactWindow).
    */
   private compactWindow() {
     return Math.max(this.o.window, ANTHROPIC_WINDOW(this.o.model));
   }
 
   set(o: { model?: string; window?: number; effort?: Effort; approvals?: Approvals; compactAt?: number }) {
-    // The CLI reads its auto-compact window at start: a new one needs a restart (resume picks the thread up).
     const window = this.compactWindow();
     if (o.approvals) this.policy.mode = o.approvals;
     if (o.compactAt && o.compactAt !== this.o.compactAt) {
@@ -819,7 +818,7 @@ export class SdkEngine implements Engine {
       this.o.effort = o.effort;
       this.restart = true; // effort is fixed per process; resume picks the thread up
     }
-    if (this.compactWindow() !== window) this.restart = true;
+    if (this.compactWindow() !== window) this.restart = true; // read at start too
   }
   clear() {
     this.close();

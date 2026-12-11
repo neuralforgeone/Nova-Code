@@ -133,7 +133,7 @@ describe("the queue after a stop, an error or a restart", () => {
       await wait(450);
       expect(h.turns()).toEqual(["first"]);
       expect(h.chat.queuePaused()).toBe(true);
-      // The bug: this used to go out at once and leave "A" stuck.
+      // Alt+Enter on a held queue waits behind "A"; it does not go out first.
       await h.chat.send("B", altEnter);
       expect(h.turns()).toEqual(["first"]);
       expect(h.chat.queue().map((q) => q.text)).toEqual(["A", "B"]);

@@ -295,8 +295,8 @@ export function createChat(d: ChatDeps) {
     return true;
   }
 
-  /** `sending`: the id of the thread item going out in this turn; it and anything after it stay out of the carry. */
-  async function ensureStarted(sending?: string): Promise<boolean> {
+  /** `sendingId`: the thread item going out in this turn; it and anything after it stay out of the carry. */
+  async function ensureStarted(sendingId?: string): Promise<boolean> {
     const cur = current();
     const root = d.root();
     if (!cur || !root) return false;
@@ -304,7 +304,8 @@ export function createChat(d: ChatDeps) {
     // A changed role, skill, MCP server or hook starts the engine again (the thread carries over).
     // So do changed instructions, command lists and the outside-folder switch (Settings › Agent).
     const power = JSON.stringify([extras.role ?? null, extras.skills ?? [], extras.mcp ?? [], extras.hooks ?? [], !!extras.browser, extras.instructions ?? null, extras.commands ?? null, !!extras.outside]);
-    const key = `${startKey(cur.provider, cur.model)}|${root}|${power}`;
+    const rest = `|${root}|${power}`;
+    const key = `${startKey(cur.provider, cur.model)}${rest}`;
     if (started === key) {
       // A window detected again on "refresh models" reaches the running engine (the ring and auto-compact use it).
       const w = windowOf(cur.provider, cur.model);
@@ -321,7 +322,7 @@ export function createChat(d: ChatDeps) {
     // Everything before the message being sent now (that one goes in the turn itself; setup
     // steps for this send come after it).
     const items = thread().items;
-    const at = sending ? items.findIndex((i) => i.id === sending) : -1;
+    const at = sendingId ? items.findIndex((i) => i.id === sendingId) : -1;
     const prior = resumable ? "" : carryOver(at >= 0 ? items.slice(0, at) : items);
     const cmd: Envelope<AgentCommand> = {
       sid,
@@ -339,7 +340,7 @@ export function createChat(d: ChatDeps) {
     };
     await d.api.send(cmd);
     started = key;
-    startedWith = `|${root}|${power}`;
+    startedWith = rest;
     showInstructions(extras.instructions, cur.provider.kind);
     return true;
   }
