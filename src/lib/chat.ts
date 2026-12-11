@@ -294,7 +294,8 @@ export function createChat(d: ChatDeps) {
     return true;
   }
 
-  async function ensureStarted(): Promise<boolean> {
+  /** `sending`: the id of the thread item going out in this turn; it and anything after it stay out of the carry. */
+  async function ensureStarted(sending?: string): Promise<boolean> {
     const cur = current();
     const root = d.root();
     if (!cur || !root) return false;
@@ -316,8 +317,11 @@ export function createChat(d: ChatDeps) {
     // The new engine resumes its own state when it has some; otherwise it
     // gets the thread so far as text, so a provider switch keeps the context.
     const resumable = canResume(thread().resume, cur.provider.kind);
-    // Everything before the message being sent now (that one goes in the turn itself).
-    const prior = resumable ? "" : carryOver(thread().items.slice(0, -1));
+    // Everything before the message being sent now (that one goes in the turn itself; setup
+    // steps for this send come after it).
+    const items = thread().items;
+    const at = sending ? items.findIndex((i) => i.id === sending) : -1;
+    const prior = resumable ? "" : carryOver(at >= 0 ? items.slice(0, at) : items);
     const cmd: Envelope<AgentCommand> = {
       sid,
       c: "start",
@@ -491,7 +495,7 @@ export function createChat(d: ChatDeps) {
       // Every send checks the folder: a worktree that failed (or was cut short
       // by a crash) is made now, never silently replaced by the project folder.
       if (d.hooks?.beforeSend && !(await d.hooks.beforeSend(t, api))) return fail();
-      if (!(await ensureStarted())) return fail();
+      if (!(await ensureStarted(added))) return fail();
       const gl = goal();
       await d.api.send({ sid, c: "send", text: gl?.state === "active" ? t + goalSuffix(gl) : t, attachments: atts });
       return "sent";

@@ -86,4 +86,51 @@ describe("provider switch keeps the context", () => {
     expect(lastStart().carry).toContain("NovaCode: Added it.");
     expect(lastStart().carry).toContain("User: and tests");
   });
+
+  it("carries the turns before the message being sent, even when setup steps come after it", async () => {
+    const sent: Envelope<AgentCommand>[] = [];
+    let cb: (e: Envelope<AgentEvent>) => void = () => {};
+    const api: AgentApi = { attach: async (f) => void (cb = f), send: async (c) => void sent.push(c), secretSet: async () => {}, secretDelete: async () => {}, secretHas: async () => true, chatLoad: async () => null, chatSave: async () => {}, listFiles: async () => [] };
+    const emit = (e: AgentEvent) => cb({ sid: "s-wt", ...e } as Envelope<AgentEvent>);
+    let agent: AgentSettings = {
+      ...DEFAULT_AGENT,
+      providers: [
+        { id: "ollama", preset: "ollama", kind: "ollama", name: "Ollama", hasKey: false, models: [{ id: "qwen", name: "qwen", on: true }] },
+        { id: "anthropic", preset: "anthropic", kind: "anthropic", name: "Anthropic", hasKey: true, models: [{ id: "claude-opus-5-5", name: "Opus 5.5", on: true }] },
+      ],
+      model: { provider: "ollama", id: "qwen" },
+    };
+    let n = 0;
+    const chat = createRoot(() =>
+      createChat({
+        api, sid: "s-wt", agent: () => agent, setAgent: (a) => (agent = a), root: () => "C:/work/nova-api", fileText: async () => null, toast: () => {},
+        ui: { openModelPicker: () => {}, openApprovals: () => {}, openHelp: () => {}, openProviders: () => {} },
+        now: () => 0,
+        // Like a worktree being made: setup steps land in the thread after the message.
+        hooks: {
+          beforeSend: async (_t, c) => {
+            c.inject({ t: "step", id: `wt${++n}`, kind: "setup", target: "worktree nova/x from main" });
+            c.inject({ t: "step_end", id: `wt${n}`, ok: true, meta: "0.4 s" });
+            return true;
+          },
+        },
+      }),
+    );
+    await chat.listen();
+    await chat.load();
+    const lastStart = () => sent.filter((c) => c.c === "start").at(-1) as Extract<AgentCommand, { c: "start" }>;
+    await chat.send("fix the login bug");
+    expect(lastStart().carry).toBeUndefined();
+    emit({ t: "text", id: "t", delta: "Fixed it." });
+    emit({ t: "text_end", id: "t", narration: false });
+    emit({ t: "done", reason: "end" });
+
+    chat.pickModel("anthropic", "claude-opus-5-5");
+    await chat.send("now add a test");
+    const carry = lastStart().carry ?? "";
+    expect(carry).toContain("User: fix the login bug");
+    expect(carry).toContain("NovaCode: Fixed it.");
+    expect(carry).not.toContain("now add a test");
+    expect(sent.filter((c) => c.c === "send").at(-1)).toMatchObject({ text: "now add a test" });
+  });
 });
