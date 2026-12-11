@@ -116,6 +116,30 @@ describe("placing the page over the tab", () => {
     expect(h.places.length).toBe(before + 1);
   });
 
+  it("a burst of moves while one is placing ends in one more move, not one per frame", async () => {
+    const h = harness();
+    expect((await h.call("browser_navigate", { url: "http://127.0.0.1:4317/login" })).ok).toBe(true);
+    await tick();
+    const before = h.places.length;
+    // A panel drag: a new size every frame.
+    for (let i = 1; i <= 20; i++) h.b.setHost({ x: 300, y: 80, w: 900 - i, h: 600 });
+    await tick();
+    await tick();
+    expect(h.places.length - before).toBeLessThanOrEqual(2);
+  });
+
+  it("hides the page while a panel is dragged or the window resized, and puts it back after", async () => {
+    let resizing = false;
+    const h = harness({ covered: () => resizing });
+    expect((await h.call("browser_navigate", { url: "http://127.0.0.1:4317/login" })).ok).toBe(true);
+    resizing = true;
+    await h.b.sync();
+    expect(h.places.at(-1)).toBe(false);
+    resizing = false;
+    await h.b.sync();
+    expect(h.places.at(-1)).toBe(true);
+  });
+
   it("hides the page while an app layer covers it", async () => {
     const { layer, layerOpen } = await import("./layers");
     const h = harness({ covered: layerOpen });

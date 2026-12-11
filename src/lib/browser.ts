@@ -178,11 +178,34 @@ export function createBrowser(d: BrowserDeps) {
 
   const visible = () => opened() && !!host() && !d.covered() && !menu() && !lightbox();
 
-  /** Keeps the native webview over the tab, or hidden when something covers it. */
-  async function sync() {
-    const b = bounds();
-    if (!opened()) return;
-    await d.api.place(b ?? { x: 0, y: 0, w: 1, h: 1 }, visible() && !!b).catch(() => {});
+  /**
+   * Keeps the native webview over the tab, or hidden when something covers it. One move at a
+   * time: calls that come while one runs end in a single move to where it is by then.
+   */
+  let placing = false;
+  let again = false;
+  let current: Promise<void> = Promise.resolve();
+  function sync(): Promise<void> {
+    if (placing) {
+      again = true;
+      return current;
+    }
+    current = placeLoop();
+    return current;
+  }
+  async function placeLoop() {
+    // Set and cleared inside this one call: a sync() between the loop ending and a later tick is never lost.
+    placing = true;
+    try {
+      do {
+        again = false;
+        const b = bounds();
+        if (!opened()) return;
+        await d.api.place(b ?? { x: 0, y: 0, w: 1, h: 1 }, visible() && !!b).catch(() => {});
+      } while (again);
+    } finally {
+      placing = false;
+    }
   }
 
   async function listen() {

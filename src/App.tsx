@@ -34,6 +34,8 @@ export function App(props: { app: AppState }): JSX.Element {
   const [dragging, setDragging] = createSignal(false);
   const [winResizing, setWinResizing] = createSignal(false);
   const still = () => booting() || dragging() || winResizing();
+  // The native browser cannot follow a drag frame by frame without lag: it hides until it ends.
+  createEffect(() => app.setResizing(dragging() || winResizing()));
 
   let grid!: HTMLElement;
   let bench!: HTMLElement;

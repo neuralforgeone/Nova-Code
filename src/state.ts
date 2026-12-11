@@ -108,6 +108,8 @@ export function createAppState(store: SettingsStore) {
   const [paletteOpen, setPaletteOpen] = createSignal(false);
   const [settingsOpen, setSettingsOpen] = createSignal(false);
   const [findOpen, setFindOpen] = createSignal(false);
+  /** A panel handle is being dragged or the window resized: the native browser waits it out hidden. */
+  const [resizing, setResizing] = createSignal(false);
   /** Which settings section opens next (the chat's "connect a provider" link). */
   const [settingsSection, setSettingsSection] = createSignal<string>("appearance");
   /** The composer popover that is open, if any. */
@@ -407,9 +409,9 @@ export function createAppState(store: SettingsStore) {
       actions.show("bottom", true);
     },
     toast,
-    covered: () => settingsOpen() || paletteOpen() || dashOpen() || !!dialogState.current() || !!chatMenu() || layerOpen(),
+    covered: () => settingsOpen() || paletteOpen() || dashOpen() || !!dialogState.current() || !!chatMenu() || layerOpen() || resizing(),
   });
-  createEffect(on(() => [settingsOpen(), paletteOpen(), dashOpen(), dialogState.current(), chatMenu(), layerOpen()], () => void browser.sync(), { defer: true }));
+  createEffect(on(() => [settingsOpen(), paletteOpen(), dashOpen(), dialogState.current(), chatMenu(), layerOpen(), resizing()], () => void browser.sync(), { defer: true }));
   createEffect(on(() => sessions.currentId(), () => void ship.refresh()));
   // Preferences take effect at once: language, motion, density, editor.
   createEffect(() => {
@@ -819,6 +821,7 @@ export function createAppState(store: SettingsStore) {
     paletteOpen,
     settingsOpen,
     findOpen,
+    setResizing,
     settingsSection,
     setSettingsSection,
     chatMenu,
