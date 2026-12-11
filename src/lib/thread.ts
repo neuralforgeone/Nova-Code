@@ -229,6 +229,9 @@ export function restore(raw: unknown): ThreadState {
 /** Context used, 0 to 100. */
 export const contextPct = (u: Usage | null) => (u && u.window ? Math.min(100, Math.round((u.context / u.window) * 100)) : 0);
 
+/** The context meter's color: green under 60%, amber from 60 to 85%, red over 85%. */
+export const contextTone = (pct: number) => (pct > 85 ? "var(--del)" : pct >= 60 ? "var(--warn)" : "var(--add)");
+
 /** The title for the chat header: the first user message, shortened. */
 export function titleOf(items: Item[]): string {
   const u = items.find((i) => i.k === "user") as { text: string } | undefined;

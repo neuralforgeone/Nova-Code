@@ -9,7 +9,7 @@ import { offered, reportedWindow, windowOf } from "../../lib/agentcfg";
 import { fmtWindow, isContributor } from "../../../sidecar/modelinfo.ts";
 import { chipText } from "../../lib/queue";
 import { fuzzyFiles, mentionAt, skillMatches, slashMatches, slashQuery } from "../../lib/slash";
-import { contextPct } from "../../lib/thread";
+import { contextPct, contextTone } from "../../lib/thread";
 import { toast } from "../../lib/toast";
 import type { AppState } from "../../state";
 import type { Chat } from "../../lib/chat";
@@ -600,7 +600,7 @@ export function Composer(props: { app: AppState; chat: Chat }): JSX.Element {
                 cy="9"
                 r="7"
                 fill="none"
-                stroke={pct() >= 90 ? "var(--del)" : "var(--acc)"}
+                stroke={contextTone(pct())}
                 stroke-width="2"
                 stroke-linecap="round"
                 stroke-dasharray="44"
@@ -609,7 +609,7 @@ export function Composer(props: { app: AppState; chat: Chat }): JSX.Element {
                 style={{ transition: "stroke-dashoffset .6s var(--ease)" }}
               />
             </svg>
-            <span style={{ color: pct() >= 90 ? "var(--del)" : undefined }}>{t("{n}%", { n: pct() })}</span>
+            <span classList={{ hot: pct() >= 60 }} style={{ color: pct() >= 60 ? contextTone(pct()) : undefined }}>{t("{n}%", { n: pct() })}</span>
           </button>
           <button type="button" class="csel" ref={(el) => (anchors.model = el)} aria-haspopup="true" aria-expanded={menu() === "model"} data-chip="model" data-tip={t("model {model} · effort {effort}", { model: cur()?.model.name ?? t("none"), effort: t(agent().effort) })} onClick={() => toggleMenu("model")}>
             <span>{cur()?.model.name ?? t("no model")}</span>

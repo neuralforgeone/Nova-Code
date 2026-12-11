@@ -18,6 +18,9 @@
   color-scheme:dark;
 }
 :root[data-look="paper"]{color-scheme:light}
+/* Warning amber that does not follow the accent (the context meter between green and red). */
+:root{--warn:#f2b45c}
+:root[data-look="paper"]{--warn:#985208}
 
 /* Accents. Amber is the default and needs no rule. */
 :root[data-accent="mint"]{--acc:#7fd6b5;--accbg:rgba(127,214,181,.10);--acc-ink:#062018}

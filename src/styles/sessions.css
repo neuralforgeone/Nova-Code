@@ -131,18 +131,23 @@ body.mini-body{background:var(--s2)}
 .miniwin .send{width:30px;height:30px}
 .miniwin .stopb{color:var(--del);border-color:var(--del);padding:3px 8px}
 
-/* The composer row wraps onto a second row before any chip clips; a very long
-   model name ends in an ellipsis with the full name in its tooltip. */
-/* Narrow chat pane: the two pickers shrink first (the model name ends in "…", its tooltip has
-   it; the agent chip drops to its role), then the row wraps. Nothing leaves the composer. */
-.chips{flex-wrap:wrap;min-width:0;row-gap:4px}
-.chips .csel{min-width:0;flex:1 1 0;max-width:max-content}
-.chips .csel[data-chip=model]{min-width:64px}
-.chips .csel[data-chip=agent]{flex:0 0 auto}
+/* Narrow chat pane: the row stays one line down to the narrowest pane. The two pickers shrink
+   (the model name ends in "…", its tooltip has it; the agent chip drops to its role); the
+   buttons, the context ring and send keep their size. Nothing leaves the composer. */
+.chips{flex-wrap:nowrap;min-width:0}
+.chips .csel{min-width:0;flex:0 1 auto;max-width:max-content}
+/* The agent chip gives way too, faster than the model, so a long role never pushes send out. */
+.chips .csel[data-chip=agent]{flex:0 4 auto;min-width:44px}
+.chips .csel[data-chip=model]{flex:1 1 auto;min-width:48px}
+/* The approvals part of the agent chip only where there is room for it (its tooltip has it). */
+.chips .csel[data-chip=agent] .ap{display:none}
+@container (min-width:560px){.chips .csel[data-chip=agent] .ap{display:inline}}
 .chips .csel span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.chips .csel .k{flex:none;overflow:visible}
 .chips .cbtn,.chips .send,.chips .ctx{flex:none}
-/* A wrapped send button stays at the right edge. */
 .chips .send{margin-left:auto}
-@container (max-width:420px){.chips{padding-left:6px;padding-right:6px}.chips .csel[data-chip=agent] .ap,.chips .csel[data-chip=model] .k{display:none}.chips .csel[data-chip=model]{min-width:58px}}
+@container (max-width:420px){.chips{padding-left:6px;padding-right:6px}.chips .csel[data-chip=model] .k{display:none}.chips .csel[data-chip=model]{min-width:44px}}
 
 .dbtns{display:flex;gap:6px;justify-content:flex-end}
+/* The narrowest pane: the pickers drop their chevrons so the model name keeps more of itself. */
+@container (max-width:360px){.chips .csel svg{display:none}.chips .csel{padding-left:6px;padding-right:6px}}
