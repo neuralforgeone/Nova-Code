@@ -118,6 +118,7 @@ export function createChat(d: ChatDeps) {
   let sending = false;
   let drainTimer: ReturnType<typeof setTimeout> | undefined;
   let started = ""; // what the sidecar session was started with
+  let startedWith = ""; // its root and power part, kept when the model changes in place
   let sentWindow = 0; // the context window the engine was last given
   let saveTimer: ReturnType<typeof setTimeout> | undefined;
   let loaded = false;
@@ -338,6 +339,7 @@ export function createChat(d: ChatDeps) {
     };
     await d.api.send(cmd);
     started = key;
+    startedWith = `|${root}|${power}`;
     showInstructions(extras.instructions, cur.provider.kind);
     return true;
   }
@@ -609,7 +611,7 @@ export function createChat(d: ChatDeps) {
     // Same provider: switch in place; another provider needs a new start.
     if (started.startsWith(`${cur.provider.id}|`)) {
       void d.api.send({ sid, c: "set", model: cur.model.id, window: (sentWindow = windowOf(cur.provider, cur.model)) }).catch(() => {});
-      started = `${startKey(cur.provider, cur.model)}|${d.root()}`;
+      started = `${startKey(cur.provider, cur.model)}${startedWith}`;
     } else started = "";
   }
 

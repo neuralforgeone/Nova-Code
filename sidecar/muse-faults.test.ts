@@ -112,3 +112,28 @@ describe("Muse faults", () => {
     expect(events.at(-1)).toEqual({ t: "done", reason: "interrupted" });
   });
 });
+
+describe("Muse model switch", () => {
+  it("a model Muse would not switch to in place starts Muse again on the next send, on that model", async () => {
+    const { eng, calls } = muse();
+    const inner = eng as unknown as { c: { request: (m: string) => Promise<unknown>; kill: () => void } | null; turnDone: (() => void) | null; ensure(): Promise<unknown>; o: { model: string } };
+    const old = inner.c!;
+    let killed = 0;
+    old.kill = () => void killed++;
+    old.request = async (m: string) => {
+      calls.push(m);
+      if (m === "session/setModel") throw new Error("unknown model");
+      return {};
+    };
+    eng.set({ model: "meta/muse-ember-1.0" });
+    await wait(10);
+    const fresh = { request: async (m: string) => (calls.push(`new ${m}`), m === "turn/start" ? (setTimeout(() => inner.turnDone?.(), 5), { turnId: "t2" }) : {}), kill: () => {} };
+    let started = 0;
+    inner.ensure = async () => (started++, (inner.c = fresh));
+    await eng.send("go", []);
+    expect(killed).toBe(1);
+    expect(started).toBe(1);
+    expect(inner.o.model).toBe("meta/muse-ember-1.0");
+    expect(calls).toContain("new turn/start");
+  });
+});

@@ -133,4 +133,30 @@ describe("provider switch keeps the context", () => {
     expect(carry).not.toContain("now add a test");
     expect(sent.filter((c) => c.c === "send").at(-1)).toMatchObject({ text: "now add a test" });
   });
+
+  it("a model from the same provider is switched in place: the next send does not start the engine again", async () => {
+    const sent: Envelope<AgentCommand>[] = [];
+    let cb: (e: Envelope<AgentEvent>) => void = () => {};
+    const api: AgentApi = { attach: async (f) => void (cb = f), send: async (c) => void sent.push(c), secretSet: async () => {}, secretDelete: async () => {}, secretHas: async () => true, chatLoad: async () => null, chatSave: async () => {}, listFiles: async () => [] };
+    let agent: AgentSettings = {
+      ...DEFAULT_AGENT,
+      providers: [{ id: "ollama", preset: "ollama", kind: "ollama", name: "Ollama", hasKey: false, models: [{ id: "qwen", name: "qwen", on: true }, { id: "llama", name: "llama", on: true }] }],
+      model: { provider: "ollama", id: "qwen" },
+    };
+    const chat = createRoot(() =>
+      createChat({
+        api, sid: "s-pick", agent: () => agent, setAgent: (a) => (agent = a), root: () => "C:/work/nova-api", fileText: async () => null, toast: () => {},
+        ui: { openModelPicker: () => {}, openApprovals: () => {}, openHelp: () => {}, openProviders: () => {} },
+        now: () => 0,
+      }),
+    );
+    await chat.listen();
+    await chat.load();
+    await chat.send("run the tests");
+    cb({ sid: "s-pick", t: "done", reason: "end" } as Envelope<AgentEvent>);
+    chat.pickModel("ollama", "llama");
+    await chat.send("and again");
+    expect(sent.filter((c) => c.c === "start")).toHaveLength(1);
+    expect(sent.filter((c) => c.c === "set").at(-1)).toMatchObject({ model: "llama" });
+  });
 });

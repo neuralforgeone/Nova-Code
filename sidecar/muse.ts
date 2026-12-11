@@ -165,6 +165,7 @@ export class MuseEngine implements Engine {
   private sessionId: string | null;
   private turnId: string | null = null;
   private starting = false;
+  private reopen = false;
   private stopTimer: ReturnType<typeof setTimeout> | undefined;
   private turnDone: (() => void) | null = null;
   private ctl: AbortController | null = null;
@@ -481,6 +482,12 @@ export class MuseEngine implements Engine {
     this.askedThisTurn = false;
     let reason: "end" | "interrupted" | "error" = "end";
     try {
+      if (this.reopen && this.c) {
+        const old = this.c;
+        this.c = null;
+        old.kill();
+      }
+      this.reopen = false;
       const c = await this.ensure();
       // Stopped while Muse was starting: nothing is sent.
       if (this.ctl.signal.aborted) throw new Interrupted();
@@ -537,7 +544,8 @@ export class MuseEngine implements Engine {
     }
     if (o.model) {
       this.o.model = o.model;
-      void this.c?.request("session/setModel", { sessionId: this.sessionId, model: { modelId: o.model } }).catch(() => {});
+      // Not switched in place: the next send starts Muse again, resuming the session on this model.
+      void this.c?.request("session/setModel", { sessionId: this.sessionId, model: { modelId: o.model } }).catch(() => (this.reopen = true));
       this.efforts = null;
       if (this.c) void this.loadEfforts(this.c);
     }
