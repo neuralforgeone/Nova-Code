@@ -39,6 +39,8 @@ async function listDir(dir: string | null, scope: Scope): Promise<Memory[]> {
   return out;
 }
 
+let tmpSeq = 0;
+
 export class MemoryStore {
   private dirs: { global: string; project: string | null };
   constructor(dataDir: string, projectRoot: string | null) {
@@ -87,7 +89,8 @@ export class MemoryStore {
     } catch {
       /* new */
     }
-    const tmp = `${p}.tmp`;
+    // A temp file of its own: two sessions saving the same memory at once never share one.
+    const tmp = `${p}.${process.pid}-${++tmpSeq}.tmp`;
     await writeFile(tmp, format({ name, description: String(m.description ?? ""), type, body: String(m.body ?? "") }), "utf8");
     await rename(tmp, p);
     return { file, updated, scope };

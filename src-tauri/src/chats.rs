@@ -30,9 +30,15 @@ pub fn write_atomic(path: &Path, data: &str) -> Result<(), String> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
-    let tmp = path.with_extension("json.tmp");
+    // A temp file of its own: two saves of the same file at once never write into one temp file.
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let tmp = path.with_extension(format!("json.{}-{n}.tmp", std::process::id()));
     std::fs::write(&tmp, data).map_err(|e| e.to_string())?;
-    std::fs::rename(&tmp, path).map_err(|e| e.to_string())
+    std::fs::rename(&tmp, path).map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        e.to_string()
+    })
 }
 
 fn dir(app: &AppHandle) -> Result<PathBuf, String> {
@@ -82,6 +88,30 @@ mod tests {
         write_atomic(&p, "{\"a\":1}").unwrap();
         write_atomic(&p, "{\"a\":2}").unwrap();
         assert_eq!(std::fs::read_to_string(&p).unwrap(), "{\"a\":2}");
-        assert!(!p.with_extension("json.tmp").exists());
+        let left: Vec<_> = std::fs::read_dir(p.parent().unwrap()).unwrap().filter_map(|e| e.ok()).filter(|e| e.file_name().to_string_lossy().ends_with(".tmp")).collect();
+        assert!(left.is_empty());
+    }
+
+    #[test]
+    fn saves_of_one_file_at_once_never_mix() {
+        let d = tempfile::tempdir().unwrap();
+        let p = std::sync::Arc::new(d.path().join("state.json"));
+        let threads: Vec<_> = (0..8)
+            .map(|t| {
+                let p = p.clone();
+                std::thread::spawn(move || {
+                    let body = format!("{{\"t\":{t},\"pad\":\"{}\"}}", "x".repeat(200_000 + t * 1000));
+                    for _ in 0..40 {
+                        let _ = write_atomic(&p, &body);
+                        let s = std::fs::read_to_string(&*p).unwrap_or_default();
+                        assert!(s.is_empty() || serde_json::from_str::<serde_json::Value>(&s).is_ok(), "a save mixed two writes");
+                    }
+                })
+            })
+            .collect();
+        for t in threads {
+            t.join().unwrap();
+        }
+        serde_json::from_str::<serde_json::Value>(&std::fs::read_to_string(&*p).unwrap()).unwrap();
     }
 }
