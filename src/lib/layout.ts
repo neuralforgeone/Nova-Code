@@ -78,12 +78,26 @@ export function moveCol(order: readonly Col[], col: Col, to: number): Col[] | nu
   return next;
 }
 
+/** How far into a neighbouring column the pointer goes before the dragged column takes its place. */
+export const SWAP_AT = (width: number) => Math.min(width / 4, 120);
+
 /**
- * Where a dragged column lands: the number of other columns whose middle is left of the pointer.
- * `mids` holds each column's horizontal middle on screen.
+ * Where a dragged column lands, moved `dx` from where it was: the number of other columns it
+ * ends up right of. Its leading edge decides, not the pointer (a grip can sit anywhere on the
+ * column): moving right it passes a column once its right edge is SWAP_AT into it, moving left
+ * once its left edge is, so a wide editor never has to be crossed halfway.
  */
-export function dropIndex(order: readonly Col[], col: Col, x: number, mids: Record<Col, number>): number {
-  return order.filter((c) => c !== col && x > mids[c]).length;
+export function dropIndex(order: readonly Col[], col: Col, dx: number, rects: Record<Col, { left: number; right: number }>): number {
+  const from = order.indexOf(col);
+  const self = rects[col];
+  return order.filter((c, i) => {
+    if (c === col) return false;
+    const r = rects[c];
+    const w = r.right - r.left;
+    // A closed column (no width) keeps its place: there is nothing on screen to drag past.
+    if (w <= 2) return i < from;
+    return i > from ? self.right + dx > r.left + SWAP_AT(w) : self.left + dx > r.right - SWAP_AT(w);
+  }).length;
 }
 
 /**

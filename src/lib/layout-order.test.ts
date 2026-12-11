@@ -21,12 +21,28 @@ describe("pane order", () => {
     expect(moveCol(DEFAULT_ORDER, "bench", 1)).toBeNull();
   });
 
-  it("drops a dragged column after every other column whose middle is left of the pointer", () => {
-    const mids = { sessions: 150, bench: 700, convo: 1500 };
-    expect(dropIndex(DEFAULT_ORDER, "convo", 100, mids)).toBe(0);
-    expect(dropIndex(DEFAULT_ORDER, "convo", 400, mids)).toBe(1);
-    expect(dropIndex(DEFAULT_ORDER, "convo", 900, mids)).toBe(2);
-    expect(dropIndex(DEFAULT_ORDER, "sessions", 1600, mids)).toBe(2);
+  it("moves a dragged column past a neighbour once its leading edge is a short way into it", () => {
+    // Sidebar 0..272, editor 272..1100 (wide), chat 1100..1540.
+    const rects = { sessions: { left: 0, right: 272 }, bench: { left: 272, right: 1100 }, convo: { left: 1100, right: 1540 } };
+    // The sidebar passes the editor when its right edge is 120px into it (dx > 120), not at its middle.
+    expect(dropIndex(DEFAULT_ORDER, "sessions", 110, rects)).toBe(0);
+    expect(dropIndex(DEFAULT_ORDER, "sessions", 130, rects)).toBe(1);
+    // And the chat once its right edge is 110px into the chat (a quarter of 440).
+    expect(dropIndex(DEFAULT_ORDER, "sessions", 930, rects)).toBe(1);
+    expect(dropIndex(DEFAULT_ORDER, "sessions", 945, rects)).toBe(2);
+    // The chat passes the editor from the right when its left edge is 120px into it.
+    expect(dropIndex(DEFAULT_ORDER, "convo", -110, rects)).toBe(2);
+    expect(dropIndex(DEFAULT_ORDER, "convo", -130, rects)).toBe(1);
+    // The editor (its grip sits at its far right) passes the sidebar with a short move left too.
+    expect(dropIndex(DEFAULT_ORDER, "bench", -60, rects)).toBe(1);
+    expect(dropIndex(DEFAULT_ORDER, "bench", -70, rects)).toBe(0);
+  });
+
+  it("never passes a closed column, whatever the drag", () => {
+    const closed = { sessions: { left: 8, right: 10 }, bench: { left: 18, right: 1100 }, convo: { left: 1100, right: 1540 } };
+    expect(dropIndex(DEFAULT_ORDER, "bench", -10, closed)).toBe(1);
+    expect(dropIndex(DEFAULT_ORDER, "bench", -900, closed)).toBe(1);
+    expect(dropIndex(DEFAULT_ORDER, "convo", -1200, closed)).toBe(1);
   });
 
   it("builds the grid columns for any order; chat focus shows only the chat wherever it is", () => {

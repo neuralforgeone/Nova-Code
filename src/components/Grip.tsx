@@ -22,12 +22,14 @@ function columns(): Partial<Record<Col, HTMLElement>> {
 }
 
 /** Moves the columns with a short slide from where they were (none under reduced motion). */
-function slide(change: () => void) {
+function slide(change: () => void, after?: () => void) {
   const els = columns();
   const before = new Map(Object.entries(els).map(([k, el]) => [k, el!.getBoundingClientRect().left]));
   const app = document.querySelector(".app");
   app?.classList.add("noanim");
   change();
+  // A column dropped mid-drag slides from where it was dropped, not from its old slot.
+  after?.();
   if (!reducedMotion())
     for (const [k, el] of Object.entries(els)) {
       const dx = (before.get(k) ?? 0) - el!.getBoundingClientRect().left;
@@ -41,7 +43,7 @@ export function Grip(props: { app: AppState; col: Col }): JSX.Element {
   const name = () => t(NAMES[props.col]);
   const [mark, setMark] = createSignal<{ x: number; top: number; h: number } | null>(null);
   const order = () => app.layout().order;
-  const move = (to: number) => slide(() => app.actions.moveCol(props.col, to));
+  const move = (to: number, after?: () => void) => slide(() => app.actions.moveCol(props.col, to), after);
 
   const onKeyDown = (e: KeyboardEvent) => {
     if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
@@ -60,16 +62,22 @@ export function Grip(props: { app: AppState; col: Col }): JSX.Element {
     const self = els[props.col];
     // Where each column is now; the line goes into the gap the column would land in.
     const rects = Object.fromEntries(Object.entries(els).map(([k, el]) => [k, el!.getBoundingClientRect()])) as Record<Col, DOMRect>;
-    const mids = Object.fromEntries(Object.entries(rects).map(([k, r]) => [k, r.left + r.width / 2])) as Record<Col, number>;
     const others = order().filter((c) => c !== props.col && rects[c]?.width > 1);
     const grid = self?.parentElement?.getBoundingClientRect();
     const lineAt = (i: number) => ({ x: i === 0 ? rects[others[0]].left - 4 : rects[others[i - 1]].right + 4, top: grid?.top ?? 0, h: grid?.height ?? innerHeight });
+    // The line goes in the gap among the columns on screen; a closed column (width 0) has none.
+    const visibleBefore = (to: number) => order().filter((c) => c !== props.col).slice(0, to).filter((c) => rects[c]?.width > 1).length;
     self?.classList.add("lifted");
     document.body.classList.add("moving");
     let to = order().indexOf(props.col);
+    const x0 = e.clientX;
     const onMove = (ev: PointerEvent) => {
-      to = Math.min(dropIndex(order(), props.col, ev.clientX, mids), others.length);
-      setMark(to === order().indexOf(props.col) ? null : others.length ? lineAt(to) : null);
+      // The lifted column follows the pointer, so the drag shows from the first pixel.
+      if (self) self.style.transform = `translateX(${ev.clientX - x0}px)`;
+      // Nothing else on screen (chat focus): nowhere to move to.
+      if (!others.length) return;
+      to = dropIndex(order(), props.col, ev.clientX - x0, rects);
+      setMark(to === order().indexOf(props.col) ? null : lineAt(visibleBefore(to)));
     };
     const done = (commit: boolean) => {
       g.removeEventListener("pointermove", onMove);
@@ -79,7 +87,9 @@ export function Grip(props: { app: AppState; col: Col }): JSX.Element {
       self?.classList.remove("lifted");
       document.body.classList.remove("moving");
       setMark(null);
-      if (commit && to !== order().indexOf(props.col)) move(to);
+      const clear = () => self && (self.style.transform = "");
+      if (commit && to !== order().indexOf(props.col)) move(to, clear);
+      else clear();
     };
     const onUp = () => done(true);
     const onCancel = () => done(false);
