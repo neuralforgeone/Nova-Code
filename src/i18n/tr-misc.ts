@@ -52,6 +52,7 @@ export const TR_MISC: Record<string, string> = {
   "The dev server is already running at {url}": "Dev sunucusu zaten {url} adresinde çalışıyor",
   "The dev server is running at {url}": "Dev sunucusu {url} adresinde çalışıyor",
   "Starting the dev server…": "Dev sunucusu başlatılıyor…",
+  "The dev server did not start: {why}": "Dev sunucusu başlamadı: {why}",
   "The dev server stopped. Its output is in the Dev server tab.": "Dev sunucusu durdu. Çıktısı Dev sunucusu sekmesinde.",
   "The dev server did not print an address yet. Its output is in the Dev server tab.": "Dev sunucusu henüz bir adres yazmadı. Çıktısı Dev sunucusu sekmesinde.",
   "Token counts come from the providers; NovaCode shows no prices. Updated {when}.": "Token sayıları sağlayıcılardan gelir; NovaCode fiyat göstermez. Güncelleme: {when}.",

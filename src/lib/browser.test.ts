@@ -6,7 +6,7 @@ import { addressOf, DEFAULT_BROWSER, isLocalOrigin, sanitizeBrowser, siteVerdict
 
 const SNAP = { url: "http://127.0.0.1:4317/login", title: "Sign in", lines: ['textbox "Email" [ref=e1]', 'textbox "Password" [ref=e2] (password)', 'button "Sign in" [ref=e3]'] };
 
-function harness(o: { url?: string; testExternal?: string | null; dev?: boolean; covered?: () => boolean; approvals?: Approvals } = {}) {
+function harness(o: { url?: string; testExternal?: string | null; dev?: boolean; devFails?: string; covered?: () => boolean; approvals?: Approvals } = {}) {
   const places: boolean[] = [];
   let settings: BrowserSettings = { ...DEFAULT_BROWSER, sites: {} };
   const cdp: { method: string; params: Record<string, unknown> }[] = [];
@@ -16,6 +16,7 @@ function harness(o: { url?: string; testExternal?: string | null; dev?: boolean;
   let page = o.url ?? "http://127.0.0.1:4317/login";
   let passwordField = true;
   let devCb: ((e: Record<string, unknown>) => void) | null = null;
+  const devStops: string[] = [];
   const api: BrowserApi = {
     open: async (url) => void (page = url),
     place: async (_b, visible) => void places.push(visible),
@@ -38,10 +39,11 @@ function harness(o: { url?: string; testExternal?: string | null; dev?: boolean;
     testExternal: async () => o.testExternal ?? null,
     events: async () => {},
     devStart: async (_sid, _cwd, _cmd, _vars, cb) => {
+      if (o.devFails) throw new Error(o.devFails);
       devCb = cb;
       if (o.dev !== false) queueMicrotask(() => cb({ sid: "s1", stream: "out", line: "nova-api web: listening on http://127.0.0.1:4317", url: "http://127.0.0.1:4317" }));
     },
-    devStop: async () => {},
+    devStop: async (sid) => void devStops.push(sid),
     devRunning: async () => ["s9"],
   };
   const b = createRoot(() =>
@@ -70,7 +72,7 @@ function harness(o: { url?: string; testExternal?: string | null; dev?: boolean;
     await b.handle({ sid: "s1", t: "browser_call", id, op, args } as Envelope<Extract<AgentEvent, { t: "browser_call" }>>);
     return answers.find((x) => x.id === id)!.a;
   };
-  return { b, places, call, cdp, answers, injected, extras, settings: () => settings, setPassword: (v: boolean) => (passwordField = v), devCb: () => devCb, setPage: (u: string) => (page = u) };
+  return { b, places, call, cdp, answers, injected, extras, settings: () => settings, setPassword: (v: boolean) => (passwordField = v), devCb: () => devCb, devStops, setPage: (u: string) => (page = u) };
 }
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
@@ -153,6 +155,26 @@ describe("placing the page over the tab", () => {
 });
 
 describe("the agent's browser calls", () => {
+  it("a dev server started again stays running when the one it replaced reports its exit late", async () => {
+    const h = harness({ dev: false });
+    await h.b.startDevFromUser("s1");
+    const first = h.devCb()!;
+    await h.b.startDevFromUser("s1");
+    const second = h.devCb()!;
+    first({ sid: "s1", exit: true });
+    expect(h.b.dev().s1).toMatchObject({ running: true });
+    second({ sid: "s1", exit: true });
+    expect(h.b.dev().s1).toMatchObject({ running: false });
+  });
+
+  it("a dev server that cannot be started is not shown as running, and says why", async () => {
+    const h = harness({ devFails: "the folder C:/w/wt does not exist" });
+    expect(await h.call("dev_server_start")).toEqual({ ok: false, text: "The dev server did not start: the folder C:/w/wt does not exist" });
+    expect(h.b.dev().s1).toMatchObject({ running: false });
+    // A server it was to replace may still run: it is stopped, not left running unseen.
+    expect(h.devStops).toEqual(["s1"]);
+  });
+
   it("dev server, open, snapshot, type, wait and screenshot", async () => {
     const h = harness();
     expect(await h.call("dev_server_start")).toMatchObject({ ok: true, text: "The dev server is running at http://127.0.0.1:4317" });

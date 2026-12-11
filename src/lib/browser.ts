@@ -580,6 +580,9 @@ export function createBrowser(d: BrowserDeps) {
   const reuseText = (u: { url: string; other?: string }) =>
     u.other ? `The project's dev server is already running at ${u.url}, started from another folder of this project (${u.other}), so it serves that folder's files. Use it; do not start another one.` : `The dev server is already running at ${u.url} (use it; do not start another one)`;
 
+  /** Each start of a session's dev server: what a replaced one still sends is ignored. */
+  const devStarts = new Map<string, number>();
+
   async function startDev(sid: string, wait: boolean): Promise<BrowserAnswer> {
     const cfg = await d.devFor(sid);
     const up = await runningFor(sid, cfg);
@@ -590,13 +593,29 @@ export function createBrowser(d: BrowserDeps) {
       return { ok: false, text: wait ? text : t("This session's environment has no dev-server command. Set one in Settings › Environments.") };
     }
     patchDev(sid, () => ({ running: true, lines: [{ stream: "sys", line: `$ ${cfg.command}` }], url: null, cwd: cfg.cwd, project: cfg.project }));
-    await d.api.devStart(sid, cfg.cwd, cfg.command, cfg.vars, (e) => {
-      if (e.exit) {
-        patchDev(sid, (s) => ({ ...s, running: false, lines: [...s.lines, { stream: "sys", line: "the dev server stopped" }] }));
-        return;
+    const gen = (devStarts.get(sid) ?? 0) + 1;
+    devStarts.set(sid, gen);
+    try {
+      await d.api.devStart(sid, cfg.cwd, cfg.command, cfg.vars, (e) => {
+        // The process this start replaced ends after it: its exit is not this one's.
+        if (devStarts.get(sid) !== gen) return;
+        if (e.exit) {
+          patchDev(sid, (s) => ({ ...s, running: false, lines: [...s.lines, { stream: "sys", line: "the dev server stopped" }] }));
+          return;
+        }
+        patchDev(sid, (s) => ({ ...s, lines: [...s.lines.slice(-999), { stream: String(e.stream), line: String(e.line) }], url: s.url ?? (typeof e.url === "string" ? e.url : null) }));
+      }, cfg.envId ? { id: cfg.envId, secrets: cfg.secrets ?? [] } : undefined);
+    } catch (e) {
+      // It never started (the folder is gone, the command cannot run): it is not shown as running.
+      const why = e instanceof Error ? e.message : String(e);
+      // A newer start owns the state now; otherwise a server this one was to replace may still run (the core
+      // checks the folder and command before it stops the old one), and it is stopped, not left unseen.
+      if (devStarts.get(sid) === gen) {
+        await d.api.devStop(sid).catch(() => {});
+        patchDev(sid, (s) => ({ ...s, running: false, lines: [...s.lines, { stream: "sys", line: why }] }));
       }
-      patchDev(sid, (s) => ({ ...s, lines: [...s.lines.slice(-999), { stream: String(e.stream), line: String(e.line) }], url: s.url ?? (typeof e.url === "string" ? e.url : null) }));
-    }, cfg.envId ? { id: cfg.envId, secrets: cfg.secrets ?? [] } : undefined);
+      return { ok: false, text: wait ? `The dev server did not start: ${why}` : t("The dev server did not start: {why}", { why }) };
+    }
     if (!wait) return { ok: true, text: "Starting the dev server." };
     for (let i = 0; i < 100; i++) {
       const s = dev()[sid];
