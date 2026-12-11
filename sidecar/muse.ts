@@ -203,16 +203,27 @@ export class MuseEngine implements Engine {
     c.onExit = (code) => {
       if (!this.c || this.c === c) this.exited(exitText(code, c.stderr));
     };
-    await c.initialize();
-    // Not waited for: until Muse lists the efforts, museEffort goes by the documented ids.
-    void this.loadEfforts(c);
-    const base = { permissionProfile: ":ask-me", config: { mcpServers: {} }, modelId: this.o.model };
     let r: { session?: { sessionId: string } } | undefined;
-    if (this.sessionId) {
-      r = await c.request<typeof r>("session/resume", { commandId: uuidv7(), sessionId: this.sessionId, excludeItems: true, ...base }).catch(() => undefined);
+    try {
+      await c.initialize();
+      // Not waited for: until Muse lists the efforts, museEffort goes by the documented ids.
+      void this.loadEfforts(c);
+      const base = { permissionProfile: ":ask-me", config: { mcpServers: {} }, modelId: this.o.model };
+      if (this.sessionId) {
+        r = await c.request<typeof r>("session/resume", { commandId: uuidv7(), sessionId: this.sessionId, excludeItems: true, ...base }).catch((e) => {
+          // A new session starts instead: said, so the lost history is not a silent surprise.
+          this.emit({ t: "log", level: "warn", message: `Muse could not resume the session (${(e as Error).message}); starting a new one.` });
+          return undefined;
+        });
+      }
+      if (!r?.session) r = await c.request<typeof r>("session/start", { commandId: uuidv7(), workspaceRoot: this.o.root, approvalMode: this.museMode(this.policy.mode), ...base });
+      if (!r?.session?.sessionId) throw new Error("Muse did not start a session.");
+    } catch (e) {
+      // A Muse that did not start is not kept running: the next send starts a new one.
+      c.kill();
+      throw e;
     }
-    if (!r?.session) r = await c.request<typeof r>("session/start", { commandId: uuidv7(), workspaceRoot: this.o.root, approvalMode: this.museMode(this.policy.mode), ...base });
-    this.sessionId = r!.session!.sessionId;
+    this.sessionId = r.session.sessionId;
     this.emit({ t: "checkpoint", state: { muse: this.sessionId } });
     this.c = c;
     return c;
