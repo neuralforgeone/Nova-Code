@@ -58,7 +58,6 @@ export const TR_APP: Record<string, string> = {
   "prompts that start sessions on a schedule": "oturumları zamanında başlatan prompt'lar",
   "Scheduled": "Zamanlanmış",
   "a task missed its run": "bir görev çalışma zamanını kaçırdı",
-  "missed": "kaçırıldı",
   "skills and MCP servers": "skill'ler ve MCP sunucuları",
   "Plugins": "Eklentiler",
   "Settings": "Ayarlar",

@@ -64,16 +64,15 @@ kbd{font:inherit}
 .newbtn{display:flex;align-items:center;gap:8px;padding:7px 10px;border:1px solid var(--line2);border-radius:var(--r2);color:var(--fg);font-family:var(--prose);font-size:13px;transition:background .2s,border-color .2s}
 .newbtn:not(:disabled):hover{background:var(--s2);border-color:var(--dim)}
 .newbtn:disabled{color:var(--dim)}
-.newbtn .tx{flex:1;text-align:left}
-.newbtn kbd{font:10.5px var(--ui);color:var(--dim)}
-.vsw{display:grid;grid-template-columns:repeat(3,1fr);gap:2px;background:var(--bg);border:1px solid var(--line);border-radius:calc(var(--r2) + 2px);padding:2px}
+.newbtn{justify-content:center;width:32px;height:30px;padding:0;flex:none}
+.vsw{flex:1;min-width:0;display:grid;grid-template-columns:repeat(3,1fr);gap:2px;background:var(--bg);border:1px solid var(--line);border-radius:calc(var(--r2) + 2px);padding:2px}
 .vsw button{display:flex;align-items:center;justify-content:center;gap:5px;padding:5px 4px;border-radius:var(--r2);color:var(--dim);font-family:var(--prose);font-size:12px;transition:background .25s var(--ease),color .2s}
 .vsw button:hover{color:var(--fg)}
 .vsw button[aria-selected="true"]{background:var(--s3);color:var(--fg)}
 .sview{flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;display:flex;flex-direction:column}
 .vhead{color:var(--dim);font-size:11px;padding:8px 18px 0}
-.sidebot{border-top:1px solid var(--line);padding:6px;display:grid;grid-template-columns:1fr 1fr;gap:2px}
-.sidebot button{display:flex;align-items:center;gap:8px;padding:6px 8px;border-radius:var(--r2);color:var(--dim);font-family:var(--prose);font-size:12.5px;transition:background .2s,color .2s}
+.sidebot{border-top:1px solid var(--line);padding:6px;display:flex;gap:2px}
+.sidebot button{position:relative;display:grid;place-items:center;width:32px;height:30px;padding:0;border-radius:var(--r2);color:var(--dim);font-family:var(--prose);font-size:12.5px;transition:background .2s,color .2s}
 .sidebot button:not(:disabled):hover{background:var(--s2);color:var(--fg)}
 .sidebot button:disabled{color:var(--faint)}
 
@@ -237,7 +236,9 @@ html[data-density="compact"] body{zoom:.92}
 .lifted .grip,body.moving,body.moving *{cursor:grabbing!important}
 .lifted .grip{color:var(--acc)}
 .dropmark{position:fixed;width:2px;margin-left:-1px;background:var(--acc);border-radius:1px;z-index:90;pointer-events:none;box-shadow:0 0 0 3px var(--accbg)}
-.sidehead{display:flex;align-items:center;gap:4px}.sidehead .newbtn{flex:1;min-width:0}
+.sidehead{display:flex;align-items:center;gap:4px}
+/* A task that missed its run: a dot on the Scheduled icon (its label and tooltip say it). */
+.missdot{position:absolute;top:5px;right:6px;width:6px;height:6px;border-radius:50%;background:var(--acc)}
 .sky .grip{position:absolute;left:10px;top:8px;z-index:3}
 .etabsbar{display:flex;align-items:stretch;border-bottom:1px solid var(--line);min-height:38px;flex:none;min-width:0}
 .etabsbar .etabs{flex:1;min-width:0;border-bottom:0}

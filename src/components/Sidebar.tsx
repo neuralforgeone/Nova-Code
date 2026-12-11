@@ -36,12 +36,9 @@ export function Sidebar(props: { app: AppState }): JSX.Element {
       <div class="sidetop">
         <div class="sidehead">
         <Grip app={app} col="sessions" />
-        <button class="newbtn" disabled={!app.projectRoot()} data-tip={app.projectRoot() ? `${t("new session")}${app.keys.comboFor("session.new") ? ` (${displayCombo(app.keys.comboFor("session.new")!)})` : ""}` : t("Open a folder first")} onClick={() => void app.sessions.newSession().then(() => app.actions.setSidebarView("sessions"))}>
+        <button class="newbtn" aria-label={t("New session")} disabled={!app.projectRoot()} data-tip={app.projectRoot() ? `${t("New session")}${app.keys.comboFor("session.new") ? ` (${displayCombo(app.keys.comboFor("session.new")!)})` : ""}` : t("Open a folder first")} onClick={() => void app.sessions.newSession().then(() => app.actions.setSidebarView("sessions"))}>
           <Icon name="plus" />
-          <span class="tx">{t("New session")}</span>
-          <kbd>ctrl n</kbd>
         </button>
-        </div>
         <div class="vsw" role="tablist" aria-label={t("sidebar view")} onKeyDown={onTabKey}>
           {VIEWS.map(([v, ic, label]) => (
             <button
@@ -49,15 +46,17 @@ export function Sidebar(props: { app: AppState }): JSX.Element {
               data-v={v}
               aria-selected={view() === v}
               tabIndex={view() === v ? 0 : -1}
+              aria-label={v === "changes" && (app.ws.status()?.files.length ?? 0) > 0 ? `${t(label)} · ${app.ws.status()!.files.length}` : t(label)}
+              data-tip={v === "changes" && (app.ws.status()?.files.length ?? 0) > 0 ? `${t(label)} · ${app.ws.status()!.files.length}` : t(label)}
               onClick={() => app.actions.setSidebarView(v)}
             >
               <Icon name={ic} size={14} />
-              <span>{t(label)}</span>
               <Show when={v === "changes" && (app.ws.status()?.files.length ?? 0) > 0}>
                 <span class="n">{app.ws.status()!.files.length}</span>
               </Show>
             </button>
           ))}
+        </div>
         </div>
       </div>
       <div class="sview" role="tabpanel" aria-label={t(VIEWS.find((v) => v[0] === view())?.[2] ?? "Sessions")}>
@@ -74,24 +73,24 @@ export function Sidebar(props: { app: AppState }): JSX.Element {
         </Switch>
       </div>
       <nav class="sidebot" aria-label={t("more")}>
-        <button onClick={() => app.setDashOpen(true)} data-tip={t("everything that needs you, across projects")}>
+        <button aria-label={t("Dashboard")} onClick={() => app.setDashOpen(true)} data-tip={`${t("Dashboard")} · ${t("everything that needs you, across projects")}`}>
           <Icon name="dash" size={15} />
-          <span>{t("Dashboard")}</span>
         </button>
-        <button onClick={() => app.actions.openSettings("scheduled")} data-tip={t("prompts that start sessions on a schedule")}>
+        <button
+          aria-label={app.scheduler.tasks().some((x) => x.missed) ? `${t("Scheduled")} · ${t("a task missed its run")}` : t("Scheduled")}
+          onClick={() => app.actions.openSettings("scheduled")}
+          data-tip={app.scheduler.tasks().some((x) => x.missed) ? `${t("Scheduled")} · ${t("a task missed its run")}` : `${t("Scheduled")} · ${t("prompts that start sessions on a schedule")}`}
+        >
           <Icon name="clock" size={15} />
-          <span>{t("Scheduled")}</span>
-          <Show when={app.scheduler.tasks().some((t) => t.missed)}>
-            <span class="tag2" data-tip={t("a task missed its run")}>{t("missed")}</span>
+          <Show when={app.scheduler.tasks().some((x) => x.missed)}>
+            <span class="missdot" aria-hidden="true" />
           </Show>
         </button>
-        <button onClick={() => app.actions.openSettings("skills")} data-tip={t("skills and MCP servers")}>
+        <button aria-label={t("Plugins")} onClick={() => app.actions.openSettings("skills")} data-tip={`${t("Plugins")} · ${t("skills and MCP servers")}`}>
           <Icon name="plug" size={15} />
-          <span>{t("Plugins")}</span>
         </button>
-        <button onClick={() => app.actions.openSettings()}>
+        <button aria-label={t("Settings")} onClick={() => app.actions.openSettings()} data-tip={t("Settings")}>
           <Icon name="gear" size={15} />
-          <span>{t("Settings")}</span>
         </button>
       </nav>
     </>
