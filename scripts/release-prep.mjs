@@ -46,7 +46,8 @@ for (const pkg of [SDK, plat]) {
     console.warn(`missing ${pkg}: Anthropic models will not run in this build`);
     continue;
   }
-  cpSync(realpathSync(src), path.join(nm, pkg), { recursive: true, dereference: true });
+  // Without pnpm's `.bin` shims: nothing runs them, and they hold this machine's paths.
+  cpSync(realpathSync(src), path.join(nm, pkg), { recursive: true, dereference: true, filter: (p) => !/[\\/]node_modules[\\/]\.bin([\\/]|$)/.test(p) });
 }
 
 // 3. Node: the runtime running this script.

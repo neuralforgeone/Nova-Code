@@ -29,6 +29,9 @@ is `pnpm build && node scripts/release-prep.mjs`.
    clippy builds never run the prep, so `build.rs` puts a `PLACEHOLDER.txt` in
    each empty folder and tauri-build finds every path.
    `src-tauri/tauri.release.conf.json` adds only the signing hook.
+   `scripts/release.mjs` runs `tauri build` with `--remap-path-prefix` for the
+   home folder, the Cargo home and the repo, so no path of the build machine is
+   left in the binary. Dev builds keep their paths.
 3. The release exe runs its own Node and sidecar from its resource folder. It
    never uses a system Node or the repo checkout; the dev fallback in
    `agent.rs: locate` is compiled into debug builds only.
