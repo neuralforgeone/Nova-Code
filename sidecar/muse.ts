@@ -6,7 +6,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { existsSync, readdirSync } from "node:fs";
 import path from "node:path";
-import { CONTINUE_OVERFLOW, Waiters, carryIntro, fitCarry, isContextError, newId, withAttachments, type Emit, type Engine } from "./engine.ts";
+import { CONTINUE_OVERFLOW, Interrupted, Waiters, carryIntro, fitCarry, isContextError, newId, withAttachments, type Emit, type Engine } from "./engine.ts";
 import { Policy } from "./policy.ts";
 import { instructionsPrompt } from "./instructions.ts";
 import type { Approvals, Attachment, Decision, Effort, ModelInfo, StartOptions, StepKind } from "./protocol.ts";
@@ -53,13 +53,17 @@ export class MspClient {
   private buf = "";
   onMessage: Handler = () => {};
   onExit: (code: number | null) => void = () => {};
+  stderr = "";
+  private gone: string | null = null;
 
   constructor(exe: string, args: string[], cwd: string) {
     this.child = spawn(exe, args, { cwd, stdio: ["pipe", "pipe", "pipe"], windowsHide: true, env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GCM_INTERACTIVE: "never" } });
     this.child.stdout!.on("data", (d: Buffer) => this.feed(d.toString("utf8")));
-    this.child.stderr!.on("data", () => {});
+    // The last of what Muse printed on stderr: the reason when it exits on its own.
+    this.child.stderr!.on("data", (d: Buffer) => void (this.stderr = (this.stderr + d.toString("utf8")).slice(-4000)));
     this.child.on("exit", (c) => {
-      for (const p of this.pending.values()) p.rej(new Error("the Muse engine exited"));
+      this.gone = exitText(c, this.stderr);
+      for (const p of this.pending.values()) p.rej(new Error(this.gone));
       this.pending.clear();
       this.onExit(c);
     });
@@ -97,6 +101,8 @@ export class MspClient {
   }
 
   request<T = unknown>(method: string, params: Record<string, unknown>, timeoutMs = 60_000): Promise<T> {
+    // Muse has exited: nothing will answer, so fail now with why instead of after the timeout.
+    if (this.gone) return Promise.reject(new Error(this.gone));
     const id = ++this.seq;
     return new Promise<T>((res, rej) => {
       const t = setTimeout(() => {
@@ -158,6 +164,8 @@ export class MuseEngine implements Engine {
   private c: MspClient | null = null;
   private sessionId: string | null;
   private turnId: string | null = null;
+  private starting = false;
+  private stopTimer: ReturnType<typeof setTimeout> | undefined;
   private turnDone: (() => void) | null = null;
   private ctl: AbortController | null = null;
   private approvals = new Waiters<Decision>();
@@ -191,7 +199,10 @@ export class MuseEngine implements Engine {
     if (!exe) throw new Error("Muse is not installed on this computer.");
     const c = new MspClient(exe, ["serve", "--preset", "native-basic"], this.o.root);
     c.onMessage = (m, p, id) => this.onMessage(m, p, id);
-    c.onExit = () => this.exited();
+    // A process already replaced (closed, then a new one started) ends nothing when it exits late.
+    c.onExit = (code) => {
+      if (!this.c || this.c === c) this.exited(exitText(code, c.stderr));
+    };
     await c.initialize();
     // Not waited for: until Muse lists the efforts, museEffort goes by the documented ids.
     void this.loadEfforts(c);
@@ -378,8 +389,10 @@ export class MuseEngine implements Engine {
   private askedThisTurn = false;
 
   /** The Muse process exited: the turn ends, and a compaction it was running died with it. */
-  private exited() {
+  private exited(why = exitText(null, "")) {
     this.c = null;
+    // Exited during a turn the user did not stop: the turn fails and says why.
+    if (this.turnDone && !this.ctl?.signal.aborted) this.turnError = why;
     this.turnDone?.();
     this.compacting = false;
     for (const f of [...this.onCompacted]) f();
@@ -434,11 +447,21 @@ export class MuseEngine implements Engine {
   private async turn(c: MspClient, input: unknown[]) {
     const finished = new Promise<void>((r) => (this.turnDone = r));
     const commandId = uuidv7();
-    this.turnId = commandId;
+    this.turnId = null;
     this.turnError = null;
     this.overflow = false;
-    const ack = await c.request<{ turnId?: string }>("turn/start", { commandId, sessionId: this.sessionId, input, ifBusy: "queue", reasoningEffort: museEffort(this.o.effort, this.efforts, this.o.model) });
-    if (ack?.turnId) this.turnId = ack.turnId;
+    this.starting = true;
+    let ack: { turnId?: string } | undefined;
+    try {
+      ack = await c.request<{ turnId?: string }>("turn/start", { commandId, sessionId: this.sessionId, input, ifBusy: "queue", reasoningEffort: museEffort(this.o.effort, this.efforts, this.o.model) });
+    } finally {
+      this.starting = false;
+      clearTimeout(this.stopTimer);
+      this.stopTimer = undefined;
+    }
+    this.turnId = ack?.turnId ?? commandId;
+    // Stop pressed while the turn was being started: it is stopped now that it has an id.
+    if (this.ctl?.signal.aborted) this.interrupt();
     await finished;
   }
 
@@ -448,12 +471,14 @@ export class MuseEngine implements Engine {
     let reason: "end" | "interrupted" | "error" = "end";
     try {
       const c = await this.ensure();
+      // Stopped while Muse was starting: nothing is sent.
+      if (this.ctl.signal.aborted) throw new Interrupted();
       this.emit({ t: "status", kind: "think" });
       await this.turn(c, museContent(this.withCarry(withAttachments(text, atts)), imagesOf(atts), takesImages("muse", this.o.model)));
       // The prompt no longer fit: compact, then let the turn go on once more.
       if (this.overflow && !this.ctl.signal.aborted) {
         await this.requestCompact(true);
-        if (!this.ctl.signal.aborted) await this.turn(c, [{ type: "text", text: CONTINUE_OVERFLOW }]);
+        if (!this.ctl.signal.aborted && this.c === c) await this.turn(c, [{ type: "text", text: CONTINUE_OVERFLOW }]);
       }
       if (this.ctl.signal.aborted) reason = "interrupted";
       else if (this.turnError) {
@@ -461,17 +486,27 @@ export class MuseEngine implements Engine {
         this.emit({ t: "error", kind: "provider", message: this.turnError });
       }
     } catch (e) {
-      reason = "error";
-      this.emit({ t: "error", kind: "provider", message: (e as Error).message });
+      if (this.ctl.signal.aborted) reason = "interrupted";
+      else {
+        reason = "error";
+        this.emit({ t: "error", kind: "provider", message: (e as Error).message });
+      }
     }
     this.turnDone = null;
+    this.turnId = null;
     this.emit({ t: "done", reason });
   }
 
   interrupt() {
     this.ctl?.abort();
     const c = this.c;
-    if (!c || !this.turnId) return;
+    if (!c) return;
+    // turn/start not answered yet: the turn is interrupted once it is, and Muse is stopped if it never is.
+    if (this.starting) {
+      this.stopTimer ??= setTimeout(() => c.kill(), 5000);
+      return;
+    }
+    if (!this.turnId) return;
     void c.request("turn/interrupt", { commandId: uuidv7(), sessionId: this.sessionId, turnId: this.turnId }, 5000).catch(() => {
       c.kill();
     });
@@ -532,4 +567,10 @@ export function museEffort(want: string, listed: string[] | null, model = ""): s
   const at = EFFORTS.indexOf(want);
   const below = listed.filter((v) => EFFORTS.indexOf(v) >= 0 && EFFORTS.indexOf(v) <= at).sort((a, b) => EFFORTS.indexOf(b) - EFFORTS.indexOf(a));
   return below[0] ?? listed[0];
+}
+
+/** Why Muse exited: its exit code and the last lines it printed on stderr. */
+function exitText(code: number | null, stderr: string): string {
+  const tail = stderr.trim().split("\n").slice(-3).join(" ").slice(-300);
+  return `The Muse engine stopped unexpectedly${code !== null ? ` (exit code ${code})` : ""}${tail ? `: ${tail}` : "."}`;
 }
