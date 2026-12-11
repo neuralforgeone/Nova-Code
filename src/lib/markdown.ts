@@ -48,7 +48,10 @@ function openFence(l: string): { indent: number; fence: string; lang: string } |
 }
 
 /** Markdown to HTML. `open` keeps an unclosed code fence open (while streaming). */
-export function renderMarkdown(src: string): string {
+export const renderMarkdown = (src: string): string => renderBlocks(src).join("");
+
+/** Markdown to HTML, one string per top-level block (paragraph, list, code block…). */
+export function renderBlocks(src: string): string[] {
   const lines = src.replace(/\r\n/g, "\n").split("\n");
   const out: string[] = [];
   let i = 0;
@@ -112,5 +115,5 @@ export function renderMarkdown(src: string): string {
     i++;
   }
   flush();
-  return out.join("");
+  return out;
 }

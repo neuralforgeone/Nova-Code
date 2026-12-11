@@ -3,7 +3,6 @@
 
 import { createEffect, createSignal, on, onCleanup, onMount, type JSX } from "solid-js";
 import { findCount, matchItems, stepMatch, textSpans } from "../../lib/findchat";
-import { reducedMotion } from "../../lib/motion";
 import { t } from "../../lib/i18n";
 
 /** CSS Custom Highlight API, when the webview has it (WebView2 and WebKit do). */
@@ -60,7 +59,9 @@ export function FindBar(props: { root: () => HTMLElement | null; watch: () => un
     hits().forEach((h, i) => h.classList.toggle("hcur", i === cur()));
     paint();
     const el = hits()[cur()];
-    if (scroll && el) el.scrollIntoView({ block: "center", behavior: reducedMotion() ? "auto" : "smooth" });
+    // An instant jump: off-screen items in a long thread have estimated heights, so a smooth
+    // scroll aims at a guess and stops short.
+    if (scroll && el) el.scrollIntoView({ block: "center", behavior: "auto" });
   };
 
   /** Searches the thread's items again; `keep` holds the place (the thread changed under it). */

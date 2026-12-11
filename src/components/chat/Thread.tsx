@@ -5,6 +5,7 @@
 import { Index, Match, Show, Switch, createMemo, createResource, type JSX } from "solid-js";
 import type { Chat } from "../../lib/chat";
 import { renderMarkdown } from "../../lib/markdown";
+import { Markdown } from "./Markdown";
 import { onCopyClick } from "../../lib/copycode";
 import { createTicker } from "../../lib/motion";
 import type { Item } from "../../lib/thread";
@@ -314,7 +315,7 @@ export function Thread(props: {
                   <div class="who">
                     <span class="dot">◇</span>novacode
                   </div>
-                  <div class="md" innerHTML={renderMarkdown(t().text)} />
+                  <Markdown class="md" text={t().text} />
                   <Show when={t().open}>
                     <span class="cur" />
                   </Show>

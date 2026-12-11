@@ -6,6 +6,21 @@
 /* Addition: the composer growing or shrinking as you type must not lay out the
    whole thread again. Its size comes from the column (flex:1), never its content. */
 .thread{contain:strict}
+/* A long session: items off screen skip layout and paint (they stay in the DOM, so find in chat,
+   scroll-to and copy keep working). Each keeps the size it last had on screen. On a message it
+   is the reply body that skips, not the message box: its hover actions sit above the box and a
+   skipped box would clip them. A card waiting on the user is always laid out: it is brought
+   into view by its real height. */
+.thread>:not(.msg):not([data-wait]),.thread>.msg>.md{content-visibility:auto;contain-intrinsic-size:auto 96px}
+/* Contained, a reply body keeps its first and last blocks' margins inside instead of merging them
+   with the 4px under its header and the 16px under the message: these give the same gaps as before. */
+.thread>.msg>.md>:first-child{margin-top:0}
+.thread>.msg>.md>.mdh:first-child{margin-top:6px}
+.thread>.msg>.md>blockquote:first-child{margin-top:2px}
+.thread>.msg>.md>.mdcode:first-child{margin-top:4px}
+.thread>.msg>.md>:last-child{margin-bottom:0}
+.thread>.msg>.md>:is(ul,ol):first-child>li:first-child{margin-top:0}
+.thread>.msg>.md>:is(ul,ol):last-child>li:last-child{margin-bottom:0}
 
 .convo code,.tdet code,.approve code{font-family:var(--ui);font-size:.92em;background:var(--s3);padding:1px 5px;border-radius:4px;color:var(--fg)}
 .convo code.path{cursor:pointer}
