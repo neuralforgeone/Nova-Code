@@ -115,6 +115,19 @@ describe("instructions in the system prompt", () => {
     expect(m.reqs.at(-1)!.messages[0].content).toContain("likes spaces");
   });
 
+  it("native loop: session-start hooks cut short by Stop run with the next message", async () => {
+    const hooks = [{ id: "s", event: "session_start", matcher: "", command: "node -e \"setTimeout(function(){console.log('project uses pnpm')},2000)\"", timeout: 20, source: "global" }];
+    const m = scripted([text("ok")]);
+    const e = native(m, { hooks, env: process.env } as never);
+    const first = e.send("hi", []);
+    await new Promise((r) => setTimeout(r, 500));
+    e.interrupt();
+    await first;
+    expect(m.reqs).toHaveLength(0);
+    await e.send("again", []);
+    expect(JSON.stringify(m.reqs.at(-1)!.messages)).toContain("project uses pnpm");
+  }, 30_000);
+
   it("SDK path: the same text is appended to the prompt", () => {
     const plan = sdkPlan({ role: BUILD, instructions: INSTR }, false);
     expect(plan.prompt).toContain("### AGENTS.md\n\nRun `pnpm test` before you finish.");

@@ -278,6 +278,8 @@ if ($LASTEXITCODE) { exit $LASTEXITCODE }` : h.command;
     }, Math.max(1, Math.min(600, h.timeout || 30)) * 1000);
     const stop = () => kill();
     signal?.addEventListener("abort", stop, { once: true });
+    // Stopped before this hook began: an aborted signal never fires "abort" again.
+    if (signal?.aborted) kill();
     child.stdout?.setEncoding("utf8");
     child.stderr?.setEncoding("utf8");
     child.stdout?.on("data", (d: string) => (out = (out + d).slice(-CAP)));
@@ -317,6 +319,8 @@ export async function runHooks(
   const injects = event === "session_start" || event === "prompt_submit";
   const context: string[] = [];
   for (const h of list) {
+    // Stop pressed: the hooks after it do not run.
+    if (ctx.signal?.aborted) break;
     const id = newId("hk");
     const label = `${event.replace("_", " ")}${payload.tool ? ` · ${payload.tool}` : ""}: ${h.command}`;
     ctx.emit({ t: "step", id, kind: "hook", target: label, ...(ctx.parent ? { parent: ctx.parent } : {}) });

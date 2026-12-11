@@ -470,6 +470,8 @@ export class NativeEngine implements Engine {
       if (this.startDue) {
         this.startDue = false;
         this.startContext = (await runHooks(this.o.hooks, "session_start", {}, this.hookCtx(ctl.signal))).context ?? "";
+        // Cut short by Stop: they run again with the next message.
+        if (ctl.signal.aborted) this.startDue = true;
       }
       const h = await runHooks(this.o.hooks, "prompt_submit", { prompt: text }, this.hookCtx(ctl.signal));
       promptContext = h.context ?? "";

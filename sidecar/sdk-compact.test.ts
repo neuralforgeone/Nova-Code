@@ -119,3 +119,88 @@ describe("SDK compaction", () => {
     expect(events.at(-1)).toEqual({ t: "done", reason: "error" });
   });
 });
+
+describe("SDK pre-turn hooks", () => {
+  it("Stop during a prompt-submit hook ends the turn as stopped, and nothing reaches the model", async () => {
+    state.prompts = [];
+    state.reply = () => [say("should not run"), ok];
+    const events: AgentEvent[] = [];
+    const hooks = [{ id: "h", event: "prompt_submit", matcher: "", command: 'node -e "setTimeout(function(){},20000)"', timeout: 20, source: "global" }];
+    const eng = new SdkEngine({ provider: { id: "a", kind: "anthropic", key: "k" }, model: "m", window: 200_000, effort: "high", approvals: "full auto", root: ".", compactAt: 0.7, hooks } as never, (e) => events.push(e));
+    const t0 = Date.now();
+    setTimeout(() => eng.interrupt(), 800);
+    await eng.send("hello", []);
+    expect(Date.now() - t0).toBeLessThan(8000);
+    expect(state.prompts).toEqual([]);
+    expect(events.at(-1)).toEqual({ t: "done", reason: "interrupted" });
+  }, 30_000);
+});
+
+describe("SDK Stop before the turn", () => {
+  it("Stop while before-tool hooks run denies the call: the hooks after it were skipped", async () => {
+    const hooks = [1, 2].map((n) => ({ id: `h${n}`, event: "before_tool", matcher: "", command: 'node -e "setTimeout(function(){},20000)"', timeout: 20, source: "global" }));
+    const eng = new SdkEngine({ provider: { id: "a", kind: "anthropic", key: "k" }, model: "m", window: 200_000, effort: "high", approvals: "full auto", root: ".", compactAt: 0.7, hooks } as never, () => {});
+    const ac = new AbortController();
+    setTimeout(() => ac.abort(), 800);
+    const r = (await eng.preToolUse({ hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: { command: "rm -rf build" }, tool_use_id: "t1" } as never, "t1", { signal: ac.signal })) as { hookSpecificOutput?: { permissionDecision?: string } };
+    expect(r.hookSpecificOutput?.permissionDecision).toBe("deny");
+  }, 30_000);
+
+  it("Stop while the engine opens sends nothing and keeps the carried-over thread for the next message", async () => {
+    state.prompts = [];
+    state.reply = () => [say("ok"), ok];
+    const events: AgentEvent[] = [];
+    const eng = new SdkEngine({ provider: { id: "a", kind: "anthropic", key: "k" }, model: "m", window: 200_000, effort: "high", approvals: "full auto", root: ".", compactAt: 0.7, carry: "User: earlier work" } as never, (e) => events.push(e));
+    const inner = eng as unknown as { open(): Promise<void> };
+    const open = inner.open.bind(eng);
+    inner.open = async () => {
+      await new Promise((r) => setTimeout(r, 300));
+      await open();
+    };
+    setTimeout(() => eng.interrupt(), 50);
+    await eng.send("first", []);
+    expect(state.prompts).toEqual([]);
+    expect(events.at(-1)).toEqual({ t: "done", reason: "interrupted" });
+    await eng.send("second", []);
+    expect(state.prompts).toHaveLength(1);
+    expect(state.prompts[0]).toContain("User: earlier work");
+  });
+});
+
+describe("SDK Stop during a restart", () => {
+  it("Stop while the engine opens again for a changed setting sends nothing", async () => {
+    state.prompts = [];
+    state.reply = () => [say("ok"), ok];
+    const events: AgentEvent[] = [];
+    const eng = new SdkEngine({ provider: { id: "a", kind: "anthropic", key: "k" }, model: "m", window: 200_000, effort: "high", approvals: "full auto", root: ".", compactAt: 0.7 } as never, (e) => events.push(e));
+    await eng.send("first", []);
+    eng.set({ compactAt: 0.5 });
+    const inner = eng as unknown as { open(): Promise<void> };
+    const open = inner.open.bind(eng);
+    inner.open = async () => {
+      await new Promise((r) => setTimeout(r, 300));
+      await open();
+    };
+    setTimeout(() => eng.interrupt(), 50);
+    await eng.send("second", []);
+    expect(state.prompts).toEqual(["first"]);
+    expect(events.at(-1)).toEqual({ t: "done", reason: "interrupted" });
+  });
+
+  it("Stop while the engine opens again for a /compact sends nothing", async () => {
+    state.prompts = [];
+    state.reply = () => [say("ok"), ok];
+    const eng = new SdkEngine({ provider: { id: "a", kind: "anthropic", key: "k" }, model: "m", window: 200_000, effort: "high", approvals: "full auto", root: ".", compactAt: 0.7 } as never, () => {});
+    await eng.send("first", []);
+    eng.set({ compactAt: 0.5 });
+    const inner = eng as unknown as { open(): Promise<void> };
+    const open = inner.open.bind(eng);
+    inner.open = async () => {
+      await new Promise((r) => setTimeout(r, 300));
+      await open();
+    };
+    setTimeout(() => eng.interrupt(), 50);
+    await eng.compact(false).catch(() => {});
+    expect(state.prompts).toEqual(["first"]);
+  });
+});

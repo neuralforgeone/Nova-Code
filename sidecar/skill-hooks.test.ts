@@ -171,7 +171,8 @@ describe("hook context", () => {
     const events: AgentEvent[] = [];
     const eng = new SdkEngine({ provider: { id: "a", kind: "anthropic" }, model: "m", window: 1000, effort: "high", approvals: "ask", root: tmp("nova-hooksdk-"), compactAt: 0.85, hooks: hooks() }, (e) => events.push(e));
     const sent: string[] = [];
-    const stub = eng as unknown as { runTurn(t: string): Promise<boolean>; refreshUsage(): Promise<void> };
+    const stub = eng as unknown as { runTurn(t: string): Promise<boolean>; refreshUsage(): Promise<void>; open(): Promise<void> };
+    stub.open = async () => {};
     stub.runTurn = async (t: string) => {
       sent.push(t);
       return false;
@@ -190,7 +191,8 @@ describe("hook context", () => {
     const events: AgentEvent[] = [];
     const eng = new SdkEngine({ provider: { id: "a", kind: "anthropic" }, model: "m", window: 1000, effort: "high", approvals: "ask", root: tmp("nova-hooksdk-"), compactAt: 0.85, hooks: hooks(), resume: { sdk: "earlier-session" } }, (e) => events.push(e));
     const sent: string[] = [];
-    const stub = eng as unknown as { runTurn(t: string): Promise<boolean>; refreshUsage(): Promise<void>; pump(q: unknown): Promise<void> };
+    const stub = eng as unknown as { runTurn(t: string): Promise<boolean>; refreshUsage(): Promise<void>; pump(q: unknown): Promise<void>; open(): Promise<void> };
+    stub.open = async () => {};
     stub.runTurn = async (t: string) => {
       sent.push(t);
       return false;

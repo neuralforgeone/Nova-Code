@@ -368,6 +368,8 @@ export class SdkEngine implements Engine {
     if (cls !== "question" && this.o.hooks?.length) {
       const h = await runHooks(this.o.hooks, "before_tool", { tool: input.tool_name, input: ti }, this.hookCtx(this.turn?.ctl.signal ?? opts.signal));
       if (h.blocked) return deny(`A before-tool hook blocked this call: ${h.blocked}`);
+      // Stopped while they ran: the hooks after it were skipped, so the call is not cleared.
+      if ((this.turn?.ctl.signal ?? opts.signal).aborted) return deny("Stopped by the user.");
     }
     if (cls === "edit") {
       const p = String(ti.file_path ?? ti.notebook_path ?? "");
@@ -596,15 +598,24 @@ export class SdkEngine implements Engine {
     this.emit({ t: "woke" });
   }
 
+  /** A setting the running CLI cannot take: it is closed, and the next turn opens it again. */
+  private closeForRestart() {
+    if (!this.restart || !this.q) return;
+    this.inbox?.close();
+    this.q.close?.();
+    this.q = null;
+    this.restart = false;
+  }
+
   private async runTurn(text: string, images: ImageRef[] = []) {
-    if (this.restart && this.q) {
-      this.inbox?.close();
-      this.q.close?.();
-      this.q = null;
-      this.restart = false;
-    }
-    if (!this.q) await this.open();
+    this.closeForRestart();
     const ctl = new AbortController();
+    if (!this.q) {
+      // Stop works while it opens (a /compact after a restart): nothing is sent then.
+      this.turn = { done: () => {}, ctl };
+      await this.open().finally(() => (this.turn = null));
+      if (ctl.signal.aborted) return true;
+    }
     this.held = false;
     this.hadBackground = false;
     const finished = new Promise<void>((done) => (this.turn = { done, ctl }));
@@ -642,11 +653,21 @@ export class SdkEngine implements Engine {
     this.turnFailed = false;
     this.offline = false;
     // Same order as NovaCode's own loop: session start once, then prompt submit.
+    // Stop works while they run: they get the turn's signal.
+    const hooksCtl = new AbortController();
+    this.turn = { done: () => {}, ctl: hooksCtl };
     if (this.startDue) {
       this.startDue = false;
-      this.startContext = (await runHooks(this.o.hooks, "session_start", {}, this.hookCtx())).context ?? "";
+      this.startContext = (await runHooks(this.o.hooks, "session_start", {}, this.hookCtx(hooksCtl.signal))).context ?? "";
+      // Cut short by Stop: they run again with the next message.
+      if (hooksCtl.signal.aborted) this.startDue = true;
     }
-    const pre = await runHooks(this.o.hooks, "prompt_submit", { prompt: text }, this.hookCtx());
+    const pre = hooksCtl.signal.aborted ? {} : await runHooks(this.o.hooks, "prompt_submit", { prompt: text }, this.hookCtx(hooksCtl.signal));
+    this.turn = null;
+    if (hooksCtl.signal.aborted) {
+      this.finish("interrupted");
+      return;
+    }
     if (pre.blocked) {
       this.emit({ t: "error", kind: "internal", message: `A prompt-submit hook blocked this message: ${pre.blocked}` });
       this.finish("error");
@@ -668,14 +689,26 @@ export class SdkEngine implements Engine {
       this.turn = null;
     }
     try {
+      // Stop works while the engine opens (the first message starts the CLI), before the
+      // carried-over thread and the hooks' context are used up.
+      let opening: AbortController | null = null;
+      this.closeForRestart();
+      if (!this.q) {
+        opening = new AbortController();
+        this.turn = { done: () => {}, ctl: opening };
+        await this.open().finally(() => (this.turn = null));
+      }
       const hooked = withHookContext(withAttachments(skillCommand(text, this.o.skills), atts), [
         { event: "session_start", text: this.startContext },
         { event: "prompt_submit", text: pre.context },
       ]);
-      this.startContext = "";
-      this.overflowed = null;
-      this.catchOverflow = true;
-      const stopped = await this.runTurn(this.withCarry(hooked), imagesOf(atts)).finally(() => (this.catchOverflow = false));
+      let stopped = !!opening?.signal.aborted;
+      if (!stopped) {
+        this.startContext = "";
+        this.overflowed = null;
+        this.catchOverflow = true;
+        stopped = await this.runTurn(this.withCarry(hooked), imagesOf(atts)).finally(() => (this.catchOverflow = false));
+      }
       if (stopped) reason = "interrupted";
       else if (this.overflowed) reason = await this.afterOverflow();
       else if (this.turnFailed) reason = "error";

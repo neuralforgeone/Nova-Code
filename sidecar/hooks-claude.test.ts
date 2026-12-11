@@ -116,3 +116,17 @@ describe("hooks that leave a process behind", () => {
     expect(r.context).toBe("started");
   }, 20_000);
 });
+
+describe("Stop during hooks", () => {
+  it("ends the running hook and skips the ones after it", async () => {
+    const slow = 'node -e "setTimeout(function(){},20000)"';
+    const list: HookSpec[] = [1, 2].map((n) => ({ id: `h${n}`, event: "prompt_submit", matcher: "", command: slow, timeout: 20, source: "global" }));
+    const ac = new AbortController();
+    const steps: string[] = [];
+    const t0 = Date.now();
+    setTimeout(() => ac.abort(), 800);
+    await runHooks(list, "prompt_submit", { prompt: "hi" }, { root: process.cwd(), env: process.env, emit: (e) => void (e.t === "step" && steps.push(e.id)), signal: ac.signal });
+    expect(Date.now() - t0).toBeLessThan(8000);
+    expect(steps).toHaveLength(1);
+  }, 30_000);
+});
