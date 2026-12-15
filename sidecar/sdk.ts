@@ -292,7 +292,9 @@ export class SdkEngine implements Engine {
       await runHooks(this.o.hooks, "after_tool", { tool: input.tool_name, input: input.tool_input, result: (typeof res === "string" ? res : JSON.stringify(res ?? "")).slice(0, 20_000) }, this.hookCtx(this.turn?.ctl.signal ?? opts.signal));
     }
     // A tool step just finished: the safe point where waiting steer messages reach the model,
-    // as context that comes with this tool's result.
+    // as context that comes with this tool's result. A subagent's steps (`agent_id` set) are
+    // skipped: the message is for the main agent, and reaches it when the subagent returns.
+    if (input.agent_id) return {};
     const steer = this.takeSteers();
     return steer ? { hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: steer } } : {};
   };
