@@ -43,6 +43,8 @@ export interface AgentSettings {
   memory: MemorySettings;
   /** "Always in this project" approvals, per project root. */
   projectAllow: Record<string, { edits: boolean; commands: string[] }>;
+  /** The model last picked in each project, per project root; its new sessions start with it. */
+  projectModels: Record<string, ModelRef>;
   /** Roles, skills, MCP servers, hooks and trusted repo files. */
   power: PowerSettings;
   /** Settings › Agent: AGENTS.md / NOVA.md and the global instructions. */
@@ -138,6 +140,7 @@ export const DEFAULT_AGENT: Readonly<AgentSettings> = Object.freeze({
   compactAt: COMPACT.default,
   memory: { ...DEFAULT_MEMORY, projects: {} },
   projectAllow: {},
+  projectModels: {},
   power: sanitizePower(DEFAULT_POWER),
   instructions: { ...DEFAULT_INSTRUCTIONS, trust: {} },
   commands: { allow: [], deny: [...DEFAULT_COMMANDS.deny] },
@@ -228,8 +231,7 @@ export function sanitizeAgent(raw: unknown): AgentSettings {
       const s = sanitizeProvider(p);
       if (s && !providers.some((x) => x.id === s.id)) providers.push(s);
     }
-  const m = r.model as Record<string, unknown> | null | undefined;
-  const model = m && typeof m.provider === "string" && typeof m.id === "string" ? { provider: m.provider, id: m.id } : null;
+  const model = sanitizeModelRef(r.model);
   const c = typeof r.compactAt === "number" && Number.isFinite(r.compactAt) ? r.compactAt : COMPACT.default;
   return {
     providers,
@@ -239,6 +241,7 @@ export function sanitizeAgent(raw: unknown): AgentSettings {
     compactAt: Math.min(COMPACT.max, Math.max(COMPACT.min, Math.round(c * 100) / 100)),
     memory: sanitizeMemory(r.memory),
     projectAllow: sanitizeAllow(r.projectAllow),
+    projectModels: sanitizeProjectModels(r.projectModels),
     power: sanitizePower(r.power),
     instructions: sanitizeInstructions(r.instructions),
     commands: sanitizeCommands(r.commands),
@@ -322,6 +325,21 @@ function sanitizeMemory(v: unknown): MemorySettings {
   if (r.projects && typeof r.projects === "object")
     for (const [k, val] of Object.entries(r.projects as Record<string, unknown>)) if (val === "on" || val === "off") projects[k] = val;
   return { enabled: r.enabled !== false, write: r.write !== false, projects };
+}
+
+function sanitizeModelRef(v: unknown): ModelRef | null {
+  const m = v as Record<string, unknown> | null | undefined;
+  return m && typeof m.provider === "string" && typeof m.id === "string" ? { provider: m.provider, id: m.id } : null;
+}
+
+function sanitizeProjectModels(v: unknown): Record<string, ModelRef> {
+  const out: Record<string, ModelRef> = {};
+  if (v && typeof v === "object")
+    for (const [k, val] of Object.entries(v as Record<string, unknown>)) {
+      const m = sanitizeModelRef(val);
+      if (m) out[k] = m;
+    }
+  return out;
 }
 
 function sanitizeAllow(v: unknown): Record<string, { edits: boolean; commands: string[] }> {

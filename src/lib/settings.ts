@@ -66,7 +66,7 @@ export const DEFAULT_SETTINGS: Readonly<Settings> = Object.freeze({
   terminal: { scrollback: SCROLLBACK.default, shell: null, fontFamily: "" },
   diffLayout: "unified",
   sessions: {},
-  agent: { ...DEFAULT_AGENT, providers: [], memory: { ...DEFAULT_MEMORY, projects: {} }, projectAllow: {} },
+  agent: { ...DEFAULT_AGENT, providers: [], memory: { ...DEFAULT_MEMORY, projects: {} }, projectAllow: {}, projectModels: {} },
   environments: BUILTIN_ENVS.map((e) => ({ ...e })),
   defaultEnv: "worktree",
   git: { ...DEFAULT_GIT },

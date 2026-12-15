@@ -5,7 +5,7 @@
 import { createRoot } from "solid-js";
 import { describe, expect, it } from "vitest";
 import type { AgentCommand, AgentEvent, Envelope } from "../../sidecar/protocol.ts";
-import { DEFAULT_AGENT, type AgentSettings } from "./agentcfg";
+import { DEFAULT_AGENT, sanitizeAgent, type AgentSettings } from "./agentcfg";
 import type { AgentApi } from "./agentapi";
 import { sanitizeEnvs } from "./envcfg";
 import { createMultiRun, fusionPrompt } from "./multirun";
@@ -306,5 +306,68 @@ describe("scheduler", () => {
     now += 40_000;
     await again.tick();
     expect(again.tasks().find((x) => x.id === o.id)).toMatchObject({ enabled: false, nextRun: null });
+  });
+});
+
+describe("model memory per session and project", () => {
+  const X = { provider: "scripted", id: "scripted-strict" };
+  const Y = { provider: "scripted", id: "scripted-lenient" };
+  const ROLE = { provider: "scripted", id: "scripted-demo" };
+
+  async function loaded() {
+    const h = harness();
+    await h.api.attach(h.s.dispatch);
+    await h.s.load();
+    return h;
+  }
+
+  it("a model picked in a session stays with it and becomes its project's model", async () => {
+    const h = await loaded();
+    const a = h.s.create("C:/w/nova");
+    const b = h.s.create("C:/w/other");
+    h.s.chatFor(a.id).pickModel(X.provider, X.id);
+    expect(h.s.meta(a.id)!.model).toEqual(X);
+    expect(h.agent().projectModels["C:/w/nova"]).toEqual(X);
+
+    h.s.chatFor(b.id).pickModel(Y.provider, Y.id);
+    expect(h.s.effectiveAgent(a.id).model).toEqual(X);
+    expect(h.s.effectiveAgent(b.id).model).toEqual(Y);
+
+    const a2 = h.s.create("C:/w/nova");
+    expect(h.s.meta(a2.id)!.model).toBeUndefined();
+    expect(h.s.effectiveAgent(a2.id).model).toEqual(X);
+    // A project with no model of its own starts with the one picked last.
+    expect(h.s.effectiveAgent(h.s.create("C:/w/third").id).model).toEqual(Y);
+  });
+
+  it("a role's fixed model still wins over the project's", async () => {
+    const h = await loaded();
+    const a = h.agent();
+    h.setAgent({ ...a, power: { ...a.power, roles: a.power.roles.map((r) => (r.id === "explore" ? { ...r, model: ROLE } : r)) } });
+    h.s.chatFor(h.s.create("C:/w/nova").id).pickModel(X.provider, X.id);
+    const m = h.s.create("C:/w/nova");
+    h.s.setRole(m.id, "explore");
+    expect(h.s.effectiveAgent(m.id).model).toEqual(ROLE);
+  });
+
+  it("a session keeps the model it first sent with when another session of its project picks one", async () => {
+    const h = await loaded();
+    h.s.chatFor(h.s.create("C:/w/nova").id).pickModel(X.provider, X.id);
+    const a = (await h.s.newSession())!;
+    await h.s.chatFor(a.id).send("Add rate limiting to login");
+    h.s.chatFor(h.s.create("C:/w/nova").id).pickModel(Y.provider, Y.id);
+    expect(h.s.effectiveAgent(a.id).model).toEqual(X);
+  });
+
+  it("an empty draft stays the project's one draft after a model is picked in it", async () => {
+    const h = await loaded();
+    const d = (await h.s.newSession())!;
+    h.s.chatFor(d.id).pickModel(X.provider, X.id);
+    expect((await h.s.newSession())!.id).toBe(d.id);
+  });
+
+  it("settings from before keep loading, and broken entries are dropped", () => {
+    expect(sanitizeAgent({}).projectModels).toEqual({});
+    expect(sanitizeAgent({ projectModels: { "C:/w/a": X, "C:/w/b": { provider: 1, id: "x" }, "C:/w/c": null } }).projectModels).toEqual({ "C:/w/a": X });
   });
 });

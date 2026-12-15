@@ -299,9 +299,12 @@ export function ago(t: number, now = Date.now()): string {
   return tr("{n} d ago", { n: Math.round(s / 86400) });
 }
 
-/** A session nobody used yet: no message, no draft text, no setting changed from the defaults. */
+/**
+ * A session nobody used yet: no message, no draft text, no setting changed from the defaults.
+ * A model picked in it does not count: its project and the app keep that pick.
+ */
 export function untouchedMeta(m: SessionMeta, defaultEnv: string): boolean {
-  return m.last === "none" && m.title === "New session" && !m.archived && !m.noMemory && !m.base && !m.worktree && m.envId === defaultEnv && !m.role && !m.multi && !m.runOf && !m.tag && !m.model && !m.pinned && !m.tags?.length;
+  return m.last === "none" && m.title === "New session" && !m.archived && !m.noMemory && !m.base && !m.worktree && m.envId === defaultEnv && !m.role && !m.multi && !m.runOf && !m.tag && !m.pinned && !m.tags?.length;
 }
 
 /** The chat file of an untouched session holds no message, draft or queued follow-up. */
@@ -454,18 +457,21 @@ export function createSessions(d: SessionsDeps) {
   const roleOf = (m: SessionMeta) => effectiveRole(d.agent().power, m.role, m.project);
 
   /**
-   * The agent settings a session sees: its pinned model, approvals and effort,
-   * then its role's defaults, then the app's.
+   * The agent settings a session sees: its pinned settings, then its role's defaults,
+   * then (for the model) the one last picked in its project, then the app's.
    */
   function effectiveAgent(id: string): AgentSettings {
     const a = d.agent();
     const m = meta(id);
     if (!m) return a;
     const r = roleOf(m);
-    return { ...a, model: m.model ?? r.model ?? a.model, approvals: m.approvals ?? r.approvals ?? a.approvals, effort: m.effort ?? r.effort ?? a.effort };
+    return { ...a, model: m.model ?? r.model ?? a.projectModels[m.project] ?? a.model, approvals: m.approvals ?? r.approvals ?? a.approvals, effort: m.effort ?? r.effort ?? a.effort };
   }
 
-  /** A change from the composer: pinned settings stay with the session, the rest goes to the app. */
+  /**
+   * A change from the composer: a picked model stays with the session and becomes its
+   * project's model and the app's; other pinned settings stay with the session, the rest goes to the app.
+   */
   function setAgentFor(id: string, next: AgentSettings) {
     const m = meta(id);
     const a = d.agent();
@@ -473,21 +479,30 @@ export function createSessions(d: SessionsDeps) {
     const r = roleOf(m);
     const eff = effectiveAgent(id);
     const same = (x: ModelRef | null | undefined, y: ModelRef | null | undefined) => x?.provider === y?.provider && x?.id === y?.id;
-    const pinModel = !!(m.model || r.model);
+    const newModel = !same(next.model, eff.model);
     const pinAppr = !!(m.approvals || r.approvals);
     const pinEffort = !!(m.effort || r.effort);
     const p: Partial<SessionMeta> = {};
-    if (pinModel && !same(next.model, eff.model)) p.model = next.model ?? undefined;
+    if (newModel) p.model = next.model ?? undefined;
     if (pinAppr && next.approvals !== eff.approvals) p.approvals = next.approvals;
     if (pinEffort && next.effort !== eff.effort) p.effort = next.effort;
     if (Object.keys(p).length) patch(id, p, true);
-    d.setAgent({ ...next, model: pinModel ? a.model : next.model, approvals: pinAppr ? a.approvals : next.approvals, effort: pinEffort ? a.effort : next.effort });
+    const projectModels = newModel && next.model ? { ...a.projectModels, [m.project]: next.model } : a.projectModels;
+    d.setAgent({ ...next, model: newModel ? next.model : a.model, projectModels, approvals: pinAppr ? a.approvals : next.approvals, effort: pinEffort ? a.effort : next.effort });
+  }
+
+  /** A session keeps the model it first sends with, so a pick in another session of its project does not switch it. */
+  function keepModel(id: string) {
+    const m = meta(id);
+    if (!m || m.model || roleOf(m).model) return;
+    const model = effectiveAgent(id).model;
+    if (model) patch(id, { model }, true);
   }
 
   function hooksFor(id: string): ChatDeps["hooks"] {
     return {
       // The snapshot comes after the folder is ready: the first message makes the worktree.
-      beforeSend: async (text, chat) => (await prepareFolder(id, text, chat)) && (await snapshot(id, chat), true),
+      beforeSend: async (text, chat) => (keepModel(id), (await prepareFolder(id, text, chat)) && (await snapshot(id, chat), true)),
       fork: (from) => void fork(id, from),
       rewind: (mode) => void rewind(id, mode),
       blocked: () => {
