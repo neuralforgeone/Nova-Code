@@ -308,6 +308,8 @@ export const TR_CHAT: Record<string, string> = {
   "Your answer": "Cevabın",
   "your answer": "cevabın",
   "send answer": "cevabı gönder",
+  "Pick one or more, then send.": "Bir veya birkaçını seçip gönderin.",
+  "send selected": "seçilenleri gönder",
   "decline to answer": "cevap verme",
 
   // Chat header and environment bar

@@ -20,7 +20,7 @@ export type Item =
   | { k: "think"; id: string; ms: number; summary: string }
   | { k: "step"; id: string; kind: StepKind; target: string; state: "run" | "ok" | "fail"; meta: string; detail?: StepDetail; /** An agent step: what its subagent wrote and did, the newest SUB_LOG lines. */ log?: SubLine[]; /** An agent step: the task the subagent was given. */ prompt?: string }
   | { k: "approval"; id: string; tool: "edit" | "command" | "mcp"; title: string; detail?: StepDetail }
-  | { k: "question"; id: string; question: string; options: QuestionOption[]; answer?: string | null; done: boolean; /** The run ended (NovaCode closed) before it was answered. */ expired?: boolean }
+  | { k: "question"; id: string; question: string; options: QuestionOption[]; multi?: boolean; answer?: string | null; done: boolean; /** The run ended (NovaCode closed) before it was answered. */ expired?: boolean }
   | { k: "divider"; id: string; before: number; after: number; auto: boolean }
   | { k: "error"; id: string; kind: string; message: string }
   | { k: "note"; id: string; text: string }
@@ -145,7 +145,7 @@ export function reduce(s: ThreadState, e: AgentEvent, now: number): ThreadState 
     case "approval_end":
       return { ...s, items: replace(s.items, e.id, () => null) };
     case "question":
-      return { ...s, items: [...s.items, { k: "question", id: e.id, question: e.question, options: e.options, done: false }] };
+      return { ...s, items: [...s.items, { k: "question", id: e.id, question: e.question, options: e.options, ...(e.multi ? { multi: true } : {}), done: false }] };
     case "question_end":
       return { ...s, items: replace(s.items, e.id, (i) => (i.k === "question" ? { ...i, answer: e.answer, done: true } : i)) };
     case "usage": {

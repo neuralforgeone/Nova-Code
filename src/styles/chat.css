@@ -133,7 +133,8 @@
 .ask .q{font-family:var(--prose);font-size:14px;margin-bottom:10px}
 .ask .opts{display:flex;flex-direction:column;gap:6px}
 .opt2{text-align:left;padding:7px 11px;border:1px solid var(--line);border-radius:var(--r2);font-family:var(--prose);font-size:13.5px;color:var(--fg);transition:border-color .2s,background .2s}
-.opt2:hover{border-color:var(--acc);background:var(--accbg)}
+.opt2:hover,.opt2[aria-pressed="true"]{border-color:var(--acc);background:var(--accbg)}
+.ask .pick{display:flex;align-items:center;gap:10px;margin-top:8px;color:var(--dim);font-size:12px}
 .opt2 .k{color:var(--acc);font-family:var(--ui);font-size:11px;margin-left:6px}
 .opt2 .od{color:var(--dim);font-size:12px;margin-left:8px}
 .ask .own{display:flex;gap:6px;margin-top:8px}.ask .own .sin{flex:1;min-width:0}

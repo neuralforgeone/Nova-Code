@@ -439,9 +439,13 @@ export function ApprovalCard(props: { title: string; tool: "edit" | "command" | 
   );
 }
 
-export function QuestionCard(props: { question: string; options: QuestionOption[]; done: boolean; answer?: string | null; expired?: boolean; onAnswer: (a: string | null) => void }): JSX.Element {
+export function QuestionCard(props: { question: string; options: QuestionOption[]; multi?: boolean; done: boolean; answer?: string | null; expired?: boolean; onAnswer: (a: string | null) => void }): JSX.Element {
   const [own, setOwn] = createSignal(false);
   const [text, setText] = createSignal("");
+  const [picked, setPicked] = createSignal<string[]>([]);
+  const toggle = (label: string) => setPicked((p) => (p.includes(label) ? p.filter((l) => l !== label) : [...p, label]));
+  // In the options' order, whatever order they were clicked in.
+  const sendPicked = () => props.onAnswer(props.options.filter((o) => picked().includes(o.label)).map((o) => o.label).join(", "));
   let input!: HTMLInputElement;
   const sendOwn = () => {
     const v = text().trim();
@@ -476,7 +480,12 @@ export function QuestionCard(props: { question: string; options: QuestionOption[
         <div class="opts">
           <For each={props.options}>
             {(o) => (
-              <button class="opt2" onClick={() => props.onAnswer(o.label)} data-tip={o.description}>
+              <button
+                class="opt2"
+                aria-pressed={props.multi ? picked().includes(o.label) : undefined}
+                onClick={() => (props.multi ? toggle(o.label) : props.onAnswer(o.label))}
+                data-tip={o.description}
+              >
                 {o.label}
                 <Show when={o.recommended}>
                   <span class="k">{t("recommended")}</span>
@@ -497,6 +506,14 @@ export function QuestionCard(props: { question: string; options: QuestionOption[
             {t("Write my own answer")}
           </button>
         </div>
+        <Show when={props.multi}>
+          <div class="pick">
+            <button class="btn pri" disabled={!picked().length} onClick={sendPicked}>
+              {t("send selected")}
+            </button>
+            <span>{t("Pick one or more, then send.")}</span>
+          </div>
+        </Show>
         <Show when={own()}>
           <div class="own">
             <input

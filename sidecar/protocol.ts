@@ -99,7 +99,8 @@ export type AgentEvent =
   | { t: "sub"; parent: string; line: SubLine }
   | { t: "approval"; id: string; tool: "edit" | "command" | "mcp"; title: string; detail?: StepDetail }
   | { t: "approval_end"; id: string; decision: Decision }
-  | { t: "question"; id: string; question: string; options: QuestionOption[] }
+  /** `multi`: several options may be picked; the answer lists them, separated by ", ". */
+  | { t: "question"; id: string; question: string; options: QuestionOption[]; multi?: boolean }
   | { t: "question_end"; id: string; answer: string | null }
   | { t: "usage"; usage: Usage }
   | { t: "compacted"; before: number; after: number; auto: boolean }

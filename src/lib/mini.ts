@@ -19,7 +19,7 @@ export interface MiniSession {
   running: boolean;
   last: string;
   approval: { id: string; title: string } | null;
-  question: { id: string; question: string; options: string[] } | null;
+  question: { id: string; question: string; options: string[]; multi?: boolean } | null;
 }
 
 export interface MiniSnapshot {
@@ -53,7 +53,7 @@ export function snapshot(s: Sessions): MiniSnapshot {
       const items = t?.items ?? [];
       const lastText = [...items].reverse().find((i) => i.k === "text" && !i.narration) as { text: string } | undefined;
       const ap = items.find((i) => i.k === "approval") as { id: string; title: string } | undefined;
-      const q = items.find((i) => i.k === "question" && !i.done) as { id: string; question: string; options: { label: string }[] } | undefined;
+      const q = items.find((i) => i.k === "question" && !i.done) as { id: string; question: string; options: { label: string }[]; multi?: boolean } | undefined;
       return {
         id: m.id,
         title: m.title,
@@ -65,7 +65,7 @@ export function snapshot(s: Sessions): MiniSnapshot {
         running: !!t?.running,
         last: lastText?.text.slice(0, 1200) ?? "",
         approval: ap ? { id: ap.id, title: ap.title } : null,
-        question: q ? { id: q.id, question: q.question, options: q.options.map((o) => o.label) } : null,
+        question: q ? { id: q.id, question: q.question, options: q.options.map((o) => o.label), ...(q.multi ? { multi: true } : {}) } : null,
       };
     });
   return { sessions, current: s.currentId(), lang: lang() };

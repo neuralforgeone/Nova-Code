@@ -351,7 +351,7 @@ export function Thread(props: {
               {(p) => <ProposalCard path={p().path} detail={p().detail} state={p().state} error={p().error} jump={props.jump} onDecide={(ok) => void decideInit(chat, p().id, ok)} />}
             </Match>
             <Match when={is(item(), "question")}>
-              {(q) => <QuestionCard question={q().question} options={q().options} done={q().done} answer={q().answer} expired={q().expired} onAnswer={(v) => chat.answer(q().id, v)} />}
+              {(q) => <QuestionCard question={q().question} options={q().options} multi={q().multi} done={q().done} answer={q().answer} expired={q().expired} onAnswer={(v) => chat.answer(q().id, v)} />}
             </Match>
             <Match when={is(item(), "divider")}>
               {(c) => (

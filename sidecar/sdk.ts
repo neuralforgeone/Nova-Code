@@ -337,12 +337,12 @@ export class SdkEngine implements Engine {
   };
 
   private async askQuestions(input: Record<string, unknown>, signal: AbortSignal) {
-    const qs = Array.isArray(input.questions) ? (input.questions as { question: string; options?: { label: string; description?: string }[] }[]) : [];
+    const qs = Array.isArray(input.questions) ? (input.questions as { question: string; options?: { label: string; description?: string }[]; multiSelect?: boolean }[]) : [];
     const answers: Record<string, string> = {};
     for (const q of qs) {
       const id = newId("q");
       this.emit({ t: "status", kind: "ask", target: q.question });
-      this.emit({ t: "question", id, question: q.question, options: (q.options ?? []).map((o, i) => ({ label: o.label, description: o.description, recommended: i === 0 && /recommend/i.test(o.description ?? o.label) })) });
+      this.emit({ t: "question", id, question: q.question, options: (q.options ?? []).map((o, i) => ({ label: o.label, description: o.description, recommended: i === 0 && /recommend/i.test(o.description ?? o.label) })), ...(q.multiSelect ? { multi: true } : {}) });
       let a: string | null;
       try {
         a = await this.answers.wait(id, signal);

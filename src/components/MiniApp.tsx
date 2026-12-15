@@ -16,6 +16,10 @@ export function MiniApp(): JSX.Element {
   const [picked, setPicked] = createSignal<string | null>(null);
   const [text, setText] = createSignal("");
   const [hint, setHint] = createSignal("Message this session");
+  /** Options ticked so far on a multi-select question, by question id. */
+  const [chosen, setChosen] = createSignal<Record<string, string[]>>({});
+  const isChosen = (id: string, o: string) => (chosen()[id] ?? []).includes(o);
+  const toggleChosen = (id: string, o: string) => setChosen((c) => ({ ...c, [id]: isChosen(id, o) ? c[id].filter((x) => x !== o) : [...(c[id] ?? []), o] }));
   let emitFn: ((e: string, p: unknown) => Promise<void>) | null = null;
   const cmd = (c: MiniCmd) => void emitFn?.(MINI_CMD, c);
 
@@ -110,11 +114,24 @@ export function MiniApp(): JSX.Element {
                       <div class="mopts">
                         <For each={q().options}>
                           {(o) => (
-                            <button class="opt2" onClick={() => cmd({ type: "answer", sid: s().id, id: q().id, answer: o })}>
+                            <button
+                              class="opt2"
+                              aria-pressed={q().multi ? isChosen(q().id, o) : undefined}
+                              onClick={() => (q().multi ? toggleChosen(q().id, o) : cmd({ type: "answer", sid: s().id, id: q().id, answer: o }))}
+                            >
                               {o}
                             </button>
                           )}
                         </For>
+                        <Show when={q().multi}>
+                          <button
+                            class="btn pri"
+                            disabled={!chosen()[q().id]?.length}
+                            onClick={() => cmd({ type: "answer", sid: s().id, id: q().id, answer: q().options.filter((o) => isChosen(q().id, o)).join(", ") })}
+                          >
+                            {t("send selected")}
+                          </button>
+                        </Show>
                       </div>
                     </div>
                   )}
