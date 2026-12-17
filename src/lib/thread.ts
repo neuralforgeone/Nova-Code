@@ -1,7 +1,7 @@
 // The chat thread as data: a pure reducer from agent events to the items the
 // chat draws, plus the status line state. Persisted per project (see chat.ts).
 
-import type { AgentEvent, Decision, QuestionOption, StatusKind, StepDetail, StepKind, SubLine, Usage } from "../../sidecar/protocol.ts";
+import type { AgentEvent, ContextPart, Decision, QuestionOption, StatusKind, StepDetail, StepKind, SubLine, Usage } from "../../sidecar/protocol.ts";
 import { narrationShape } from "../../sidecar/narration.ts";
 
 export type Item =
@@ -52,9 +52,11 @@ export interface ThreadState {
   resume: unknown;
   /** The app closed while this run was going; the thread offers "continue". */
   interrupted?: boolean;
+  /** What fills the context, largest first (the Claude engine); at most 6. */
+  parts: ContextPart[];
 }
 
-export const emptyThread = (): ThreadState => ({ items: [], running: false, status: null, usage: null, tokens: 0, resume: undefined });
+export const emptyThread = (): ThreadState => ({ items: [], running: false, status: null, usage: null, tokens: 0, resume: undefined, parts: [] });
 
 let seq = 0;
 const uid = (p: string) => `${p}-${Date.now().toString(36)}-${(seq++).toString(36)}`;
@@ -185,6 +187,8 @@ export function reduce(s: ThreadState, e: AgentEvent, now: number): ThreadState 
       if (e.reason === "interrupted") items = [...items, { k: "note", id: uid("n"), text: "Stopped. Finished steps are kept; nothing after the last finished step was changed." }];
       return { ...s, items, running: false, status: null, tokens: 0 };
     }
+    case "context_parts":
+      return { ...s, parts: [...e.parts].sort((a, b) => b.tokens - a.tokens).slice(0, 6) };
     default:
       return s;
   }
@@ -228,6 +232,8 @@ export function restore(raw: unknown): ThreadState {
 
 /** Context used, 0 to 100. */
 export const contextPct = (u: Usage | null) => (u && u.window ? Math.min(100, Math.round((u.context / u.window) * 100)) : 0);
+/** The share of the context that came from the prompt cache, or null when the provider does not say. */
+export const cacheHitPct = (u: Usage | null): number | null => (u && u.cached !== undefined && u.context ? Math.min(100, Math.round((u.cached / u.context) * 100)) : null);
 
 /** The context meter's color for how full the context is. */
 export const contextTone = (pct: number) => (pct > 85 ? "var(--del)" : pct >= 60 ? "var(--warn)" : "var(--add)");

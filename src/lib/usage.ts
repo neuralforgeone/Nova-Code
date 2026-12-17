@@ -27,6 +27,9 @@ export function dayOf(ms: number): string {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
 }
 
+/** A cost in US dollars, as the usage views show it. */
+export const fmtUsd = (v: number) => "$" + v.toFixed(2);
+
 const usd = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v > 0 ? v : 0);
 
 function restoreTotals(v: unknown): Record<string, number> {

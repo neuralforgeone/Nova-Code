@@ -9,7 +9,8 @@ import { offered, reportedWindow, windowOf } from "../../lib/agentcfg";
 import { fmtWindow, isContributor } from "../../../sidecar/modelinfo.ts";
 import { chipText } from "../../lib/queue";
 import { fuzzyFiles, mentionAt, skillMatches, slashMatches, slashQuery } from "../../lib/slash";
-import { contextPct, contextTone } from "../../lib/thread";
+import { cacheHitPct, contextPct, contextTone } from "../../lib/thread";
+import { fmtUsd } from "../../lib/usage";
 import { toast } from "../../lib/toast";
 import type { AppState } from "../../state";
 import type { Chat } from "../../lib/chat";
@@ -914,8 +915,31 @@ export function Composer(props: { app: AppState; chat: Chat }): JSX.Element {
                   <span class="bb rest">{"░".repeat(Math.round(agent().compactAt * 24))}</span>
                   <span class="v">{t("{n}%", { n: Math.round(agent().compactAt * 100) })}</span>
                 </div>
+                <Show when={cacheHitPct(u()) !== null}>
+                  <div class="cr2">
+                    <span class="lb">{t("cache hit rate")}</span>
+                    <span class="v">{t("{n}%", { n: cacheHitPct(u()) ?? 0 })}</span>
+                  </div>
+                </Show>
+                <Show when={chat.thread().parts.length}>
+                  <div class="h">{t("what fills the context")}</div>
+                  <For each={chat.thread().parts}>
+                    {(p) => (
+                      <div class="cr2">
+                        <span class="lb">{p.name}</span>
+                        <span class="v">{fmtTokens(p.tokens)}</span>
+                      </div>
+                    )}
+                  </For>
+                </Show>
               </>
             )}
+          </Show>
+          <Show when={app.sessions.meta(chat.sid)?.spentUsd !== undefined}>
+            <div class="cr2">
+              <span class="lb">{t("session cost")}</span>
+              <span class="v">{fmtUsd(app.sessions.meta(chat.sid)?.spentUsd ?? 0)}</span>
+            </div>
           </Show>
           <div class="row">
             <button

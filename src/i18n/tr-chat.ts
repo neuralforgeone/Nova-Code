@@ -547,4 +547,7 @@ export const TR_CHAT: Record<string, string> = {
   "local · localhost:1234": "yerel · localhost:1234",
   "OpenAI-compatible · base URL": "OpenAI uyumlu · taban URL",
   "no model · runs a real task on the sample project": "model yok · örnek projede gerçek bir görev çalıştırır",
+  "cache hit rate": "önbellek isabet oranı",
+  "what fills the context": "bağlamı dolduranlar",
+  "session cost": "bu oturumun maliyeti",
 };
