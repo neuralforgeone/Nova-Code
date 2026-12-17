@@ -404,7 +404,12 @@ const titleHtml = (s: string) => {
 
 export function ApprovalCard(props: { title: string; tool: "edit" | "command" | "mcp"; detail?: StepDetail; jump: Jump; onDecide: (d: Decision) => void }): JSX.Element {
   let first!: HTMLButtonElement;
-  onMount(() => first?.focus({ preventScroll: true }));
+  // Someone typing (the composer) keeps the keyboard; Tab still reaches the buttons.
+  onMount(() => {
+    const active = document.activeElement;
+    const typing = active instanceof HTMLElement && (active.isContentEditable || active.matches("input, textarea, select"));
+    if (!typing) first?.focus({ preventScroll: true });
+  });
   return (
     <div class="approve" data-wait="" role="group" aria-label={t("approval needed")}>
       <div class="q" innerHTML={titleHtml(props.title)} />
