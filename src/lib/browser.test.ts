@@ -7,7 +7,7 @@ import { PICK_START_JS } from "./pagejs";
 
 const SNAP = { url: "http://127.0.0.1:4317/login", title: "Sign in", lines: ['textbox "Email" [ref=e1]', 'textbox "Password" [ref=e2] (password)', 'button "Sign in" [ref=e3]'] };
 
-function harness(o: { url?: string; testExternal?: string | null; dev?: boolean; devFails?: string; failPick?: boolean; fieldLabel?: string; covered?: () => boolean; approvals?: Approvals } = {}) {
+function harness(o: { url?: string; testExternal?: string | null; dev?: boolean; devFails?: string; failPick?: boolean; field?: { label?: string; id?: string; autocomplete?: string; labelText?: string }; covered?: () => boolean; approvals?: Approvals } = {}) {
   const places: boolean[] = [];
   let settings: BrowserSettings = { ...DEFAULT_BROWSER, sites: {} };
   const cdp: { method: string; params: Record<string, unknown> }[] = [];
@@ -30,7 +30,7 @@ function harness(o: { url?: string; testExternal?: string | null; dev?: boolean;
       const v = (x: unknown) => ({ result: { value: JSON.stringify(x) } });
       if (ex.includes("data-nova-ref") && ex.includes("lines")) return v({ ...SNAP, url: page });
       if (ex.includes("location.href, title")) return v({ url: page, title: "Sign in", ready: "complete" });
-      if (ex.includes("getBoundingClientRect") && ex.includes("scrollIntoView")) return v({ x: 100, y: 200, tag: "INPUT", type: ex.includes('"e2"') && passwordField ? "password" : "email", label: o.fieldLabel ?? "Email" });
+      if (ex.includes("getBoundingClientRect") && ex.includes("scrollIntoView")) return v({ x: 100, y: 200, tag: "INPUT", type: ex.includes('"e2"') && passwordField ? "password" : "email", label: o.field?.label ?? "Email", id: o.field?.id ?? "", autocomplete: o.field?.autocomplete ?? "", labelText: o.field?.labelText ?? "" });
       if (ex.includes("innerText") && ex.includes("includes")) return v(ex.includes("Signed in"));
       return v(true);
     },
@@ -282,8 +282,16 @@ describe("the agent's browser calls", () => {
   });
 
   it("never types into a credential-looking field on a site that is not on this computer", async () => {
-    for (const [fieldLabel, typed] of [["API key", false], ["Search", true]] as const) {
-      const h = harness({ url: "http://127.0.0.1:4318/login", testExternal: "http://127.0.0.1:4318", fieldLabel });
+    const cases = [
+      [{ label: "API key" }, false],
+      [{ label: "Search" }, true],
+      [{ id: "otp-input" }, false],
+      [{ autocomplete: "one-time-code" }, false],
+      [{ labelText: "Access token" }, false],
+      [{ label: "Search", id: "q", autocomplete: "off" }, true],
+    ] as const;
+    for (const [field, typed] of cases) {
+      const h = harness({ url: "http://127.0.0.1:4318/login", testExternal: "http://127.0.0.1:4318", field });
       h.setPassword(false);
       const p = h.call("browser_navigate", { url: "http://127.0.0.1:4318/login" });
       await tick();

@@ -54,7 +54,8 @@ export const centerJs = (ref: string) => `(() => {
   if (!el) return JSON.stringify(null);
   el.scrollIntoView({ block: "center", inline: "center" });
   const r = el.getBoundingClientRect();
-  return JSON.stringify({ x: r.left + r.width / 2, y: r.top + r.height / 2, tag: el.tagName, type: (el.getAttribute("type") || "").toLowerCase(), label: (el.getAttribute("aria-label") || el.textContent || el.getAttribute("name") || "").replace(/\\s+/g, " ").trim().slice(0, 40) });
+  const text = (s) => String(s || "").replace(/\\s+/g, " ").trim();
+  return JSON.stringify({ x: r.left + r.width / 2, y: r.top + r.height / 2, tag: el.tagName, type: (el.getAttribute("type") || "").toLowerCase(), label: text(el.getAttribute("aria-label") || el.textContent || el.getAttribute("name")).slice(0, 40), id: el.id || "", autocomplete: text(el.getAttribute("autocomplete")).toLowerCase(), labelText: text([...(el.labels || [])].map((l) => l.textContent).join(" ")).slice(0, 80) });
 })()`;
 
 /** Focuses a field and selects its text, so typing replaces it. */
