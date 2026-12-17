@@ -3,7 +3,7 @@
 
 import { OllamaModel, OpenAIModel, listModels } from "./adapters.ts";
 import { finishDraft, runDraft } from "./draft.ts";
-import { Interrupted, errorKind, type Engine } from "./engine.ts";
+import { Interrupted, errorKind, secretsOf, type Engine } from "./engine.ts";
 import { makeEnvironment } from "./env.ts";
 import { fromRemember, memoryFor } from "./memory.ts";
 import { listMuseModels, MuseEngine } from "./muse.ts";
@@ -29,6 +29,7 @@ export function makeEngine(o: StartOptions, emit: (e: AgentEvent) => void, sessi
       model,
       {
         ...o,
+        secrets: secretsOf(o.provider),
         env: commandEnv(),
         history: (o.resume as { native?: never[] } | undefined)?.native,
         environment: makeEnvironment(o.env?.type === "ssh" ? (o.env.ssh?.folder ?? o.root) : o.root, o.env, commandEnv()),

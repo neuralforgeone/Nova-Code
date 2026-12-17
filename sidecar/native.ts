@@ -2,7 +2,7 @@
 // OpenAI-compatible endpoints, Ollama, and the scripted demo model. It runs the
 // same tools and emits the same events as the SDK path.
 
-import { CONTINUE_OVERFLOW, Interrupted, Waiters, carryIntro, errorKind, errorText, estTokens, fitCarry, isContextError, isNarration, newId, sleep, withAttachments, type Emit, type Engine } from "./engine.ts";
+import { CONTINUE_OVERFLOW, Interrupted, Waiters, carryIntro, errorKind, errorText, estTokens, fitCarry, isContextError, isNarration, newId, redact, sleep, withAttachments, type Emit, type Engine } from "./engine.ts";
 import { Policy, type ToolClass } from "./policy.ts";
 import type { CommandLists } from "./cmdlist.ts";
 import { instructionsPrompt } from "./instructions.ts";
@@ -99,6 +99,8 @@ export interface NativeOptions {
   model: string;
   /** Which provider runs the model; the system prompt names it. */
   provider?: { id: string; name?: string };
+  /** Provider secrets kept out of error text (see redact). */
+  secrets?: string[];
   window: number;
   effort: Effort;
   approvals: Approvals;
@@ -546,7 +548,7 @@ export class NativeEngine implements Engine {
         this.closeOpenCalls();
       } else {
         reason = "error";
-        this.emit({ t: "error", kind: errorKind(e), message: errorText(e) });
+        this.emit({ t: "error", kind: errorKind(e), message: redact(errorText(e), this.o.secrets ?? []) });
         this.closeOpenCalls();
       }
     } finally {
@@ -603,7 +605,7 @@ export class NativeEngine implements Engine {
     } catch (e) {
       if (e instanceof Interrupted || signal.aborted) throw new Interrupted();
       this.midRunFailed = true;
-      this.emit({ t: "error", kind: "internal", message: `Could not compact the conversation during the run (${errorText(e)}). The run goes on, but it may hit the context limit.` });
+      this.emit({ t: "error", kind: "internal", message: `Could not compact the conversation during the run (${redact(errorText(e), this.o.secrets ?? [])}). The run goes on, but it may hit the context limit.` });
       return;
     }
     const again = estTokens(request.content) < this.o.window * 0.25;

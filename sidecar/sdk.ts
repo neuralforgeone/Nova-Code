@@ -5,7 +5,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import type { CanUseTool, HookCallback, Options, Query, SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
-import { CONTINUE_OVERFLOW, Interrupted, Waiters, carryIntro, compactPct, errorKind, fitCarry, isContextError, newId, withAttachments, type Emit, type Engine } from "./engine.ts";
+import { CONTINUE_OVERFLOW, Interrupted, Waiters, carryIntro, compactPct, errorKind, fitCarry, isContextError, newId, redact, secretsOf, withAttachments, type Emit, type Engine } from "./engine.ts";
 import { Policy, type ToolClass } from "./policy.ts";
 import type { Approvals, Attachment, Decision, Effort, ImageRef, StartOptions, StepDetail } from "./protocol.ts";
 import { anthropicContent, imageNote, imagesOf, readImage, type ImageLoader } from "./images.ts";
@@ -183,7 +183,8 @@ export class SdkEngine implements Engine {
     this.o = o;
     this.sessionId = sessionId;
     // SDK error text names the engine it bundles; NovaCode never shows that name.
-    this.emit = (e) => emit(e.t === "error" || e.t === "log" ? { ...e, message: unbrand(e.message) } : e);
+    const secrets = secretsOf(o.provider);
+    this.emit = (e) => emit(e.t === "error" || e.t === "log" ? { ...e, message: redact(unbrand(e.message), secrets) } : e);
     this.policy = new Policy(o.approvals, o.allow, o.role, o.commands);
     const r = o.resume as { sdk?: string } | undefined;
     this.session = r?.sdk ?? null;
