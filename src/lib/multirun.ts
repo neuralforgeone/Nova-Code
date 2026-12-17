@@ -23,13 +23,13 @@ export function needsYou(list: SessionMeta[], state: (m: SessionMeta) => Session
 export const MIN_RUNS = 2;
 export const MAX_RUNS = 5;
 
-/** What a multi-run is likely to cost: each chosen model's average past run cost, once per run on it. Null when none of them has past runs. */
+/** What a multi-run is likely to cost: each chosen model's average past run cost, once per run on it. Null when none of them has a recorded past cost. */
 export function runEstimate(history: Record<string, ModelUsage>, keys: string[]): { usd: number; runs: number } | null {
   let usd = 0;
   let runs = 0;
   for (const k of keys) {
     const h = history[k];
-    if (!h?.runs) continue;
+    if (!h?.runs || h.usd === undefined) continue;
     usd += (h.usd ?? 0) / h.runs;
     runs += h.runs;
   }

@@ -20,9 +20,13 @@ describe("multi-run estimate", () => {
     expect(e?.runs).toBe(6);
   });
 
-  it("counts a model with runs but no cost at zero", () => {
+  it("skips a model with runs but no recorded cost", () => {
     const e = runEstimate(history, ["Local", "Claude · Opus"]);
     expect(e?.usd).toBeCloseTo(0.5);
-    expect(e?.runs).toBe(5);
+    expect(e?.runs).toBe(2);
+  });
+
+  it("has no estimate when no chosen model has a recorded cost", () => {
+    expect(runEstimate(history, ["Local"])).toBeNull();
   });
 });
