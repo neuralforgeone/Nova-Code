@@ -16,7 +16,7 @@ const OP_OF: Record<string, string> = { "\n": ";", "|&": "|", ">>": ">", "<(": "
 /** Every line break a shell may run as one: CR alone ends a command in PowerShell and cmd. */
 const lines = (cmd: string) => cmd.replace(/\r\n?|[\u0085\u2028\u2029]/g, "\n");
 
-/** Words and operators. Quotes only split words: `sh -c 'rm -rf /'` reads as sh -c rm -rf /. */
+/** Words and operators. Quotes are dropped from words: `r""m` is rm, and `sh -c 'rm -rf /'` reads as sh -c rm -rf /. */
 function tokens(cmd: string): Tok[] {
   const s = lines(cmd).replace(/\\\n/g, " ");
   const out: Tok[] = [];
@@ -34,8 +34,8 @@ function tokens(cmd: string): Tok[] {
       continue;
     }
     const c = s[i];
-    if (/\s/.test(c) || c === "'" || c === '"') flush();
-    else w += c;
+    if (/\s/.test(c)) flush();
+    else if (c !== "'" && c !== '"') w += c;
     i++;
   }
   flush();

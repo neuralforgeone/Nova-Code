@@ -159,6 +159,9 @@ describe("never allowed commands", () => {
     "git push origin main --force",
     "git -C repo push --force",
     "ls\nrm -rf x",
+    'r""m -rf /',
+    "g''it push --force",
+    'git push --f""orce',
   ])("blocks %j", (cmd) => {
     expect(deniedBy(cmd, DENY)).not.toBeNull();
   });
