@@ -199,8 +199,9 @@ pub async fn pty_spawn(
 }
 
 #[tauri::command]
-pub fn pty_write(ptys: State<'_, pty::Ptys>, id: u32, data: String) -> Result<(), String> {
-    ptys.write(id, data.as_bytes())
+pub async fn pty_write(ptys: State<'_, pty::Ptys>, id: u32, data: String) -> Result<(), String> {
+    let ptys = ptys.inner().clone();
+    blocking(move || ptys.write(id, data.as_bytes())).await
 }
 
 #[tauri::command]

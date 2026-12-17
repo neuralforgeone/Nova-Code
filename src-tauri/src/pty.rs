@@ -87,7 +87,7 @@ pub fn pick_shell(shells: &[Shell], id: Option<&str>) -> Option<Shell> {
 
 struct Session {
     master: Box<dyn MasterPty + Send>,
-    writer: Box<dyn Write + Send>,
+    writer: Arc<Mutex<Box<dyn Write + Send>>>,
     killer: Box<dyn ChildKiller + Send + Sync>,
     pid: Option<u32>,
 }
@@ -155,7 +155,7 @@ impl Ptys {
         let mut reader = pair.master.try_clone_reader().map_err(|e| e.to_string())?;
         let writer = pair.master.take_writer().map_err(|e| e.to_string())?;
         let id = self.next.fetch_add(1, Ordering::SeqCst) + 1;
-        self.sessions.lock().unwrap().insert(id, Session { master: pair.master, writer, killer, pid });
+        self.sessions.lock().unwrap().insert(id, Session { master: pair.master, writer: Arc::new(Mutex::new(writer)), killer, pid });
 
         let reader_done = Arc::new((Mutex::new(false), std::sync::Condvar::new()));
         let rd = reader_done.clone();
@@ -192,9 +192,10 @@ impl Ptys {
     }
 
     pub fn write(&self, id: u32, data: &[u8]) -> Result<(), String> {
-        let mut m = self.sessions.lock().unwrap();
-        let s = m.get_mut(&id).ok_or("terminal has exited")?;
-        s.writer.write_all(data).and_then(|_| s.writer.flush()).map_err(|e| e.to_string())
+        // The session map is not held while writing: a paste into a busy shell can wait a long time.
+        let writer = self.sessions.lock().unwrap().get(&id).map(|s| s.writer.clone()).ok_or("terminal has exited")?;
+        let mut w = writer.lock().unwrap();
+        w.write_all(data).and_then(|_| w.flush()).map_err(|e| e.to_string())
     }
 
     pub fn resize(&self, id: u32, cols: u16, rows: u16) -> Result<(), String> {
@@ -226,6 +227,10 @@ mod tests {
     use std::sync::mpsc;
     use std::time::{Duration, Instant};
 
+    /// The tests that count `ping` processes must not run at the same time.
+    #[cfg(windows)]
+    static PING_TESTS: Mutex<()> = Mutex::new(());
+
     #[cfg(windows)]
     fn ping_pids() -> Vec<u32> {
         let out = crate::util::quiet_command("tasklist").args(["/FI", "IMAGENAME eq PING.EXE", "/FO", "CSV", "/NH"]).output().unwrap();
@@ -236,6 +241,7 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn kill_ends_the_shells_children() {
+        let _serial = PING_TESTS.lock().unwrap_or_else(|e| e.into_inner());
         let sh = shell("cmd", "cmd", PathBuf::from(std::env::var("ComSpec").unwrap_or_else(|_| r"C:\Windows\System32\cmd.exe".into())), &["/Q"]);
         let ptys = Ptys::default();
         let dir = tempfile::tempdir().unwrap();
@@ -269,6 +275,57 @@ mod tests {
             let _ = crate::util::quiet_command("taskkill").args(["/PID", &p.to_string(), "/F"]).output();
         }
         assert!(left.is_empty(), "ping outlived its terminal: {left:?}");
+    }
+
+    /// A paste into a busy shell waits for the shell to read it. That wait must not
+    /// hold up other calls on the same terminal (resize, kill).
+    #[cfg(windows)]
+    #[test]
+    fn blocked_write_does_not_hold_up_the_terminal() {
+        let _serial = PING_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        let sh = shell("cmd", "cmd", PathBuf::from(std::env::var("ComSpec").unwrap_or_else(|_| r"C:\Windows\System32\cmd.exe".into())), &["/Q"]);
+        let ptys = Ptys::default();
+        let dir = tempfile::tempdir().unwrap();
+        let (tx, rx) = mpsc::channel::<Vec<u8>>();
+        let before = ping_pids();
+        let id = ptys
+            .spawn(
+                SpawnOpts { shell: &sh, cwd: dir.path(), cols: 80, rows: 24, env: vec![] },
+                move |b| {
+                    let _ = tx.send(b);
+                },
+                |_, _| {},
+            )
+            .unwrap();
+        ptys.write(id, b"ping -n 100 127.0.0.1 > nul\r").unwrap();
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while ping_pids().iter().all(|p| before.contains(p)) {
+            assert!(Instant::now() < deadline, "ping never started");
+            if let Ok(b) = rx.recv_timeout(Duration::from_millis(200)) {
+                if String::from_utf8_lossy(&b).contains("\x1b[6n") {
+                    ptys.write(id, b"\x1b[1;1R").unwrap();
+                }
+            }
+        }
+        // The busy shell does not read its input, so this write fills the pipe and waits.
+        let paste = ptys.clone();
+        std::thread::spawn(move || {
+            let _ = paste.write(id, &vec![b'x'; 64 << 20]);
+        });
+        std::thread::sleep(Duration::from_millis(500));
+        let (rtx, rrx) = mpsc::channel();
+        let resize = ptys.clone();
+        std::thread::spawn(move || {
+            let _ = rtx.send(resize.resize(id, 100, 30));
+        });
+        let answered = rrx.recv_timeout(Duration::from_secs(3));
+        // Off this thread: a stuck write may hold the lock that kill needs.
+        let k = ptys.clone();
+        std::thread::spawn(move || k.kill(id));
+        for p in ping_pids().into_iter().filter(|p| !before.contains(p)) {
+            let _ = crate::util::quiet_command("taskkill").args(["/PID", &p.to_string(), "/F"]).output();
+        }
+        assert!(answered.is_ok(), "resize waited behind a blocked write");
     }
 
     #[test]
