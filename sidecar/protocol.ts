@@ -78,7 +78,12 @@ export interface Usage {
   window: number;
   /** Output tokens of this turn so far. */
   output: number;
+  /** Prompt tokens of the latest model call that came from the prompt cache. */
+  cached?: number;
 }
+
+/** One part of what fills the context, as the Claude engine reports it. */
+export interface ContextPart { name: string; tokens: number }
 
 export type AgentEvent =
   | { t: "ready"; version: string }
@@ -129,7 +134,11 @@ export type AgentEvent =
   /** The environment's first-start steps finished; they do not run again. */
   | { t: "env_ready" }
   /** The agent (or /remember) saved a memory. */
-  | { t: "memory"; name: string; scope: "global" | "project"; updated: boolean };
+  | { t: "memory"; name: string; scope: "global" | "project"; updated: boolean }
+  /** What the turn that just ended cost, in US dollars (Claude engine only). */
+  | { t: "cost"; usd: number }
+  /** What fills the context now, largest first (Claude engine only). */
+  | { t: "context_parts"; parts: ContextPart[] };
 
 /** once · always for this session · always in this project · deny */
 export type Decision = "once" | "always" | "project" | "deny";
@@ -259,6 +268,12 @@ export interface StartOptions {
   commands?: { allow: string[]; deny: string[] };
   /** Settings › Agent: in full auto, file tools may leave `root` (the Claude engine only). */
   outside?: boolean;
+  /** Spend cap per session in US dollars; 0 or absent: none. */
+  spendCap?: number;
+  /** What the session has spent so far, in US dollars, so a restart keeps the total. */
+  spentUsd?: number;
+  /** Model for subagents that do not name one: "haiku", "sonnet" or "opus"; null: the main model. */
+  subagentModel?: "haiku" | "sonnet" | "opus" | null;
 }
 
 export interface Instructions {
@@ -276,7 +291,7 @@ export type AgentCommand =
   | { c: "interrupt" }
   | { c: "approve"; id: string; decision: Decision }
   | { c: "answer"; id: string; answer: string | null }
-  | { c: "set"; model?: string; window?: number; effort?: Effort; approvals?: Approvals; compactAt?: number }
+  | { c: "set"; model?: string; window?: number; effort?: Effort; approvals?: Approvals; compactAt?: number; spendCap?: number; subagentModel?: "haiku" | "sonnet" | "opus" | null }
   | { c: "compact" }
   | { c: "clear" }
   | { c: "close" }
