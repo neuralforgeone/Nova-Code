@@ -125,6 +125,7 @@ export class SdkMapper {
     const id = m.tool_use_id ?? [...this.agents].find(([, a]) => a.task === m.task_id)?.[0];
     const a = id ? this.agents.get(id) : undefined;
     if (!id || !a) return [];
+    if (m.subtype === "task_notification") this.fg.delete(id);
     if (m.subtype === "task_started") {
       a.task = m.task_id;
       if (m.is_backgrounded !== undefined) a.bg = m.is_backgrounded;
@@ -317,6 +318,8 @@ export class SdkMapper {
       return out;
     }
     if (m.type === "result") {
+      // A call still waiting here never returns in this turn; background ones stay in agents.
+      this.fg.clear();
       out.push(...this.flushText(false));
       if ((m.subtype !== "success" || m.is_error) && !this.errored) {
         const errs = m.subtype === "success" ? m.result : "errors" in m && Array.isArray(m.errors) ? m.errors.join("; ") : m.subtype;
