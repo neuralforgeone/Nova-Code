@@ -69,6 +69,8 @@ export interface SessionMeta {
   multi?: MultiRun;
   /** A run's tokens and time, for the compare view. */
   runStats?: { tokens: number; ms: number };
+  /** What the session has spent, in US dollars (the Claude engine's cost events, summed). */
+  spentUsd?: number;
   /** The scheduled task that started this session. */
   taskId?: string;
   /** A run's branch, set before its worktree is made (nova/<slug>-r1). */
@@ -535,6 +537,7 @@ export function createSessions(d: SessionsDeps) {
           allow: d.agent().projectAllow[m.project] ?? { edits: false, commands: [] },
           browser: d.browserEnabled?.() ?? false,
           outside: d.agent().outsideFolder,
+          spentUsd: m.spentUsd ?? 0,
           ...(pw ?? {}),
         };
       },
@@ -556,6 +559,7 @@ export function createSessions(d: SessionsDeps) {
     const m = meta(id);
     const c = chats.get(id);
     if (!m || !c) return;
+    if (e?.t === "cost") return void patch(id, { spentUsd: (m.spentUsd ?? 0) + e.usd }, true);
     if (e === null) {
       // A message just went out: written before the run starts, so a crash shows it interrupted.
       const title = m.title === "New session" ? titleOf(c.thread().items) : m.title;

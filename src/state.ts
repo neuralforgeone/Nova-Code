@@ -907,6 +907,11 @@ export function createAppState(store: SettingsStore) {
         if (power.onEvent(e)) return;
         if (e.t === "browser_call") return void browser.handle(e);
         if (e.t === "done") browser.runEnded(e.sid);
+        if (e.t === "cost") {
+          const cur = sessions.chat(e.sid)?.current();
+          const m = sessions.meta(e.sid);
+          if (cur && m) usage.addCost(providerModel(cur.provider.name, cur.model.name), m.project, e.usd);
+        }
         sessions.dispatch(e);
         if (e.t === "done") {
           const c = sessions.chat(e.sid);
