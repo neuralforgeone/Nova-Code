@@ -533,6 +533,7 @@ export class SdkEngine implements Engine {
       stderr: (s) => this.emit({ t: "log", level: "warn", message: s.trim().slice(0, 500) }),
       ...(this.session ? { resume: this.session } : {}),
     };
+    this.costSeen = 0;
     this.q = query({ prompt: this.inbox, options });
     void this.pump(this.q);
   }
@@ -583,6 +584,7 @@ export class SdkEngine implements Engine {
         const bg = this.mapper.background();
         if (bg.length) this.hadBackground = true;
         if (m.type === "result") {
+          this.noteCost(m.total_cost_usd);
           this.awaiting = Math.max(0, this.awaiting - 1);
           // Background subagents still at work: the engine goes on with their results, so the turn does too.
           // After background work the engine may still owe an answer to a subagent that just finished;
@@ -604,6 +606,16 @@ export class SdkEngine implements Engine {
         this.endTurn();
       }
     }
+  }
+
+  /** The query's running cost at its last result: the SDK reports the total, so a turn costs the change. */
+  private costSeen = 0;
+
+  private noteCost(total: number | undefined) {
+    if (typeof total !== "number") return;
+    const usd = total - this.costSeen;
+    this.costSeen = total;
+    if (usd > 0) this.emit({ t: "cost", usd });
   }
 
   /** A result came while background subagents ran; the turn ends with a later result or when the engine goes idle. */
