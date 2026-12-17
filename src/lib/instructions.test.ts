@@ -186,12 +186,12 @@ describe("Settings › Agent fields", () => {
     expect(a.commands.deny).toEqual([...DEFAULT_COMMANDS.deny]);
     // A stored copy of the old three-entry default gets the PowerShell and cmd spellings too.
     expect(sanitizeAgent({ commands: { allow: [], deny: ["rm -rf", "curl | sh", "git push --force"] } }).commands.deny).toEqual([...DEFAULT_COMMANDS.deny]);
-    expect(sanitizeAgent({ commands: { allow: [], deny: ["rm -rf"] } }).commands.deny).toEqual(["rm -rf"]);
+    expect(sanitizeAgent({ commands: { allow: [], deny: ["rm -rf"], denyVersion: 2 } }).commands.deny).toEqual(["rm -rf"]);
     expect(a.commands.allow).toEqual([]);
     expect(a.goalLimit).toBe(10);
-    const b = sanitizeAgent({ instructions: { mode: "load", global: "hi", trust: { p: { hash: "a".repeat(64), load: true }, q: { hash: "bad", load: true } } }, commands: { allow: [" cargo  test ", ""], deny: [] }, goalLimit: 999 });
+    const b = sanitizeAgent({ instructions: { mode: "load", global: "hi", trust: { p: { hash: "a".repeat(64), load: true }, q: { hash: "bad", load: true } } }, commands: { allow: [" cargo  test ", ""], deny: [], denyVersion: 2 }, goalLimit: 999 });
     expect(b.instructions).toEqual({ mode: "load", global: "hi", trust: { p: { hash: "a".repeat(64), load: true } } });
-    expect(b.commands).toEqual({ allow: ["cargo test"], deny: [] });
+    expect(b.commands).toEqual({ allow: ["cargo test"], deny: [], denyVersion: 2 });
     expect(b.goalLimit).toBe(100);
     expect(sanitizeAgent({ instructions: { mode: "nope" } }).instructions.mode).toBe("ask");
     expect(sanitizeAgent(JSON.parse(JSON.stringify(b)))).toEqual(b);

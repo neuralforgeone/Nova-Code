@@ -50,7 +50,7 @@ export interface AgentSettings {
   /** Settings › Agent: AGENTS.md / NOVA.md and the global instructions. */
   instructions: InstructionSettings;
   /** Settings › Agent: always allowed and never allowed commands. */
-  commands: { allow: string[]; deny: string[] };
+  commands: { allow: string[]; deny: string[]; denyVersion?: number };
   /** Settings › Agent: the turn limit new session goals start with. */
   goalLimit: number;
   /** Settings › Agent: in full auto, file tools may reach files outside the project folder (Claude models). */
@@ -100,6 +100,8 @@ export const DEFAULT_COMMANDS = Object.freeze({
 });
 /** The list before the PowerShell and cmd spellings were added: a stored copy of it is upgraded. */
 const OLD_DENY = ["git push --force", "rm -rf", "curl | sh"];
+/** Version of DEFAULT_COMMANDS.deny: a saved list below it gets the defaults it lacks, once. */
+const DENY_VERSION = 2;
 export const GOAL_TURNS = { min: 1, max: 100, default: 10 } as const;
 
 /** Onboarding and Providers: why a local engine with no models cannot be used yet, or null. */
@@ -143,7 +145,7 @@ export const DEFAULT_AGENT: Readonly<AgentSettings> = Object.freeze({
   projectModels: {},
   power: sanitizePower(DEFAULT_POWER),
   instructions: { ...DEFAULT_INSTRUCTIONS, trust: {} },
-  commands: { allow: [], deny: [...DEFAULT_COMMANDS.deny] },
+  commands: { allow: [], deny: [...DEFAULT_COMMANDS.deny], denyVersion: DENY_VERSION },
   goalLimit: GOAL_TURNS.default,
   outsideFolder: false,
 });
@@ -264,12 +266,13 @@ function sanitizeInstructions(v: unknown): InstructionSettings {
   };
 }
 
-/** Missing lists get the defaults; a list the user emptied stays empty. */
-function sanitizeCommands(v: unknown): { allow: string[]; deny: string[] } {
+/** Missing lists get the defaults; a list the user emptied stays empty. Defaults added later join an older list once. */
+function sanitizeCommands(v: unknown): { allow: string[]; deny: string[]; denyVersion: number } {
   const r = (v && typeof v === "object" ? v : {}) as Record<string, unknown>;
   let deny = Array.isArray(r.deny) ? cleanList(r.deny) : [...DEFAULT_COMMANDS.deny];
   if (deny.length === OLD_DENY.length && OLD_DENY.every((d) => deny.includes(d))) deny = [...DEFAULT_COMMANDS.deny];
-  return { allow: Array.isArray(r.allow) ? cleanList(r.allow) : [...DEFAULT_COMMANDS.allow], deny };
+  if (typeof r.denyVersion !== "number" || r.denyVersion < DENY_VERSION) deny = [...deny, ...DEFAULT_COMMANDS.deny.filter((d) => !deny.includes(d))];
+  return { allow: Array.isArray(r.allow) ? cleanList(r.allow) : [...DEFAULT_COMMANDS.allow], deny, denyVersion: DENY_VERSION };
 }
 
 /** The picked model if it still exists, else the best default: Opus 5.5, then the first model shown. */
