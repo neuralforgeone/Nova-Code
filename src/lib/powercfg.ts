@@ -216,8 +216,8 @@ export function sanitizePower(raw: unknown): PowerSettings {
       const ov: RoleOverride = {};
       if (typeof v.prompt === "string") ov.prompt = v.prompt.slice(0, 8000);
       if ("model" in v) ov.model = sanitizeModel(v.model);
-      if (EFFORTS.includes(v.effort as Effort)) ov.effort = v.effort as Effort;
-      if (APPROVALS.includes(v.approvals as Approvals)) ov.approvals = v.approvals as Approvals;
+      if ("effort" in v) ov.effort = EFFORTS.includes(v.effort as Effort) ? (v.effort as Effort) : null;
+      if ("approvals" in v) ov.approvals = APPROVALS.includes(v.approvals as Approvals) ? (v.approvals as Approvals) : null;
       if (v.tools) ov.tools = sanitizeTools(v.tools, roles.find((x) => x.id === id)?.tools ?? ALL);
       if (typeof v.subagents === "boolean") ov.subagents = v.subagents;
       o[id] = ov;
