@@ -26,5 +26,6 @@ const given = process.env.CARGO_ENCODED_RUSTFLAGS
 const env = { ...process.env, CARGO_ENCODED_RUSTFLAGS: [...given, ...remap].join("\x1f") };
 delete env.RUSTFLAGS;
 
-const r = spawnSync("tauri", ["build", ...process.argv.slice(2)], { cwd: root, env, stdio: "inherit", shell: true });
+// Arguments after `--` go to cargo: `--locked` builds the crates in Cargo.lock, as CI tested them.
+const r = spawnSync("tauri", ["build", ...process.argv.slice(2), "--", "--locked"], { cwd: root, env, stdio: "inherit", shell: true });
 process.exit(r.status ?? 1);
