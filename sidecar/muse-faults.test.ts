@@ -137,3 +137,29 @@ describe("Muse model switch", () => {
     expect(calls).toContain("new turn/start");
   });
 });
+
+describe("Muse turns that outlive their start", () => {
+  it("a turn/start that is not answered marks Muse to be started again on the next send", async () => {
+    const { eng, events } = muse();
+    const inner = eng as unknown as { c: { request: (m: string) => Promise<unknown> } };
+    inner.c.request = async (m: string) => {
+      if (m === "turn/start") throw new Error("Muse did not answer turn/start");
+      return {};
+    };
+    await eng.send("go", []);
+    expect(events.find((e) => e.t === "error")).toMatchObject({ message: "Muse did not answer turn/start" });
+    expect((eng as unknown as { reopen: boolean }).reopen).toBe(true);
+  });
+
+  it("a late turn/completed for another turn does not end the running one", async () => {
+    const { eng } = muse();
+    const inner = eng as unknown as { turnId: string | null; turnDone: (() => void) | null; onMessage(m: string, p: Record<string, unknown>): void };
+    let ended = 0;
+    inner.turnId = "t2";
+    inner.turnDone = () => ended++;
+    inner.onMessage("turn/completed", { turnId: "t1" });
+    expect(ended).toBe(0);
+    inner.onMessage("turn/completed", { turnId: "t2" });
+    expect(ended).toBe(1);
+  });
+});

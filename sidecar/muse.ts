@@ -305,6 +305,8 @@ export class MuseEngine implements Engine {
       return;
     }
     if (method === "turn/completed") {
+      // A completion of another turn (one whose start timed out, say) ends nothing here.
+      if (p.turnId !== undefined && this.turnId && p.turnId !== this.turnId) return;
       if (p.error) {
         const err = p.error as { kind?: string; message?: string };
         this.turnError = String(err.message ?? p.error);
@@ -471,6 +473,10 @@ export class MuseEngine implements Engine {
     let ack: { turnId?: string } | undefined;
     try {
       ack = await c.request<{ turnId?: string }>("turn/start", { commandId, sessionId: this.sessionId, input, ifBusy: "queue", reasoningEffort: museEffort(this.o.effort, this.efforts, this.o.model) });
+    } catch (e) {
+      // The turn may be running in Muse without an answer: the next send starts Muse again.
+      this.reopen = true;
+      throw e;
     } finally {
       this.starting = false;
       clearTimeout(this.stopTimer);
