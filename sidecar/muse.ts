@@ -439,13 +439,14 @@ export class MuseEngine implements Engine {
     return new Promise<void>((resolve) => {
       const done = () => {
         clearTimeout(timer);
-        signal?.removeEventListener("abort", done);
+        signal?.removeEventListener("abort", stopped);
         this.onCompacted = this.onCompacted.filter((f) => f !== done);
         resolve();
       };
-      // A compaction item that never comes must not block compacting for the rest of the session.
-      const timer = setTimeout(() => ((this.compacting = false), done()), 300_000);
-      signal?.addEventListener("abort", done, { once: true });
+      // Given up on (it never came, or Stop was pressed): it must not block compacting for the rest of the session.
+      const stopped = () => ((this.compacting = false), done());
+      const timer = setTimeout(stopped, 300_000);
+      signal?.addEventListener("abort", stopped, { once: true });
       this.onCompacted.push(done);
     });
   }

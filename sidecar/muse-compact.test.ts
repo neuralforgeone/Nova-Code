@@ -227,4 +227,15 @@ describe("Muse compaction", () => {
     expect(calls.map((c) => c.method)).toEqual(["session/compact"]);
     expect(events).toContainEqual({ t: "compacted", before: 90_000, after: 12_000, auto: false });
   });
+
+  it("Stop while waiting for a compaction ends the wait and stops counting it as running", async () => {
+    const { eng } = muse(() => ({}));
+    const inner = eng as unknown as { compacting: boolean; ctl: AbortController | null; untilCompacted(): Promise<void> };
+    inner.compacting = true;
+    inner.ctl = new AbortController();
+    const waited = inner.untilCompacted();
+    inner.ctl.abort();
+    await waited;
+    expect(inner.compacting).toBe(false);
+  });
 });
