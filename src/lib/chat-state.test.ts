@@ -68,6 +68,25 @@ describe("reading the chat file", () => {
   });
 });
 
+describe("writing the chat file", () => {
+  it("lands the newest save last, even when an older write finishes later", async () => {
+    const landed: string[] = [];
+    let writes = 0;
+    const h = harness(async () => null, async (_k, data) => {
+      const n = writes++;
+      await new Promise((r) => setTimeout(r, n === 0 ? 60 : 0));
+      landed.push(JSON.parse(data).draft);
+    });
+    await h.chat.load();
+    h.chat.setDraft("older");
+    const first = h.chat.save();
+    h.chat.setDraft("newest");
+    const second = h.chat.save();
+    await Promise.all([first, second]);
+    expect(landed.at(-1)).toBe("newest");
+  });
+});
+
 describe("clearing a chat during a run", () => {
   it("drops the steers the agent never read, so they are not queued after the interrupted run", async () => {
     const h = harness(async () => null);

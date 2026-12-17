@@ -121,6 +121,7 @@ export function createChat(d: ChatDeps) {
   let startedWith = ""; // its root and power part, kept when the model changes in place
   let sentWindow = 0; // the context window the engine was last given
   let saveTimer: ReturnType<typeof setTimeout> | undefined;
+  let writing: Promise<void> = Promise.resolve();
   let loaded = false;
 
   const current = () => resolveModel(d.agent());
@@ -142,13 +143,15 @@ export function createChat(d: ChatDeps) {
     saveTimer = setTimeout(() => void save(), Math.max(0, Math.min(ms, MAX_WAIT - (now - pendingSince))));
   }
 
-  async function save() {
+  /** Writes go one at a time, in the order they were made: the newest snapshot is the one left on disk. */
+  function save(): Promise<void> {
     clearTimeout(saveTimer);
     saveTimer = undefined;
-    if (!loaded) return;
+    if (!loaded) return writing;
     // A steer message the agent has not read yet comes back as a queued follow-up after a restart.
     const data = JSON.stringify({ v: 2, sid, ...persistable(thread()), draft: draft(), queue: [...steers(), ...queue()], ...(goal() ? { goal: goal() } : {}) });
-    await d.api.chatSave(chatKey(sid), data).catch((e) => console.error("novacode: could not save the chat", e));
+    writing = writing.then(() => d.api.chatSave(chatKey(sid), data)).catch((e) => console.error("novacode: could not save the chat", e));
+    return writing;
   }
 
   /**
