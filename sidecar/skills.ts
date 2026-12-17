@@ -70,8 +70,18 @@ export function skillsPrompt(skills: readonly SkillRef[] | undefined, window?: n
   return out.join("\n");
 }
 
+/** One load_skill result may take this share of the window, and never more than LOAD_MAX_TOKENS. */
+export const LOAD_SHARE = 0.1;
+export const LOAD_MAX_TOKENS = 10_000;
+
 const MAX = 200_000;
 const LIST_MAX = 100;
+
+/** The text, cut to the load budget of the window (0 or absent: unknown) and saying so. */
+function capped(text: string, window?: number): string {
+  const budget = 4 * Math.min(LOAD_MAX_TOKENS, window && window > 0 ? Math.floor(window * LOAD_SHARE) : LOAD_MAX_TOKENS);
+  return text.length > budget ? `${text.slice(0, budget)}\n…(cut: the first ${budget} of ${text.length} characters are shown)` : text;
+}
 const SKIP_DIRS = new Set([".git", "node_modules", "__pycache__", ".venv"]);
 
 /** Files under `dir` as forward-slash paths, SKILL.md left out. Links are not listed or followed. */
@@ -124,10 +134,11 @@ export async function loadSkill(
   skills: readonly SkillRef[] | undefined,
   name: string,
   file?: string,
+  window?: number,
 ): Promise<{ ok: boolean; text: string; skill?: SkillRef }> {
   const s = find(skills, name);
   if (!s) return { ok: false, text: `There is no enabled skill named "${name}". Use one of: ${(skills ?? []).map((x) => x.name).join(", ") || "none"}.` };
-  if (file?.trim() && file.trim().replace(/\\/g, "/").replace(/^\.\//, "") !== "SKILL.md") return skillFile(s, file.trim());
+  if (file?.trim() && file.trim().replace(/\\/g, "/").replace(/^\.\//, "") !== "SKILL.md") return skillFile(s, file.trim(), window);
   try {
     const raw = (await readFile(path.join(s.dir, "SKILL.md"), "utf8")).replace(/^﻿/, "").replace(/\r\n/g, "\n");
     const body = raw.replace(/^---\n[\s\S]*?\n---\n?/, "").trim();
@@ -135,7 +146,7 @@ export async function loadSkill(
     const list = files.length
       ? `\n\n## Files in this skill\nRead one with load_skill, name "${s.name}" and file set to its path:\n${files.map((f) => `- ${f}`).join("\n")}${more ? `\n(and ${more} more)` : ""}`
       : "";
-    return { ok: true, skill: s, text: `# Skill: ${s.name}\n(folder: ${s.dir})\n\n${body.length > MAX ? body.slice(0, MAX) + "\n…(cut)" : body}${list}` };
+    return { ok: true, skill: s, text: `# Skill: ${s.name}\n(folder: ${s.dir})\n\n${capped(body, window)}${list}` };
   } catch (e) {
     return { ok: false, text: `Could not read the skill "${s.name}": ${(e as Error).message}` };
   }
@@ -147,7 +158,7 @@ const inside = (root: string, p: string) => {
 };
 
 /** One file from a skill's folder: text only, at most 200 KB, never outside the folder. */
-async function skillFile(s: SkillRef, file: string): Promise<{ ok: boolean; text: string; skill?: SkillRef }> {
+async function skillFile(s: SkillRef, file: string, window?: number): Promise<{ ok: boolean; text: string; skill?: SkillRef }> {
   const no = (why: string) => ({ ok: false, skill: s, text: `Cannot read "${file}" from the skill "${s.name}": ${why}` });
   const rel = file.replace(/\\/g, "/");
   if (path.isAbsolute(file) || path.win32.isAbsolute(file) || path.posix.isAbsolute(rel) || /^[a-z]:/i.test(rel)) return no("use a path relative to the skill's folder.");
@@ -175,7 +186,7 @@ async function skillFile(s: SkillRef, file: string): Promise<{ ok: boolean; text
     }
     if (buf.subarray(0, 8192).includes(0)) return no("it is a binary file.");
     const text = buf.toString("utf8").replace(/^﻿/, "").replace(/\r\n/g, "\n");
-    return { ok: true, skill: s, text: `# ${s.name}/${rel}\n\n${text}` };
+    return { ok: true, skill: s, text: `# ${s.name}/${rel}\n\n${capped(text, window)}` };
   } catch (e) {
     return no((e as Error).message);
   }

@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { SKILLS_MAX_TOKENS, SKILLS_SHARE, loadSkill, skillsPrompt } from "./skills.ts";
+import { LOAD_MAX_TOKENS, SKILLS_MAX_TOKENS, SKILLS_SHARE, loadSkill, skillsPrompt } from "./skills.ts";
 import { NativeEngine } from "./native.ts";
 import { sdkPlan } from "./sdk.ts";
 import type { SkillRef } from "./protocol.ts";
@@ -76,6 +76,25 @@ describe("skills budget", () => {
     expect(r.text).toContain("Do thing 86.");
     const miss = await loadSkill(s, "no-such-skill");
     expect(miss.text).toContain(last.name);
+  });
+
+  it("load_skill output is capped by the window, and says so when cut", async () => {
+    const root = mkdtempSync(path.join(tmpdir(), "nova-skills-load-"));
+    dirs.push(root);
+    const dir = path.join(root, "huge");
+    mkdirSync(dir);
+    writeFileSync(path.join(dir, "SKILL.md"), `---\nname: huge\n---\n${"x".repeat(200_000)}`);
+    writeFileSync(path.join(dir, "big.txt"), "y".repeat(150_000));
+    writeFileSync(path.join(dir, "small.txt"), "short");
+    const s: SkillRef[] = [{ name: "huge", description: "", dir, scope: "global" }];
+    const body = await loadSkill(s, "huge", undefined, 8_192);
+    expect(body.text.length).toBeLessThan(4_000);
+    expect(body.text).toContain("(cut");
+    expect((await loadSkill(s, "huge")).text.length).toBeLessThan(LOAD_MAX_TOKENS * 4 + 1_000);
+    const file = await loadSkill(s, "huge", "big.txt", 8_192);
+    expect(file.text.length).toBeLessThan(4_000);
+    expect(file.text).toContain("(cut");
+    expect((await loadSkill(s, "huge", "small.txt", 8_192)).text).not.toContain("(cut");
   });
 
   it("the native system prompt and the SDK prompt use the window", () => {
