@@ -6,6 +6,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { existsSync, readdirSync } from "node:fs";
 import path from "node:path";
+import { StringDecoder } from "node:string_decoder";
 import { CONTINUE_OVERFLOW, Interrupted, Waiters, carryIntro, fitCarry, isContextError, newId, withAttachments, type Emit, type Engine } from "./engine.ts";
 import { Policy } from "./policy.ts";
 import { instructionsPrompt } from "./instructions.ts";
@@ -51,6 +52,9 @@ export class MspClient {
   private seq = 0;
   private pending = new Map<number, { res: (v: unknown) => void; rej: (e: Error) => void }>();
   private buf = "";
+  // Decodes across chunk boundaries: a multi-byte character split between chunks is kept whole.
+  private out = new StringDecoder("utf8");
+  private err = new StringDecoder("utf8");
   onMessage: Handler = () => {};
   onExit: (code: number | null) => void = () => {};
   stderr = "";
@@ -58,9 +62,9 @@ export class MspClient {
 
   constructor(exe: string, args: string[], cwd: string) {
     this.child = spawn(exe, args, { cwd, stdio: ["pipe", "pipe", "pipe"], windowsHide: true, env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GCM_INTERACTIVE: "never" } });
-    this.child.stdout!.on("data", (d: Buffer) => this.feed(d.toString("utf8")));
+    this.child.stdout!.on("data", (d: Buffer) => this.feed(this.out.write(d)));
     // The last of what Muse printed on stderr: the reason when it exits on its own.
-    this.child.stderr!.on("data", (d: Buffer) => void (this.stderr = (this.stderr + d.toString("utf8")).slice(-4000)));
+    this.child.stderr!.on("data", (d: Buffer) => void (this.stderr = (this.stderr + this.err.write(d)).slice(-4000)));
     this.child.on("exit", (c) => {
       this.gone = exitText(c, this.stderr);
       for (const p of this.pending.values()) p.rej(new Error(this.gone));
