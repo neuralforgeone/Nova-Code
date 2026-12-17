@@ -122,6 +122,7 @@ export function createChat(d: ChatDeps) {
   let sentWindow = 0; // the context window the engine was last given
   let saveTimer: ReturnType<typeof setTimeout> | undefined;
   let writing: Promise<void> = Promise.resolve();
+  let sizeWarned = false;
   let loaded = false;
 
   const current = () => resolveModel(d.agent());
@@ -150,7 +151,19 @@ export function createChat(d: ChatDeps) {
     if (!loaded) return writing;
     // A steer message the agent has not read yet comes back as a queued follow-up after a restart.
     const data = JSON.stringify({ v: 2, sid, ...persistable(thread()), draft: draft(), queue: [...steers(), ...queue()], ...(goal() ? { goal: goal() } : {}) });
-    writing = writing.then(() => d.api.chatSave(chatKey(sid), data)).catch((e) => console.error("novacode: could not save the chat", e));
+    writing = writing.then(() => d.api.chatSave(chatKey(sid), data)).then(
+      () => {
+        sizeWarned = false;
+      },
+      (e) => {
+        console.error("novacode: could not save the chat", e);
+        // The Rust side refuses a chat over 32 MB; the file keeps its last good snapshot.
+        if (!sizeWarned && String(e).includes("too large to save")) {
+          sizeWarned = true;
+          d.toast(tr("This chat is too large to save, so its newest messages are lost if NovaCode closes. Start a new session to keep saving."));
+        }
+      },
+    );
     return writing;
   }
 

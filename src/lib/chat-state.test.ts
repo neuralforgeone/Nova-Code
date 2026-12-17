@@ -87,6 +87,18 @@ describe("writing the chat file", () => {
   });
 });
 
+describe("saving a chat too large to store", () => {
+  it("warns once when a save is refused for size", async () => {
+    const h = harness(async () => null, async () => {
+      throw "the chat is too large to save";
+    });
+    await h.chat.load();
+    await h.chat.save();
+    await h.chat.save();
+    expect(h.toasts.filter((s) => /too large/.test(s))).toHaveLength(1);
+  });
+});
+
 describe("clearing a chat during a run", () => {
   it("drops the steers the agent never read, so they are not queued after the interrupted run", async () => {
     const h = harness(async () => null);
