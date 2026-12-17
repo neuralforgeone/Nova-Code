@@ -82,4 +82,30 @@ describe("turn ends on the SDK path", () => {
     await p;
     expect(events.at(-1)).toEqual({ t: "done", reason: "interrupted" });
   });
+
+  it("an idle before the answers to two held steers does not end the turn", async () => {
+    state.reply = () => [];
+    const { eng, events } = engine();
+    const prompted = new Promise<void>((r) => (state.prompted = r));
+    const turn = eng.send("do the tasks", []);
+    await prompted;
+    let finished = false;
+    void turn.then(() => (finished = true));
+    state.put!(toolUse("ag1", "Agent", { description: "research", prompt: "look", run_in_background: true }), toolResult("ag1"), ok);
+    await wait(20);
+
+    eng.steer("s1", "first note");
+    eng.steer("s2", "second note");
+    await wait(20);
+    expect(events.filter((e) => e.t === "steered")).toHaveLength(2);
+
+    state.put!(ok);
+    await wait(20);
+    state.put!(idle);
+    await wait(20);
+    expect(finished).toBe(false);
+
+    state.put!(ok, notified("ag1"), idle);
+    await turn;
+  });
 });

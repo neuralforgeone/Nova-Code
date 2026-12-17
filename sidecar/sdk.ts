@@ -314,8 +314,8 @@ export class SdkEngine implements Engine {
   private requested = new Set<string>();
   /** Backgrounded by a steer before their task id was known: Stop stops them when it is. */
   private lateStop = new Set<string>();
-  /** A message went to the engine while the turn was held: the turn ends only after the result it produces. */
-  private awaitingResult = false;
+  /** Messages sent to the engine while the turn was held and not yet answered: the turn ends only when none are left. */
+  private awaiting = 0;
   /** Moves a foreground subagent to the background, so the main agent's next step comes without waiting for it. */
   private background(toolUseId: string) {
     const q = this.q;
@@ -337,7 +337,7 @@ export class SdkEngine implements Engine {
     const note = this.takeSteers();
     if (!note) return;
     this.inbox.push(note);
-    this.awaitingResult = true;
+    this.awaiting++;
   }
   unsteer(id: string): boolean {
     const n = this.steers.length;
@@ -576,7 +576,7 @@ export class SdkEngine implements Engine {
         const bg = this.mapper.background();
         if (bg.length) this.hadBackground = true;
         if (m.type === "result") {
-          this.awaitingResult = false;
+          this.awaiting = Math.max(0, this.awaiting - 1);
           // Background subagents still at work: the engine goes on with their results, so the turn does too.
           // After background work the engine may still owe an answer to a subagent that just finished;
           // when it reports its state, only idle ends the turn.
@@ -586,7 +586,7 @@ export class SdkEngine implements Engine {
             if (bg.length) this.emit({ t: "status", kind: "agent", target: bg.map((a) => a.name).join(", ") });
             this.flushSteers();
           } else this.endTurn();
-        } else if (this.held && isIdle(m) && !this.awaitingResult) this.endTurn();
+        } else if (this.held && isIdle(m) && this.awaiting === 0) this.endTurn();
       }
     } catch (e) {
       if (!this.turn?.ctl.signal.aborted) this.emit({ t: "error", kind: errorKind(e), message: (e as Error).message ?? String(e) });
@@ -609,7 +609,7 @@ export class SdkEngine implements Engine {
   private endTurn() {
     this.held = false;
     this.hadBackground = false;
-    this.awaitingResult = false;
+    this.awaiting = 0;
     this.turn?.done();
   }
 
