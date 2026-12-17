@@ -1,7 +1,7 @@
 // One chat session in the sidecar: picks the engine for the provider, runs
 // turns one at a time, and turns every failure into an event.
 
-import { OllamaModel, OpenAIModel, listModels } from "./adapters.ts";
+import { OLLAMA_NUM_CTX, OllamaModel, OpenAIModel, listModels } from "./adapters.ts";
 import { finishDraft, runDraft } from "./draft.ts";
 import { Interrupted, errorKind, secretsOf, type Engine } from "./engine.ts";
 import { makeEnvironment } from "./env.ts";
@@ -30,6 +30,7 @@ export function makeEngine(o: StartOptions, emit: (e: AgentEvent) => void, sessi
       {
         ...o,
         secrets: secretsOf(o.provider),
+        windowCap: o.provider.kind === "ollama" ? OLLAMA_NUM_CTX : undefined,
         env: commandEnv(),
         history: (o.resume as { native?: never[] } | undefined)?.native,
         environment: makeEnvironment(o.env?.type === "ssh" ? (o.env.ssh?.folder ?? o.root) : o.root, o.env, commandEnv()),

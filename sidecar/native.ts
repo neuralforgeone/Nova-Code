@@ -83,6 +83,8 @@ export interface ModelRequest {
   window?: number;
 }
 
+const capWindow = (window: number, cap?: number) => (cap && window > cap ? cap : window);
+
 /** The system prompt for these options (the browser section when the tools are on). */
 const systemFor = (o: { root: string; model?: string; provider?: { id: string; name?: string }; window?: number; browser?: boolean; role?: RoleSpec; skills?: SkillRef[]; instructions?: Instructions }) => {
   // Skills are sized to the window, so they are built here rather than in powerPrompt.
@@ -101,6 +103,8 @@ export interface NativeOptions {
   provider?: { id: string; name?: string };
   /** Provider secrets kept out of error text (see redact). */
   secrets?: string[];
+  /** The most context the provider takes: the window is held to it. */
+  windowCap?: number;
   window: number;
   effort: Effort;
   approvals: Approvals;
@@ -205,7 +209,8 @@ export class NativeEngine implements Engine {
   private model: ChatModel;
   private emit: Emit;
 
-  constructor(model: ChatModel, o: NativeOptions, emit: Emit) {
+  constructor(model: ChatModel, options: NativeOptions, emit: Emit) {
+    const o = { ...options, window: capWindow(options.window, options.windowCap) };
     this.model = model;
     this.o = o;
     this.emit = emit;
@@ -378,7 +383,7 @@ export class NativeEngine implements Engine {
     // both true after a switch, and keep the memory section loaded into it.
     const model = !!o.model && o.model !== this.o.model;
     const window = !!o.window && o.window !== this.o.window;
-    if (o.window) this.o.window = o.window;
+    if (o.window) this.o.window = capWindow(o.window, this.o.windowCap);
     if (o.model) this.o.model = o.model;
     if ((model || window) && this.history[0]?.role === "system") this.history[0] = { role: "system", content: systemFor(this.o) + this.memorySection() };
     if (o.effort) this.o.effort = o.effort;
