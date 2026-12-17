@@ -396,6 +396,7 @@ export function McpSettings(props: { app: AppState }): JSX.Element {
           <div class="noresult">{t("No MCP servers yet. Add one below, or put a .nova/mcp.json in the project.")}</div>
         </Show>
       </div>
+      <p class="sub">{t("Changes apply to new sessions.")}</p>
       <Show when={form() === "new"} fallback={<div class="acts" style={{ "margin-top": "10px" }}><button class="btn" onClick={() => setForm("new")}>{t("add server")}</button></div>}>
         <ServerForm app={app} onDone={closeForm} />
       </Show>

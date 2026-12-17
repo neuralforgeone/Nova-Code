@@ -440,6 +440,7 @@ export const TR_SETTINGS: Record<string, string> = {
   "add server": "sunucu ekle",
   "Check the server to list its tools.": "Araçlarını listelemek için sunucuyu kontrol et.",
   "This server has no tools.": "Bu sunucunun aracı yok.",
+  "Changes apply to new sessions.": "Değişiklikler yeni oturumlarda uygulanır.",
   "approval for {tool}": "{tool} için onay",
   "auto": "otomatik",
   "enable tool {tool}": "{tool} aracını aç",
