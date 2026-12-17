@@ -303,6 +303,19 @@ describe("the agent's browser calls", () => {
     expect((await h.call("browser_snapshot")).ok).toBe(true);
   });
 
+  it("stop during a takeover hold ends the run after the agent's banner has cleared", async () => {
+    const h = harness();
+    await h.call("browser_navigate", { url: "http://127.0.0.1:4317/login" });
+    h.b.takeOver();
+    const q = h.call("browser_snapshot");
+    await new Promise((r) => setTimeout(r, 2600));
+    expect(h.b.agent()).toBeNull();
+    h.b.stop();
+    const r = await q;
+    expect(r.ok).toBe(false);
+    expect(r.text).toContain("stopped the browser");
+  });
+
   it("waits on the user show as waiting states, not as work", async () => {
     const h = harness();
     const p = h.call("browser_navigate", { url: "https://docs.example.com/" });

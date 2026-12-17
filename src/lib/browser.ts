@@ -540,10 +540,11 @@ export function createBrowser(d: BrowserDeps) {
     r.forEach((f) => f());
   }
   function stop() {
-    const a = agent();
-    if (a) stopped.add(a.sid);
-    if (a) release(a.sid);
-    else for (const sid of Object.keys(dev())) stopped.add(sid);
+    const sid = agent()?.sid ?? owner();
+    if (sid) {
+      stopped.add(sid);
+      release(sid);
+    }
     handBack();
     setAgent(null);
     void evalJs(CURSOR_HIDE_JS).catch(() => {});
