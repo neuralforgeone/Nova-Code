@@ -135,8 +135,13 @@ export function createMultiRun(d: MultiDeps) {
       d.toast(tr("Multi-run needs a git repository: each run gets its own worktree"));
       return false;
     }
+    const info = await s.sapi.branches(p.project).catch(() => null);
+    if (info?.unborn) {
+      d.toast(tr("This repository has no commit yet, so a worktree cannot start. Make a first commit, or run the session in the project folder."));
+      return false;
+    }
     const slug = await s.sapi.branchName(text, d.prefix());
-    const base = p.base ?? (await s.sapi.branches(p.project).then((b) => b.default ?? b.current ?? "main").catch(() => "main"));
+    const base = p.base ?? info?.default ?? info?.current ?? "main";
     const title = text.replace(/\s+/g, " ").trim();
     const ids: string[] = [];
     models.forEach((model, i) => {

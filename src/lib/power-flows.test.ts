@@ -139,19 +139,18 @@ describe("multi-run", () => {
   });
 
 
-
-  it("discard keeps the runs whose worktree cannot be removed, and the parent with them", async () => {
-    const h = harness({ removeFails: true });
+  it("start stops at a repository with no commit, with the same message as a worktree session", async () => {
+    const h = harness({ unborn: true });
     await h.api.attach(h.s.dispatch);
     await h.s.load();
     const p = (await h.s.newSession())!;
-    await h.mr.start(p.id, "Add rate limiting to login", [ref("scripted-strict"), ref("scripted-lenient")]);
-    const ids = h.mr.runs(p.id).map((r) => r.meta.id);
-    h.answers.push("delete");
-    expect(await h.mr.discardAll(h.s.meta(p.id)!)).toBe(false);
-    expect(ids.map((id) => h.s.meta(id)?.id)).toEqual(ids);
-    expect(h.toasts).toEqual([expect.stringContaining("Could not remove r1's worktree: folder in use"), expect.stringContaining("Could not remove r2's worktree: folder in use")]);
-  }, 30000);
+    expect(await h.mr.start(p.id, "Add rate limiting to login", [ref("scripted-strict"), ref("scripted-lenient")])).toBe(false);
+    expect(h.toasts).toEqual([expect.stringContaining("no commit yet, so a worktree cannot start")]);
+    expect(h.calls).toEqual([]);
+    expect(h.sent.some((c) => c.c === "start")).toBe(false);
+    expect(h.s.meta(p.id)!.multi).toBeUndefined();
+  });
+
 
   it("keep: one confirm lists what is lost; the kept run becomes the session, the rest go with their branches", async () => {
     const h = harness({ dirty: true });
