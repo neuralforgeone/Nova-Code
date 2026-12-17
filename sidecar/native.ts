@@ -557,7 +557,9 @@ export class NativeEngine implements Engine {
         if (!(e instanceof Interrupted)) this.emit({ t: "log", level: "warn", message: `auto-compact failed: ${e}` });
       });
     }
-    await runHooks(this.o.hooks, "stop", { result: reason }, this.hookCtx()).catch(() => ({}));
+    this.ctl = ctl;
+    await runHooks(this.o.hooks, "stop", { result: reason }, this.hookCtx(ctl.signal)).catch(() => ({}));
+    this.ctl = null;
     this.finish(reason);
   }
 

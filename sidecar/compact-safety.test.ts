@@ -99,6 +99,20 @@ describe("compaction", () => {
     expect(events.some((e) => e.t === "log" && /auto-compact failed/.test(e.message))).toBe(false);
   });
 
+  it("Stop cuts a stop hook that is still running", async () => {
+    const { model } = fake(async function* () {});
+    const events: AgentEvent[] = [];
+    const hooks = [{ id: "slow", event: "stop" as const, matcher: "", command: `node -e "setTimeout(() => {}, 20000)"`, timeout: 30, source: "project" as const }];
+    const eng = new NativeEngine(model as never, { model: "m", window: 100_000, effort: "high", approvals: "full auto", root: process.cwd(), compactAt: 0.85, env: process.env, hooks }, (e) => {
+      events.push(e);
+      if (e.t === "step" && e.kind === "hook") eng.interrupt();
+    });
+    const t0 = Date.now();
+    await eng.send("add rate limiting", []);
+    expect(Date.now() - t0).toBeLessThan(10_000);
+    expect(events.at(-1)).toEqual({ t: "done", reason: "end" });
+  });
+
   it("a stopped manual compaction rejects with Interrupted", async () => {
     let started!: () => void;
     const compacting = new Promise<void>((r) => (started = r));
