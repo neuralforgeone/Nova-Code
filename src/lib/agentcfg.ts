@@ -28,6 +28,10 @@ export interface ProviderConfig {
   models: ModelEntry[];
 }
 
+/** The models a subagent can run on (the Claude engine). */
+export const SUBAGENT_MODELS = ["haiku", "sonnet", "opus"] as const;
+export type SubagentModel = (typeof SUBAGENT_MODELS)[number];
+
 export interface ModelRef {
   provider: string;
   id: string;
@@ -40,6 +44,10 @@ export interface AgentSettings {
   approvals: Approvals;
   /** Auto-compact when the context passes this share of the window. */
   compactAt: number;
+  /** Spend cap per session in US dollars; 0: no cap. */
+  spendCap: number;
+  /** The model subagents run on when they name none; null: the main model. */
+  subagentModel: SubagentModel | null;
   memory: MemorySettings;
   /** "Always in this project" approvals, per project root. */
   projectAllow: Record<string, { edits: boolean; commands: string[] }>;
@@ -140,6 +148,8 @@ export const DEFAULT_AGENT: Readonly<AgentSettings> = Object.freeze({
   effort: "high",
   approvals: "ask",
   compactAt: COMPACT.default,
+  spendCap: 0,
+  subagentModel: null,
   memory: { ...DEFAULT_MEMORY, projects: {} },
   projectAllow: {},
   projectModels: {},
@@ -241,6 +251,8 @@ export function sanitizeAgent(raw: unknown): AgentSettings {
     effort: EFFORTS.includes(r.effort as Effort) ? (r.effort as Effort) : DEFAULT_AGENT.effort,
     approvals: APPROVALS.includes(r.approvals as Approvals) ? (r.approvals as Approvals) : DEFAULT_AGENT.approvals,
     compactAt: Math.min(COMPACT.max, Math.max(COMPACT.min, Math.round(c * 100) / 100)),
+    spendCap: typeof r.spendCap === "number" && Number.isFinite(r.spendCap) && r.spendCap > 0 ? Math.round(r.spendCap * 100) / 100 : 0,
+    subagentModel: SUBAGENT_MODELS.includes(r.subagentModel as SubagentModel) ? (r.subagentModel as SubagentModel) : null,
     memory: sanitizeMemory(r.memory),
     projectAllow: sanitizeAllow(r.projectAllow),
     projectModels: sanitizeProjectModels(r.projectModels),

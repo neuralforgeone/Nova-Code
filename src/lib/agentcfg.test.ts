@@ -20,3 +20,24 @@ describe("never-allowed commands", () => {
     expect(sanitizeAgent(JSON.parse(JSON.stringify(saved))).commands.deny).toEqual(deny);
   });
 });
+
+describe("spend cap and subagent model", () => {
+  it("defaults to no cap and the main model", () => {
+    expect(sanitizeAgent({}).spendCap).toBe(0);
+    expect(sanitizeAgent({}).subagentModel).toBeNull();
+  });
+
+  it("keeps a cap in dollars to the cent and drops negative or non-numeric ones", () => {
+    expect(sanitizeAgent({ spendCap: 12.5 }).spendCap).toBe(12.5);
+    expect(sanitizeAgent({ spendCap: 3.456 }).spendCap).toBe(3.46);
+    expect(sanitizeAgent({ spendCap: -3 }).spendCap).toBe(0);
+    expect(sanitizeAgent({ spendCap: "5" }).spendCap).toBe(0);
+  });
+
+  it("keeps a known subagent model and drops anything else", () => {
+    expect(sanitizeAgent({ subagentModel: "haiku" }).subagentModel).toBe("haiku");
+    expect(sanitizeAgent({ subagentModel: "sonnet" }).subagentModel).toBe("sonnet");
+    expect(sanitizeAgent({ subagentModel: "gpt" }).subagentModel).toBeNull();
+    expect(sanitizeAgent(JSON.parse(JSON.stringify(sanitizeAgent({ subagentModel: "opus" })))).subagentModel).toBe("opus");
+  });
+});

@@ -620,4 +620,12 @@ export const TR_SETTINGS: Record<string, string> = {
   "starting the agent": "agent başlatılıyor",
   "a quiet place for loud agents": "gürültülü agent'lar için sessiz bir yer",
   "Press any key to skip": "Geçmek için bir tuşa bas",
+  "Spend cap per session": "oturum başına harcama sınırı",
+  "The most US dollars a session may spend. 0 turns the cap off.": "Bir oturumun harcayabileceği en yüksek ABD doları. 0 sınırı kapatır.",
+  "Subagent model": "alt ajan modeli",
+  "The model subagents run on when they do not name one.": "Alt ajanların model belirtmediklerinde çalıştığı model.",
+  "Same as the main model": "ana modelle aynı",
+  "haiku": "haiku",
+  "sonnet": "sonnet",
+  "opus": "opus",
 };

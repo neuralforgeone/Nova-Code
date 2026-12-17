@@ -11,7 +11,7 @@ import { ScheduledSettings } from "./ScheduledSettings";
 import { KeysSettings } from "./KeysSettings";
 import { SCROLLBACK } from "../lib/settings";
 import { APPROVALS, EFFORTS } from "../../sidecar/protocol.ts";
-import { COMPACT } from "../lib/agentcfg";
+import { COMPACT, SUBAGENT_MODELS, type SubagentModel } from "../lib/agentcfg";
 import { Environments } from "./Environments";
 import { Select } from "./Select";
 import { Range, Stepper } from "./Controls";
@@ -242,6 +242,32 @@ export function SettingsPanel(props: { app: AppState }): JSX.Element {
               />
               <span>{t("{n}%", { n: Math.round(app.settings().agent.compactAt * 100) })}</span>
             </div>
+          </div>
+          <div class="sr2">
+            <div>
+              <div class="l">{t("Spend cap per session")}</div>
+              <div class="d">{t("The most US dollars a session may spend. 0 turns the cap off.")}</div>
+            </div>
+            <input
+              type="number"
+              min="0"
+              step="0.5"
+              aria-label={t("Spend cap per session")}
+              value={app.settings().agent.spendCap}
+              onChange={(e) => app.actions.setSpendCap(Math.max(0, Number(e.currentTarget.value) || 0))}
+            />
+          </div>
+          <div class="sr2">
+            <div>
+              <div class="l">{t("Subagent model")}</div>
+              <div class="d">{t("The model subagents run on when they do not name one.")}</div>
+            </div>
+            <Select
+              aria-label={t("Subagent model")}
+              value={app.settings().agent.subagentModel ?? ""}
+              onChange={(v) => app.actions.setSubagentModel(v === "" ? null : (v as SubagentModel))}
+              options={[{ value: "", label: t("Same as the main model") }, ...SUBAGENT_MODELS.map((m) => ({ value: m, label: t(m) }))]}
+            />
           </div>
           <AgentExtras app={app} />
         </Show>

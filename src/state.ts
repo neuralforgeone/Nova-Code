@@ -16,7 +16,7 @@ import { CommandRegistry } from "./lib/commands";
 import { ask, confirmAction } from "./lib/dialog";
 import { workspaceApi } from "./lib/ipc";
 import { agentApi, sessionApi } from "./lib/agentapi";
-import { providerRef, resolveModel, type AgentSettings, type MemorySettings, type ModelRef } from "./lib/agentcfg";
+import { providerRef, resolveModel, type AgentSettings, type MemorySettings, type ModelRef, type SubagentModel } from "./lib/agentcfg";
 import type { EnvConfig } from "./lib/envcfg";
 import type { Approvals, Effort } from "../sidecar/protocol.ts";
 import { createProviders } from "./lib/providers";
@@ -615,6 +615,14 @@ export function createAppState(store: SettingsStore) {
     setCompactAt: (v: number) => {
       update({ agent: { ...settings().agent, compactAt: v } });
       for (const m of sessions.list()) sessions.chat(m.id)?.setCompactAt(v);
+    },
+    setSpendCap: (v: number) => {
+      update({ agent: { ...settings().agent, spendCap: v } });
+      for (const m of sessions.list()) sessions.chat(m.id)?.setSpendCap(v);
+    },
+    setSubagentModel: (v: SubagentModel | null) => {
+      update({ agent: { ...settings().agent, subagentModel: v } });
+      for (const m of sessions.list()) sessions.chat(m.id)?.setSubagentModel(v);
     },
     openFolder: async () => {
       try {

@@ -7,7 +7,7 @@ import { t as tr } from "./i18n";
 import { errText } from "./errtext";
 import { en, MUSE_INSTRUCTIONS, GOAL_LIMIT_NOTE, GOAL_MET_MANY, GOAL_MET_ONE, GOAL_TURN, NO_LEFT } from "./notes";
 import { isWaiting, type AgentCommand, type AgentEvent, type Approvals, type Attachment, type Decision, type Effort, type Envelope, type StartOptions, type StepDetail } from "../../sidecar/protocol.ts";
-import { providerRef, resolveModel, windowOf, type AgentSettings, type ModelEntry, type ProviderConfig } from "./agentcfg";
+import { providerRef, resolveModel, windowOf, type AgentSettings, type ModelEntry, type ProviderConfig, type SubagentModel } from "./agentcfg";
 import type { AgentApi } from "./agentapi";
 import { NOTHING, carries, enqueue, editQueued, removeQueued, restoreQueued, takeNext, type Carried, type Queued } from "./queue";
 import { mentionedFiles, parseSlash } from "./slash";
@@ -377,6 +377,8 @@ export function createChat(d: ChatDeps) {
       approvals: a.approvals,
       root,
       compactAt: a.compactAt,
+      spendCap: a.spendCap,
+      subagentModel: a.subagentModel,
       resume: resumable ? thread().resume : undefined,
       carry: prior || undefined,
       ...extras,
@@ -651,6 +653,12 @@ export function createChat(d: ChatDeps) {
     d.setAgent({ ...d.agent(), compactAt: v });
     if (started) void d.api.send({ sid, c: "set", compactAt: v }).catch(() => {});
   }
+  function setSpendCap(v: number) {
+    if (started) void d.api.send({ sid, c: "set", spendCap: v }).catch(() => {});
+  }
+  function setSubagentModel(v: SubagentModel | null) {
+    if (started) void d.api.send({ sid, c: "set", subagentModel: v }).catch(() => {});
+  }
   function pickModel(provider: string, id: string) {
     const a = d.agent();
     d.setAgent({ ...a, model: { provider, id } });
@@ -844,6 +852,8 @@ export function createChat(d: ChatDeps) {
     setEffort,
     setApprovals,
     setCompactAt,
+    setSpendCap,
+    setSubagentModel,
     pickModel,
     attach: (p: string) => {
       if (!attached().includes(p)) setAttached([...attached(), p]);
