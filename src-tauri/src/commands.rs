@@ -209,15 +209,25 @@ pub fn pty_resize(ptys: State<'_, pty::Ptys>, id: u32, cols: u16, rows: u16) -> 
 }
 
 #[tauri::command]
-pub fn pty_kill(ptys: State<'_, pty::Ptys>, id: u32) {
-    ptys.kill(id);
+pub async fn pty_kill(ptys: State<'_, pty::Ptys>, id: u32) -> Result<(), String> {
+    let ptys = ptys.inner().clone();
+    blocking(move || {
+        ptys.kill(id);
+        Ok(())
+    })
+    .await
 }
 
 /// Called when the UI starts: a reloaded page has lost its terminals, so any
 /// shells still running belong to nobody.
 #[tauri::command]
-pub fn pty_kill_all(ptys: State<'_, pty::Ptys>) {
-    ptys.kill_all();
+pub async fn pty_kill_all(ptys: State<'_, pty::Ptys>) -> Result<(), String> {
+    let ptys = ptys.inner().clone();
+    blocking(move || {
+        ptys.kill_all();
+        Ok(())
+    })
+    .await
 }
 
 #[tauri::command]

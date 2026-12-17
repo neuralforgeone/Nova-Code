@@ -89,6 +89,27 @@ struct Session {
     master: Box<dyn MasterPty + Send>,
     writer: Box<dyn Write + Send>,
     killer: Box<dyn ChildKiller + Send + Sync>,
+    pid: Option<u32>,
+}
+
+/// Ends a process and everything it started. Windows programs that open their
+/// own console are not stopped with the terminal, so the tree is killed by pid.
+pub fn kill_tree(pid: u32) {
+    #[cfg(windows)]
+    {
+        let _ = crate::util::quiet_command("taskkill").args(["/T", "/F", "/PID", &pid.to_string()]).output();
+    }
+    #[cfg(unix)]
+    {
+        let _ = std::process::Command::new("kill").args(["-KILL", "--", &format!("-{pid}")]).output();
+    }
+}
+
+fn end(mut s: Session) {
+    if let Some(pid) = s.pid {
+        kill_tree(pid);
+    }
+    let _ = s.killer.kill();
 }
 
 #[derive(Default, Clone)]
@@ -130,10 +151,11 @@ impl Ptys {
         let mut child = pair.slave.spawn_command(cmd).map_err(|e| format!("could not start {}: {e}", o.shell.name))?;
         drop(pair.slave);
         let killer = child.clone_killer();
+        let pid = child.process_id();
         let mut reader = pair.master.try_clone_reader().map_err(|e| e.to_string())?;
         let writer = pair.master.take_writer().map_err(|e| e.to_string())?;
         let id = self.next.fetch_add(1, Ordering::SeqCst) + 1;
-        self.sessions.lock().unwrap().insert(id, Session { master: pair.master, writer, killer });
+        self.sessions.lock().unwrap().insert(id, Session { master: pair.master, writer, killer, pid });
 
         let reader_done = Arc::new((Mutex::new(false), std::sync::Condvar::new()));
         let rd = reader_done.clone();
@@ -184,15 +206,16 @@ impl Ptys {
     }
 
     pub fn kill(&self, id: u32) {
-        if let Some(mut s) = self.sessions.lock().unwrap().remove(&id) {
-            let _ = s.killer.kill();
+        let s = self.sessions.lock().unwrap().remove(&id);
+        if let Some(s) = s {
+            end(s);
         }
     }
 
     pub fn kill_all(&self) {
         let all: Vec<Session> = self.sessions.lock().unwrap().drain().map(|(_, s)| s).collect();
-        for mut s in all {
-            let _ = s.killer.kill();
+        for s in all {
+            end(s);
         }
     }
 }
@@ -202,6 +225,51 @@ mod tests {
     use super::*;
     use std::sync::mpsc;
     use std::time::{Duration, Instant};
+
+    #[cfg(windows)]
+    fn ping_pids() -> Vec<u32> {
+        let out = crate::util::quiet_command("tasklist").args(["/FI", "IMAGENAME eq PING.EXE", "/FO", "CSV", "/NH"]).output().unwrap();
+        String::from_utf8_lossy(&out.stdout).lines().filter_map(|l| l.split(',').nth(1)?.trim_matches('"').parse().ok()).collect()
+    }
+
+    /// Closing a terminal must end the processes it started, not just the shell.
+    #[cfg(windows)]
+    #[test]
+    fn kill_ends_the_shells_children() {
+        let sh = shell("cmd", "cmd", PathBuf::from(std::env::var("ComSpec").unwrap_or_else(|_| r"C:\Windows\System32\cmd.exe".into())), &["/Q"]);
+        let ptys = Ptys::default();
+        let dir = tempfile::tempdir().unwrap();
+        let (tx, rx) = mpsc::channel::<Vec<u8>>();
+        let before = ping_pids();
+        let id = ptys
+            .spawn(
+                SpawnOpts { shell: &sh, cwd: dir.path(), cols: 80, rows: 24, env: vec![] },
+                move |b| {
+                    let _ = tx.send(b);
+                },
+                |_, _| {},
+            )
+            .unwrap();
+        ptys.write(id, b"start \"\" /MIN ping -n 100 127.0.0.1 > nul\r").unwrap();
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let mine = |now: Vec<u32>| now.into_iter().filter(|p| !before.contains(p)).collect::<Vec<u32>>();
+        while mine(ping_pids()).is_empty() {
+            assert!(Instant::now() < deadline, "ping never started");
+            if let Ok(b) = rx.recv_timeout(Duration::from_millis(200)) {
+                // ConPTY waits for the cursor position answer before it runs input.
+                if String::from_utf8_lossy(&b).contains("\x1b[6n") {
+                    ptys.write(id, b"\x1b[1;1R").unwrap();
+                }
+            }
+        }
+        ptys.kill(id);
+        std::thread::sleep(Duration::from_millis(1500));
+        let left = mine(ping_pids());
+        for p in &left {
+            let _ = crate::util::quiet_command("taskkill").args(["/PID", &p.to_string(), "/F"]).output();
+        }
+        assert!(left.is_empty(), "ping outlived its terminal: {left:?}");
+    }
 
     #[test]
     fn detects_at_least_one_shell() {
@@ -254,8 +322,8 @@ mod tests {
                 let s = String::from_utf8_lossy(&b);
                 // ConPTY asks for the cursor position and waits for the answer
                 // (xterm.js answers in the app); answer it like a terminal would.
-                if s.contains("[6n") {
-                    ptys.write(id, b"[1;1R").unwrap();
+                if s.contains("\x1b[6n") {
+                    ptys.write(id, b"\x1b[1;1R").unwrap();
                 }
                 seen.push_str(&s);
             }
