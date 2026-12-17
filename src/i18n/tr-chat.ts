@@ -206,6 +206,7 @@ export const TR_CHAT: Record<string, string> = {
   "allowed once": "bir kez izin verildi",
   "always allowed": "hep izinli",
   "Start with a task": "Bir görevle başla",
+  "reply finished": "yanıt bitti",
   "Describe what to build or fix. Type {slash} for commands and {at} to attach a file.": "Ne yapılacağını ya da düzeltileceğini anlat. Komutlar için {slash}, dosya eklemek için {at} yaz.",
   "show the plan": "planı göster",
   "thought for {n}s": "{n} sn düşündü",

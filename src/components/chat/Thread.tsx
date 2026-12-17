@@ -2,7 +2,7 @@
 // narration between them, thinking, approvals, questions, compaction
 // dividers, errors and notes.
 
-import { Index, Match, Show, Switch, createMemo, createResource, type JSX } from "solid-js";
+import { Index, Match, Show, Switch, createEffect, createMemo, createResource, createSignal, type JSX } from "solid-js";
 import type { Chat } from "../../lib/chat";
 import { renderMarkdown } from "../../lib/markdown";
 import { Markdown } from "./Markdown";
@@ -186,6 +186,13 @@ export function Thread(props: {
   decideSite?: (id: string, d: "once" | "always" | "block") => void;
 }): JSX.Element {
   const chat = props.chat;
+  const [finished, setFinished] = createSignal<object | null>(null);
+  let wasRunning = chat.thread().running;
+  createEffect(() => {
+    const th = chat.thread();
+    if (wasRunning && !th.running && th.items.at(-1)?.k === "text") setFinished({});
+    wasRunning = th.running;
+  });
   const pos = createMemo(() => layout(chat.thread().items));
   const P = (id: string): Pos => pos().get(id) ?? { trace: false, lastStep: false, end: false };
   const anyRunning = () => chat.thread().items.some((i) => i.k === "step" && i.state === "run");
@@ -438,6 +445,11 @@ export function Thread(props: {
           </Switch>
         )}
       </Index>
+      <div class="srlive" role="status">
+        <Show when={finished()} keyed>
+          {(_done) => <p>{t("reply finished")}</p>}
+        </Show>
+      </div>
     </div>
   );
 }

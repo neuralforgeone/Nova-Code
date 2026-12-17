@@ -3,6 +3,7 @@
 
 .chatcol{display:flex;flex-direction:column;flex:1;min-height:0}
 .thread{scroll-behavior:auto;user-select:text}
+.srlive{position:absolute;width:1px;height:1px;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 /* Addition: the composer growing or shrinking as you type must not lay out the
    whole thread again. Its size comes from the column (flex:1), never its content. */
 .thread{contain:strict}
