@@ -519,7 +519,7 @@ export class NativeEngine implements Engine {
         output = r.output;
         // A reply with nothing in it (reasoning only, or nothing) or one cut at the output
         // limit is not the end of the task: ask the model to go on instead of finishing.
-        const stalled = r.calls.length ? null : !r.text.trim() ? "empty" : r.finish === "length" ? "cut" : null;
+        const stalled = r.calls.length ? null : r.finish === "length" ? "cut" : !r.text.trim() ? "empty" : null;
         if (r.text.trim() || r.calls.length) this.history.push({ role: "assistant", content: r.text, toolCalls: r.calls.length ? r.calls : undefined });
         if (stalled && continues < MAX_CONTINUES && step < max - 1) {
           continues++;

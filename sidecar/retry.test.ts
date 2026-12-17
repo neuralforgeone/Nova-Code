@@ -75,6 +75,19 @@ describe("a reply that stops the task too early", () => {
     expect(eng.messages.some((m) => m.role === "user" && /cut off at the output limit/.test(String(m.content)))).toBe(true);
   });
 
+  it("a reasoning-only reply cut at the output limit is asked to go on as cut", async () => {
+    const thinkingCut = async function* (): AsyncGenerator<Chunk> {
+      yield { type: "thinking", delta: "next I will wire the stream" };
+      yield { type: "finish", reason: "length" };
+    };
+    const s = scripted([thinkingCut, reply(" Done.")]);
+    const { eng, events } = engine(s.model);
+    await eng.send("go", []);
+    expect(s.calls()).toBe(2);
+    expect(eng.messages.some((m) => m.role === "user" && /cut off at the output limit/.test(String(m.content)))).toBe(true);
+    expect(events.some((e) => e.t === "log" && /cut off/.test(e.message))).toBe(true);
+  });
+
   it("says the task may not be finished when the replies stay empty", async () => {
     const s = scripted([empty]);
     const { eng, events } = engine(s.model);
