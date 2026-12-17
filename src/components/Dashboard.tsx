@@ -5,6 +5,7 @@ import { For, Show, createMemo, onCleanup, onMount, type JSX } from "solid-js";
 import { fmtNumber, t, tn } from "../lib/i18n";
 import { folderName as basename } from "../lib/paths";
 import { ago, type SessionMeta, changesText } from "../lib/sessions";
+import { dayOf, fmtUsd } from "../lib/usage";
 import type { AppState } from "../state";
 
 export function Dashboard(props: { app: AppState }): JSX.Element {
@@ -31,6 +32,9 @@ export function Dashboard(props: { app: AppState }): JSX.Element {
   const lines = () => today().reduce((a, m) => a + m.changes.added + m.changes.removed, 0);
   const tokens = () => live().reduce((a, m) => a + (s.chat(m.id)?.thread().usage?.output ?? 0), 0);
   const projects = () => new Set(live().map((m) => m.project)).size;
+  const dayCost = (day: string) => app.usage.state().days[day] ?? 0;
+  const dayCosts = () => Array.from({ length: 7 }, (_, i) => dayOf(Date.now() - i * 86_400_000)).filter((k) => dayCost(k) > 0).map((k) => [k, dayCost(k)] as const);
+  const projectCosts = () => Object.entries(app.usage.state().projects).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]);
 
   const openS = async (m: SessionMeta) => {
     app.setDashOpen(false);
@@ -103,6 +107,10 @@ export function Dashboard(props: { app: AppState }): JSX.Element {
             <div class="lab">{t("sessions active today")}</div>
           </div>
           <div class="dcard">
+            <div class="big">{fmtUsd(dayCost(dayOf(Date.now())))}</div>
+            <div class="lab">{t("spent today")}</div>
+          </div>
+          <div class="dcard">
             <div class="big">{fmtNumber(lines())}</div>
             <div class="lab">
               {t("lines changed today · {tokens} output tokens", {
@@ -129,13 +137,38 @@ export function Dashboard(props: { app: AppState }): JSX.Element {
             <For each={[...interrupted(), ...failed()]}>{(m) => <Row m={m} cls={s.state(m) === "failed" ? "failed" : "idle"} />}</For>
           </div>
         </Show>
+        <Show when={dayCosts().length || projectCosts().length}>
+          <div class="dsec">
+            <h3>{t("Cost")}</h3>
+            <For each={dayCosts()}>
+              {([day, v]) => (
+                <div class="drow">
+                  <span />
+                  <span class="dn">{day}</span>
+                  <span class="dd2">{fmtUsd(v)}</span>
+                  <span />
+                </div>
+              )}
+            </For>
+            <For each={projectCosts()}>
+              {([project, v]) => (
+                <div class="drow">
+                  <span />
+                  <span class="dn">{basename(project)}</span>
+                  <span class="dd2">{fmtUsd(v)}</span>
+                  <span />
+                </div>
+              )}
+            </For>
+          </div>
+        </Show>
         <div class="dsec">
           <h3>{t("Recently finished")}</h3>
           <For each={finished()} fallback={<div class="drow"><span /><span class="dd2">{t("Nothing finished yet.")}</span></div>}>
             {(m) => <Row m={m} cls="done" />}
           </For>
         </div>
-        <p class="sub dnote">{t("Token counts come from the providers; NovaCode shows no prices. Updated {when}.", { when: ago(Date.now()) })}</p>
+        <p class="sub dnote">{t("Token counts come from the providers; costs are the Claude engine's estimates. Updated {when}.", { when: ago(Date.now()) })}</p>
       </div>
       <button ref={done} class="btn setclose" onClick={() => app.setDashOpen(false)}>
         {t("done")}

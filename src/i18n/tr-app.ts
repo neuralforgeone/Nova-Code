@@ -333,4 +333,6 @@ export const TR_APP: Record<string, string> = {
   // Dialogs and terminals
   "cancel": "vazgeç",
   "[process exited with code {code}] press enter to start a new shell": "[süreç {code} koduyla sonlandı] yeni kabuk için Enter'a bas",
+  "spent today": "bugün harcanan",
+  "Cost": "maliyet",
 };

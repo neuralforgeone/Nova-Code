@@ -55,7 +55,7 @@ export const TR_MISC: Record<string, string> = {
   "The dev server did not start: {why}": "Dev sunucusu başlamadı: {why}",
   "The dev server stopped. Its output is in the Dev server tab.": "Dev sunucusu durdu. Çıktısı Dev sunucusu sekmesinde.",
   "The dev server did not print an address yet. Its output is in the Dev server tab.": "Dev sunucusu henüz bir adres yazmadı. Çıktısı Dev sunucusu sekmesinde.",
-  "Token counts come from the providers; NovaCode shows no prices. Updated {when}.": "Token sayıları sağlayıcılardan gelir; NovaCode fiyat göstermez. Güncelleme: {when}.",
+  "Token counts come from the providers; costs are the Claude engine's estimates. Updated {when}.": "Token sayıları sağlayıcılardan gelir; maliyetler Claude motorunun tahminleridir. Güncelleme: {when}.",
   "This question expired: NovaCode closed before you answered. Send a message to go on.": "Bu sorunun süresi doldu: sen yanıtlamadan NovaCode kapandı. Devam etmek için bir mesaj gönder.",
   "This request expired: NovaCode closed before you answered.": "Bu isteğin süresi doldu: sen yanıtlamadan NovaCode kapandı.",
 };
