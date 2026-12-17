@@ -888,6 +888,7 @@ export function createSessions(d: SessionsDeps) {
     const o: Partial<SessionMeta> = { noMemory: m.noMemory };
     if (m.role) o.role = m.role;
     if (m.model) o.model = m.model;
+    if (m.model && m.modelKept) o.modelKept = true;
     if (m.approvals) o.approvals = m.approvals;
     if (m.effort) o.effort = m.effort;
     return o;

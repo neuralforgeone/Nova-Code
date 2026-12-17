@@ -104,6 +104,19 @@ async function merged(h: ReturnType<typeof harness>) {
   return h.s.meta(m.id)!;
 }
 
+describe("copies of a session", () => {
+  it("a duplicate keeps a model that was kept, not picked", async () => {
+    const h = harness();
+    await h.api.attach(h.s.dispatch);
+    await h.s.load();
+    const m = (await h.s.newSession())!;
+    const model = { provider: "scripted", id: "scripted-demo" };
+    h.s.patch(m.id, { model, modelKept: true });
+    const copy = (await h.s.duplicate(m.id))!;
+    expect(h.s.meta(copy.id)).toMatchObject({ model, modelKept: true });
+  });
+});
+
 describe("fetch base before a new session", () => {
   it("cuts the worktree from the fetched remote base and compares with it", async () => {
     const h = harness({ fetch: "ok" });
