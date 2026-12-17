@@ -103,6 +103,17 @@ function inText(entry: string, cmd: string): boolean {
  * joined by the same operators, in order, with others allowed between.
  */
 export function deniedBy(command: string, deny: readonly string[]): string | null {
+  for (const text of new Set([command, dropEscapes(command)])) {
+    const hit = deniedIn(text, deny);
+    if (hit) return hit;
+  }
+  return null;
+}
+
+/** Escape characters inside a word (bash \, cmd ^, PowerShell `) are dropped: r\m and de^l are rm and del. */
+const dropEscapes = (cmd: string) => cmd.replace(/(?<=\S)[\\^`](?=\S)/g, "");
+
+function deniedIn(command: string, deny: readonly string[]): string | null {
   const cmd = segments(tokens(command.toLowerCase())).filter((s) => s.words.length);
   for (const raw of deny) {
     const entry = raw.trim();
