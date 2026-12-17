@@ -267,16 +267,16 @@ describe("context-length errors", () => {
 });
 
 describe("Ollama num_ctx", () => {
-  it("is the whole window, and follows a window change", async () => {
+  it("is the window up to a 32k cap, and follows a window change", async () => {
     const s = await serve((_r, res) => {
       res.writeHead(200, { "content-type": "application/x-ndjson" });
       res.end(JSON.stringify({ message: { content: "ok" }, done: true, prompt_eval_count: 50, eval_count: 2 }) + "\n");
     });
     const { eng } = engine(new OllamaModel(s.base, 131_072), { window: 131_072, compactAt: 0.85 });
     await eng.send("hi", []);
-    expect(s.bodies[0].options.num_ctx).toBe(131_072);
-    eng.set({ window: 65_536 });
+    expect(s.bodies[0].options.num_ctx).toBe(32_768);
+    eng.set({ window: 16_384 });
     await eng.send("again", []);
-    expect(s.bodies[1].options.num_ctx).toBe(65_536);
+    expect(s.bodies[1].options.num_ctx).toBe(16_384);
   });
 });

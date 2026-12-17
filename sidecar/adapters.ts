@@ -217,6 +217,9 @@ export function toOllama(messages: Msg[], o: { vision?: boolean; load?: ImageLoa
   });
 }
 
+/** The largest num_ctx sent to Ollama: a model's native window can be far bigger than memory allows. */
+export const OLLAMA_NUM_CTX = 32_768;
+
 export class OllamaModel implements ChatModel {
   private base: string;
   private f: Fetch;
@@ -239,8 +242,9 @@ export class OllamaModel implements ChatModel {
         stream: true,
         messages: toOllama(req.messages, { vision: takesImages("ollama", req.model) }),
         ...(req.tools.length ? { tools: req.tools.map((t) => ({ type: "function", function: t })) } : {}),
-        // Ollama cuts a longer prompt to num_ctx without an error: it must be the whole window.
-        options: { num_ctx: req.window || this.ctx },
+        // Ollama cuts a longer prompt to num_ctx without an error; a window's full KV cache can
+        // run a machine out of memory, so the context is capped at OLLAMA_NUM_CTX.
+        options: { num_ctx: Math.min(req.window || this.ctx, OLLAMA_NUM_CTX) },
       }),
     });
     if (!r.ok || !r.body) await fail(r, "Ollama chat failed");
