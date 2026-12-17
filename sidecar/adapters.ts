@@ -12,6 +12,14 @@ export type Fetch = typeof fetch;
 
 const trimBase = (u: string) => u.trim().replace(/\/+$/, "");
 
+/** A Retry-After header in milliseconds: seconds, or an HTTP date; at most 60 s. */
+export function retryAfterMs(v: string | null, now = Date.now()): number | undefined {
+  if (!v) return undefined;
+  const s = v.trim();
+  const ms = /^\d+$/.test(s) ? Number(s) * 1000 : Date.parse(s) - now;
+  return Number.isFinite(ms) ? Math.min(60_000, Math.max(0, ms)) : undefined;
+}
+
 async function fail(r: Response, what: string): Promise<never> {
   let body = "";
   try {
@@ -27,7 +35,10 @@ async function fail(r: Response, what: string): Promise<never> {
     /* not JSON */
   }
   if (r.status === 401 || r.status === 403) throw new Error(`The provider rejected the key (HTTP ${r.status}${detail ? `: ${detail}` : ""}). Check that it is an active API key.`);
-  throw new Error(`${what}: HTTP ${r.status}${detail ? ` ${detail}` : ""}`);
+  // The engine waits this long before it tries a busy provider again.
+  const err: Error & { retryAfterMs?: number } = new Error(`${what}: HTTP ${r.status}${detail ? ` ${detail}` : ""}`);
+  err.retryAfterMs = retryAfterMs(r.headers.get("retry-after"));
+  throw err;
 }
 
 /** How long a stream may go without data before it counts as stalled. Under the 300 s

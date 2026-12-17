@@ -654,7 +654,7 @@ export class NativeEngine implements Engine {
         if (this.replyShown || !isTransient(e)) throw e;
         if (attempt >= delays.length) throw new Error(`${errorText(e)}. Tried ${attempt + 1} times.`);
         this.emit({ t: "status", kind: "think", target: `the provider did not answer (${errorText(e)}), trying again ${attempt + 1} of ${delays.length}` });
-        await sleep(delays[attempt], signal);
+        await sleep((e as { retryAfterMs?: number }).retryAfterMs ?? delays[attempt], signal);
         if (signal.aborted) throw new Interrupted();
       }
     }
