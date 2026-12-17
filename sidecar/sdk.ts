@@ -765,8 +765,11 @@ export class SdkEngine implements Engine {
       this.emit({ t: "error", kind: errorKind(e), message: (e as Error).message ?? String(e) });
     }
     if (reason === "end" && this.o.window && this.context / this.o.window >= this.o.compactAt) reason = await this.runCompact().catch(() => "end" as const);
-    await runHooks(this.o.hooks, "stop", { result: reason }, this.hookCtx()).catch(() => ({}));
-    this.finish(reason);
+    const stopCtl = new AbortController();
+    this.turn = { done: () => {}, ctl: stopCtl };
+    await runHooks(this.o.hooks, "stop", { result: reason }, this.hookCtx(stopCtl.signal)).catch(() => ({}));
+    this.turn = null;
+    this.finish(stopCtl.signal.aborted ? "interrupted" : reason);
   }
 
   /** The provider's "prompt is too long" for this turn, held back while send() compacts and tries once more. */

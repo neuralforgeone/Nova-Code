@@ -171,6 +171,19 @@ describe("SDK compaction after a turn", () => {
     expect(events.filter((e) => e.t === "error")).toHaveLength(1);
     expect(events.at(-1)).toEqual({ t: "done", reason: "error" });
   });
+
+  it("Stop while the stop hooks run ends the run as interrupted", async () => {
+    state.prompts = [];
+    state.reply = () => [say("done"), ok];
+    const events: AgentEvent[] = [];
+    const hooks = [{ id: "h", event: "stop", matcher: "", command: 'node -e "setTimeout(function(){},20000)"', timeout: 20, source: "global" }];
+    const eng = new SdkEngine({ provider: { id: "a", kind: "anthropic", key: "k" }, model: "m", window: 200_000, effort: "high", approvals: "full auto", root: ".", compactAt: 0.7, hooks } as never, (e) => events.push(e));
+    const t0 = Date.now();
+    setTimeout(() => eng.interrupt(), 800);
+    await eng.send("hello", []);
+    expect(Date.now() - t0).toBeLessThan(8000);
+    expect(events.at(-1)).toEqual({ t: "done", reason: "interrupted" });
+  }, 30_000);
 });
 
 describe("SDK pre-turn hooks", () => {
