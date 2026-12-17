@@ -13,7 +13,7 @@ import { createProviders } from "./providers";
 import { GRACE, createScheduler, cronError, cronNext, cronWords, describe as describeSchedule, nextRun, parseCron, type Task } from "./scheduled";
 import { createSessions, type SessionApi } from "./sessions";
 
-function harness(o: { dirty?: boolean; files?: Record<string, string> } = {}) {
+function harness(o: { dirty?: boolean; unborn?: boolean; removeFails?: boolean; files?: Record<string, string> } = {}) {
   const sent: Envelope<AgentCommand>[] = [];
   const files: Record<string, string> = o.files ?? {};
   let cb: (e: Envelope<AgentEvent>) => void = () => {};
@@ -28,18 +28,22 @@ function harness(o: { dirty?: boolean; files?: Record<string, string> } = {}) {
     listFiles: async () => [],
   };
   const calls: string[] = [];
+  const toasts: string[] = [];
   let n = 0;
   const sapi: SessionApi = {
     stateLoad: async (name) => files[`state:${name}`] ?? null,
     stateSave: async (name, data) => void (files[`state:${name}`] = data),
     branchName: async () => "nova/add-rate-limiting",
-    branches: async () => ({ branches: ["main"], current: "main", default: "main" }),
+    branches: async () => ({ branches: o.unborn ? [] : ["main"], current: o.unborn ? null : "main", default: o.unborn ? null : "main", unborn: o.unborn }),
     worktreeCreate: async (repo, branch, base) => {
       calls.push(`create ${branch} from ${base}`);
       return { path: `${repo}-wt-${++n}`, branch, base };
     },
     worktreeDirty: async () => o.dirty ?? true,
-    worktreeRemove: async (_r, p, force) => void calls.push(`remove ${p} force=${force}`),
+    worktreeRemove: async (_r, p, force) => {
+      if (o.removeFails) throw new Error("folder in use");
+      calls.push(`remove ${p} force=${force}`);
+    },
     folderChanges: async () => ({ added: 40, removed: 3, files: 4 }),
     isRepo: async () => true,
   };
@@ -77,11 +81,11 @@ function harness(o: { dirty?: boolean; files?: Record<string, string> } = {}) {
     runBranchDelete: async (_r, b) => void calls.push(`delete ${b}`),
     modelName: (m) => models.find((x) => x.id === m?.id)?.name ?? "?",
     ask: async (t, body) => (asked.push(`${t}\n${body}`), answers.shift() ?? "cancel"),
-    toast: () => {},
+    toast: (t) => toasts.push(t),
     showFolder: async () => {},
     prefix: () => "nova/",
   });
-  return { s, mr, files, sent, calls, answers, asked, emit: (sid: string, e: AgentEvent) => cb({ sid, ...e } as Envelope<AgentEvent>), api, agent: () => agent, setAgent: (a: AgentSettings) => (agent = a) };
+  return { s, mr, files, sent, calls, toasts, answers, asked, emit: (sid: string, e: AgentEvent) => cb({ sid, ...e } as Envelope<AgentEvent>), api, agent: () => agent, setAgent: (a: AgentSettings) => (agent = a) };
 }
 
 const ref = (id: string) => ({ provider: "scripted", id });
@@ -133,6 +137,26 @@ describe("multi-run", () => {
     expect(send.text).toContain("10 attempts per minute");
     expect(fusionPrompt("t", [])).toContain("**Why:**");
   });
+
+  it("runs and fusion runs keep the parent's no-memory switch and effort", async () => {
+    const h = harness();
+    await h.api.attach(h.s.dispatch);
+    await h.s.load();
+    const p = (await h.s.newSession())!;
+    h.s.setRole(p.id, "explore");
+    h.s.chatFor(p.id).setEffort("high");
+    h.s.toggleNoMemory(p.id);
+    await h.mr.start(p.id, "Add rate limiting to login", [ref("scripted-strict"), ref("scripted-lenient")]);
+    for (const r of h.mr.runs(p.id)) {
+      expect(h.s.meta(r.meta.id)).toMatchObject({ noMemory: true, effort: "high", role: "explore" });
+      h.emit(r.meta.id, { t: "done", reason: "end" });
+    }
+    expect(await h.mr.fusion(p.id, ref("scripted-demo"))).toBe(true);
+    const f = h.mr.runs(p.id)[2];
+    expect(h.s.meta(f.meta.id)).toMatchObject({ noMemory: true, effort: "high", model: ref("scripted-demo") });
+  });
+
+
 
   it("keep: one confirm lists what is lost; the kept run becomes the session, the rest go with their branches", async () => {
     const h = harness({ dirty: true });
@@ -233,6 +257,7 @@ describe("roles and pinned settings per session", () => {
     expect(h.agent().approvals).toBe("ask"); // the app default was ask and stays so
     expect(h.s.effectiveAgent(m.id).approvals).toBe("ask");
   });
+
 
   it("a start carries the role, and the Review role attaches the session's diff", async () => {
     const h = harness();

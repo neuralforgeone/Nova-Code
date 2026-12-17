@@ -140,7 +140,7 @@ export function createMultiRun(d: MultiDeps) {
     const title = text.replace(/\s+/g, " ").trim();
     const ids: string[] = [];
     models.forEach((model, i) => {
-      const r = s.create(p.project, p.envId, { title: `r${i + 1} · ${d.modelName(model)}`, envType: "worktree", tag: "run", runOf: parentId, runNo: i + 1, model, role: p.role, approvals: p.approvals, base, wantBranch: `${slug}-r${i + 1}` });
+      const r = s.create(p.project, p.envId, { ...s.pinnedSettings(p), title: `r${i + 1} · ${d.modelName(model)}`, envType: "worktree", tag: "run", runOf: parentId, runNo: i + 1, model, base, wantBranch: `${slug}-r${i + 1}` });
       ids.push(r.id);
     });
     s.patch(parentId, { title: title.length > 60 ? title.slice(0, 58) + "…" : title, multi: { text, slug, runs: ids, startedAt: Date.now() }, base, last: "running", note: "", updatedAt: Date.now() });
@@ -161,7 +161,7 @@ export function createMultiRun(d: MultiDeps) {
     const cap = (t: string) => (t.length > 60_000 ? t.slice(0, 60_000) + "\n…(cut at 60 kB)" : t);
     const diffs = await Promise.all(list.map(async (r) => ({ label: r.label, model: r.model, diff: cap(await d.diff(r.meta).catch(() => "")) })));
     const n = p.multi.runs.length + 1;
-    const r = s.create(p.project, p.envId, { title: `r${n} · fusion · ${d.modelName(model)}`, envType: "worktree", tag: "run", runOf: parentId, runNo: n, fusion: true, model, role: p.role, approvals: p.approvals, base: p.base, wantBranch: `${p.multi.slug}-r${n}` });
+    const r = s.create(p.project, p.envId, { ...s.pinnedSettings(p), title: `r${n} · fusion · ${d.modelName(model)}`, envType: "worktree", tag: "run", runOf: parentId, runNo: n, fusion: true, model, base: p.base, wantBranch: `${p.multi.slug}-r${n}` });
     s.patch(parentId, { multi: { ...p.multi, runs: [...p.multi.runs, r.id] } });
     await s.chatFor(r.id).send(fusionPrompt(p.multi.text, diffs));
     return true;

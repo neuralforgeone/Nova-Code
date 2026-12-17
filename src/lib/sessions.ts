@@ -1357,6 +1357,7 @@ export function createSessions(d: SessionsDeps) {
     setRole,
     roleOf,
     effectiveAgent,
+    pinnedSettings,
     sapi: d.sapi,
     /** All chats that are running right now (dashboard, status bar). */
     running: () => {
