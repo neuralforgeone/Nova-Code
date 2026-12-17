@@ -6,7 +6,7 @@ import { DEFAULT_AGENT, type AgentSettings, type ProviderConfig } from "./agentc
 import type { AgentApi } from "./agentapi";
 import { createChat } from "./chat";
 
-function harness(chatLoad: (key: string) => Promise<string | null>, chatSave: (key: string, data: string) => Promise<void> = async () => {}) {
+function harness(chatLoad: (key: string) => Promise<string | null>, chatSave: (key: string, data: string) => Promise<void> = async () => {}, chatSetAside: (key: string) => Promise<void> = async () => {}) {
   const sent: Envelope<AgentCommand>[] = [];
   const toasts: string[] = [];
   let cb: (e: Envelope<AgentEvent>) => void = () => {};
@@ -18,6 +18,7 @@ function harness(chatLoad: (key: string) => Promise<string | null>, chatSave: (k
     secretHas: async () => false,
     chatLoad,
     chatSave,
+    chatSetAside,
     listFiles: async () => [],
   };
   const provider = { id: "p", preset: "lmstudio", kind: "lmstudio", name: "LM Studio", hasKey: false, models: [{ id: "m", name: "m", window: 100_000 }] } as unknown as ProviderConfig;
@@ -52,12 +53,15 @@ describe("reading the chat file", () => {
 
   it("keeps a chat file that does not parse aside, then starts an empty chat that sends and saves", async () => {
     const saved: [string, string][] = [];
+    const aside: string[] = [];
     const h = harness(
       async () => "{ not json",
       async (k, data) => void saved.push([k, data]),
+      async (k) => void aside.push(k),
     );
     expect(await h.chat.load()).toBe(true);
-    expect(saved).toEqual([["session:s1.bad", "{ not json"]]);
+    expect(aside).toEqual(["session:s1"]);
+    expect(saved).toEqual([]);
     expect(h.toasts).toHaveLength(1);
     expect(h.toasts[0]).toMatch(/could not be read/);
     expect(await h.chat.send("hello")).toBe(true);
@@ -66,18 +70,19 @@ describe("reading the chat file", () => {
     expect(h.toasts).toHaveLength(1);
   });
 
-  it("does not replace a chat file whose raw text could not be kept aside", async () => {
+  it("does not replace a chat file that could not be set aside", async () => {
     const saved: string[] = [];
     const h = harness(
       async () => "{ not json",
-      async (k) => {
-        if (k.endsWith(".bad")) throw new Error("disk busy");
-        saved.push(k);
+      async (k) => void saved.push(k),
+      async () => {
+        throw new Error("disk busy");
       },
     );
     expect(await h.chat.load()).toBe(false);
     await h.chat.save();
     expect(saved).toEqual([]);
+    expect(h.toasts).toEqual([]);
   });
 
   it("refuses to send until the chat file reads", async () => {

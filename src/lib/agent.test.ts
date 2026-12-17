@@ -211,7 +211,7 @@ function fakeApi() {
     secretDelete: async (p) => void secrets.delete(p),
     secretHas: async (p) => secrets.has(p),
     chatLoad: async () => null,
-    chatSave: async (_r, d) => void saved.push(d),
+    chatSave: async (_r, d) => void saved.push(d), chatSetAside: async () => {},
     listFiles: async () => ["src/login.rs"],
   };
   return { api, sent, secrets, saved, emit: (e: AgentEvent, sid: string) => cb({ sid, ...e } as Envelope<AgentEvent>) };

@@ -162,6 +162,7 @@ pub fn run() {
             agent::secret_has,
             chats::chat_load,
             chats::chat_save,
+            chats::chat_set_aside,
             images::image_import,
             images::image_paste,
             images::image_read,

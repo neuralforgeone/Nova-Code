@@ -26,6 +26,7 @@ async function running() {
     secretHas: async () => false,
     chatLoad: async () => null,
     chatSave: async () => {},
+    chatSetAside: async () => {},
     listFiles: async () => [],
   };
   let agent: AgentSettings = { ...DEFAULT_AGENT, providers: [] };

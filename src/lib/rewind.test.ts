@@ -62,6 +62,7 @@ function harness(o: { snap?: SnapApi | null; env?: string } = {}) {
     secretHas: async () => false,
     chatLoad: async (k) => files[k] ?? null,
     chatSave: async (k, d) => void (files[k] = d),
+    chatSetAside: async () => {},
     listFiles: async () => [],
   };
   let n = 0;
@@ -476,7 +477,7 @@ describe("slash commands", () => {
     const sent: Envelope<AgentCommand>[] = [];
     const chat = createRoot(() =>
       createChat({
-        api: { attach: async () => {}, send: async (c) => void sent.push(c), secretSet: async () => {}, secretDelete: async () => {}, secretHas: async () => false, chatLoad: async () => null, chatSave: async () => {}, listFiles: async () => [] },
+        api: { attach: async () => {}, send: async (c) => void sent.push(c), secretSet: async () => {}, secretDelete: async () => {}, secretHas: async () => false, chatLoad: async () => null, chatSave: async () => {}, chatSetAside: async () => {}, listFiles: async () => [] },
         sid: "s1",
         agent: () => DEFAULT_AGENT,
         setAgent: () => {},

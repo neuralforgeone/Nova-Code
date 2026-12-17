@@ -193,7 +193,7 @@ export function createChat(d: ChatDeps) {
     } catch (e) {
       console.error("novacode: the chat file does not parse; keeping it aside", e);
       try {
-        await d.api.chatSave(`${chatKey(sid)}.bad`, s ?? "");
+        await d.api.chatSetAside(chatKey(sid));
       } catch (e2) {
         console.error("novacode: could not keep the unreadable chat file aside", e2);
         return false;

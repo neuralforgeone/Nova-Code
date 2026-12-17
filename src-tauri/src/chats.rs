@@ -41,6 +41,36 @@ pub fn write_atomic(path: &Path, data: &str) -> Result<(), String> {
     })
 }
 
+/// A chat file kept aside: its name plus `.bad`, then `.bad.2`, `.bad.3`…
+pub fn aside_name(name: &str, n: u32) -> String {
+    if n <= 1 {
+        format!("{name}.bad")
+    } else {
+        format!("{name}.bad.{n}")
+    }
+}
+
+/// Renames a chat file to a name no earlier file has, keeping its bytes as they are.
+pub fn set_aside(p: &Path) -> Result<PathBuf, String> {
+    let name = p.file_name().and_then(|n| n.to_str()).ok_or("the chat file has no name")?;
+    let dir = p.parent().ok_or("the chat file has no folder")?;
+    let mut n = 1;
+    loop {
+        let to = dir.join(aside_name(name, n));
+        // create_new reserves the name, so an earlier .bad file is never replaced.
+        match std::fs::OpenOptions::new().write(true).create_new(true).open(&to) {
+            Ok(_) => {
+                return std::fs::rename(p, &to).map(|_| to.clone()).map_err(|e| {
+                    let _ = std::fs::remove_file(&to);
+                    e.to_string()
+                });
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => n += 1,
+            Err(e) => return Err(e.to_string()),
+        }
+    }
+}
+
 fn dir(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(app.path().app_data_dir().map_err(|e| e.to_string())?.join("chats"))
 }
@@ -68,6 +98,12 @@ pub async fn chat_save(app: AppHandle, root: String, data: String) -> Result<(),
     crate::util::blocking(move || write_atomic(&p, &data)).await
 }
 
+#[tauri::command]
+pub async fn chat_set_aside(app: AppHandle, root: String) -> Result<(), String> {
+    let p = dir(&app)?.join(file_name(&root));
+    crate::util::blocking(move || set_aside(&p).map(|_| ())).await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -79,6 +115,33 @@ mod tests {
         assert_eq!(file_name("C:\\work\\nova-api"), file_name("C:/work/nova-api/"));
         assert_ne!(file_name("/work/a"), file_name("/work/b"));
         assert!(file_name("/x").ends_with(".json"));
+    }
+
+    #[test]
+    fn aside_names_count_up() {
+        assert_eq!(aside_name("x.json", 1), "x.json.bad");
+        assert_eq!(aside_name("x.json", 2), "x.json.bad.2");
+    }
+
+    #[test]
+    fn set_aside_keeps_the_raw_bytes_and_never_replaces_an_earlier_file() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("x.json");
+        std::fs::write(d.path().join("x.json.bad"), "first").unwrap();
+        let broken: &[u8] = &[0xff, 0xfe, b'{', b' '];
+        std::fs::write(&p, broken).unwrap();
+        let to = set_aside(&p).unwrap();
+        assert_eq!(to.file_name().unwrap(), "x.json.bad.2");
+        assert_eq!(std::fs::read(&to).unwrap(), broken);
+        assert_eq!(std::fs::read_to_string(d.path().join("x.json.bad")).unwrap(), "first");
+        assert!(!p.exists());
+    }
+
+    #[test]
+    fn set_aside_fails_without_a_file() {
+        let d = tempfile::tempdir().unwrap();
+        assert!(set_aside(&d.path().join("x.json")).is_err());
+        assert!(!d.path().join("x.json.bad").exists());
     }
 
     #[test]

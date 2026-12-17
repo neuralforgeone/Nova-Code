@@ -29,7 +29,7 @@ function setup() {
     secretDelete: async (p) => void keys.delete(p),
     secretHas: async (p) => keys.has(p),
     chatLoad: async () => null,
-    chatSave: async () => {},
+    chatSave: async () => {}, chatSetAside: async () => {},
     listFiles: async () => [],
   };
   const providers = createRoot(() => createProviders({ api, agent: () => agent, setAgent: (a) => (agent = a) }));

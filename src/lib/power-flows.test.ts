@@ -24,7 +24,7 @@ function harness(o: { dirty?: boolean; unborn?: boolean; removeFails?: boolean; 
     secretDelete: async () => {},
     secretHas: async () => false,
     chatLoad: async (k) => files[k] ?? null,
-    chatSave: async (k, d) => void (files[k] = d),
+    chatSave: async (k, d) => void (files[k] = d), chatSetAside: async () => {},
     listFiles: async () => [],
   };
   const calls: string[] = [];

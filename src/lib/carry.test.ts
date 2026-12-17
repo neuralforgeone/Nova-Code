@@ -34,7 +34,7 @@ describe("provider switch keeps the context", () => {
       secretDelete: async () => {},
       secretHas: async () => true,
       chatLoad: async () => null,
-      chatSave: async () => {},
+      chatSave: async () => {}, chatSetAside: async () => {},
       listFiles: async () => [],
     };
     const emit = (e: AgentEvent, sid: string) => cb({ sid, ...e } as Envelope<AgentEvent>);
@@ -90,7 +90,7 @@ describe("provider switch keeps the context", () => {
   it("carries the turns before the message being sent, even when setup steps come after it", async () => {
     const sent: Envelope<AgentCommand>[] = [];
     let cb: (e: Envelope<AgentEvent>) => void = () => {};
-    const api: AgentApi = { attach: async (f) => void (cb = f), send: async (c) => void sent.push(c), secretSet: async () => {}, secretDelete: async () => {}, secretHas: async () => true, chatLoad: async () => null, chatSave: async () => {}, listFiles: async () => [] };
+    const api: AgentApi = { attach: async (f) => void (cb = f), send: async (c) => void sent.push(c), secretSet: async () => {}, secretDelete: async () => {}, secretHas: async () => true, chatLoad: async () => null, chatSave: async () => {}, chatSetAside: async () => {}, listFiles: async () => [] };
     const emit = (e: AgentEvent) => cb({ sid: "s-wt", ...e } as Envelope<AgentEvent>);
     let agent: AgentSettings = {
       ...DEFAULT_AGENT,
@@ -137,7 +137,7 @@ describe("provider switch keeps the context", () => {
   it("a model from the same provider is switched in place: the next send does not start the engine again", async () => {
     const sent: Envelope<AgentCommand>[] = [];
     let cb: (e: Envelope<AgentEvent>) => void = () => {};
-    const api: AgentApi = { attach: async (f) => void (cb = f), send: async (c) => void sent.push(c), secretSet: async () => {}, secretDelete: async () => {}, secretHas: async () => true, chatLoad: async () => null, chatSave: async () => {}, listFiles: async () => [] };
+    const api: AgentApi = { attach: async (f) => void (cb = f), send: async (c) => void sent.push(c), secretSet: async () => {}, secretDelete: async () => {}, secretHas: async () => true, chatLoad: async () => null, chatSave: async () => {}, chatSetAside: async () => {}, listFiles: async () => [] };
     let agent: AgentSettings = {
       ...DEFAULT_AGENT,
       providers: [{ id: "ollama", preset: "ollama", kind: "ollama", name: "Ollama", hasKey: false, models: [{ id: "qwen", name: "qwen", on: true }, { id: "llama", name: "llama", on: true }] }],

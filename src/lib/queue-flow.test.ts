@@ -32,7 +32,7 @@ async function harness(o: { saved?: string; sids?: string[] } = {}) {
     secretDelete: async () => {},
     secretHas: async () => false,
     chatLoad: async (key) => (key === "session:s1" ? (o.saved ?? null) : null),
-    chatSave: async () => {},
+    chatSave: async () => {}, chatSetAside: async () => {},
     listFiles: async () => [],
   };
   let agent: AgentSettings = { ...DEFAULT_AGENT, providers: [] };

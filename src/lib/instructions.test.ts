@@ -208,7 +208,7 @@ function chatHarness(agent: AgentSettings) {
     secretDelete: async () => {},
     secretHas: async () => false,
     chatLoad: async () => null,
-    chatSave: async () => {},
+    chatSave: async () => {}, chatSetAside: async () => {},
     listFiles: async () => [],
   } as AgentApi;
   let extras: Record<string, unknown> = {};

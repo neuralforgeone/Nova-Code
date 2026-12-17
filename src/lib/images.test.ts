@@ -52,7 +52,7 @@ function makeChat() {
     secretDelete: async () => {},
     secretHas: async () => true,
     chatLoad: async () => null,
-    chatSave: async (_r, d) => void saved.push(d),
+    chatSave: async (_r, d) => void saved.push(d), chatSetAside: async () => {},
     listFiles: async () => [],
   };
   let agent: AgentSettings = { ...DEFAULT_AGENT, providers: [] };
