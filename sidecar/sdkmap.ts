@@ -106,13 +106,18 @@ export class SdkMapper {
 
   /** Foreground subagents whose tool result came, kept briefly: a backgrounding request may be confirmed after it. */
   private returned = new Map<string, { name: string; task?: string; bg: boolean }>();
+  /** Subagents moved to the background after their step had ended: their notification ends no step again. */
+  private reopened = new Set<string>();
 
   /** A foreground subagent the engine moved to the background: its step ends with its task_notification. */
   markBackground(toolUseId: string) {
     const a = this.agents.get(toolUseId);
     if (a) a.bg = true;
     const r = this.returned.get(toolUseId);
-    if (!a && r) this.agents.set(toolUseId, { ...r, bg: true });
+    if (!a && r) {
+      this.agents.set(toolUseId, { ...r, bg: true });
+      this.reopened.add(toolUseId);
+    }
     this.returned.delete(toolUseId);
   }
 
@@ -140,6 +145,7 @@ export class SdkMapper {
     this.agents.delete(id);
     // The launch result may still be on its way; it must not end the step a second time.
     this.steps.delete(id);
+    if (this.reopened.delete(id)) return [{ t: "status", kind: "agentread", target: a.name }];
     const ok = m.status === "completed";
     return [
       { t: "step_end", id, ok, meta: ok ? "done" : (m.status ?? "failed"), detail: { kind: "text", text: m.summary ?? "" } },

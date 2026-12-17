@@ -28,3 +28,17 @@ describe("foreground subagent calls", () => {
     expect(m.background()).toEqual([]);
   });
 });
+
+describe("a subagent backgrounded after its result", () => {
+  it("its task notification ends the background run without a second step end", () => {
+    const m = mapper();
+    m.map(agentCall("a3") as never);
+    const back = m.map(agentReturn("a3") as never);
+    expect(back.filter((e) => e.t === "step_end")).toHaveLength(1);
+    m.markBackground("a3");
+    expect(m.background()).toHaveLength(1);
+    const out = m.map(notified("a3") as never);
+    expect(out.filter((e) => e.t === "step_end")).toEqual([]);
+    expect(m.background()).toEqual([]);
+  });
+});
