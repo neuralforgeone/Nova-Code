@@ -323,7 +323,7 @@ export function Composer(props: { app: AppState; chat: Chat }): JSX.Element {
   async function onPaste(e: ClipboardEvent) {
     const files = [...(e.clipboardData?.items ?? [])].filter((i) => i.kind === "file" && i.type.startsWith("image/")).flatMap((i) => i.getAsFile() ?? []);
     // Office apps put text and a picture of it on the clipboard: the text wins.
-    if (!files.length || e.clipboardData?.getData("text/plain")) return;
+    if (!files.length || e.clipboardData?.getData("text/plain").trim()) return;
     e.preventDefault();
     const room = imageRoom(chat.images().length);
     if (files.length > room) tooMany();
