@@ -68,6 +68,12 @@ describe("thread reducer", () => {
     expect(s.items.some((i) => i.k === "approval")).toBe(false);
     expect(s.items.at(-1)).toMatchObject({ k: "note" });
   });
+  it("a usage event without the cache count keeps the last one", () => {
+    const s = run([{ t: "usage", usage: { context: 40000, window: 200000, output: 5, cached: 30000 } }, { t: "usage", usage: { context: 42000, window: 200000, output: 9 } }]);
+    expect(s.usage).toEqual({ context: 42000, window: 200000, output: 9, cached: 30000 });
+    const z = run([{ t: "usage", usage: { context: 40000, window: 200000, output: 5, cached: 30000 } }, { t: "usage", usage: { context: 0, window: 200000, output: 9 } }]);
+    expect(z.usage).toEqual({ context: 40000, window: 200000, output: 9, cached: 30000 });
+  });
   it("usage keeps the last real context and compaction adds a divider", () => {
     let s = run([{ t: "usage", usage: { context: 40000, window: 200000, output: 5 } }, { t: "usage", usage: { context: 0, window: 200000, output: 9 } }]);
     expect(s.usage).toEqual({ context: 40000, window: 200000, output: 9 });

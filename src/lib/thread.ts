@@ -151,8 +151,10 @@ export function reduce(s: ThreadState, e: AgentEvent, now: number): ThreadState 
     case "question_end":
       return { ...s, items: replace(s.items, e.id, (i) => (i.k === "question" ? { ...i, answer: e.answer, done: true } : i)) };
     case "usage": {
-      // A zero context means "not measured yet": keep the last real one.
-      const usage = e.usage.context ? e.usage : s.usage ? { ...s.usage, output: e.usage.output } : e.usage.window ? e.usage : s.usage;
+      // A zero context means "not measured yet": keep the last real one. The cache count carries over the same way.
+      const cached = e.usage.cached ?? s.usage?.cached;
+      const withCache = (u: typeof e.usage) => (cached === undefined ? u : { ...u, cached });
+      const usage = e.usage.context ? withCache(e.usage) : s.usage ? { ...s.usage, output: e.usage.output } : e.usage.window ? e.usage : s.usage;
       return { ...s, usage, tokens: Math.max(s.tokens, e.usage.output) };
     }
     case "compacted":
