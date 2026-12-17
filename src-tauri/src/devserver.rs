@@ -13,7 +13,7 @@ use tauri::State;
 
 use crate::redact::redact;
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct DevServers(Arc<Mutex<HashMap<String, Child>>>);
 
 fn sid_ok(s: &str) -> bool {
@@ -51,8 +51,23 @@ pub fn local_url(line: &str) -> Option<String> {
 /// environment. Lines come back as `{sid, stream, line}`, then `{sid, exit}`.
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
-pub fn devserver_start(
+pub async fn devserver_start(
     state: State<'_, DevServers>,
+    sid: String,
+    cwd: String,
+    command: String,
+    vars: HashMap<String, String>,
+    env_id: Option<String>,
+    secrets: Option<Vec<String>>,
+    channel: Channel<Value>,
+) -> Result<(), String> {
+    let servers = state.inner().clone();
+    crate::util::blocking(move || start(&servers, sid, cwd, command, vars, env_id, secrets, channel)).await
+}
+
+#[allow(clippy::too_many_arguments)]
+fn start(
+    servers: &DevServers,
     sid: String,
     cwd: String,
     command: String,
@@ -72,7 +87,7 @@ pub fn devserver_start(
     if command.is_empty() || command.contains('\n') {
         return Err("Set a dev-server command in Settings › Environments.".into());
     }
-    let mut map = state.0.lock().unwrap();
+    let mut map = servers.0.lock().unwrap();
     if let Some(mut old) = map.remove(&sid) {
         kill_tree(&mut old);
     }
@@ -119,10 +134,16 @@ pub fn clean_line(line: &str, secret_values: &[String]) -> String {
 }
 
 #[tauri::command]
-pub fn devserver_stop(state: State<'_, DevServers>, sid: String) {
-    if let Some(mut c) = state.0.lock().unwrap().remove(&sid) {
-        kill_tree(&mut c);
-    }
+pub async fn devserver_stop(state: State<'_, DevServers>, sid: String) -> Result<(), String> {
+    let servers = state.inner().clone();
+    crate::util::blocking(move || {
+        let child = servers.0.lock().unwrap().remove(&sid);
+        if let Some(mut c) = child {
+            kill_tree(&mut c);
+        }
+        Ok(())
+    })
+    .await
 }
 
 #[tauri::command]
