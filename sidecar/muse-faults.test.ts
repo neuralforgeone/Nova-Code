@@ -171,9 +171,10 @@ describe("Muse turns that outlive their start", () => {
 
   it("a late turn/completed for another turn does not end the running one", async () => {
     const { eng } = muse();
-    const inner = eng as unknown as { turnId: string | null; turnDone: (() => void) | null; onMessage(m: string, p: Record<string, unknown>): void };
+    const inner = eng as unknown as { turnId: string | null; ackedTurnId: string | null; turnDone: (() => void) | null; onMessage(m: string, p: Record<string, unknown>): void };
     let ended = 0;
     inner.turnId = "t2";
+    inner.ackedTurnId = "t2";
     inner.turnDone = () => ended++;
     inner.onMessage("turn/completed", { turnId: "t1" });
     expect(ended).toBe(0);

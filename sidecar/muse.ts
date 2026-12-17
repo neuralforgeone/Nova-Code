@@ -168,6 +168,7 @@ export class MuseEngine implements Engine {
   private c: MspClient | null = null;
   private sessionId: string | null;
   private turnId: string | null = null;
+  private ackedTurnId: string | null = null;
   private starting = false;
   private reopen = false;
   private stopTimer: ReturnType<typeof setTimeout> | undefined;
@@ -312,7 +313,7 @@ export class MuseEngine implements Engine {
     }
     if (method === "turn/completed") {
       // A completion of another turn (one whose start timed out, say) ends nothing here.
-      if (p.turnId !== undefined && this.turnId && p.turnId !== this.turnId) return;
+      if (p.turnId !== undefined && this.ackedTurnId && p.turnId !== this.ackedTurnId) return;
       if (p.error) {
         const err = p.error as { kind?: string; message?: string };
         this.turnError = String(err.message ?? p.error);
@@ -482,6 +483,7 @@ export class MuseEngine implements Engine {
     const finished = new Promise<void>((r) => (this.turnDone = r));
     const commandId = uuidv7();
     this.turnId = null;
+    this.ackedTurnId = null;
     this.turnError = null;
     this.overflow = false;
     this.starting = true;
@@ -497,6 +499,7 @@ export class MuseEngine implements Engine {
       clearTimeout(this.stopTimer);
       this.stopTimer = undefined;
     }
+    this.ackedTurnId = ack?.turnId ?? null;
     this.turnId = ack?.turnId ?? commandId;
     // Stop pressed while the turn was being started: it is stopped now that it has an id.
     if (this.ctl?.signal.aborted) this.interrupt();
@@ -538,6 +541,7 @@ export class MuseEngine implements Engine {
     }
     this.turnDone = null;
     this.turnId = null;
+    this.ackedTurnId = null;
     this.emit({ t: "done", reason });
   }
 
