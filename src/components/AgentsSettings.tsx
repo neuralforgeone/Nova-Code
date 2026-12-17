@@ -5,7 +5,7 @@
 import { For, Show, createSignal, type JSX } from "solid-js";
 import { APPROVALS, EFFORTS, type Approvals, type Effort, type RoleTools } from "../../sidecar/protocol.ts";
 import { offered, type ModelRef } from "../lib/agentcfg";
-import { LOCKED, effectiveRole, newCfgId, roleProjectsWithout, type RoleCfg, type RoleOverride } from "../lib/powercfg";
+import { LOCKED, effectiveRole, newCfgId, roleLabel, roleProjectsWithout, type RoleCfg, type RoleOverride } from "../lib/powercfg";
 import { folderName } from "../lib/paths";
 import { toast } from "../lib/toast";
 import { t } from "../lib/i18n";
@@ -19,7 +19,7 @@ export function modelOptions(app: AppState): { ref: ModelRef; label: string }[] 
 const refKey = (r: ModelRef | null | undefined) => (r ? `${r.provider}|${r.id}` : "");
 
 /** A built-in role's name and line in the UI language; a user's own role as typed. */
-export const roleName = (r: RoleCfg) => (r.builtin ? t(r.name) : r.name);
+export const roleName = (r: RoleCfg) => roleLabel(r);
 export const roleDesc = (r: RoleCfg) => (r.desc ? t(r.desc) : "");
 
 function toolsText(r: RoleCfg): string {
@@ -79,7 +79,7 @@ function RoleForm(props: { app: AppState; role: RoleCfg; project: string | null;
     <div class="agf envf">
       <Show when={!props.project}>
         <span>{t("name")}</span>
-        <input class="sin" value={r.builtin ? t(name()) : name()} aria-label={t("role name")} onInput={(e) => setName(e.currentTarget.value)} disabled={r.builtin} />
+        <input class="sin" value={roleLabel({ name: name(), builtin: r.builtin })} aria-label={t("role name")} onInput={(e) => setName(e.currentTarget.value)} disabled={r.builtin} />
         <span>{t("description")}</span>
         <input class="sin" value={desc()} aria-label={t("role description")} onInput={(e) => setDesc(e.currentTarget.value)} />
       </Show>
@@ -186,7 +186,7 @@ export function AgentsSettings(props: { app: AppState }): JSX.Element {
     const cur = p();
     const build = cur.roles.find((r) => r.id === "build")!;
     const id = newCfgId("custom", cur.roles);
-    const role: RoleCfg = { ...build, id, name: t("New role"), desc: "", prompt: "", builtin: false, tools: { ...build.tools }, comments: false };
+    const role: RoleCfg = { ...build, id, name: "New role", desc: "", prompt: "", builtin: false, tools: { ...build.tools }, comments: false };
     app.power.setPower({ roles: [...cur.roles, role] });
     setScope("all");
     setOpen(id);
@@ -243,7 +243,7 @@ export function AgentsSettings(props: { app: AppState }): JSX.Element {
                       onClick={() => {
                         const cur = p();
                         const id = newCfgId(`${r.id}-copy`, cur.roles);
-                        app.power.setPower({ roles: [...cur.roles, { ...r, id, name: t("{role} copy", { role: roleName(r) }), desc: roleDesc(r), builtin: false, tools: { ...r.tools } }] });
+                        app.power.setPower({ roles: [...cur.roles, { ...r, id, name: `${r.name} copy`, desc: r.desc, builtin: false, tools: { ...r.tools } }] });
                         toast(t("{role} duplicated", { role: roleName(r) }));
                       }}
                     >

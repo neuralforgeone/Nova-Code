@@ -4,6 +4,7 @@
 
 import { APPROVALS, EFFORTS, HOOK_EVENTS, type Approvals, type Effort, type HookEvent, type HookSpec, type McpServerSpec, type McpToolCfg, type RoleSpec, type RoleTools } from "../../sidecar/protocol.ts";
 import type { ModelRef } from "./agentcfg";
+import { t } from "./i18n";
 
 export interface RoleCfg {
   id: string;
@@ -111,6 +112,15 @@ export const BUILTIN_ROLES: readonly RoleCfg[] = Object.freeze([
     builtin: true,
   },
 ]);
+
+/** The name a role shows: the names the app gives (built-in, "New role", "<name> copy") are stored in English and translated here. */
+export function roleLabel(r: Pick<RoleCfg, "name" | "builtin">): string {
+  if (r.builtin) return t(r.name);
+  if (r.name === "New role") return t(r.name);
+  const stem = r.name.endsWith(" copy") ? r.name.slice(0, -" copy".length) : null;
+  const base = stem && BUILTIN_ROLES.find((b) => b.name === stem);
+  return base ? t("{role} copy", { role: t(base.name) }) : r.name;
+}
 
 export const DEFAULT_POWER: Readonly<PowerSettings> = Object.freeze({
   roles: BUILTIN_ROLES.map((r) => ({ ...r, tools: { ...r.tools } })),

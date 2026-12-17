@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { effectiveRole, roleProjectsWithout, sanitizePower } from "./powercfg";
+import { setLang } from "./i18n";
+import { effectiveRole, roleLabel, roleProjectsWithout, sanitizePower } from "./powercfg";
 
 describe("per-project role overrides", () => {
   it("keeps a project's 'the app's effort' and 'the app's approvals' choice across a restart", () => {
@@ -10,6 +11,22 @@ describe("per-project role overrides", () => {
     expect(p.roleProjects["C:/a"]).toEqual({ explore: { effort: null }, build: { approvals: null } });
     expect(effectiveRole(p, "explore", "C:/a").effort).toBeNull();
     expect(effectiveRole(p, "build", "C:/a").approvals).toBeNull();
+  });
+});
+
+describe("role names", () => {
+  it("shows built-in and app-made names in the UI language and a typed name as typed", () => {
+    try {
+      setLang("tr");
+      expect(roleLabel({ name: "Build", builtin: true })).toBe("Geliştir");
+      expect(roleLabel({ name: "New role", builtin: false })).toBe("Yeni rol");
+      expect(roleLabel({ name: "Build copy", builtin: false })).toBe("Geliştir kopyası");
+      expect(roleLabel({ name: "Docs bot", builtin: false })).toBe("Docs bot");
+    } finally {
+      setLang("en");
+    }
+    expect(roleLabel({ name: "New role", builtin: false })).toBe("New role");
+    expect(roleLabel({ name: "Build copy", builtin: false })).toBe("Build copy");
   });
 });
 
