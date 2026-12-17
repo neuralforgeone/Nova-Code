@@ -16,14 +16,8 @@ jobs:
     timeout-minutes: 45
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - name: windows
-            os: windows-latest
-          - name: macos
-            os: macos-latest
-          - name: linux
-            os: ubuntu-22.04
+      # macOS runners are often not assigned in time, so macOS runs only when the workflow is started by hand.
+      matrix: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '{"include":[{"name":"windows","os":"windows-latest"},{"name":"macos","os":"macos-latest"},{"name":"linux","os":"ubuntu-22.04"}]}' || '{"include":[{"name":"windows","os":"windows-latest"},{"name":"linux","os":"ubuntu-22.04"}]}') }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v5
