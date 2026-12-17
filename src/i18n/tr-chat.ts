@@ -5,6 +5,7 @@ export const TR_CHAT: Record<string, string> = {
   "Type a message first.": "Önce bir mesaj yaz.",
   "Open a folder first": "Önce bir klasör aç",
   "Could not read the saved history of this chat; the message was not sent": "Bu sohbetin kayıtlı geçmişi okunamadı; mesaj gönderilmedi",
+  "This chat could not be read. Its old contents were kept aside and the chat starts empty.": "Bu sohbet okunamadı. Eski içeriği kenara alındı ve sohbet boş olarak başlıyor.",
   "This chat is too large to save, so its newest messages are lost if NovaCode closes. Start a new session to keep saving.": "Bu sohbet kaydedilemeyecek kadar büyük; NovaCode kapanırsa en yeni mesajlar kaybolur. Kaydetmeye devam etmek için yeni bir oturum başlat.",
   "Attach a folder from the project": "Projeden bir klasör ekle",
   "Pick a folder inside the project": "Proje içinden bir klasör seç",

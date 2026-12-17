@@ -50,10 +50,32 @@ describe("reading the chat file", () => {
     expect(saved).toHaveLength(1);
   });
 
-  it("does not save a chat file that does not parse", async () => {
+  it("keeps a chat file that does not parse aside, then starts an empty chat that sends and saves", async () => {
+    const saved: [string, string][] = [];
+    const h = harness(
+      async () => "{ not json",
+      async (k, data) => void saved.push([k, data]),
+    );
+    expect(await h.chat.load()).toBe(true);
+    expect(saved).toEqual([["session:s1.bad", "{ not json"]]);
+    expect(h.toasts).toHaveLength(1);
+    expect(h.toasts[0]).toMatch(/could not be read/);
+    expect(await h.chat.send("hello")).toBe(true);
+    await h.chat.save();
+    expect(saved.at(-1)?.[0]).toBe("session:s1");
+    expect(h.toasts).toHaveLength(1);
+  });
+
+  it("does not replace a chat file whose raw text could not be kept aside", async () => {
     const saved: string[] = [];
-    const h = harness(async () => "{ not json", async (_k, data) => void saved.push(data));
-    await h.chat.load();
+    const h = harness(
+      async () => "{ not json",
+      async (k) => {
+        if (k.endsWith(".bad")) throw new Error("disk busy");
+        saved.push(k);
+      },
+    );
+    expect(await h.chat.load()).toBe(false);
     await h.chat.save();
     expect(saved).toEqual([]);
   });

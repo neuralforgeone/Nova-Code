@@ -180,13 +180,25 @@ export function createChat(d: ChatDeps) {
     return loading;
   }
   async function loadNow(): Promise<boolean> {
-    let raw: Record<string, unknown> | null = null;
+    let s: string | null;
     try {
-      const s = await d.api.chatLoad(chatKey(sid));
-      raw = s ? JSON.parse(s) : null;
+      s = await d.api.chatLoad(chatKey(sid));
     } catch (e) {
       console.error("novacode: could not read the chat file", e);
       return false;
+    }
+    let raw: Record<string, unknown> | null = null;
+    try {
+      raw = s ? JSON.parse(s) : null;
+    } catch (e) {
+      console.error("novacode: the chat file does not parse; keeping it aside", e);
+      try {
+        await d.api.chatSave(`${chatKey(sid)}.bad`, s ?? "");
+      } catch (e2) {
+        console.error("novacode: could not keep the unreadable chat file aside", e2);
+        return false;
+      }
+      d.toast(tr("This chat could not be read. Its old contents were kept aside and the chat starts empty."));
     }
     batch(() => {
       setThreadRaw(restore(raw));
