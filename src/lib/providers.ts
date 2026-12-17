@@ -99,10 +99,23 @@ export function createProviders(d: ProvidersDeps) {
     return null;
   }
 
+  /** Checks the new key under a probe id first: a key that fails leaves the saved one in place. */
   async function replaceKey(id: string, key: string): Promise<string | null> {
-    if (!key.trim()) return t("Paste a key first.");
+    const k = key.trim();
+    if (!k) return t("Paste a key first.");
+    const p = d.agent().providers.find((x) => x.id === id);
+    if (!p) return t("provider not found");
+    const probe = `${id}-check`;
     try {
-      await d.api.secretSet(id, key.trim());
+      await d.api.secretSet(probe, k);
+    } catch (e) {
+      return t("Could not save the key: {err}", { err: errText(e) });
+    }
+    const r = await fetchModels({ ...p, id: probe });
+    await d.api.secretDelete(probe).catch(() => {});
+    if (r.error) return t("The new key did not work, so the old key is kept: {err}", { err: r.error });
+    try {
+      await d.api.secretSet(id, k);
     } catch (e) {
       return t("Could not save the key: {err}", { err: errText(e) });
     }

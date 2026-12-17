@@ -378,6 +378,7 @@ export const TR_SETTINGS: Record<string, string> = {
   "Back to the role's own settings in this project": "Bu projede rolün kendi ayarlarına dönüldü",
   "reset for this project": "bu proje için sıfırla",
   "model {model} · effort {effort} · {approvals} approvals": "model {model} · efor {effort} · onay: {approvals}",
+  "The new key did not work, so the old key is kept: {err}": "Yeni anahtar çalışmadı, bu yüzden eski anahtar korundu: {err}",
   "New role": "Yeni rol",
   "Roles for the composer's Agent menu. Plan and Review limits are enforced in NovaCode's approval layer: a refused call shows in the thread, whatever the approval mode.": "Yazma alanındaki Agent menüsünün rolleri. Planla ve İncele sınırları NovaCode'un onay katmanında uygulanır: onay modu ne olursa olsun reddedilen çağrı sohbette görünür.",
   "Default role": "Varsayılan rol",
