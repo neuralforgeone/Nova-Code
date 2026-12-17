@@ -146,6 +146,24 @@ describe("SDK compaction", () => {
   });
 });
 
+describe("SDK compaction after a turn", () => {
+  const big = { type: "assistant", parent_tool_use_id: null, message: { content: [{ type: "text", text: "hi" }], usage: { input_tokens: 150_000 } } };
+
+  it("Stop during the compaction that follows a turn ends the run as interrupted", async () => {
+    state.prompts = [];
+    // The turn leaves the context past compactAt; the /compact never finishes by itself.
+    state.reply = (text) => (text === "/compact" ? [] : [big, ok]);
+    const { eng, events } = engine();
+    const p = eng.send("hello", []);
+    await new Promise((r) => setTimeout(r, 30));
+    eng.interrupt();
+    await p;
+    expect(state.prompts).toEqual(["hello", "/compact"]);
+    expect(events.at(-1)).toEqual({ t: "done", reason: "interrupted" });
+  });
+
+});
+
 describe("SDK pre-turn hooks", () => {
   it("Stop during a prompt-submit hook ends the turn as stopped, and nothing reaches the model", async () => {
     state.prompts = [];

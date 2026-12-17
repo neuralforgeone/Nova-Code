@@ -764,7 +764,7 @@ export class SdkEngine implements Engine {
       reason = "error";
       this.emit({ t: "error", kind: errorKind(e), message: (e as Error).message ?? String(e) });
     }
-    if (reason === "end" && this.o.window && this.context / this.o.window >= this.o.compactAt) await this.compact(true).catch(() => {});
+    if (reason === "end" && this.o.window && this.context / this.o.window >= this.o.compactAt) reason = await this.runCompact().catch(() => "end" as const);
     await runHooks(this.o.hooks, "stop", { result: reason }, this.hookCtx()).catch(() => ({}));
     this.finish(reason);
   }
@@ -808,9 +808,16 @@ export class SdkEngine implements Engine {
 
   async compact(auto: boolean) {
     void auto; // the SDK reports manual vs auto in its compact_boundary
-    if (!this.q && !this.session) return;
-    await this.runTurn("/compact");
+    await this.runCompact();
+  }
+
+  /** Runs /compact as a turn: "interrupted" when Stop was pressed, "error" when it failed. */
+  private async runCompact(): Promise<"end" | "interrupted" | "error"> {
+    if (!this.q && !this.session) return "end";
+    this.turnFailed = false;
+    const stopped = await this.runTurn("/compact");
     await this.refreshUsage();
+    return stopped ? "interrupted" : "end";
   }
 
   private bridge = new BrowserBridge((e) => this.emit(e));
