@@ -1,6 +1,6 @@
 // The core's browser and dev-server commands (src-tauri/src/browser.rs, devserver.rs).
 
-import type { BrowserApi } from "./browser";
+import type { BrowserApi, RunningDevServer } from "./browser";
 import { t } from "./i18n";
 import { inTauri } from "./platform";
 
@@ -32,7 +32,7 @@ export const tauriBrowserApi: BrowserApi = {
     await invoke("devserver_start", { sid, cwd, command, vars, envId: env?.id ?? null, secrets: env?.secrets ?? null, channel: ch });
   },
   devStop: (sid) => invoke("devserver_stop", { sid }),
-  devRunning: () => invoke("devserver_running"),
+  devRunning: () => invoke<RunningDevServer[]>("devserver_running"),
 };
 
 const desktopOnly = async (): Promise<never> => {

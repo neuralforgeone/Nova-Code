@@ -30,8 +30,14 @@ export interface BrowserApi {
   events(cb: (e: Record<string, unknown>) => void): Promise<void>;
   devStart(sid: string, cwd: string, command: string, vars: Record<string, string>, cb: (e: Record<string, unknown>) => void, env?: { id: string; secrets: string[] }): Promise<void>;
   devStop(sid: string): Promise<void>;
-  /** Sessions whose dev server the core still runs (after the window reloaded). */
-  devRunning?(): Promise<string[]>;
+  /** Dev servers the core still runs (after the window reloaded). */
+  devRunning?(): Promise<RunningDevServer[]>;
+}
+
+export interface RunningDevServer {
+  sid: string;
+  cwd: string;
+  url: string | null;
 }
 
 export interface BrowserAnswer {
@@ -167,7 +173,7 @@ export function createBrowser(d: BrowserDeps) {
   void d.api.testExternal().then(setTestExternal).catch(() => {});
   // Dev servers keep running in the core when the window reloads: show them, so they can be stopped.
   void d.api.devRunning?.().then((sids) => {
-    for (const sid of sids) setDev((m) => (m[sid] ? m : { ...m, [sid]: { running: true, lines: [{ stream: "sys", line: "running since before this window loaded; stop it to see new output" }], url: null } }));
+    for (const { sid, cwd, url } of sids) setDev((m) => (m[sid] ? m : { ...m, [sid]: { running: true, lines: [{ stream: "sys", line: "running since before this window loaded; stop it to see new output" }], url, cwd } }));
   }).catch(() => {});
 
   /** Where the webview goes: the tab's area, narrowed to the viewport preset. */

@@ -46,7 +46,7 @@ function harness(o: { url?: string; testExternal?: string | null; dev?: boolean;
       if (o.dev !== false) queueMicrotask(() => cb({ sid: "s1", stream: "out", line: "nova-api web: listening on http://127.0.0.1:4317", url: "http://127.0.0.1:4317" }));
     },
     devStop: async (sid) => void devStops.push(sid),
-    devRunning: async () => ["s9"],
+    devRunning: async () => [{ sid: "s9", cwd: "C:/w/s9", url: "http://127.0.0.1:4330" }],
   };
   const b = createRoot(() =>
     createBrowser({
@@ -385,7 +385,7 @@ describe("the agent's browser calls", () => {
   it("dev servers the core still runs after a reload show as running", async () => {
     const h = harness();
     await tick();
-    expect(h.b.dev().s9).toMatchObject({ running: true, url: null });
+    expect(h.b.dev().s9).toMatchObject({ running: true, url: "http://127.0.0.1:4330", cwd: "C:/w/s9" });
   });
 
   it("a picker that cannot start is not left pressed", async () => {

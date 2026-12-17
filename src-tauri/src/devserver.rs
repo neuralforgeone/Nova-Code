@@ -14,7 +14,14 @@ use tauri::State;
 use crate::redact::redact;
 
 #[derive(Default, Clone)]
-pub struct DevServers(Arc<Mutex<HashMap<String, Child>>>);
+pub struct DevServers(Arc<Mutex<HashMap<String, Running>>>);
+
+struct Running {
+    child: Child,
+    cwd: String,
+    /// The first local address the server printed, filled in by its output readers.
+    url: Arc<Mutex<Option<String>>>,
+}
 
 fn sid_ok(s: &str) -> bool {
     !s.is_empty() && s.len() <= 64 && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
@@ -89,7 +96,7 @@ fn start(
     }
     let mut map = servers.0.lock().unwrap();
     if let Some(mut old) = map.remove(&sid) {
-        kill_tree(&mut old);
+        kill_tree(&mut old.child);
     }
     let mut c = shell(&command);
     c.current_dir(&dir).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).env("FORCE_COLOR", "0").env("BROWSER", "none");
@@ -106,14 +113,17 @@ fn start(
         c.process_group(0);
     }
     let mut child = c.spawn().map_err(|e| format!("could not start the dev server: {e}"))?;
+    let url_slot = Arc::new(Mutex::new(None::<String>));
     for (stream, pipe) in [("out", child.stdout.take().map(|p| Box::new(p) as Box<dyn std::io::Read + Send>)), ("err", child.stderr.take().map(|p| Box::new(p) as Box<dyn std::io::Read + Send>))] {
         let Some(pipe) = pipe else { continue };
         let ch = channel.clone();
         let sid = sid.clone();
         let secret_values = secret_values.clone();
+        let found = url_slot.clone();
         std::thread::spawn(move || {
             for line in BufReader::new(pipe).lines().map_while(Result::ok) {
                 let line = clean_line(&line, &secret_values);
+                note_url(&mut found.lock().unwrap(), &line);
                 let url = local_url(&line);
                 let _ = ch.send(json!({ "sid": sid, "stream": stream, "line": line, "url": url }));
             }
@@ -122,8 +132,15 @@ fn start(
             }
         });
     }
-    map.insert(sid, child);
+    map.insert(sid, Running { child, cwd, url: url_slot });
     Ok(())
+}
+
+/// Keeps the first local address a server prints.
+fn note_url(slot: &mut Option<String>, line: &str) {
+    if slot.is_none() {
+        *slot = local_url(line);
+    }
 }
 
 /// A log line as the UI sees it: secret values and token shapes removed.
@@ -138,25 +155,28 @@ pub async fn devserver_stop(state: State<'_, DevServers>, sid: String) -> Result
     let servers = state.inner().clone();
     crate::util::blocking(move || {
         let child = servers.0.lock().unwrap().remove(&sid);
-        if let Some(mut c) = child {
-            kill_tree(&mut c);
+        if let Some(mut r) = child {
+            kill_tree(&mut r.child);
         }
         Ok(())
     })
     .await
 }
 
+/// The dev servers still running: `{sid, cwd, url}`, the url null until the server prints one.
 #[tauri::command]
-pub fn devserver_running(state: State<'_, DevServers>) -> Vec<String> {
+pub fn devserver_running(state: State<'_, DevServers>) -> Vec<Value> {
     let mut map = state.0.lock().unwrap();
-    map.retain(|_, c| matches!(c.try_wait(), Ok(None)));
-    map.keys().cloned().collect()
+    map.retain(|_, r| matches!(r.child.try_wait(), Ok(None)));
+    map.iter()
+        .map(|(sid, r)| json!({ "sid": sid, "cwd": r.cwd, "url": r.url.lock().unwrap().clone() }))
+        .collect()
 }
 
 impl DevServers {
     pub fn kill_all(&self) {
-        for (_, mut c) in self.0.lock().unwrap().drain() {
-            kill_tree(&mut c);
+        for (_, mut r) in self.0.lock().unwrap().drain() {
+            kill_tree(&mut r.child);
         }
     }
 }
@@ -194,5 +214,16 @@ mod tests {
         assert_eq!(local_url("ready on http://0.0.0.0:3000.").as_deref(), Some("http://localhost:3000"));
         assert_eq!(local_url("docs at http://example.com/x"), None);
         assert_eq!(local_url("no address here"), None);
+    }
+
+    #[test]
+    fn remembers_the_first_local_address_only() {
+        let mut slot = None;
+        note_url(&mut slot, "compiling");
+        note_url(&mut slot, "docs at http://example.com/x");
+        assert_eq!(slot, None);
+        note_url(&mut slot, "  Local:   http://localhost:5173/");
+        note_url(&mut slot, "Network: http://localhost:9999");
+        assert_eq!(slot.as_deref(), Some("http://localhost:5173"));
     }
 }
