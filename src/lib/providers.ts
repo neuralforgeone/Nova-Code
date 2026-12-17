@@ -10,6 +10,11 @@ import { errText } from "./errtext";
 
 export const SETTINGS_SID = "settings";
 
+/** The sidecar's message for a connection that failed (sidecar/adapters.ts). */
+const UNREACHABLE = /^Could not reach /;
+
+type ModelsAnswer = { models: ModelInfo[]; error?: string; unreachable?: boolean };
+
 export interface ProvidersDeps {
   api: AgentApi;
   agent: () => AgentSettings;
@@ -20,7 +25,7 @@ export interface ProvidersDeps {
 
 export function createProviders(d: ProvidersDeps) {
   const [loading, setLoading] = createSignal<Record<string, boolean>>({});
-  const waiters = new Map<string, (r: { models: ModelInfo[]; error?: string }) => void>();
+  const waiters = new Map<string, (r: ModelsAnswer) => void>();
 
   /** Routes `models` answers; true when the event was for providers. */
   function onEvent(e: Envelope<AgentEvent>): boolean {
@@ -28,16 +33,16 @@ export function createProviders(d: ProvidersDeps) {
     const w = waiters.get(e.provider);
     if (!w) return e.sid === SETTINGS_SID;
     waiters.delete(e.provider);
-    w({ models: e.models, error: e.error });
+    w({ models: e.models, error: e.error, unreachable: !!e.error && UNREACHABLE.test(e.error) });
     return true;
   }
 
   /** Asks the sidecar for a provider's models (the core adds the key). */
-  function fetchModels(p: ProviderConfig): Promise<{ models: ModelInfo[]; error?: string }> {
+  function fetchModels(p: ProviderConfig): Promise<ModelsAnswer> {
     return new Promise((res) => {
       const timer = setTimeout(() => {
         waiters.delete(p.id);
-        res({ models: [], error: t("No answer from the provider in 30 s") });
+        res({ models: [], error: t("No answer from the provider in 30 s"), unreachable: true });
       }, 30_000);
       waiters.set(p.id, (r) => {
         clearTimeout(timer);
@@ -113,6 +118,7 @@ export function createProviders(d: ProvidersDeps) {
     }
     const r = await fetchModels({ ...p, id: probe });
     await d.api.secretDelete(probe).catch(() => {});
+    if (r.unreachable) return t("Could not reach the provider, so the old key is kept. Try again: {err}", { err: r.error ?? "" });
     if (r.error) return t("The new key did not work, so the old key is kept: {err}", { err: r.error });
     try {
       await d.api.secretSet(id, k);

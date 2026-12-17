@@ -1,11 +1,16 @@
 import { createRoot } from "solid-js";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AgentCommand, AgentEvent, Envelope } from "../../sidecar/protocol.ts";
 import { DEFAULT_AGENT, type AgentSettings } from "./agentcfg";
 import type { AgentApi } from "./agentapi";
 import { createProviders } from "./providers";
 
-/** A fake core: the keychain by provider id; listModels rejects the key "bad" only. */
+const UNREACHABLE = "Could not reach https://api.anthropic.com. Is it running, and is the address right?";
+
+/**
+ * A fake core: the keychain by provider id. listModels rejects the key "bad", fails to
+ * connect for "offline", and never answers for "slow".
+ */
 function setup() {
   const keys = new Map<string, string>([["anthropic", "good"]]);
   let agent: AgentSettings = { ...DEFAULT_AGENT, providers: [{ id: "anthropic", preset: "anthropic", kind: "anthropic", name: "Anthropic", hasKey: true, models: [{ id: "claude-opus-5-5", name: "Opus 5.5", on: true }] }] };
@@ -14,8 +19,10 @@ function setup() {
     attach: async (f) => void (deliver = f),
     send: async (c: Envelope<AgentCommand>) => {
       if (c.c !== "listModels") return;
-      const ok = !!keys.get(c.provider.id) && keys.get(c.provider.id) !== "bad";
-      const e: Envelope<AgentEvent> = ok ? { sid: c.sid, t: "models", provider: c.provider.id, models: [{ id: "claude-opus-5-5", name: "Opus 5.5" }] } : { sid: c.sid, t: "models", provider: c.provider.id, models: [], error: "invalid key" };
+      const k = keys.get(c.provider.id);
+      if (k === "slow") return;
+      const error = k === "offline" ? UNREACHABLE : !k || k === "bad" ? "invalid key" : undefined;
+      const e: Envelope<AgentEvent> = error ? { sid: c.sid, t: "models", provider: c.provider.id, models: [], error } : { sid: c.sid, t: "models", provider: c.provider.id, models: [{ id: "claude-opus-5-5", name: "Opus 5.5" }] };
       queueMicrotask(() => deliver(e));
     },
     secretSet: async (p, k) => void keys.set(p, k),
@@ -30,6 +37,8 @@ function setup() {
   return { providers, keys, agent: () => agent };
 }
 
+afterEach(() => vi.useRealTimers());
+
 describe("replacing a provider's key", () => {
   it("keeps the working key when the new one fails the check", async () => {
     const h = setup();
@@ -38,6 +47,27 @@ describe("replacing a provider's key", () => {
     expect(h.keys.get("anthropic")).toBe("good");
     expect([...h.keys.keys()]).toEqual(["anthropic"]);
     expect(h.agent().providers[0].hasKey).toBe(true);
+  });
+
+  it("says the provider could not be reached, not that the key is bad, and keeps the old key", async () => {
+    const h = setup();
+    const err = await h.providers.replaceKey("anthropic", "offline");
+    expect(err).toContain("Could not reach the provider");
+    expect(err).toContain(UNREACHABLE);
+    expect(err).not.toContain("did not work");
+    expect(h.keys.get("anthropic")).toBe("good");
+    expect([...h.keys.keys()]).toEqual(["anthropic"]);
+  });
+
+  it("says the provider could not be reached when it does not answer in time", async () => {
+    vi.useFakeTimers();
+    const h = setup();
+    const pending = h.providers.replaceKey("anthropic", "slow");
+    await vi.advanceTimersByTimeAsync(30_000);
+    const err = await pending;
+    expect(err).toContain("Could not reach the provider");
+    expect(err).toContain("No answer from the provider in 30 s");
+    expect(h.keys.get("anthropic")).toBe("good");
   });
 
   it("saves a new key that passes the check", async () => {
