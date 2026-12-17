@@ -278,7 +278,7 @@ describe("SDK path", () => {
     expect(out).toContainEqual({ t: "text", id: expect.any(String), delta: "Editing a." });
     expect(out).toContainEqual({ t: "text_end", id: expect.any(String), narration: true });
     expect(out).toContainEqual({ t: "step", id: "t1", kind: "edit", target: "src/a.rs" });
-    expect(out).toContainEqual({ t: "usage", usage: { context: 5010, window: 1_000_000, output: expect.any(Number) } });
+    expect(out).toContainEqual({ t: "usage", usage: { context: 5010, cached: 5000, window: 1_000_000, output: expect.any(Number) } });
     const end = out.find((e) => e.t === "step_end") as Extract<AgentEvent, { t: "step_end" }>;
     expect(end.meta).toBe("+1 −1");
     expect(end.detail).toMatchObject({ kind: "diff", path: "src/a.rs", added: 1, removed: 1 });
