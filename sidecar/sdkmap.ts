@@ -73,6 +73,8 @@ export class SdkMapper {
    * returns at once; its step ends with the task_notification, not that result.
    */
   private agents = new Map<string, { name: string; task?: string; bg: boolean }>();
+  /** Agent calls started in the foreground and not yet returned, by tool_use id. */
+  private fg = new Set<string>();
   output = 0;
   sessionId: string | null = null;
   /** An error card already went out this turn (so the result does not repeat it). */
@@ -95,6 +97,23 @@ export class SdkMapper {
   /** Background subagents that have not finished yet. */
   background(): { id: string; name: string; task?: string }[] {
     return [...this.agents].filter(([, a]) => a.bg).map(([id, a]) => ({ id, name: a.name, task: a.task }));
+  }
+
+  /** Foreground subagent calls still waiting for their tool result. */
+  foreground(): string[] {
+    return [...this.fg];
+  }
+
+  /** Foreground subagents whose tool result came, kept briefly: a backgrounding request may be confirmed after it. */
+  private returned = new Map<string, { name: string; task?: string; bg: boolean }>();
+
+  /** A foreground subagent the engine moved to the background: its step ends with its task_notification. */
+  markBackground(toolUseId: string) {
+    const a = this.agents.get(toolUseId);
+    if (a) a.bg = true;
+    const r = this.returned.get(toolUseId);
+    if (!a && r) this.agents.set(toolUseId, { ...r, bg: true });
+    this.returned.delete(toolUseId);
   }
 
   private agentName(id: string) {
@@ -244,7 +263,10 @@ export class SdkMapper {
           continue;
         }
         this.steps.set(id, { name, input, before: prev?.before, path: prev?.path });
-        if (call.kind === "agent") this.agents.set(id, { name: call.target, bg: input.run_in_background === true });
+        if (call.kind === "agent") {
+          this.agents.set(id, { name: call.target, bg: input.run_in_background === true });
+          if (input.run_in_background !== true) this.fg.add(id);
+        }
         const prompt = call.kind === "agent" && typeof input.prompt === "string" ? input.prompt.trim() : "";
         out.push({ t: "status", kind: call.status, target: call.target });
         out.push({ t: "step", id, kind: call.kind, target: call.target, ...(prompt ? { prompt: prompt.length > SUB_PROMPT ? prompt.slice(0, SUB_PROMPT) + "…" : prompt } : {}) });
@@ -262,6 +284,7 @@ export class SdkMapper {
       for (const b of content as Block[]) {
         if (b.type !== "tool_result") continue;
         const id = String(b.tool_use_id);
+        this.fg.delete(id);
         const s = this.steps.get(id);
         if (!s || !s.name) continue;
         this.steps.delete(id);
@@ -280,6 +303,9 @@ export class SdkMapper {
             out.push({ t: "status", kind: "agent", target: name });
             continue;
           }
+          const a = this.agents.get(id);
+          if (a && ok) this.returned.set(id, a);
+          if (this.returned.size > 50) this.returned.delete(this.returned.keys().next().value!);
           this.agents.delete(id);
           out.push({ t: "step_end", id, ok, meta, detail });
           out.push({ t: "status", kind: "agentread", target: name });

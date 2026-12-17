@@ -24,7 +24,7 @@ import { commandEnv } from "./session.ts";
 import type { McpServerSpec } from "./protocol.ts";
 
 /** Built-in tools NovaCode allows. No web tools: the agent browses only through NovaCode's browser tools. */
-export const SDK_TOOLSET = ["Read", "Edit", "Write", "Glob", "Grep", "Bash", ...(process.platform === "win32" ? ["PowerShell"] : []), "AskUserQuestion", "Agent", "TodoWrite"];
+export const SDK_TOOLSET = ["Read", "Edit", "Write", "Glob", "Grep", "Bash", ...(process.platform === "win32" ? ["PowerShell"] : []), "AskUserQuestion", "Agent", "TaskStop", "TodoWrite"];
 
 const FILE_FIELDS: Record<string, string> = { Read: "file_path", Edit: "file_path", Write: "file_path", NotebookEdit: "notebook_path", Glob: "path", Grep: "path" };
 
@@ -40,7 +40,8 @@ export function classOf(tool: string): ToolClass {
   if (tool === `mcp__nova__${COMMENT_TOOL.name}`) return "comment";
   if (tool === "mcp__nova__memory_save") return "other";
   if (tool.startsWith("mcp__")) return "mcp";
-  if (tool === "Agent") return "subagent";
+  // TaskStop ends a subagent, as Agent starts one: same role gate, no prompt (stopping is not a new action).
+  if (tool === "Agent" || tool === "TaskStop") return "subagent";
   if (tool === "Read" || tool === "Glob" || tool === "Grep" || tool === "TodoWrite") return "read";
   return "other";
 }
@@ -304,7 +305,39 @@ export class SdkEngine implements Engine {
   /** Steer messages waiting for the next tool step of the running turn. */
   private steers: { id: string; text: string }[] = [];
   steer(id: string, text: string) {
-    if (this.turnOn && text.trim()) this.steers.push({ id, text: text.trim() });
+    if (!this.turnOn || !text.trim()) return;
+    this.steers.push({ id, text: text.trim() });
+    for (const t of this.mapper.foreground()) this.background(t);
+    if (this.held) this.flushSteers();
+  }
+  /** Foreground subagent calls already asked to background, by tool_use id (each is asked once). */
+  private requested = new Set<string>();
+  /** Backgrounded by a steer before their task id was known: Stop stops them when it is. */
+  private lateStop = new Set<string>();
+  /** A message went to the engine while the turn was held: the turn ends only after the result it produces. */
+  private awaitingResult = false;
+  /** Moves a foreground subagent to the background, so the main agent's next step comes without waiting for it. */
+  private background(toolUseId: string) {
+    const q = this.q;
+    if (!q || this.requested.has(toolUseId)) return;
+    this.requested.add(toolUseId);
+    let asked: Promise<boolean>;
+    try {
+      asked = q.backgroundTasks(toolUseId);
+    } catch {
+      return;
+    }
+    void asked.then((ok) => {
+      if (ok) this.mapper.markBackground(toolUseId);
+    }, () => {});
+  }
+  /** While the turn is held there is no tool step to hand steers to: they go to the engine as one user message now. */
+  private flushSteers() {
+    if (!this.inbox) return;
+    const note = this.takeSteers();
+    if (!note) return;
+    this.inbox.push(note);
+    this.awaitingResult = true;
   }
   unsteer(id: string): boolean {
     const n = this.steers.length;
@@ -485,7 +518,7 @@ export class SdkEngine implements Engine {
         type: "preset",
         preset: "claude_code",
         append:
-          "You are running inside NovaCode, a desktop coding workspace, and you call yourself NovaCode. Before each group of tool calls, write one short sentence saying what you are about to do." +
+          "You are running inside NovaCode, a desktop coding workspace, and you call yourself NovaCode. Before each group of tool calls, write one short sentence saying what you are about to do. If a message from the user changes the task of a subagent running in the background, stop it with TaskStop and start it again with a corrected brief." +
           (memIndex ? "\n\n" + memIndex : "") +
           (plan.browser ? "\n\n" + BROWSER_PROMPT : "") +
           (plan.prompt ? "\n\n" + plan.prompt : ""),
@@ -539,9 +572,11 @@ export class SdkEngine implements Engine {
           this.emit(e);
         }
         if (this.mapper.sessionId) this.session = this.mapper.sessionId;
+        for (const a of this.mapper.background()) if (a.task && this.lateStop.delete(a.id)) void q.stopTask(a.task).catch(() => {});
         const bg = this.mapper.background();
         if (bg.length) this.hadBackground = true;
         if (m.type === "result") {
+          this.awaitingResult = false;
           // Background subagents still at work: the engine goes on with their results, so the turn does too.
           // After background work the engine may still owe an answer to a subagent that just finished;
           // when it reports its state, only idle ends the turn.
@@ -549,8 +584,9 @@ export class SdkEngine implements Engine {
           if ((bg.length || owes) && this.turn && !this.turn.ctl.signal.aborted) {
             this.held = true;
             if (bg.length) this.emit({ t: "status", kind: "agent", target: bg.map((a) => a.name).join(", ") });
+            this.flushSteers();
           } else this.endTurn();
-        } else if (this.held && isIdle(m)) this.endTurn();
+        } else if (this.held && isIdle(m) && !this.awaitingResult) this.endTurn();
       }
     } catch (e) {
       if (!this.turn?.ctl.signal.aborted) this.emit({ t: "error", kind: errorKind(e), message: (e as Error).message ?? String(e) });
@@ -573,6 +609,7 @@ export class SdkEngine implements Engine {
   private endTurn() {
     this.held = false;
     this.hadBackground = false;
+    this.awaitingResult = false;
     this.turn?.done();
   }
 
@@ -786,7 +823,11 @@ export class SdkEngine implements Engine {
     this.turn?.ctl.abort();
     void this.q?.interrupt().catch(() => {});
     // Stop ends the background subagents too; each one's task_notification closes its step.
-    for (const a of this.mapper.background()) if (a.task) void this.q?.stopTask(a.task).catch(() => {});
+    // One a steer just backgrounded may not have its task id yet: the pump stops it when the id arrives.
+    for (const a of this.mapper.background()) {
+      if (a.task) void this.q?.stopTask(a.task).catch(() => {});
+      else if (this.requested.has(a.id)) this.lateStop.add(a.id);
+    }
     if (this.held) this.endTurn();
   }
   approve(id: string, d: Decision) {

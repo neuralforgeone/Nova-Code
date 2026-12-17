@@ -58,6 +58,7 @@ export const TR_CHAT: Record<string, string> = {
   "Queue for after this turn": "Bu turdan sonraya sırala",
   "The agent reads this after its current step: {text}": "Agent bunu şu adımından sonra okur: {text}",
   "sending: {text}": "gönderiliyor: {text}",
+  "waits for subagent: {text}": "alt agent bekleniyor: {text}",
   "take back this message": "bu mesajı geri al",
   "sent while working": "çalışırken gönderildi",
   "send (enter)": "gönder (enter)",

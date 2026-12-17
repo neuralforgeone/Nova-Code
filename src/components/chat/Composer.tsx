@@ -102,6 +102,7 @@ export function Composer(props: { app: AppState; chat: Chat }): JSX.Element {
   const runLabel = () => runModels().map((r) => app.modelName(r)).join(", ");
   const cur = () => chat.current();
   const running = () => chat.thread().running;
+  const waitingSubagent = () => chat.thread().status?.kind === "agent";
   const pct = () => contextPct(chat.thread().usage);
   /** The current model reports no window: the ring works against the fallback size. */
   const assumed = () => {
@@ -436,7 +437,7 @@ export function Composer(props: { app: AppState; chat: Chat }): JSX.Element {
         <For each={chat.steers()}>
           {(s) => (
             <span class="chip qchip steer" data-tip={t("The agent reads this after its current step: {text}", { text: s.text })}>
-              <span class="qt">{t("sending: {text}", { text: chipText(s.text) })}</span>
+              <span class="qt">{t(waitingSubagent() ? "waits for subagent: {text}" : "sending: {text}", { text: chipText(s.text) })}</span>
               <button type="button" class="k" aria-label={t("take back this message")} onClick={() => chat.cancelSteer(s.id)}>
                 ×
               </button>
