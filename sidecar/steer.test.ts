@@ -52,6 +52,11 @@ describe("steering a running turn", () => {
     expect(events.find((x) => x.t === "done")).toMatchObject({ reason: "end" });
   });
 
+  it("is refused between turns, when there is nothing to steer", () => {
+    const e = engine(model([say("hi")]), []);
+    expect(e.steer("s1", "too early")).toBe(false);
+  });
+
   it("can be taken back until it reaches the agent", async () => {
     const events: AgentEvent[] = [];
     let e!: NativeEngine;

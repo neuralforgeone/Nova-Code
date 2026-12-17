@@ -236,6 +236,13 @@ export function createChat(d: ChatDeps) {
     if (e.t !== "status" && e.t !== "text" && e.t !== "usage") flushHeld(e.t === "done");
     setThread(reduce(thread(), e, now()));
     if (e.t === "steered") setSteers(steers().filter((s) => s.id !== e.id));
+    if (e.t === "unsteered") {
+      const s = steers().find((x) => x.id === e.id);
+      if (s) {
+        setSteers(steers().filter((x) => x.id !== e.id));
+        setQueue([{ id: s.id, text: s.text }, ...queue()]);
+      }
+    }
     if (e.t === "step_end" && (e.detail?.kind === "diff" || e.detail?.kind === "run")) void refreshFiles();
     // Partial replies are saved while they stream; everything else soon after.
     if (e.t === "text") scheduleSave(1200);

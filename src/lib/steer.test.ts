@@ -71,6 +71,16 @@ describe("steering from the chat", () => {
     expect(h.turns().filter((t) => t === "also add a test")).toHaveLength(1);
   });
 
+  it("a steer the engine refused moves to the front of the queue", async () => {
+    const h = await running();
+    await h.chat.send("after this", { later: true });
+    await h.chat.send("too late");
+    const id = h.chat.steers()[0].id;
+    h.event({ t: "unsteered", id });
+    expect(h.chat.steers()).toEqual([]);
+    expect(h.chat.queue().map((q) => q.text)).toEqual(["too late", "after this"]);
+  });
+
   it("taking it back tells the engine and nothing is sent later", async () => {
     const h = await running();
     await h.chat.send("never mind");

@@ -310,10 +310,11 @@ export class SdkEngine implements Engine {
   /** Steer messages waiting for the next tool step of the running turn. */
   private steers: { id: string; text: string }[] = [];
   steer(id: string, text: string) {
-    if (!this.turnOn || !text.trim()) return;
+    if (!this.turnOn || !text.trim()) return false;
     this.steers.push({ id, text: text.trim() });
     for (const t of this.mapper.foreground()) this.background(t);
     if (this.held) this.flushSteers();
+    return true;
   }
   /** Foreground subagent calls already asked to background, by tool_use id (each is asked once). */
   private requested = new Set<string>();

@@ -114,7 +114,8 @@ export class Session {
         return;
       }
       case "steer":
-        return this.engine?.steer?.(cmd.id, cmd.text);
+        if (!this.engine?.steer?.(cmd.id, cmd.text)) this.emit({ t: "unsteered", id: cmd.id });
+        return;
       case "unsteer":
         return void this.engine?.unsteer?.(cmd.id);
       case "interrupt":

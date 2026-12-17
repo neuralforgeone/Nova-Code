@@ -394,7 +394,9 @@ export class NativeEngine implements Engine {
   private steers: { id: string; text: string }[] = [];
   steer(id: string, text: string) {
     // Between turns there is nothing to steer: the UI sends a leftover as the next turn.
-    if (this.turnOn && text.trim()) this.steers.push({ id, text: text.trim() });
+    if (!this.turnOn || !text.trim()) return false;
+    this.steers.push({ id, text: text.trim() });
+    return true;
   }
   unsteer(id: string): boolean {
     const n = this.steers.length;

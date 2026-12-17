@@ -19,8 +19,9 @@ export interface Engine {
   /**
    * A message for the running turn, delivered at the next safe point (after a tool step).
    * Messages still waiting when the turn ends are dropped here: the UI sends them as the next turn.
+   * False when no turn is running, so the message was not taken.
    */
-  steer?(id: string, text: string): void;
+  steer?(id: string, text: string): boolean;
   /** Takes back a waiting steer message; false when it already reached the agent. */
   unsteer?(id: string): boolean;
   /** The UI's answer to a browser call (engines with browser tools). */

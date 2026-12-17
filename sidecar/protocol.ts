@@ -91,6 +91,8 @@ export type AgentEvent =
   | { t: "woke" }
   /** A steer message reached the running agent, at this point of the turn. */
   | { t: "steered"; id: string; text: string }
+  /** A steer message no running turn could take: the UI sends it as a queued follow-up. */
+  | { t: "unsteered"; id: string }
   | { t: "thinking"; id: string; ms: number; summary: string }
   /** `prompt`: an agent step's task, as the main agent wrote it for the subagent. */
   | { t: "step"; id: string; kind: StepKind; target: string; parent?: string; prompt?: string }
