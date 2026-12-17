@@ -8,6 +8,11 @@ describe("never-allowed commands", () => {
     expect(old.denyVersion).toBe(2);
   });
 
+  it("keeps an emptied list empty, even from an older version", () => {
+    expect(sanitizeAgent({ commands: { allow: [], deny: [] } }).commands.deny).toEqual([]);
+    expect(sanitizeAgent({ commands: { allow: [], deny: [], denyVersion: 1 } }).commands.deny).toEqual([]);
+  });
+
   it("keeps a default the user removed from a current list", () => {
     const deny = DEFAULT_COMMANDS.deny.filter((d) => d !== "irm | iex");
     const saved = sanitizeAgent({ commands: { allow: [], deny, denyVersion: 2 } });

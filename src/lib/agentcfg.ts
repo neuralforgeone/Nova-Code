@@ -271,7 +271,7 @@ function sanitizeCommands(v: unknown): { allow: string[]; deny: string[]; denyVe
   const r = (v && typeof v === "object" ? v : {}) as Record<string, unknown>;
   let deny = Array.isArray(r.deny) ? cleanList(r.deny) : [...DEFAULT_COMMANDS.deny];
   if (deny.length === OLD_DENY.length && OLD_DENY.every((d) => deny.includes(d))) deny = [...DEFAULT_COMMANDS.deny];
-  if (typeof r.denyVersion !== "number" || r.denyVersion < DENY_VERSION) deny = [...deny, ...DEFAULT_COMMANDS.deny.filter((d) => !deny.includes(d))];
+  if (deny.length > 0 && (typeof r.denyVersion !== "number" || r.denyVersion < DENY_VERSION)) deny = [...deny, ...DEFAULT_COMMANDS.deny.filter((d) => !deny.includes(d))];
   return { allow: Array.isArray(r.allow) ? cleanList(r.allow) : [...DEFAULT_COMMANDS.allow], deny, denyVersion: DENY_VERSION };
 }
 
