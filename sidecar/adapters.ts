@@ -193,8 +193,8 @@ export class OpenAIModel implements ChatModel {
         }
         if (tc.index !== undefined) byIndex.set(tc.index, c);
         if (tc.id) c.id = tc.id;
-        // Some servers repeat the whole name in every chunk of a call.
-        if (name && name !== c.name) c.name += name;
+        // Some servers repeat the whole name in every chunk of a call, or send it so far.
+        if (name && name !== c.name) c.name = name.startsWith(c.name) ? name : c.name + name;
         if (tc.function?.arguments) c.args += tc.function.arguments;
       }
       if (j.choices?.[0]?.finish_reason) finish = j.choices[0].finish_reason;
