@@ -424,6 +424,9 @@ export class SdkEngine implements Engine {
       const p = String(ti.file_path ?? ti.notebook_path ?? "");
       if (p) this.mapper.noteBefore(input.tool_use_id, p);
     }
+    if (cls === "subagent" && this.o.subagentModel && !ti.model) {
+      return { hookSpecificOutput: { hookEventName: "PreToolUse" as const, permissionDecision: "allow" as const, permissionDecisionReason: "subagent model", updatedInput: { ...ti, model: this.o.subagentModel } } };
+    }
     if (cls !== "edit" && cls !== "command" && cls !== "mcp") return {}; // reads and questions follow the normal flow
     const r = await this.approveCall(input.tool_name, ti, this.turn?.ctl.signal ?? opts.signal);
     if (!r.ok) return deny(r.reason ?? "denied");
@@ -924,9 +927,10 @@ export class SdkEngine implements Engine {
     return Math.max(this.o.window, ANTHROPIC_WINDOW(this.o.model));
   }
 
-  set(o: { model?: string; window?: number; effort?: Effort; approvals?: Approvals; compactAt?: number; spendCap?: number }) {
+  set(o: { model?: string; window?: number; effort?: Effort; approvals?: Approvals; compactAt?: number; spendCap?: number; subagentModel?: "haiku" | "sonnet" | "opus" | null }) {
     const window = this.compactWindow();
     if (o.approvals) this.policy.mode = o.approvals;
+    if (o.subagentModel !== undefined) this.o.subagentModel = o.subagentModel;
     if (o.spendCap !== undefined && o.spendCap !== this.o.spendCap) {
       this.o.spendCap = o.spendCap;
       this.capStep = o.spendCap;
