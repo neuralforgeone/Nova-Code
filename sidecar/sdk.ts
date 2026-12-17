@@ -184,6 +184,7 @@ export class SdkEngine implements Engine {
     this.sessionId = sessionId;
     this.spent = o.spentUsd ?? 0;
     this.capStep = o.spendCap ?? 0;
+    if (this.capStep > 0 && this.spent >= this.capStep) this.o.spendCap = (Math.floor(this.spent / this.capStep) + 1) * this.capStep;
     // SDK error text names the engine it bundles; NovaCode never shows that name.
     const secrets = secretsOf(o.provider);
     this.emit = (e) => emit(e.t === "error" || e.t === "log" ? { ...e, message: redact(unbrand(e.message), secrets) } : e);

@@ -53,12 +53,14 @@ const asked = async (events: AgentEvent[]): Promise<Question> => {
 const doneReason = (events: AgentEvent[]) => events.flatMap((e) => (e.t === "done" ? [e.reason] : [])).at(-1);
 const bash = { hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: { command: "ls" }, tool_use_id: "t1" };
 const signal = () => ({ signal: new AbortController().signal }) as never;
+const spend = (eng: unknown, usd: number) => (eng as { noteCost(total: number): void }).noteCost(usd);
 
 describe("spend cap before a turn", () => {
   it("asks once the session has spent its cap, with the amounts and the two answers", async () => {
     state.prompts = [];
     state.reply = () => [say("hi"), result()];
-    const { eng, events } = engine({ spendCap: 1, spentUsd: 1.5 });
+    const { eng, events } = engine({ spendCap: 1 });
+    spend(eng, 1.5);
     const sent = eng.send("hello", []);
     const q = await asked(events);
     expect(q.question).toBe("This session has spent $1.50 of its $1.00 cap. Keep going?");
@@ -73,7 +75,8 @@ describe("spend cap before a turn", () => {
   it("Keep going runs the turn and raises the cap by one more cap amount", async () => {
     state.prompts = [];
     state.reply = () => [say("hi"), result()];
-    const { eng, events } = engine({ spendCap: 1, spentUsd: 1.5 });
+    const { eng, events } = engine({ spendCap: 1 });
+    spend(eng, 1.5);
     const first = eng.send("hello", []);
     eng.answer((await asked(events)).id, "Keep going");
     await first;
@@ -129,17 +132,37 @@ describe("spend cap before a turn", () => {
 
 describe("spend cap before a tool step", () => {
   it("Stop refuses the step and ends the turn", async () => {
-    const { eng, events } = engine({ spendCap: 1, spentUsd: 1.5 });
+    const { eng, events } = engine({ spendCap: 1 });
+    spend(eng, 1.5);
     const step = eng.preToolUse(bash as never, "t1", signal());
     eng.answer((await asked(events)).id, "Stop");
     expect(await step).toMatchObject({ hookSpecificOutput: { permissionDecision: "deny", permissionDecisionReason: "Stopped by the user." } });
   });
 
   it("Keep going lets the step run", async () => {
-    const { eng, events } = engine({ spendCap: 1, spentUsd: 1.5 });
+    const { eng, events } = engine({ spendCap: 1 });
+    spend(eng, 1.5);
     const step = eng.preToolUse(bash as never, "t1", signal());
     eng.answer((await asked(events)).id, "Keep going");
     expect(await step).toMatchObject({ hookSpecificOutput: { permissionDecision: "allow" } });
+  });
+
+  it("after a restart the cap is the next multiple of the cap above what was spent", async () => {
+    const { eng, events } = engine({ spendCap: 1, spentUsd: 2.5 });
+    await eng.preToolUse(bash as never, "t1", signal());
+    expect(events.some((e) => e.t === "question")).toBe(false);
+    spend(eng, 0.5);
+    const step = eng.preToolUse(bash as never, "t1", signal());
+    const q = await asked(events);
+    expect(q.question).toBe("This session has spent $3.00 of its $3.00 cap. Keep going?");
+    eng.answer(q.id, "Stop");
+    expect(await step).toMatchObject({ hookSpecificOutput: { permissionDecision: "deny" } });
+  });
+
+  it("after a restart at exactly the cap, the next multiple above it applies", async () => {
+    const { eng, events } = engine({ spendCap: 1, spentUsd: 2 });
+    await eng.preToolUse(bash as never, "t1", signal());
+    expect(events.some((e) => e.t === "question")).toBe(false);
   });
 
   it("asks nothing under the cap", async () => {
