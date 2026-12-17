@@ -257,6 +257,11 @@ export function effectiveRole(p: PowerSettings, id: string | undefined, project:
   return locked({ ...base, ...ov, prompt: ov.prompt !== undefined ? [base.prompt, ov.prompt].filter((x) => x.trim()).join("\n\n") : base.prompt, tools: ov.tools ?? base.tools });
 }
 
+/** The per-project overrides without a deleted role's, so a new role with the same id starts clean. */
+export function roleProjectsWithout(roleProjects: PowerSettings["roleProjects"], id: string): PowerSettings["roleProjects"] {
+  return Object.fromEntries(Object.entries(roleProjects).map(([p, m]) => [p, Object.fromEntries(Object.entries(m).filter(([k]) => k !== id))]));
+}
+
 /** Plan never edits and Review is read-only, whatever was saved or overridden. */
 export function locked(r: RoleCfg): RoleCfg {
   if (r.id === "plan") return { ...r, tools: { ...r.tools, edit: false, shell: false } };

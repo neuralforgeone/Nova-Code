@@ -5,7 +5,7 @@
 import { For, Show, createSignal, type JSX } from "solid-js";
 import { APPROVALS, EFFORTS, type Approvals, type Effort, type RoleTools } from "../../sidecar/protocol.ts";
 import { offered, type ModelRef } from "../lib/agentcfg";
-import { LOCKED, effectiveRole, newCfgId, type RoleCfg, type RoleOverride } from "../lib/powercfg";
+import { LOCKED, effectiveRole, newCfgId, roleProjectsWithout, type RoleCfg, type RoleOverride } from "../lib/powercfg";
 import { folderName } from "../lib/paths";
 import { toast } from "../lib/toast";
 import { t } from "../lib/i18n";
@@ -255,7 +255,7 @@ export function AgentsSettings(props: { app: AppState }): JSX.Element {
                       class="btn danger"
                       onClick={() => {
                         const cur = p();
-                        app.power.setPower({ roles: cur.roles.filter((x) => x.id !== r.id), defaultRole: cur.defaultRole === r.id ? "build" : cur.defaultRole });
+                        app.power.setPower({ roles: cur.roles.filter((x) => x.id !== r.id), roleProjects: roleProjectsWithout(cur.roleProjects, r.id), defaultRole: cur.defaultRole === r.id ? "build" : cur.defaultRole });
                         toast(t("Role deleted"));
                       }}
                     >
