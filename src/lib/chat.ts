@@ -598,6 +598,7 @@ export function createChat(d: ChatDeps) {
     started = "";
     setThread(emptyThread());
     setQueueRaw([]);
+    setSteers([]);
     setPaused(false);
     setExpanded({});
     await save();

@@ -1,7 +1,7 @@
 // A session's chat file: what is read, what is written, and in which order.
 import { createRoot } from "solid-js";
 import { describe, expect, it } from "vitest";
-import type { AgentCommand, Envelope } from "../../sidecar/protocol.ts";
+import type { AgentCommand, AgentEvent, Envelope } from "../../sidecar/protocol.ts";
 import { DEFAULT_AGENT, type AgentSettings, type ProviderConfig } from "./agentcfg";
 import type { AgentApi } from "./agentapi";
 import { createChat } from "./chat";
@@ -9,8 +9,9 @@ import { createChat } from "./chat";
 function harness(chatLoad: (key: string) => Promise<string | null>, chatSave: (key: string, data: string) => Promise<void> = async () => {}) {
   const sent: Envelope<AgentCommand>[] = [];
   const toasts: string[] = [];
+  let cb: (e: Envelope<AgentEvent>) => void = () => {};
   const api: AgentApi = {
-    attach: async () => {},
+    attach: async (f) => void (cb = f),
     send: async (c) => void sent.push(c),
     secretSet: async () => {},
     secretDelete: async () => {},
@@ -24,7 +25,8 @@ function harness(chatLoad: (key: string) => Promise<string | null>, chatSave: (k
   const chat = createRoot(() =>
     createChat({ api, sid: "s1", agent: () => agent, setAgent: (a) => (agent = a), root: () => "C:/work/p", fileText: async () => null, toast: (s) => void toasts.push(s), ui: { openModelPicker: () => {}, openApprovals: () => {}, openHelp: () => {}, openProviders: () => {} }, now: () => 0 }),
   );
-  return { chat, sent, toasts };
+  const event = (e: AgentEvent) => cb({ sid: "s1", ...e } as Envelope<AgentEvent>);
+  return { chat, sent, toasts, event };
 }
 
 describe("reading the chat file", () => {
@@ -63,5 +65,18 @@ describe("reading the chat file", () => {
     expect(await h.chat.send("hello")).toBe(false);
     expect(h.sent.filter((c) => c.c === "send")).toEqual([]);
     expect(h.toasts).toHaveLength(1);
+  });
+});
+
+describe("clearing a chat during a run", () => {
+  it("drops the steers the agent never read, so they are not queued after the interrupted run", async () => {
+    const h = harness(async () => null);
+    await h.chat.send("add rate limiting");
+    await h.chat.send("use 3 attempts");
+    expect(h.chat.steers()).toHaveLength(1);
+    await h.chat.clear();
+    expect(h.chat.steers()).toEqual([]);
+    h.event({ t: "done", reason: "interrupted" });
+    expect(h.chat.queue()).toEqual([]);
   });
 });
