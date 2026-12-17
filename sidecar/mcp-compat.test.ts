@@ -2,12 +2,12 @@
 // awkward arguments, ${VAR} references, and HTTP servers that want sign-in or
 // speak only the older SSE transport.
 
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { expandVars, httpProblem, probe, spawnLine } from "./mcp.ts";
+import { McpClient, expandVars, httpProblem, probe, spawnLine } from "./mcp.ts";
 import type { McpServerSpec } from "./protocol.ts";
 
 let dirs: string[] = [];
@@ -61,6 +61,60 @@ describe("variables in a server's config", () => {
     const r = await probe(spec({ command: "node", args: ["${SRV_DIR}/fake.cjs", "--root=${SRV_DIR}"], env: { FAKE_TOKEN: "${MY_TOKEN:-none}" } }), { ...process.env, SRV_DIR: d, MY_TOKEN: "abc" }, d);
     expect(r.ok, r.error).toBe(true);
     expect(seen(r)).toEqual({ argv: [`--root=${d}`], token: "abc" });
+  });
+});
+
+/** A stdio server that exits on tools/call until the file CRASH_MARKER exists. */
+const CRASH = `
+const fs = require("node:fs");
+let buf = "";
+process.stdin.setEncoding("utf8");
+process.stdin.on("data", (d) => {
+  buf += d;
+  let i;
+  while ((i = buf.indexOf("\\n")) >= 0) {
+    const line = buf.slice(0, i);
+    buf = buf.slice(i + 1);
+    if (!line.trim()) continue;
+    const m = JSON.parse(line);
+    if (m.id === undefined) continue;
+    if (m.method === "tools/call") {
+      if (!fs.existsSync(process.env.CRASH_MARKER)) process.exit(3);
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: m.id, result: { content: [{ type: "text", text: "back" }] } }) + "\\n");
+      continue;
+    }
+    const result = m.method === "initialize"
+      ? { protocolVersion: "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "crash", version: "1" } }
+      : { tools: [{ name: "echo", description: "", inputSchema: { type: "object" } }] };
+    process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: m.id, result }) + "\\n");
+  }
+});
+`;
+
+describe("a stdio server that crashes", () => {
+  it("fails the next call at once while it is down", async () => {
+    const d = tmp("nova-mcpdown-");
+    writeFileSync(path.join(d, "crash.cjs"), CRASH);
+    const c = new McpClient(spec({ command: "node", args: [path.join(d, "crash.cjs")], env: { CRASH_MARKER: path.join(d, "up") } }));
+    await c.connect(process.env, d);
+    await expect(c.callTool("echo", {})).rejects.toThrow(/exited with code 3/);
+    const t0 = Date.now();
+    await expect(c.callTool("echo", {}, undefined, 3_000)).rejects.toThrow(/exited/);
+    expect(Date.now() - t0).toBeLessThan(5_000);
+    c.close();
+  });
+
+  it("is started again by the next call once it works", async () => {
+    const d = tmp("nova-mcpback-");
+    writeFileSync(path.join(d, "crash.cjs"), CRASH);
+    const up = path.join(d, "up");
+    const c = new McpClient(spec({ command: "node", args: [path.join(d, "crash.cjs")], env: { CRASH_MARKER: up } }));
+    await c.connect(process.env, d);
+    await expect(c.callTool("echo", {})).rejects.toThrow(/exited/);
+    writeFileSync(up, "");
+    expect(existsSync(up)).toBe(true);
+    await expect(c.callTool("echo", {}, undefined, 3_000)).resolves.toMatchObject({ text: "back" });
+    c.close();
   });
 });
 

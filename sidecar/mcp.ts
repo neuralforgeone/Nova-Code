@@ -42,6 +42,9 @@ export class McpClient {
   private session: string | null = null;
   private stderr = "";
   private closed = false;
+  private dead: Error | null = null;
+  private env: NodeJS.ProcessEnv = {};
+  private cwd = "";
 
   constructor(spec: McpServerSpec) {
     this.spec = spec;
@@ -58,6 +61,8 @@ export class McpClient {
 
   /** Starts (stdio) and initializes the server. */
   async connect(env: NodeJS.ProcessEnv, cwd: string, timeoutMs = 15_000): Promise<void> {
+    this.env = env;
+    this.cwd = cwd;
     // ${VAR}, ${env:VAR} and ${VAR:-default} in the command, args, URL and values,
     // as configs copied from other tools write them.
     const look = { ...env, ...this.vars() };
@@ -75,15 +80,15 @@ export class McpClient {
       const run = spawnLine(this.spec.command.trim(), this.spec.args ?? [], vars);
       const child = spawn(run.file, run.args, { cwd, env: vars, windowsHide: true, windowsVerbatimArguments: run.verbatim });
       this.child = child;
+      this.dead = null;
+      this.buf = "";
       // As strings, so a character split across two chunks is joined first.
       child.stdout?.setEncoding("utf8");
       child.stderr?.setEncoding("utf8");
       child.stdout?.on("data", (d: string) => this.onData(d));
       child.stderr?.on("data", (d: string) => (this.stderr = (this.stderr + d).slice(-4000)));
-      child.on("error", (e) => this.rejectAll(this.fail(`Could not start the server: ${e.message}`)));
-      child.on("close", (code) => {
-        if (!this.closed) this.rejectAll(this.fail(`The server exited${code === null ? "" : ` with code ${code}`}.`));
-      });
+      child.on("error", (e) => this.died(child, this.fail(`Could not start the server: ${e.message}`)));
+      child.on("close", (code) => this.died(child, this.fail(`The server exited${code === null ? "" : ` with code ${code}`}.`)));
       child.stdin?.on("error", () => {});
     } else if (!this.spec.url || !/^https?:\/\//i.test(this.spec.url)) throw new Error("This server has no http(s) URL.");
     await this.request("initialize", { protocolVersion: PROTOCOL, capabilities: {}, clientInfo: CLIENT }, timeoutMs);
@@ -104,6 +109,15 @@ export class McpClient {
 
   /** Calls a tool; resolves with its text and whether the server marked it an error. */
   async callTool(name: string, args: Record<string, unknown>, signal?: AbortSignal, timeoutMs = 300_000): Promise<{ text: string; isError: boolean }> {
+    if (this.dead && !this.closed) {
+      try {
+        await this.connect(this.env, this.cwd);
+      } catch (e) {
+        this.stop();
+        this.dead = e as Error;
+        throw e;
+      }
+    }
     const p = this.request("tools/call", { name, arguments: args }, timeoutMs) as Promise<{ content?: { type: string; text?: string }[]; isError?: boolean; structuredContent?: unknown }>;
     const r = await (signal ? Promise.race([p, new Promise<never>((_, rej) => signal.addEventListener("abort", () => rej(new Error("Stopped by the user.")), { once: true }))]) : p);
     const text = (r.content ?? [])
@@ -115,12 +129,7 @@ export class McpClient {
 
   close() {
     this.closed = true;
-    this.rejectAll(new Error("closed"));
-    if (this.child?.pid) {
-      this.child.stdin?.end();
-      killTree(this.child.pid);
-    }
-    this.child = null;
+    this.stop();
     if (this.spec.type === "http" && this.session && this.spec.url) {
       void fetch(this.spec.url, { method: "DELETE", headers: { ...this.headers(), "Mcp-Session-Id": this.session } }).catch(() => {});
     }
@@ -130,6 +139,23 @@ export class McpClient {
     const p = [...this.pending.values()];
     this.pending.clear();
     for (const x of p) x.reject(e);
+  }
+
+  private stop() {
+    this.rejectAll(new Error("closed"));
+    if (this.child?.pid) {
+      this.child.stdin?.end();
+      killTree(this.child.pid);
+    }
+    this.child = null;
+  }
+
+  /** The stdio server of this child went away: its calls fail, and the next call starts it again. */
+  private died(child: ChildProcess, e: Error) {
+    if (this.child !== child) return;
+    this.child = null;
+    this.dead = e;
+    this.rejectAll(e);
   }
 
   private onData(s: string) {
@@ -176,6 +202,7 @@ export class McpClient {
     const msg = { jsonrpc: "2.0", id, method, params };
     if (this.spec.type === "http") return this.post(msg, id, timeoutMs);
     return new Promise((resolve, reject) => {
+      if (!this.child) return reject(this.dead ?? this.fail("The server is not running."));
       const timer = setTimeout(() => {
         this.pending.delete(id);
         reject(this.fail(`The server did not answer ${method} within ${Math.round(timeoutMs / 1000)} s.`));
