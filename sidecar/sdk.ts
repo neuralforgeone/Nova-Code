@@ -87,9 +87,11 @@ export function guardPath(root: string, tool: string, input: Record<string, unkn
   const f = FILE_FIELDS[tool];
   if (!f) return null;
   const p = input[f];
-  if (p === undefined || p === null || p === "") return null;
+  const pattern = tool === "Glob" && typeof input.pattern === "string" ? input.pattern : "";
   try {
-    projectPath(root, String(p));
+    if (p !== undefined && p !== null && p !== "") projectPath(root, String(p));
+    // A glob pattern that is absolute or climbs with ".." can reach files outside the folder.
+    if (pattern && (path.isAbsolute(pattern) || /(^|[\\/])\.\.([\\/]|$)/.test(pattern))) projectPath(root, pattern);
     return null;
   } catch (e) {
     return e instanceof ToolError ? e.message : String(e);
