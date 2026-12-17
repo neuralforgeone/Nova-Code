@@ -844,7 +844,7 @@ export class NativeEngine implements Engine {
       const target = file ? `${str(a.name)} · ${file}` : str(a.name);
       this.emit({ t: "status", kind: "skill", target });
       this.emit({ t: "step", id, kind: "skill", target });
-      const r = await loadSkill(this.o.skills, str(a.name), file || undefined);
+      const r = await loadSkill(this.o.skills, str(a.name), file || undefined, this.o.window);
       this.emit({ t: "step_end", id, ok: r.ok, meta: r.ok ? (reason.length > 60 ? reason.slice(0, 58) + "…" : reason || "loaded") : "not found", detail: { kind: "text", text: r.ok ? `Why: ${reason || "(no reason given)"}\nFrom: ${r.skill!.dir} (${r.skill!.scope})` : r.text } });
       return r.text;
     }

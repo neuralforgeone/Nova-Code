@@ -97,6 +97,28 @@ describe("skills budget", () => {
     expect((await loadSkill(s, "huge", "small.txt", 8_192)).text).not.toContain("(cut");
   });
 
+  it("load_skill in a native turn caps its output by the engine's window", async () => {
+    const root = mkdtempSync(path.join(tmpdir(), "nova-skills-win-"));
+    dirs.push(root);
+    const dir = path.join(root, "huge");
+    mkdirSync(dir);
+    writeFileSync(path.join(dir, "SKILL.md"), `---\nname: huge\n---\n${"x".repeat(30_000)}`);
+    const s: SkillRef[] = [{ name: "huge", description: "", dir, scope: "global" }];
+    const reqs: { messages: { role: string; content: unknown }[] }[] = [];
+    let turn = 0;
+    const model = {
+      async *stream(r: { messages: { role: string; content: unknown }[] }) {
+        reqs.push({ messages: r.messages });
+        const k = turn++;
+        if (k === 0) yield { type: "tool_call", call: { id: "c1", name: "load_skill", args: { name: "huge", reason: "test" } } };
+        else yield { type: "text", delta: "done" };
+      },
+    };
+    const eng = new NativeEngine(model as never, { model: "m", window: 8_192, effort: "high", approvals: "full auto", root, compactAt: 0.85, env: {}, skills: s }, () => {});
+    await eng.send("go", []);
+    expect(String(reqs[1].messages.find((m) => m.role === "tool")?.content)).toContain("(cut");
+  });
+
   it("the native system prompt and the SDK prompt use the window", () => {
     const s = skills(87);
     const root = mkdtempSync(path.join(tmpdir(), "nova-skills-root-"));

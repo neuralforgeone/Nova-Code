@@ -478,7 +478,7 @@ export class SdkEngine implements Engine {
     const skillTools = this.o.skills?.length
       ? [
           tool(SKILL_TOOL.name, SKILL_TOOL.description, { name: z.string(), reason: z.string(), file: z.string().optional() }, async (args) => {
-            const r = await loadSkill(this.o.skills, args.name, args.file);
+            const r = await loadSkill(this.o.skills, args.name, args.file, this.o.window);
             return { content: [{ type: "text", text: r.text }], ...(r.ok ? {} : { isError: true }) };
           }),
         ]
