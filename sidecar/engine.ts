@@ -109,17 +109,25 @@ export function fitCarry(carry: string, tokens: number): string {
 
 export { isNarration } from "./narration.ts";
 
-/** An error's message plus the reason Node keeps in `cause` ("fetch failed" alone says nothing). */
-/** The secrets of a provider config: its key, and any password or query value in its base URL. */
+/** The secrets of a provider config: its key, and any username, password or query value in its base URL. */
 export function secretsOf(p: { key?: string; baseUrl?: string } | undefined): string[] {
   const out = [p?.key ?? ""];
   try {
     const u = new URL(p?.baseUrl ?? "");
-    out.push(decodeURIComponent(u.password), ...u.searchParams.values());
+    out.push(...[u.username, u.password].flatMap((s) => [s, unescapeOr(s)]), ...u.searchParams.values());
   } catch {
     // No base URL, or not a URL: there is nothing more to hide.
   }
-  return out.filter((s) => s.length > 0);
+  return out.filter((s) => s.length >= 6);
+}
+
+/** The value decoded, or as it is when it is not valid percent-encoding. */
+function unescapeOr(s: string): string {
+  try {
+    return decodeURIComponent(s);
+  } catch {
+    return s;
+  }
 }
 
 /** Replaces each secret in text, as literal text, with [redacted]. */
@@ -127,6 +135,7 @@ export function redact(text: string, secrets: string[]): string {
   return secrets.reduce((t, s) => t.split(s).join("[redacted]"), text);
 }
 
+/** An error's message plus the reason Node keeps in `cause` ("fetch failed" alone says nothing). */
 export function errorText(e: unknown): string {
   const msg = String((e as Error)?.message ?? e);
   const c = (e as { cause?: unknown })?.cause;

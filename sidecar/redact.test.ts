@@ -24,6 +24,22 @@ describe("redacting provider secrets", () => {
     expect(redact("bad key sk-a.b+c, pw1234 and tok5678", secrets)).toBe("bad key [redacted], [redacted] and [redacted]");
   });
 
+  it("keeps the other secrets when one value has a bare percent sign", () => {
+    const secrets = secretsOf({ key: "sk-a.b+c", baseUrl: "https://user:pw%zz9X@api.example.com/v1?token=tok5678" });
+    expect(redact("sk-a.b+c pw%zz9X tok5678", secrets)).toBe("[redacted] [redacted] [redacted]");
+  });
+
+  it("redacts the username of a user@host URL", () => {
+    const secrets = secretsOf({ baseUrl: "https://alice9000@proxy.example.com/v1" });
+    expect(redact("login alice9000 failed", secrets)).toBe("login [redacted] failed");
+  });
+
+  it("ignores values shorter than six characters", () => {
+    const secrets = secretsOf({ key: "sk-x", baseUrl: "https://api.example.com/v1?v=1&k=abcdef12" });
+    expect(secrets).toEqual(["abcdef12"]);
+    expect(redact("version 1 of abcdef12", secrets)).toBe("version 1 of [redacted]");
+  });
+
   it("ignores a missing key and a base URL without secrets", () => {
     expect(secretsOf({ baseUrl: "https://api.example.com/v1" })).toEqual([]);
     expect(redact("nothing here", secretsOf(undefined))).toBe("nothing here");
