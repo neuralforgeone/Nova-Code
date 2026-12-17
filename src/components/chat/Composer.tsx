@@ -18,6 +18,7 @@ import { fmtTokens } from "./StatusLine";
 import { t, tn } from "../../lib/i18n";
 import { errText } from "../../lib/errtext";
 import { providerHint } from "../../lib/labels";
+import { ctxBlocks } from "../../lib/ctxbar";
 import { IMAGE_EXTS, fileBase64, imageApi, imageBlock, imageProblem, imageRoom } from "../../lib/images";
 
 // The tables below hold English (the i18n keys); t() runs where they show.
@@ -905,7 +906,7 @@ export function Composer(props: { app: AppState; chat: Chat }): JSX.Element {
                 </Show>
                 <div class="cr2">
                   <span class="lb">{t("in the context now")}</span>
-                  <span class="bb">{"█".repeat(Math.max(1, Math.round((pct() / 100) * 24)))}</span>
+                  <span class="bb">{"█".repeat(ctxBlocks(pct()))}</span>
                   <span class="v">{fmtTokens(u().context)}</span>
                 </div>
                 <div class="cr2">
