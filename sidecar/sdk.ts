@@ -594,8 +594,8 @@ export class SdkEngine implements Engine {
       if (this.q === q) {
         this.q = null;
         this.inbox = null;
+        this.endTurn();
       }
-      this.endTurn();
     }
   }
 
@@ -886,6 +886,7 @@ export class SdkEngine implements Engine {
     this.inbox?.close();
     this.q?.close?.();
     this.q = null;
+    this.endTurn();
   }
 }
 
