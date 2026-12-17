@@ -85,14 +85,19 @@ async function keepInside(root: string, files: string[]): Promise<string[]> {
   return out;
 }
 
-const GIT_DIR = /^\.git(\/|$)/i;
+/** .git in any case, with the trailing dots and spaces Windows ignores, or its 8.3 short name GIT~1. */
+const isGitName = (c: string) => {
+  const n = c.replace(/[. ]+$/, "").toLowerCase();
+  return n === ".git" || /^git~\d+$/.test(n);
+};
+const inGitDir = (p: string) => p.split(/[\\/]/).some(isGitName);
 
 /** Writes never reach the project's .git folder: its hooks and config run or steer git. Reads still work. */
 async function refuseGit(root: string, rel: string, abs: string): Promise<void> {
   let probe = abs;
   while (!existsSync(probe) && probe !== path.dirname(probe)) probe = path.dirname(probe);
   const [realRoot, real] = await Promise.all([realpath(root), realpath(probe)]).catch(() => [root, root]);
-  const inGit = GIT_DIR.test(rel) || GIT_DIR.test(path.relative(realRoot, real).split(path.sep).join("/"));
+  const inGit = inGitDir(rel) || inGitDir(path.relative(realRoot, real));
   if (inGit) throw new ToolError(`${rel} is inside .git, the project's git folder; the file tools do not write there`);
 }
 

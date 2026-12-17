@@ -337,6 +337,11 @@ describe("the project's .git folder", () => {
     expect((await readTool(root, { path: ".git/config" })).content).toContain("bare = false");
   });
 
+  it.each(["sub/.git/config", ".git./config", ".git /config", "GIT~1/config", "git~12/hooks/pre-commit", "sub/Git~1/config", ".Git. /config"])("writes refuse %j", async (p) => {
+    const root = repo();
+    await expect(planWrite(root, { path: p, content: "x" })).rejects.toThrow(/inside \.git/);
+  });
+
   it("a folder link into .git does not lead writes there", async () => {
     const root = repo();
     symlinkSync(path.join(root, ".git", "hooks"), path.join(root, "hooks-link"), process.platform === "win32" ? "junction" : "dir");
