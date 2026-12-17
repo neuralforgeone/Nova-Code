@@ -677,8 +677,8 @@ export function createBrowser(d: BrowserDeps) {
       return;
     }
     setPicking(true);
-    await evalJs(PICK_START_JS);
     try {
+      await evalJs(PICK_START_JS);
       for (let i = 0; i < 600 && picking(); i++) {
         await sleep(200);
         const p = await evalJs<{ cancelled?: boolean; selector: string; html: string; text: string; rect: { x: number; y: number; width: number; height: number }; url: string }>(PICK_POLL_JS).catch(() => null);

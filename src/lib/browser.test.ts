@@ -3,10 +3,11 @@ import { describe, expect, it } from "vitest";
 import type { AgentEvent, Approvals, BrowserOp, Envelope } from "../../sidecar/protocol.ts";
 import { createBrowser, type BrowserAnswer, type BrowserApi, type Extra } from "./browser";
 import { addressOf, DEFAULT_BROWSER, isLocalOrigin, sanitizeBrowser, siteVerdict, type BrowserSettings } from "./browsercfg";
+import { PICK_START_JS } from "./pagejs";
 
 const SNAP = { url: "http://127.0.0.1:4317/login", title: "Sign in", lines: ['textbox "Email" [ref=e1]', 'textbox "Password" [ref=e2] (password)', 'button "Sign in" [ref=e3]'] };
 
-function harness(o: { url?: string; testExternal?: string | null; dev?: boolean; devFails?: string; covered?: () => boolean; approvals?: Approvals } = {}) {
+function harness(o: { url?: string; testExternal?: string | null; dev?: boolean; devFails?: string; failPick?: boolean; fieldLabel?: string; covered?: () => boolean; approvals?: Approvals } = {}) {
   const places: boolean[] = [];
   let settings: BrowserSettings = { ...DEFAULT_BROWSER, sites: {} };
   const cdp: { method: string; params: Record<string, unknown> }[] = [];
@@ -25,6 +26,7 @@ function harness(o: { url?: string; testExternal?: string | null; dev?: boolean;
       cdp.push({ method, params });
       if (method !== "Runtime.evaluate") return {};
       const ex = String(params.expression);
+      if (o.failPick && ex === PICK_START_JS) throw new Error("the page script failed");
       const v = (x: unknown) => ({ result: { value: JSON.stringify(x) } });
       if (ex.includes("data-nova-ref") && ex.includes("lines")) return v({ ...SNAP, url: page });
       if (ex.includes("location.href, title")) return v({ url: page, title: "Sign in", ready: "complete" });
@@ -369,6 +371,13 @@ describe("the agent's browser calls", () => {
     const h = harness();
     await tick();
     expect(h.b.dev().s9).toMatchObject({ running: true, url: null });
+  });
+
+  it("a picker that cannot start is not left pressed", async () => {
+    const h = harness({ failPick: true });
+    await h.call("browser_navigate", { url: "http://127.0.0.1:4317/login" });
+    await h.b.pick().catch(() => {});
+    expect(h.b.picking()).toBe(false);
   });
 
   it("screenshot to chat and the picker add composer chips", async () => {
