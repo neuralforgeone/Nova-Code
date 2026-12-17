@@ -138,6 +138,24 @@ describe("Muse model switch", () => {
   });
 });
 
+describe("Muse exit with cards open", () => {
+  it("Muse exiting while an approval or a question waits ends both cards", async () => {
+    const events: AgentEvent[] = [];
+    const eng = new MuseEngine({ provider: { id: "muse", kind: "muse" }, model: "meta/muse-spark-1.3", window: 100_000, effort: "high", approvals: "ask", root: ".", compactAt: 0.85, resume: { muse: "s1" } } as never, (e) => events.push(e));
+    const inner = eng as unknown as { c: unknown; ctl: AbortController | null; onMessage(m: string, p: Record<string, unknown>, id?: number): void; exited(why: string): void };
+    inner.c = { request: async () => ({}), reply: () => {}, notify: () => {}, kill: () => {} };
+    inner.ctl = new AbortController();
+    inner.onMessage("approval/request", { approvalId: "a1", requirementId: "r1", command: "make deploy", title: "make deploy", choices: [{ choiceId: "allow" }, { choiceId: "deny" }] }, 7);
+    inner.onMessage("userInput/request", { requestId: "q1", prompt: "Which target?" }, 8);
+    expect(events.filter((e) => e.t === "approval")).toHaveLength(1);
+    expect(events.filter((e) => e.t === "question")).toHaveLength(1);
+    inner.exited("The Muse engine stopped unexpectedly (exit code 2).");
+    await wait(10);
+    expect(events.find((e) => e.t === "approval_end")).toMatchObject({ decision: "deny" });
+    expect(events.find((e) => e.t === "question_end")).toMatchObject({ answer: null });
+  });
+});
+
 describe("Muse turns that outlive their start", () => {
   it("a turn/start that is not answered marks Muse to be started again on the next send", async () => {
     const { eng, events } = muse();

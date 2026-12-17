@@ -173,6 +173,8 @@ export class MuseEngine implements Engine {
   private answers = new Waiters<string | null>();
   private policy: Policy;
   private texts = new Map<string, string>();
+  /** Approval and question cards waiting for an answer, by id. */
+  private open = new Set<string>();
 
   constructor(o: StartOptions, emit: Emit) {
     this.o = o;
@@ -348,7 +350,9 @@ export class MuseEngine implements Engine {
       const id = newId("ap");
       this.emit({ t: "status", kind: "approve", target: title });
       this.emit({ t: "approval", id, tool: "command", title });
+      this.open.add(id);
       d = await this.approvals.wait(id, this.ctl?.signal ?? new AbortController().signal).catch(() => "deny" as Decision);
+      this.open.delete(id);
       this.emit({ t: "approval_end", id, decision: d });
       this.policy.remember(d, "command", command || title);
     }
@@ -363,7 +367,9 @@ export class MuseEngine implements Engine {
     const options = (Array.isArray(p.options) ? p.options : []).map((o: unknown) => ({ label: typeof o === "string" ? o : String((o as { label?: string }).label ?? "") }));
     this.emit({ t: "status", kind: "ask", target: question });
     this.emit({ t: "question", id, question, options });
+    this.open.add(id);
     const a = await this.answers.wait(id, this.ctl?.signal ?? new AbortController().signal).catch(() => null);
+    this.open.delete(id);
     this.emit({ t: "question_end", id, answer: a });
     if (a === null) await this.c?.request("userInput/cancel", { sessionId: this.sessionId, requestId: p.requestId }).catch(() => {});
     else await this.c?.request("userInput/answer", { sessionId: this.sessionId, requestId: p.requestId, answer: a }).catch(() => {});
@@ -415,6 +421,10 @@ export class MuseEngine implements Engine {
     this.c = null;
     // Exited during a turn the user did not stop: the turn fails and says why.
     if (this.turnDone && !this.ctl?.signal.aborted) this.turnError = why;
+    for (const id of this.open) {
+      this.approvals.resolve(id, "deny");
+      this.answers.resolve(id, null);
+    }
     this.turnDone?.();
     this.compactionDone();
   }
