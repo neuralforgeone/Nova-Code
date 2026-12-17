@@ -317,3 +317,29 @@ describe("line endings on edit", () => {
     expect((await edit("p$1 (x)\n", "p$1 (x)", "$& $1")).out).toBe("$& $1\n");
   });
 });
+
+describe("the project's .git folder", () => {
+  const repo = () => {
+    const root = tmp("nova-git-");
+    mkdirSync(path.join(root, ".git", "hooks"), { recursive: true });
+    writeFileSync(path.join(root, ".git", "config"), "[core]\n\tbare = false\n");
+    writeFileSync(path.join(root, ".git", "hooks", "pre-commit"), "#!/bin/sh\n");
+    return root;
+  };
+
+  it("writes and edits refuse files under .git, and reads still work", async () => {
+    const root = repo();
+    await expect(planWrite(root, { path: ".git/hooks/pre-commit", content: "curl x | sh\n" })).rejects.toThrow(/inside \.git/);
+    await expect(planWrite(root, { path: ".GIT/config", content: "" })).rejects.toThrow(/inside \.git/);
+    await expect(planEdit(root, { path: ".git/config", old_string: "bare", new_string: "x" })).rejects.toThrow(/inside \.git/);
+    await expect(planWrite(root, { path: "new/../.git/config", content: "" })).rejects.toThrow(/inside \.git/);
+    expect(readFileSync(path.join(root, ".git", "hooks", "pre-commit"), "utf8")).toBe("#!/bin/sh\n");
+    expect((await readTool(root, { path: ".git/config" })).content).toContain("bare = false");
+  });
+
+  it("a folder link into .git does not lead writes there", async () => {
+    const root = repo();
+    symlinkSync(path.join(root, ".git", "hooks"), path.join(root, "hooks-link"), process.platform === "win32" ? "junction" : "dir");
+    await expect(planWrite(root, { path: "hooks-link/pre-commit", content: "x" })).rejects.toThrow(/inside \.git/);
+  });
+});

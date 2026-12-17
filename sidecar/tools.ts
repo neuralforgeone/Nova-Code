@@ -85,6 +85,17 @@ async function keepInside(root: string, files: string[]): Promise<string[]> {
   return out;
 }
 
+const GIT_DIR = /^\.git(\/|$)/i;
+
+/** Writes never reach the project's .git folder: its hooks and config run or steer git. Reads still work. */
+async function refuseGit(root: string, rel: string, abs: string): Promise<void> {
+  let probe = abs;
+  while (!existsSync(probe) && probe !== path.dirname(probe)) probe = path.dirname(probe);
+  const [realRoot, real] = await Promise.all([realpath(root), realpath(probe)]).catch(() => [root, root]);
+  const inGit = GIT_DIR.test(rel) || GIT_DIR.test(path.relative(realRoot, real).split(path.sep).join("/"));
+  if (inGit) throw new ToolError(`${rel} is inside .git, the project's git folder; the file tools do not write there`);
+}
+
 /** At most this many project files are listed; grep and glob say when they hit it. */
 export const LIST_CAP = 20_000;
 
@@ -304,6 +315,7 @@ export async function planEdit(
   fs: Fs = localFs(root),
 ): Promise<{ rel: string; abs: string; before: string; after: string; eol: string; bom: boolean; body: string }> {
   const { rel, abs } = projectPath(root, a.path);
+  await refuseGit(root, rel, abs);
   let raw: string | null;
   try {
     raw = await fs.tryRead(rel, { strict: true });
@@ -352,6 +364,7 @@ export type Replaces = { bytes: number; why: "binary" | "large" | "encoding" | "
 
 export async function planWrite(root: string, a: { path: string; content: string }, fs: Fs = localFs(root)) {
   const { rel, abs } = projectPath(root, a.path);
+  await refuseGit(root, rel, abs);
   let existing: string | null;
   // A file the tools cannot show (binary, over 2 MB, not UTF-8) still exists: say it is replaced, never "create".
   let replaces: Replaces | undefined;
