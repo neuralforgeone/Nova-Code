@@ -88,6 +88,15 @@ describe("a reply that stops the task too early", () => {
     expect(events.some((e) => e.t === "log" && /cut off/.test(e.message))).toBe(true);
   });
 
+  it("warns when a reply is still cut after the continues run out", async () => {
+    const s = scripted([cut]);
+    const { eng, events } = engine(s.model);
+    await eng.send("go", []);
+    expect(s.calls()).toBe(3);
+    expect(events.some((e) => e.t === "log" && e.level === "warn" && /still cut off at the output limit/.test(e.message))).toBe(true);
+    expect(events.at(-1)).toMatchObject({ t: "done", reason: "end" });
+  });
+
   it("says the task may not be finished when the replies stay empty", async () => {
     const s = scripted([empty]);
     const { eng, events } = engine(s.model);

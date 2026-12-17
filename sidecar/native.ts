@@ -527,6 +527,7 @@ export class NativeEngine implements Engine {
           this.history.push({ role: "user", content: stalled === "empty" ? CONTINUE_EMPTY : CONTINUE_CUT });
           continue;
         }
+        if (stalled === "cut") this.emit({ t: "log", level: "warn", message: `the model's reply is still cut off at the output limit after ${MAX_CONTINUES} continues; the reply may be incomplete` });
         if (stalled === "empty") throw new Error(`The model stopped without a reply ${MAX_CONTINUES + 1} times in a row, so the task may not be finished. Send a message to let it continue.`);
         if (!r.calls.length) break;
         for (const call of r.calls) {
