@@ -221,6 +221,48 @@ export class McpClient {
     else this.write(msg);
   }
 
+  /** The result of the message with this id (its error is thrown); undefined for another message or text that is not JSON. */
+  private match(data: string, id: number): { result: unknown } | undefined {
+    let m: { id?: number; result?: unknown; error?: { message?: string } };
+    try {
+      m = JSON.parse(data);
+    } catch {
+      return undefined;
+    }
+    if (m.id !== id) return undefined;
+    if (m.error) throw this.fail(m.error.message ?? "The server returned an error.");
+    return { result: m.result ?? {} };
+  }
+
+  /** Reads an event stream as it arrives and returns at the answer to this id; the stream may stay open after it. */
+  private async readEvents(res: Response, id: number): Promise<unknown> {
+    const reader = res.body?.getReader();
+    if (!reader) throw this.fail("The server's answer had no result.");
+    const dec = new TextDecoder();
+    let buf = "";
+    try {
+      for (let done = false; !done; ) {
+        const chunk = await reader.read();
+        done = chunk.done;
+        buf += chunk.done ? dec.decode() + "\n\n" : dec.decode(chunk.value, { stream: true });
+        for (let m = /\r?\n\r?\n/.exec(buf); m; m = /\r?\n\r?\n/.exec(buf)) {
+          const ev = buf.slice(0, m.index);
+          buf = buf.slice(m.index + m[0].length);
+          const data = ev
+            .split(/\r?\n/)
+            .filter((l) => l.startsWith("data:"))
+            .map((l) => l.slice(5).trim())
+            .join("\n");
+          const hit = data ? this.match(data, id) : undefined;
+          if (hit) return hit.result;
+        }
+      }
+    } finally {
+      void reader.cancel().catch(() => {});
+    }
+    throw this.fail("The server's answer had no result.");
+  }
+
   /** Streamable HTTP: one POST per message; the answer is JSON or an event stream. */
   private async post(msg: unknown, id: number | null, timeoutMs: number): Promise<unknown> {
     const ac = new AbortController();
@@ -229,34 +271,16 @@ export class McpClient {
       const res = await fetch(this.spec.url!, { method: "POST", headers: { ...this.headers(), ...(this.session ? { "Mcp-Session-Id": this.session } : {}) }, body: JSON.stringify(msg), signal: ac.signal });
       const sid = res.headers.get("mcp-session-id");
       if (sid) this.session = sid;
-      if (id === null) return {};
+      if (id === null) {
+        void res.body?.cancel().catch(() => {});
+        return {};
+      }
       if (!res.ok) throw this.fail(httpProblem(res.status, this.spec.url ?? ""));
       const type = res.headers.get("content-type") ?? "";
-      const body = await res.text();
-      const msgs: string[] = type.includes("text/event-stream")
-        ? body
-            .split(/\r?\n\r?\n/)
-            .map((ev) =>
-              ev
-                .split(/\r?\n/)
-                .filter((l) => l.startsWith("data:"))
-                .map((l) => l.slice(5).trim())
-                .join("\n"),
-            )
-            .filter(Boolean)
-        : [body];
-      for (const s of msgs) {
-        let m: { id?: number; result?: unknown; error?: { message?: string } };
-        try {
-          m = JSON.parse(s);
-        } catch {
-          continue;
-        }
-        if (m.id !== id) continue;
-        if (m.error) throw this.fail(m.error.message ?? "The server returned an error.");
-        return m.result ?? {};
-      }
-      throw this.fail("The server's answer had no result.");
+      if (type.includes("text/event-stream")) return await this.readEvents(res, id);
+      const hit = this.match(await res.text(), id);
+      if (!hit) throw this.fail("The server's answer had no result.");
+      return hit.result;
     } catch (e) {
       if (ac.signal.aborted) throw this.fail(`The server did not answer within ${Math.round(timeoutMs / 1000)} s.`);
       throw e instanceof Error ? new Error(scrub(e.message, this.spec.secretValues)) : e;

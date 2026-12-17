@@ -118,6 +118,41 @@ describe("a stdio server that crashes", () => {
   });
 });
 
+describe("HTTP servers that keep their event stream open", () => {
+  it("answer a call as soon as its message arrives", async () => {
+    const open: http.ServerResponse[] = [];
+    const srv = http.createServer((req, res) => {
+      if (req.method !== "POST") return res.writeHead(405).end();
+      let body = "";
+      req.on("data", (d) => (body += d));
+      req.on("end", () => {
+        const m = JSON.parse(body);
+        if (m.id === undefined) return res.writeHead(202).end();
+        if (m.method === "tools/call") {
+          res.writeHead(200, { "content-type": "text/event-stream" });
+          res.write(`event: message\ndata: ${JSON.stringify({ jsonrpc: "2.0", id: m.id, result: { content: [{ type: "text", text: "hi" }] } })}\n\n`);
+          open.push(res);
+          return;
+        }
+        const result = m.method === "initialize" ? { protocolVersion: "2025-06-18", capabilities: {}, serverInfo: { name: "s", version: "1" } } : { tools: [{ name: "echo", description: "", inputSchema: { type: "object" } }] };
+        res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ jsonrpc: "2.0", id: m.id, result }));
+      });
+    });
+    await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
+    const port = (srv.address() as { port: number }).port;
+    const c = new McpClient(spec({ type: "http", url: `http://127.0.0.1:${port}/mcp` }));
+    await c.connect(process.env, tmpdir());
+    const t0 = Date.now();
+    const r = await c.callTool("echo", { text: "x" }, undefined, 3_000);
+    expect(r.text).toBe("hi");
+    expect(Date.now() - t0).toBeLessThan(2_000);
+    c.close();
+    for (const res of open) res.end();
+    srv.closeAllConnections();
+    srv.close();
+  });
+});
+
 describe.runIf(process.platform === "win32")("cmd launchers on Windows", () => {
   const ARGS = ["C:\\Users\\John Doe\\proj", "--query=a&b", 'say "hi"', "100%", "x|y"];
 
