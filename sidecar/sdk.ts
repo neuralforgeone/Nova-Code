@@ -182,6 +182,8 @@ export class SdkEngine implements Engine {
   constructor(o: StartOptions, emit: Emit, sessionId = "") {
     this.o = o;
     this.sessionId = sessionId;
+    this.spent = o.spentUsd ?? 0;
+    this.capStep = o.spendCap ?? 0;
     // SDK error text names the engine it bundles; NovaCode never shows that name.
     const secrets = secretsOf(o.provider);
     this.emit = (e) => emit(e.t === "error" || e.t === "log" ? { ...e, message: redact(unbrand(e.message), secrets) } : e);
@@ -408,6 +410,10 @@ export class SdkEngine implements Engine {
     // Role limits first, for every tool: no approval mode or "always" answer gets past them.
     const why = this.limit(input.tool_name, ti);
     if (why) return deny(`Refused by NovaCode: ${why}`);
+    if (await this.capReached(this.turn?.ctl.signal ?? opts.signal)) {
+      this.interrupt();
+      return deny("Stopped by the user.");
+    }
     if (cls !== "question" && this.o.hooks?.length) {
       const h = await runHooks(this.o.hooks, "before_tool", { tool: input.tool_name, input: ti }, this.hookCtx(this.turn?.ctl.signal ?? opts.signal));
       if (h.blocked) return deny(`A before-tool hook blocked this call: ${h.blocked}`);
@@ -610,12 +616,43 @@ export class SdkEngine implements Engine {
 
   /** The query's running cost at its last result: the SDK reports the total, so a turn costs the change. */
   private costSeen = 0;
+  /** What the session has spent, in US dollars: from the start, plus each turn. */
+  private spent: number;
+  /** The cap amount as last set; each "Keep going" adds one more. */
+  private capStep: number;
 
   private noteCost(total: number | undefined) {
     if (typeof total !== "number") return;
     const usd = total - this.costSeen;
     this.costSeen = total;
-    if (usd > 0) this.emit({ t: "cost", usd });
+    if (usd > 0) {
+      this.spent += usd;
+      this.emit({ t: "cost", usd });
+    }
+  }
+
+  /**
+   * Asks before a tool step or a turn once the session has spent its cap. True when the user
+   * chose Stop (or Stop was pressed); Keep going raises the cap by one more cap amount.
+   */
+  private async capReached(signal: AbortSignal): Promise<boolean> {
+    const cap = this.o.spendCap ?? 0;
+    if (!(cap > 0) || this.spent < cap) return false;
+    const id = newId("q");
+    const question = `This session has spent $${this.spent.toFixed(2)} of its $${cap.toFixed(2)} cap. Keep going?`;
+    this.emit({ t: "status", kind: "ask", target: question });
+    this.emit({ t: "question", id, question, options: [{ label: "Keep going" }, { label: "Stop" }] });
+    let a: string | null;
+    try {
+      a = await this.answers.wait(id, signal);
+    } catch {
+      a = null;
+    }
+    this.emit({ t: "question_end", id, answer: a });
+    if (a !== "Keep going") return true;
+    this.o.spendCap = cap + this.capStep;
+    this.emit({ t: "status", kind: "think" });
+    return false;
   }
 
   /** A result came while background subagents ran; the turn ends with a later result or when the engine goes idle. */
@@ -744,6 +781,14 @@ export class SdkEngine implements Engine {
     if (pre.blocked) {
       this.emit({ t: "error", kind: "internal", message: `A prompt-submit hook blocked this message: ${pre.blocked}` });
       this.finish("error");
+      return;
+    }
+    const capCtl = new AbortController();
+    this.turn = { done: () => {}, ctl: capCtl };
+    const capped = await this.capReached(capCtl.signal);
+    this.turn = null;
+    if (capped) {
+      this.finish("interrupted");
       return;
     }
     if (this.o.env?.firstRun && !this.envReady) {
@@ -879,9 +924,13 @@ export class SdkEngine implements Engine {
     return Math.max(this.o.window, ANTHROPIC_WINDOW(this.o.model));
   }
 
-  set(o: { model?: string; window?: number; effort?: Effort; approvals?: Approvals; compactAt?: number }) {
+  set(o: { model?: string; window?: number; effort?: Effort; approvals?: Approvals; compactAt?: number; spendCap?: number }) {
     const window = this.compactWindow();
     if (o.approvals) this.policy.mode = o.approvals;
+    if (o.spendCap !== undefined && o.spendCap !== this.o.spendCap) {
+      this.o.spendCap = o.spendCap;
+      this.capStep = o.spendCap;
+    }
     if (o.compactAt && o.compactAt !== this.o.compactAt) {
       this.o.compactAt = o.compactAt;
       this.restart = true; // the engine reads its compact threshold at start; resume picks the thread up
