@@ -130,8 +130,10 @@ export interface DevState {
 
 const PRESS_BEFORE = 420;
 
-/** A field named like a credential (its label, id, autocomplete or name). */
-const CREDENTIAL = /pass(word|code|phrase)|token|api[-_ ]?key|secret|one[-_ ]?time|(^|[^a-z])otp([^a-z]|$)/i;
+/** Credential words as whole words: "tokens" in "Search tokens" does not count. */
+const CREDENTIAL = /(?<![a-z])(pass(word|code|phrase)|token|api[-_ ]?key|secret|one[-_ ]?time|otp)(?![a-z])/i;
+/** Autocomplete values that mark a credential field. */
+const CREDENTIAL_AUTOCOMPLETE = new Set(["current-password", "new-password", "one-time-code"]);
 
 interface FieldInfo {
   type?: string;
@@ -142,7 +144,7 @@ interface FieldInfo {
 }
 
 function isCredentialField(f: FieldInfo): boolean {
-  return f.type === "password" || [f.label, f.id, f.autocomplete, f.labelText].some((s) => CREDENTIAL.test(s ?? ""));
+  return f.type === "password" || [f.label, f.id, f.labelText].some((s) => CREDENTIAL.test(s ?? "")) || (f.autocomplete ?? "").toLowerCase().split(/\s+/).some((t) => CREDENTIAL_AUTOCOMPLETE.has(t));
 }
 
 /** The value inside a Runtime.evaluate answer (our scripts return JSON strings). */

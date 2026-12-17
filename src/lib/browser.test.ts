@@ -289,6 +289,13 @@ describe("the agent's browser calls", () => {
       [{ autocomplete: "one-time-code" }, false],
       [{ labelText: "Access token" }, false],
       [{ label: "Search", id: "q", autocomplete: "off" }, true],
+      [{ labelText: "Search tokens" }, true],
+      [{ label: "Search", id: "search", autocomplete: "search" }, true],
+      [{ id: "user_token" }, false],
+      [{ autocomplete: "current-password" }, false],
+      [{ autocomplete: "new-password" }, false],
+      [{ autocomplete: "section-login one-time-code" }, false],
+      [{ labelText: "Password manager search" }, false],
     ] as const;
     for (const [field, typed] of cases) {
       const h = harness({ url: "http://127.0.0.1:4318/login", testExternal: "http://127.0.0.1:4318", field });
