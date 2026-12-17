@@ -153,6 +153,15 @@ struct Proc {
     stdin: ChildStdin,
 }
 
+impl Drop for Proc {
+    /// However the sidecar goes away (replaced after a failed write, dropped), its tree goes with it.
+    fn drop(&mut self) {
+        if matches!(self.child.try_wait(), Ok(None)) {
+            kill_tree(&mut self.child);
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct Agent {
     proc: Mutex<Option<Proc>>,
@@ -402,6 +411,25 @@ mod tests {
         let s = scrub(line, &keys);
         assert!(!s.contains("sentinel"));
         assert!(s.contains("[redacted]"));
+    }
+
+    /// A sidecar replaced or dropped takes its own children (shell commands) with it.
+    #[cfg(windows)]
+    #[test]
+    fn a_dropped_sidecar_takes_its_children_along() {
+        use std::io::Read;
+        let mut child = quiet_command("cmd").args(["/C", "ping -n 100 127.0.0.1"]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().unwrap();
+        let stdin = child.stdin.take().unwrap();
+        let mut stdout = child.stdout.take().unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut sink = Vec::new();
+            let _ = stdout.read_to_end(&mut sink);
+            let _ = tx.send(());
+        });
+        drop(Proc { child, stdin });
+        // The pipe only closes once ping, which inherited it, is gone too.
+        assert!(rx.recv_timeout(std::time::Duration::from_secs(10)).is_ok(), "the sidecar's child kept running");
     }
 
     #[test]
