@@ -42,3 +42,11 @@ describe("a subagent backgrounded after its result", () => {
     expect(m.background()).toEqual([]);
   });
 });
+
+describe("usage", () => {
+  it("reports the prompt tokens the model call read from the cache", () => {
+    const m = mapper();
+    const call = { type: "assistant", parent_tool_use_id: null, message: { content: [{ type: "text", text: "hi" }], usage: { input_tokens: 10, cache_read_input_tokens: 700, cache_creation_input_tokens: 90 } } };
+    expect(m.map(call as never)).toContainEqual({ t: "usage", usage: expect.objectContaining({ context: 800, cached: 700 }) });
+  });
+});

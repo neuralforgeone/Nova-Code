@@ -281,7 +281,7 @@ export class SdkMapper {
       const u = (m.message as { usage?: { input_tokens?: number; cache_read_input_tokens?: number; cache_creation_input_tokens?: number } }).usage;
       if (u && !sub) {
         const ctx = (u.input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0);
-        if (ctx) out.push({ t: "usage", usage: { context: ctx, window: this.deps.window, output: this.output } });
+        if (ctx) out.push({ t: "usage", usage: { context: ctx, window: this.deps.window, output: this.output, cached: u.cache_read_input_tokens ?? 0 } });
       }
       return out;
     }
