@@ -553,7 +553,9 @@ export class NativeEngine implements Engine {
     this.checkpoint();
     this.usage(output);
     if (reason === "end" && !this.midRunFailed && this.o.window && this.lastContext / this.o.window >= this.o.compactAt) {
-      await this.compact(true).catch((e) => this.emit({ t: "log", level: "warn", message: `auto-compact failed: ${e}` }));
+      await this.compact(true).catch((e) => {
+        if (!(e instanceof Interrupted)) this.emit({ t: "log", level: "warn", message: `auto-compact failed: ${e}` });
+      });
     }
     await runHooks(this.o.hooks, "stop", { result: reason }, this.hookCtx()).catch(() => ({}));
     this.finish(reason);

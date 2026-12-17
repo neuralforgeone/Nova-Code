@@ -84,6 +84,21 @@ describe("compaction", () => {
     expect(events.slice(k).filter((e) => e.t === "done")).toEqual([{ t: "done", reason: "interrupted" }]);
   });
 
+  it("Stop during the auto-compact after a turn is not logged as a failed compaction", async () => {
+    let started!: () => void;
+    const compacting = new Promise<void>((r) => (started = r));
+    const { model } = fake(async function* (r) {
+      started();
+      await untilAborted(r.signal);
+    });
+    const { eng, events } = engine(model, { window: 10_000, compactAt: 0.5 });
+    const send = eng.send("add rate limiting", []);
+    await compacting;
+    eng.interrupt();
+    await send;
+    expect(events.some((e) => e.t === "log" && /auto-compact failed/.test(e.message))).toBe(false);
+  });
+
   it("a stopped manual compaction rejects with Interrupted", async () => {
     let started!: () => void;
     const compacting = new Promise<void>((r) => (started = r));
