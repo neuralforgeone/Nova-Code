@@ -162,6 +162,15 @@ describe("SDK compaction after a turn", () => {
     expect(events.at(-1)).toEqual({ t: "done", reason: "interrupted" });
   });
 
+  it("a compaction that fails after a turn ends the run as an error", async () => {
+    state.prompts = [];
+    const failed = { type: "result", subtype: "error_during_execution", is_error: true, errors: ["compaction broke"], modelUsage: {} };
+    state.reply = (text) => (text === "/compact" ? [failed] : [big, ok]);
+    const { eng, events } = engine();
+    await eng.send("hello", []);
+    expect(events.filter((e) => e.t === "error")).toHaveLength(1);
+    expect(events.at(-1)).toEqual({ t: "done", reason: "error" });
+  });
 });
 
 describe("SDK pre-turn hooks", () => {

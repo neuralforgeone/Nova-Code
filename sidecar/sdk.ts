@@ -816,8 +816,9 @@ export class SdkEngine implements Engine {
     if (!this.q && !this.session) return "end";
     this.turnFailed = false;
     const stopped = await this.runTurn("/compact");
+    const failed = this.turnFailed;
     await this.refreshUsage();
-    return stopped ? "interrupted" : "end";
+    return stopped ? "interrupted" : failed ? "error" : "end";
   }
 
   private bridge = new BrowserBridge((e) => this.emit(e));
