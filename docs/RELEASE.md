@@ -13,6 +13,9 @@ pnpm release          # Windows, no installer: target/release/novacode.exe + res
 pnpm release:bundle   # installers plus the signing hook (NSIS/MSI on Windows, dmg/app on macOS, deb/AppImage on Linux)
 ```
 
+`pnpm release` and `pnpm release:bundle` also pass `--locked` to cargo, so the
+build uses the crates in `Cargo.lock`, as CI tested them.
+
 All three bundle the sidecar: `beforeBuildCommand` in `src-tauri/tauri.conf.json`
 is `pnpm build && node scripts/release-prep.mjs`.
 
@@ -28,6 +31,8 @@ is `pnpm build && node scripts/release-prep.mjs`.
 2. `src-tauri/tauri.conf.json` ships those folders as resources. Dev, test and
    clippy builds never run the prep, so `build.rs` puts a `PLACEHOLDER.txt` in
    each empty folder and tauri-build finds every path.
+   The prep exits with an error if the Agent SDK or its engine for this OS is
+   missing, so a release cannot ship without Claude models.
    `src-tauri/tauri.release.conf.json` adds only the signing hook.
    `scripts/release.mjs` runs `tauri build` with `--remap-path-prefix` for the
    home folder, the Cargo home and the repo, so no path of the build machine is
