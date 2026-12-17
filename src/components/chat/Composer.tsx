@@ -827,7 +827,7 @@ export function Composer(props: { app: AppState; chat: Chat }): JSX.Element {
             ref={(el) => queueMicrotask(() => el.focus())}
             onInput={(e) => setMq(e.currentTarget.value)}
             onKeyDown={(e) => {
-              if (e.key === "Enter") {
+              if (e.key === "Enter" && mq().trim()) {
                 const g = modelGroups()[0];
                 if (g) {
                   chat.pickModel(g.p.id, g.ms[0].id);
