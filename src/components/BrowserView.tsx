@@ -39,17 +39,21 @@ export function BrowserView(props: { app: AppState }): JSX.Element {
     const ro = new ResizeObserver(measure);
     ro.observe(host);
     addEventListener("resize", measure);
-    // Panels slide (sidebar, bottom panel): follow the layout as it settles.
-    const t = setInterval(measure, 500);
     measure();
     onCleanup(() => {
       ro.disconnect();
       removeEventListener("resize", measure);
-      clearInterval(t);
       b.setHost(null);
       b.setMenu(null);
     });
   });
+  // Panels slide (sidebar, bottom panel) with no event to hear: while a page is open, follow the layout every 500 ms.
+  let poll: ReturnType<typeof setInterval> | undefined;
+  createEffect(() => {
+    clearInterval(poll);
+    poll = b.opened() ? setInterval(measure, 500) : undefined;
+  });
+  onCleanup(() => clearInterval(poll));
   createEffect(() => {
     app.layout();
     queueMicrotask(measure);
