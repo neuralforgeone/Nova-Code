@@ -138,6 +138,23 @@ describe("multi-run", () => {
     expect(fusionPrompt("t", [])).toContain("**Why:**");
   });
 
+  it("runs and fusion runs keep the parent's no-memory switch and effort", async () => {
+    const h = harness();
+    await h.api.attach(h.s.dispatch);
+    await h.s.load();
+    const p = (await h.s.newSession())!;
+    h.s.setRole(p.id, "explore");
+    h.s.chatFor(p.id).setEffort("high");
+    h.s.toggleNoMemory(p.id);
+    await h.mr.start(p.id, "Add rate limiting to login", [ref("scripted-strict"), ref("scripted-lenient")]);
+    for (const r of h.mr.runs(p.id)) {
+      expect(h.s.meta(r.meta.id)).toMatchObject({ noMemory: true, effort: "high", role: "explore" });
+      h.emit(r.meta.id, { t: "done", reason: "end" });
+    }
+    expect(await h.mr.fusion(p.id, ref("scripted-demo"))).toBe(true);
+    const f = h.mr.runs(p.id)[2];
+    expect(h.s.meta(f.meta.id)).toMatchObject({ noMemory: true, effort: "high", model: ref("scripted-demo") });
+  });
 
   it("start stops at a repository with no commit, with the same message as a worktree session", async () => {
     const h = harness({ unborn: true });
@@ -151,6 +168,18 @@ describe("multi-run", () => {
     expect(h.s.meta(p.id)!.multi).toBeUndefined();
   });
 
+  it("discard keeps the runs whose worktree cannot be removed, and the parent with them", async () => {
+    const h = harness({ removeFails: true });
+    await h.api.attach(h.s.dispatch);
+    await h.s.load();
+    const p = (await h.s.newSession())!;
+    await h.mr.start(p.id, "Add rate limiting to login", [ref("scripted-strict"), ref("scripted-lenient")]);
+    const ids = h.mr.runs(p.id).map((r) => r.meta.id);
+    h.answers.push("delete");
+    expect(await h.mr.discardAll(h.s.meta(p.id)!)).toBe(false);
+    expect(ids.map((id) => h.s.meta(id)?.id)).toEqual(ids);
+    expect(h.toasts).toEqual([expect.stringContaining("Could not remove r1's worktree: folder in use"), expect.stringContaining("Could not remove r2's worktree: folder in use")]);
+  }, 30000);
 
   it("keep: one confirm lists what is lost; the kept run becomes the session, the rest go with their branches", async () => {
     const h = harness({ dirty: true });
@@ -252,6 +281,25 @@ describe("roles and pinned settings per session", () => {
     expect(h.s.effectiveAgent(m.id).approvals).toBe("ask");
   });
 
+  it("a role with its own model replaces a model the session kept at its first send, not one picked by hand", async () => {
+    const h = harness();
+    await h.api.attach(h.s.dispatch);
+    await h.s.load();
+    const a = h.agent();
+    h.setAgent({ ...a, model: ref("scripted-strict"), power: { ...a.power, roles: a.power.roles.map((r) => (r.id === "review" ? { ...r, model: ref("scripted-demo") } : r)) } });
+    const kept = (await h.s.newSession())!;
+    await h.s.chatFor(kept.id).send("hello");
+    expect(h.s.meta(kept.id)!.model).toEqual(ref("scripted-strict"));
+    h.s.setRole(kept.id, "review");
+    expect(h.s.meta(kept.id)!.model).toBeUndefined();
+    expect(h.s.effectiveAgent(kept.id).model).toEqual(ref("scripted-demo"));
+
+    const picked = (await h.s.newSession())!;
+    h.s.chatFor(picked.id).pickModel("scripted", "scripted-lenient");
+    await h.s.chatFor(picked.id).send("hello");
+    h.s.setRole(picked.id, "review");
+    expect(h.s.meta(picked.id)!.model).toEqual(ref("scripted-lenient"));
+  });
 
   it("a start carries the role, and the Review role attaches the session's diff", async () => {
     const h = harness();

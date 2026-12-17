@@ -54,6 +54,8 @@ export interface SessionMeta {
   role?: string;
   /** Pinned to this session (a run's model, a scheduled task's, or a change made here). */
   model?: ModelRef;
+  /** The model in `model` came from keepModel at the first send, not from a pick. */
+  modelKept?: boolean;
   approvals?: Approvals;
   effort?: Effort;
   /** "scheduled": started by a scheduled task; "run": one run of a multi-run. */
@@ -347,6 +349,7 @@ function restorePower(r: Partial<SessionMeta>): Partial<SessionMeta> {
   if (typeof r.role === "string" && /^[a-z0-9][a-z0-9_-]{0,47}$/.test(r.role)) o.role = r.role;
   const m = ref(r.model);
   if (m) o.model = m;
+  if (r.modelKept === true) o.modelKept = true;
   if (r.approvals === "ask" || r.approvals === "auto edits" || r.approvals === "full auto") o.approvals = r.approvals;
   if (["low", "medium", "high", "xhigh", "max"].includes(r.effort as string)) o.effort = r.effort;
   if (r.tag === "scheduled" || r.tag === "run") o.tag = r.tag;
@@ -483,7 +486,7 @@ export function createSessions(d: SessionsDeps) {
     const pinAppr = !!(m.approvals || r.approvals);
     const pinEffort = !!(m.effort || r.effort);
     const p: Partial<SessionMeta> = {};
-    if (newModel) p.model = next.model ?? undefined;
+    if (newModel) Object.assign(p, { model: next.model ?? undefined, modelKept: undefined });
     if (pinAppr && next.approvals !== eff.approvals) p.approvals = next.approvals;
     if (pinEffort && next.effort !== eff.effort) p.effort = next.effort;
     if (Object.keys(p).length) patch(id, p, true);
@@ -496,7 +499,7 @@ export function createSessions(d: SessionsDeps) {
     const m = meta(id);
     if (!m || m.model || roleOf(m).model) return;
     const model = effectiveAgent(id).model;
-    if (model) patch(id, { model }, true);
+    if (model) patch(id, { model, modelKept: true }, true);
   }
 
   function hooksFor(id: string): ChatDeps["hooks"] {
@@ -1273,7 +1276,8 @@ export function createSessions(d: SessionsDeps) {
   function setRole(id: string, role: string) {
     const m = meta(id);
     if (!m) return;
-    patch(id, { role }, true);
+    const fixed = effectiveRole(d.agent().power, role, m.project).model;
+    patch(id, { role, ...(m.modelKept && fixed ? { model: undefined, modelKept: undefined } : {}) }, true);
     chats.get(id)?.restart();
   }
 
