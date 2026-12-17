@@ -7,7 +7,7 @@ import path from "node:path";
 import type { CanUseTool, HookCallback, Options, Query, SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { CONTINUE_OVERFLOW, Interrupted, Waiters, carryIntro, compactPct, errorKind, fitCarry, isContextError, newId, redact, secretsOf, withAttachments, type Emit, type Engine } from "./engine.ts";
 import { Policy, type ToolClass } from "./policy.ts";
-import type { Approvals, Attachment, Decision, Effort, ImageRef, StartOptions, StepDetail } from "./protocol.ts";
+import type { Approvals, Attachment, ContextPart, Decision, Effort, ImageRef, StartOptions, StepDetail } from "./protocol.ts";
 import { anthropicContent, imageNote, imagesOf, readImage, type ImageLoader } from "./images.ts";
 import { SdkMapper } from "./sdkmap.ts";
 import { envVars, makeEnvironment } from "./env.ts";
@@ -817,11 +817,15 @@ export class SdkEngine implements Engine {
 
   private async refreshUsage() {
     try {
-      const u = (await this.q?.getContextUsage()) as unknown as { total_tokens?: number; raw_max_tokens?: number } | undefined;
+      const u = (await this.q?.getContextUsage()) as unknown as { total_tokens?: number; raw_max_tokens?: number; categories?: { name: string; tokens: number; kind: string }[] } | undefined;
       if (u?.total_tokens) {
         this.context = u.total_tokens;
         if (u.raw_max_tokens) this.o.window = u.raw_max_tokens;
         this.emit({ t: "usage", usage: { context: this.context, window: this.o.window, output: 0 } });
+      }
+      if (u?.categories) {
+        const parts: ContextPart[] = u.categories.filter((c) => c.kind === "used" && c.tokens > 0).map((c) => ({ name: c.name, tokens: c.tokens })).sort((a, b) => b.tokens - a.tokens);
+        this.emit({ t: "context_parts", parts });
       }
     } catch {
       /* older CLI: the per-message usage already went out */
