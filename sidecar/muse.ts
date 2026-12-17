@@ -179,12 +179,16 @@ export class MuseEngine implements Engine {
     this.emit = emit;
     this.policy = new Policy(o.approvals, undefined, undefined, o.commands);
     this.sessionId = (o.resume as { muse?: string } | undefined)?.muse ?? null;
-    if (!this.sessionId && o.carry) this.carry = o.carry;
-    // Muse takes no system prompt: a new Muse session gets the instructions with its first message.
-    if (!this.sessionId) this.instructions = instructionsPrompt(o.instructions) || null;
+    if (!this.sessionId) this.primeNewSession();
   }
 
   private instructions: string | null = null;
+
+  /** Muse takes no system prompt: a new Muse session gets the instructions with its first message, and the carried thread. */
+  private primeNewSession() {
+    this.instructions = instructionsPrompt(this.o.instructions) || null;
+    if (this.o.carry) this.carry = this.o.carry;
+  }
 
   /**
    * Muse's approval mode. Full auto lets Muse run everything without asking,
@@ -214,6 +218,7 @@ export class MuseEngine implements Engine {
         r = await c.request<typeof r>("session/resume", { commandId: uuidv7(), sessionId: this.sessionId, excludeItems: true, ...base }).catch((e) => {
           // A new session starts instead: said, so the lost history is not a silent surprise.
           this.emit({ t: "log", level: "warn", message: `Muse could not resume the session (${(e as Error).message}); starting a new one.` });
+          this.primeNewSession();
           return undefined;
         });
       }
