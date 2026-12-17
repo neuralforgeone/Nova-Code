@@ -95,13 +95,17 @@ fn monitors(w: &WebviewWindow) -> Vec<Rect> {
         .collect()
 }
 
-fn write(path: &Path, s: &WinState) {
-    if let Ok(text) = serde_json::to_string(s) {
-        let tmp = path.with_extension("json.tmp");
-        if std::fs::write(&tmp, text).is_ok() {
-            let _ = std::fs::rename(&tmp, path);
-        }
-    }
+fn write(path: &Path, s: &WinState) -> Result<(), String> {
+    let text = serde_json::to_string(s).map_err(|e| e.to_string())?;
+    // A temp file of its own: the flush and the saver thread never share one.
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = SEQ.fetch_add(1, Ordering::Relaxed);
+    let tmp = path.with_extension(format!("json.{}-{n}.tmp", std::process::id()));
+    std::fs::write(&tmp, text).map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, path).map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        e.to_string()
+    })
 }
 
 /// Applies the saved state (when there is one) and shows the window. Called from setup.
@@ -166,7 +170,7 @@ pub fn note(w: &WebviewWindow) {
 pub fn flush() {
     let s = *LAST.lock().unwrap();
     if let (Some(path), Some(s)) = (FILE.get(), s) {
-        write(path, &s);
+        let _ = write(path, &s);
     }
 }
 
@@ -214,6 +218,28 @@ mod tests {
         let left = [ONE[0], Rect { x: -1920, y: 0, w: 1920, h: 1080 }];
         let s = WinState { x: -1800, y: 40, w: 1200, h: 800, maximized: false };
         assert_eq!(sanitize(s, &left).pos, Some((-1800, 40)));
+    }
+
+    /// The close-time flush and the saver thread can write at once; each save
+    /// must still leave one whole file and no temp file behind.
+    #[test]
+    fn concurrent_saves_leave_one_whole_file() {
+        let d = tempfile::tempdir().unwrap();
+        let path = d.path().join(NAME);
+        std::thread::scope(|s| {
+            for t in 0..8u32 {
+                let path = path.clone();
+                s.spawn(move || {
+                    for i in 0..50 {
+                        write(&path, &WinState { x: t as i32, y: i, w: 1200, h: 800, maximized: false }).unwrap();
+                    }
+                });
+            }
+        });
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(parse(&text).is_some(), "{text}");
+        let stray: Vec<_> = std::fs::read_dir(d.path()).unwrap().filter_map(|e| e.ok()).map(|e| e.file_name()).filter(|n| n.to_string_lossy().ends_with(".tmp")).collect();
+        assert!(stray.is_empty(), "{stray:?}");
     }
 
     #[test]
