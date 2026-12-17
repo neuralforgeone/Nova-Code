@@ -137,7 +137,7 @@ export function Dashboard(props: { app: AppState }): JSX.Element {
             <For each={[...interrupted(), ...failed()]}>{(m) => <Row m={m} cls={s.state(m) === "failed" ? "failed" : "idle"} />}</For>
           </div>
         </Show>
-        <Show when={dayCosts().length || projectCosts().length}>
+        <Show when={dayCosts().length}>
           <div class="dsec">
             <h3>{t("Cost")}</h3>
             <For each={dayCosts()}>
@@ -150,6 +150,11 @@ export function Dashboard(props: { app: AppState }): JSX.Element {
                 </div>
               )}
             </For>
+          </div>
+        </Show>
+        <Show when={projectCosts().length}>
+          <div class="dsec">
+            <h3>{t("Cost per project, all time")}</h3>
             <For each={projectCosts()}>
               {([project, v]) => (
                 <div class="drow">
