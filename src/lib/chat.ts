@@ -151,19 +151,26 @@ export function createChat(d: ChatDeps) {
     await d.api.chatSave(chatKey(sid), data).catch((e) => console.error("novacode: could not save the chat", e));
   }
 
-  /** Loads the session's chat file once (draft, queue, thread; an interrupted run is marked). */
-  let loading: Promise<void> | null = null;
-  function load(): Promise<void> {
-    loading ??= loadNow();
+  /**
+   * Loads the session's chat file (draft, queue, thread; an interrupted run is marked). Nothing is
+   * saved until it reads; a read that fails is tried again by the next call.
+   */
+  let loading: Promise<boolean> | null = null;
+  function load(): Promise<boolean> {
+    loading ??= loadNow().then((ok) => {
+      if (!ok) loading = null;
+      return ok;
+    });
     return loading;
   }
-  async function loadNow() {
+  async function loadNow(): Promise<boolean> {
     let raw: Record<string, unknown> | null = null;
     try {
       const s = await d.api.chatLoad(chatKey(sid));
       raw = s ? JSON.parse(s) : null;
     } catch (e) {
       console.error("novacode: could not read the chat file", e);
+      return false;
     }
     batch(() => {
       setThreadRaw(restore(raw));
@@ -177,6 +184,7 @@ export function createChat(d: ChatDeps) {
     });
     loaded = true;
     if (thread().interrupted) await save(); // records the interruption so a second restart says it once
+    return true;
   }
 
   async function refreshFiles() {
@@ -412,7 +420,10 @@ export function createChat(d: ChatDeps) {
     const t = text.trim();
     if (!t) return false;
     // Never race the chat file: a send before it loaded would be overwritten.
-    await load();
+    if (!(await load())) {
+      d.toast(tr("Could not read the saved history of this chat; the message was not sent"));
+      return false;
+    }
     const slash = parseSlash(t);
     if (slash) return runSlash(slash.name, slash.arg);
     if (thread().running || sending) {
@@ -526,7 +537,7 @@ export function createChat(d: ChatDeps) {
 
   /** Sends the next queued message once nothing runs: one at a time, in the order typed. */
   async function drain() {
-    await load();
+    if (!(await load())) return;
     if (thread().running || sending || paused()) return;
     const [nx] = takeNext(queue());
     if (!nx) return;

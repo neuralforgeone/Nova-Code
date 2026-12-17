@@ -4,6 +4,7 @@ export const TR_CHAT: Record<string, string> = {
   // Composer
   "Type a message first.": "Önce bir mesaj yaz.",
   "Open a folder first": "Önce bir klasör aç",
+  "Could not read the saved history of this chat; the message was not sent": "Bu sohbetin kayıtlı geçmişi okunamadı; mesaj gönderilmedi",
   "Attach a folder from the project": "Projeden bir klasör ekle",
   "Pick a folder inside the project": "Proje içinden bir klasör seç",
   "That folder has no files the agent can see": "Bu klasörde agent'ın görebileceği dosya yok",
