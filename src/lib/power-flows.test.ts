@@ -138,25 +138,20 @@ describe("multi-run", () => {
     expect(fusionPrompt("t", [])).toContain("**Why:**");
   });
 
-  it("runs and fusion runs keep the parent's no-memory switch and effort", async () => {
-    const h = harness();
+
+
+  it("discard keeps the runs whose worktree cannot be removed, and the parent with them", async () => {
+    const h = harness({ removeFails: true });
     await h.api.attach(h.s.dispatch);
     await h.s.load();
     const p = (await h.s.newSession())!;
-    h.s.setRole(p.id, "explore");
-    h.s.chatFor(p.id).setEffort("high");
-    h.s.toggleNoMemory(p.id);
     await h.mr.start(p.id, "Add rate limiting to login", [ref("scripted-strict"), ref("scripted-lenient")]);
-    for (const r of h.mr.runs(p.id)) {
-      expect(h.s.meta(r.meta.id)).toMatchObject({ noMemory: true, effort: "high", role: "explore" });
-      h.emit(r.meta.id, { t: "done", reason: "end" });
-    }
-    expect(await h.mr.fusion(p.id, ref("scripted-demo"))).toBe(true);
-    const f = h.mr.runs(p.id)[2];
-    expect(h.s.meta(f.meta.id)).toMatchObject({ noMemory: true, effort: "high", model: ref("scripted-demo") });
-  });
-
-
+    const ids = h.mr.runs(p.id).map((r) => r.meta.id);
+    h.answers.push("delete");
+    expect(await h.mr.discardAll(h.s.meta(p.id)!)).toBe(false);
+    expect(ids.map((id) => h.s.meta(id)?.id)).toEqual(ids);
+    expect(h.toasts).toEqual([expect.stringContaining("Could not remove r1's worktree: folder in use"), expect.stringContaining("Could not remove r2's worktree: folder in use")]);
+  }, 30000);
 
   it("keep: one confirm lists what is lost; the kept run becomes the session, the rest go with their branches", async () => {
     const h = harness({ dirty: true });

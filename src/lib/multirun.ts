@@ -246,16 +246,23 @@ export function createMultiRun(d: MultiDeps) {
       { id: "delete", label: tr("delete {n} runs", { n: list.length }), danger: true },
     ]);
     if (choice !== "delete") return false;
+    let kept = false;
     for (const m of list) {
       const c = s.chat(m.id);
       if (c?.thread().running) await c.interrupt();
-      await s.forget(m.id);
       if (m.worktree) {
-        await removeWorktree(parent.project, m.folder).catch((e) => d.toast(tr("Could not remove r{run}'s worktree: {err}", { run: String(m.runNo), err: errText(e) })));
+        try {
+          await removeWorktree(parent.project, m.folder);
+        } catch (e) {
+          kept = true;
+          d.toast(tr("Could not remove r{run}'s worktree: {err}", { run: String(m.runNo), err: errText(e) }));
+          continue;
+        }
       }
+      await s.forget(m.id);
       if (m.branch) await d.runBranchDelete(parent.project, m.branch).catch(() => {});
     }
-    return true;
+    return !kept;
   }
 
   return { runs, start, fusion, keep, discardAll, diffOf: (m: SessionMeta) => d.diff(m) };
