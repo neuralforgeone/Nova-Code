@@ -424,10 +424,11 @@ export class SdkEngine implements Engine {
       const p = String(ti.file_path ?? ti.notebook_path ?? "");
       if (p) this.mapper.noteBefore(input.tool_use_id, p);
     }
-    if (cls === "subagent" && this.o.subagentModel && !ti.model) {
-      return { hookSpecificOutput: { hookEventName: "PreToolUse" as const, permissionDecision: "allow" as const, permissionDecisionReason: "subagent model", updatedInput: { ...ti, model: this.o.subagentModel } } };
+    const updatedInput = cls === "subagent" && this.o.subagentModel && !ti.model ? { ...ti, model: this.o.subagentModel } : undefined;
+    if (cls !== "edit" && cls !== "command" && cls !== "mcp") {
+      // Reads, subagents and questions follow the normal flow; the model rides on its decision.
+      return updatedInput ? { hookSpecificOutput: { hookEventName: "PreToolUse" as const, updatedInput } } : {};
     }
-    if (cls !== "edit" && cls !== "command" && cls !== "mcp") return {}; // reads and questions follow the normal flow
     const r = await this.approveCall(input.tool_name, ti, this.turn?.ctl.signal ?? opts.signal);
     if (!r.ok) return deny(r.reason ?? "denied");
     this.cleared.add(input.tool_use_id);
