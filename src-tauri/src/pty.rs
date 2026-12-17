@@ -89,7 +89,29 @@ struct Session {
     master: Box<dyn MasterPty + Send>,
     writer: Arc<Mutex<Box<dyn Write + Send>>>,
     killer: Box<dyn ChildKiller + Send + Sync>,
+    live: Arc<Mutex<Live>>,
+}
+
+/// The shell's pid until the waiter reaps it. After that the OS may give the pid to another process.
+struct Live {
     pid: Option<u32>,
+    reaped: bool,
+}
+
+fn reaped(live: &Mutex<Live>) {
+    *live.lock().unwrap() = Live { pid: None, reaped: true };
+}
+
+/// Ends the shell's tree and the shell itself, unless the waiter has already reaped it.
+fn end_live(live: &Mutex<Live>, kill_tree_of: impl FnOnce(u32), kill_child: impl FnOnce()) {
+    let l = live.lock().unwrap();
+    if l.reaped {
+        return;
+    }
+    if let Some(pid) = l.pid {
+        kill_tree_of(pid);
+    }
+    kill_child();
 }
 
 /// Ends a process and everything it started. Windows programs that open their
@@ -106,10 +128,9 @@ pub fn kill_tree(pid: u32) {
 }
 
 fn end(mut s: Session) {
-    if let Some(pid) = s.pid {
-        kill_tree(pid);
-    }
-    let _ = s.killer.kill();
+    end_live(&s.live, kill_tree, || {
+        let _ = s.killer.kill();
+    });
 }
 
 #[derive(Default, Clone)]
@@ -151,11 +172,11 @@ impl Ptys {
         let mut child = pair.slave.spawn_command(cmd).map_err(|e| format!("could not start {}: {e}", o.shell.name))?;
         drop(pair.slave);
         let killer = child.clone_killer();
-        let pid = child.process_id();
+        let live = Arc::new(Mutex::new(Live { pid: child.process_id(), reaped: false }));
         let mut reader = pair.master.try_clone_reader().map_err(|e| e.to_string())?;
         let writer = pair.master.take_writer().map_err(|e| e.to_string())?;
         let id = self.next.fetch_add(1, Ordering::SeqCst) + 1;
-        self.sessions.lock().unwrap().insert(id, Session { master: pair.master, writer: Arc::new(Mutex::new(writer)), killer, pid });
+        self.sessions.lock().unwrap().insert(id, Session { master: pair.master, writer: Arc::new(Mutex::new(writer)), killer, live: live.clone() });
 
         let reader_done = Arc::new((Mutex::new(false), std::sync::Condvar::new()));
         let rd = reader_done.clone();
@@ -178,7 +199,13 @@ impl Ptys {
         std::thread::Builder::new()
             .name(format!("pty-{id}-wait"))
             .spawn(move || {
-                let code = child.wait().map(|s| s.exit_code() as i64).unwrap_or(-1);
+                let code = match child.wait() {
+                    Ok(s) => {
+                        reaped(&live);
+                        s.exit_code() as i64
+                    }
+                    Err(_) => -1,
+                };
                 // Let the reader drain what the shell printed last. On Windows
                 // the read only ends once the master is dropped, so wait briefly.
                 let (lock, cv) = &*reader_done;
@@ -326,6 +353,18 @@ mod tests {
             let _ = crate::util::quiet_command("taskkill").args(["/PID", &p.to_string(), "/F"]).output();
         }
         assert!(answered.is_ok(), "resize waited behind a blocked write");
+    }
+
+    #[test]
+    fn end_signals_only_a_shell_the_waiter_has_not_reaped() {
+        let live = Mutex::new(Live { pid: Some(42), reaped: false });
+        let log = std::cell::RefCell::new(Vec::new());
+        end_live(&live, |p| log.borrow_mut().push(p), || log.borrow_mut().push(0));
+        assert_eq!(*log.borrow(), vec![42, 0]);
+        reaped(&live);
+        log.borrow_mut().clear();
+        end_live(&live, |p| log.borrow_mut().push(p), || log.borrow_mut().push(0));
+        assert!(log.borrow().is_empty(), "a reaped shell was signalled");
     }
 
     #[test]
