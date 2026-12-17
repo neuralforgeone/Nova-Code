@@ -86,11 +86,15 @@ export function StatusLine(props: { status: Status | null; tokens: number; mine:
       },
     ),
   );
+  // The one announced status: it changes with the kind, never with the animation frames.
+  const announced = createMemo(() => (props.status ? (props.status.kind === "hold" ? t(props.status.target) : verbOf(props.status.kind)) : ""));
   return (
+    <>
+    <span class="sr" role="status">{announced()}</span>
     <Show when={props.status}>
       {(st) => (
         <div class="agwrap">
-        <div class="agstat" data-g={isWaiting(st().kind) ? "wait" : g()} role="status" aria-live="polite" aria-label={st().kind === "hold" ? t(st().target) : `${verbOf(st().kind)} ${st().target}`}>
+        <div class="agstat" data-g={isWaiting(st().kind) ? "wait" : g()}>
           <span class="agi" aria-hidden="true">
             {glyph()}
           </span>
@@ -108,5 +112,6 @@ export function StatusLine(props: { status: Status | null; tokens: number; mine:
         </div>
       )}
     </Show>
+    </>
   );
 }

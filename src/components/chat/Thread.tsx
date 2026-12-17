@@ -264,7 +264,7 @@ export function Thread(props: {
   };
 
   return (
-    <div class="thread" aria-live="polite" onClick={onClick} onContextMenu={onMenu}>
+    <div class="thread" onClick={onClick} onContextMenu={onMenu}>
       <Show when={!chat.thread().items.length}>
         <div class="empty">
           <b>{t("Start with a task")}</b>
