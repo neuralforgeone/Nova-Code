@@ -124,6 +124,9 @@ export interface DevState {
 
 const PRESS_BEFORE = 420;
 
+/** A field named like a credential (its aria-label or name). */
+const CREDENTIAL = /pass(word|code|phrase)|token|api[-_ ]?key|secret|one[-_ ]?time|(^|[^a-z])otp([^a-z]|$)/i;
+
 /** The value inside a Runtime.evaluate answer (our scripts return JSON strings). */
 function evalValue<T>(r: Record<string, unknown>): T | null {
   const res = (r.result ?? {}) as { value?: unknown };
@@ -438,11 +441,11 @@ export function createBrowser(d: BrowserDeps) {
       }
       case "browser_type": {
         await need();
-        const c = await evalJs<{ x: number; y: number; type: string }>(centerJs(s("ref")));
+        const c = await evalJs<{ x: number; y: number; type: string; label: string }>(centerJs(s("ref")));
         if (!c) return { ok: false, text: `No element ${s("ref")} on the page. Take a new snapshot.` };
-        const secret = c.type === "password";
+        const secret = c.type === "password" || CREDENTIAL.test(c.label ?? "");
         // Credentials only ever go to sites on this computer.
-        if (secret && !isLocalOrigin(origin(), testExternal())) return { ok: false, text: "NovaCode does not type into password fields on sites that are not on this computer. Ask the user to sign in themselves." };
+        if (secret && !isLocalOrigin(origin(), testExternal())) return { ok: false, text: "NovaCode does not type credentials into fields on sites that are not on this computer. Ask the user to sign in themselves." };
         await evalJs(cursorJs(c.x, c.y, secret ? t("typing ••••") : t("typing “{text}”", { text: s("text").slice(0, 24) }), true)).catch(() => {});
         await sleep(PRESS_BEFORE);
         await mouseClick(c.x, c.y);

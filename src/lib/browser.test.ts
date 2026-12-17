@@ -30,7 +30,7 @@ function harness(o: { url?: string; testExternal?: string | null; dev?: boolean;
       const v = (x: unknown) => ({ result: { value: JSON.stringify(x) } });
       if (ex.includes("data-nova-ref") && ex.includes("lines")) return v({ ...SNAP, url: page });
       if (ex.includes("location.href, title")) return v({ url: page, title: "Sign in", ready: "complete" });
-      if (ex.includes("getBoundingClientRect") && ex.includes("scrollIntoView")) return v({ x: 100, y: 200, tag: "INPUT", type: ex.includes('"e2"') && passwordField ? "password" : "email", label: "Email" });
+      if (ex.includes("getBoundingClientRect") && ex.includes("scrollIntoView")) return v({ x: 100, y: 200, tag: "INPUT", type: ex.includes('"e2"') && passwordField ? "password" : "email", label: o.fieldLabel ?? "Email" });
       if (ex.includes("innerText") && ex.includes("includes")) return v(ex.includes("Signed in"));
       return v(true);
     },
@@ -230,7 +230,7 @@ describe("the agent's browser calls", () => {
     expect((await h.call("browser_navigate", { url: "https://bad.example/" })).ok).toBe(false);
     // Typing a password into a site off this computer is still refused.
     h.setPage("https://docs.example.com/login");
-    expect((await h.call("browser_type", { ref: "e2", text: "hunter2" })).text).toMatch(/does not type into password fields/);
+    expect((await h.call("browser_type", { ref: "e2", text: "hunter2" })).text).toMatch(/does not type credentials into fields/);
   });
 
   it("other modes still ask", async () => {
@@ -279,6 +279,21 @@ describe("the agent's browser calls", () => {
     const r = await h.call("browser_type", { ref: "e2", text: "correct horse" });
     expect(r.ok).toBe(false);
     expect(h.cdp.some((c) => c.method === "Input.insertText")).toBe(false);
+  });
+
+  it("never types into a credential-looking field on a site that is not on this computer", async () => {
+    for (const [fieldLabel, typed] of [["API key", false], ["Search", true]] as const) {
+      const h = harness({ url: "http://127.0.0.1:4318/login", testExternal: "http://127.0.0.1:4318", fieldLabel });
+      h.setPassword(false);
+      const p = h.call("browser_navigate", { url: "http://127.0.0.1:4318/login" });
+      await tick();
+      await tick();
+      h.b.decideSite((h.injected.find((e) => e.t === "site") as { id: string }).id, "once");
+      await p;
+      const r = await h.call("browser_type", { ref: "e2", text: "sk-123" });
+      expect(r.ok).toBe(typed);
+      expect(h.cdp.some((c) => c.method === "Input.insertText")).toBe(typed);
+    }
   });
 
   it("take over waits at the next step; stop ends the browser for the run", async () => {
