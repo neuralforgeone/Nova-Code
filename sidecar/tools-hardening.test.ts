@@ -2,7 +2,7 @@
 // not UTF-8, and writes over files the tools cannot show.
 
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -53,6 +53,17 @@ describe("links out of the project", () => {
     const root = linked(false);
     await expect(localFs(root).read("link-out/secret.txt")).rejects.toThrow(/outside the project/);
     expect(readFileSync(path.join(root, "src", "a.ts"), "utf8")).toContain("SECRET_NAME");
+  });
+
+  it("a write never follows a dangling link out of the project", async () => {
+    const top = tmp("nova-dangle-");
+    const root = path.join(top, "proj");
+    const outside = path.join(top, "outside");
+    mkdirSync(root);
+    symlinkSync(outside, path.join(root, "leak"), process.platform === "win32" ? "junction" : "dir");
+    await expect(planWrite(root, { path: "leak/pwned.txt", content: "owned" })).rejects.toThrow(/outside the project|cannot be resolved/);
+    expect(existsSync(path.join(outside, "pwned.txt"))).toBe(false);
+    expect(existsSync(outside)).toBe(false);
   });
 });
 

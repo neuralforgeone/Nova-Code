@@ -19,12 +19,23 @@ export function projectPath(root: string, p: string): { rel: string; abs: string
   const abs = path.resolve(rootAbs, p.trim());
   const rel = path.relative(rootAbs, abs);
   if (rel.startsWith("..") || path.isAbsolute(rel)) throw new ToolError(`${p} is outside the project folder`);
-  // A symlink inside the project must not lead outside it either.
+  // A symlink on the way to the path must not lead outside the project either. A dangling one cannot be checked, so it is refused.
   let probe = abs;
   while (!existsSync(probe) && probe !== rootAbs) probe = path.dirname(probe);
   try {
-    const real = realpathSync(probe);
     const realRoot = realpathSync(rootAbs);
+    for (let at = abs; at !== rootAbs && at.startsWith(rootAbs); at = path.dirname(at)) {
+      const st = lstatSync(at, { throwIfNoEntry: false });
+      if (!st?.isSymbolicLink()) continue;
+      let target: string;
+      try {
+        target = realpathSync(at);
+      } catch {
+        throw new ToolError(`${p} is a link that cannot be resolved`);
+      }
+      if (!within(realRoot, target)) throw new ToolError(`${p} is outside the project folder`);
+    }
+    const real = realpathSync(probe);
     const r2 = path.relative(realRoot, real);
     if (r2.startsWith("..") || path.isAbsolute(r2)) throw new ToolError(`${p} is outside the project folder`);
   } catch (e) {
