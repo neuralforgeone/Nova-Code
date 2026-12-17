@@ -11,6 +11,7 @@ import { chipText } from "../../lib/queue";
 import { fuzzyFiles, mentionAt, skillMatches, slashMatches, slashQuery } from "../../lib/slash";
 import { cacheHitPct, contextPct, contextTone } from "../../lib/thread";
 import { fmtUsd } from "../../lib/usage";
+import { runEstimate } from "../../lib/multirun";
 import { toast } from "../../lib/toast";
 import type { AppState } from "../../state";
 import type { Chat } from "../../lib/chat";
@@ -18,7 +19,7 @@ import { Icon } from "../Icon";
 import { fmtTokens } from "./StatusLine";
 import { t, tn } from "../../lib/i18n";
 import { errText } from "../../lib/errtext";
-import { providerHint } from "../../lib/labels";
+import { providerHint, providerModel } from "../../lib/labels";
 import { ctxBlocks } from "../../lib/ctxbar";
 import { IMAGE_EXTS, fileBase64, imageApi, imageBlock, imageProblem, imageRoom } from "../../lib/images";
 
@@ -102,6 +103,15 @@ export function Composer(props: { app: AppState; chat: Chat }): JSX.Element {
   const openGoal = () => (setGoalText(chat.goal()?.text ?? ""), setGoalLimit(String(chat.goal()?.limit ?? app.settings().agent.goalLimit)), setMenu("goal"));
   const allModels = () => app.settings().agent.providers.flatMap((p) => p.models.filter(offered).map((m) => ({ ref: { provider: p.id, id: m.id }, label: m.name, provider: p.name })));
   const runLabel = () => runModels().map((r) => app.modelName(r)).join(", ");
+  const usageKey = (r: { provider: string; id: string }) => {
+    const p = app.settings().agent.providers.find((x) => x.id === r.provider);
+    const m = p?.models.find((x) => x.id === r.id);
+    return p && m ? providerModel(p.name, m.name) : "";
+  };
+  const runCost = () => {
+    const e = runEstimate(app.usage.state().models, runModels().map(usageKey));
+    return e ? t("about {usd}, from {n} past runs", { usd: fmtUsd(e.usd), n: e.runs }) : t("no estimate yet");
+  };
   const cur = () => chat.current();
   const running = () => chat.thread().running;
   const waitingSubagent = () => chat.thread().status?.kind === "agent";
@@ -693,6 +703,9 @@ export function Composer(props: { app: AppState; chat: Chat }): JSX.Element {
               }}
             </For>
           </div>
+          <Show when={runModels().length}>
+            <div class="d">{runCost()}</div>
+          </Show>
           <div class="row">
             <button
               class="btn pri"

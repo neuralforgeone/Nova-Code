@@ -9,6 +9,7 @@ import { t as tr } from "./i18n";
 import { errText } from "./errtext";
 import { en } from "./notes";
 import { isWaiting } from "../../sidecar/protocol.ts";
+import type { ModelUsage } from "./usage";
 
 /**
  * Sessions the user has to act on now: a question, an approval, a run to pick.
@@ -21,6 +22,19 @@ export function needsYou(list: SessionMeta[], state: (m: SessionMeta) => Session
 
 export const MIN_RUNS = 2;
 export const MAX_RUNS = 5;
+
+/** What a multi-run is likely to cost: each chosen model's average past run cost, once per run on it. Null when none of them has past runs. */
+export function runEstimate(history: Record<string, ModelUsage>, keys: string[]): { usd: number; runs: number } | null {
+  let usd = 0;
+  let runs = 0;
+  for (const k of keys) {
+    const h = history[k];
+    if (!h?.runs) continue;
+    usd += (h.usd ?? 0) / h.runs;
+    runs += h.runs;
+  }
+  return runs ? { usd, runs } : null;
+}
 
 export interface MultiDeps {
   sessions: Sessions;

@@ -550,4 +550,6 @@ export const TR_CHAT: Record<string, string> = {
   "cache hit rate": "önbellek isabet oranı",
   "what fills the context": "bağlamı dolduranlar",
   "session cost": "bu oturumun maliyeti",
+  "about {usd}, from {n} past runs": "yaklaşık {usd}, {n} önceki çalıştırmadan",
+  "no estimate yet": "henüz tahmin yok",
 };
