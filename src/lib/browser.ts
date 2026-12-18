@@ -347,10 +347,8 @@ export function createBrowser(d: BrowserDeps) {
   async function pressKey(key: string): Promise<boolean> {
     const ev = keyEvents(key);
     if (!ev) return false;
-    for (const k of ev) {
-      await d.api.cdp("Input.dispatchKeyEvent", { type: "keyDown", ...k });
-      await d.api.cdp("Input.dispatchKeyEvent", { type: "keyUp", key: k.key, code: k.code, windowsVirtualKeyCode: k.windowsVirtualKeyCode });
-    }
+    await d.api.cdp("Input.dispatchKeyEvent", { type: "keyDown", ...ev });
+    await d.api.cdp("Input.dispatchKeyEvent", { type: "keyUp", key: ev.key, code: ev.code, windowsVirtualKeyCode: ev.windowsVirtualKeyCode, modifiers: ev.modifiers });
     return true;
   }
 
@@ -480,7 +478,7 @@ export function createBrowser(d: BrowserDeps) {
       }
       case "browser_press": {
         await need();
-        if (!(await pressKey(s("key")))) return { ok: false, text: `Unknown key ${s("key")}. Use Enter, Tab, Escape, Backspace, Space or the arrow keys.` };
+        if (!(await pressKey(s("key")))) return { ok: false, text: `Unknown key ${s("key")}. Use Enter, Tab, Escape, Backspace, Delete, Home, End, PageUp, PageDown, Space, the arrow keys, F1 to F12, a letter or a digit, with Shift+, Control+, Alt+ or Meta+ in front (e.g. Shift+Tab, Control+a).` };
         await sleep(200);
         await settle(3000);
         return { ok: true, text: `Pressed ${s("key")}.` };

@@ -197,6 +197,34 @@ describe("the agent's browser calls", () => {
     expect(h.injected).toContainEqual(expect.objectContaining({ t: "shot", file: "s1/1.png", caption: "Sign-in works" }));
   });
 
+  it("browser_press sends modifier combos with their modifiers on both key events", async () => {
+    const h = harness();
+    await h.call("browser_navigate", { url: "http://127.0.0.1:4317/login" });
+    h.cdp.length = 0;
+    expect((await h.call("browser_press", { key: "Shift+Tab" })).ok).toBe(true);
+    const shiftTab = { key: "Tab", code: "Tab", windowsVirtualKeyCode: 9, modifiers: 8 };
+    expect(h.cdp.filter((c) => c.method === "Input.dispatchKeyEvent").map((c) => c.params)).toEqual([
+      { type: "keyDown", ...shiftTab },
+      { type: "keyUp", ...shiftTab },
+    ]);
+    h.cdp.length = 0;
+    expect((await h.call("browser_press", { key: "Control+a" })).ok).toBe(true);
+    const selectAll = { key: "a", code: "KeyA", windowsVirtualKeyCode: 65, modifiers: 2 };
+    expect(h.cdp.filter((c) => c.method === "Input.dispatchKeyEvent").map((c) => c.params)).toEqual([
+      { type: "keyDown", ...selectAll },
+      { type: "keyUp", ...selectAll },
+    ]);
+    expect(h.cdp.some((c) => c.method === "Input.insertText")).toBe(false);
+  });
+
+  it("browser_press refuses a key it does not know and lists the ones it does", async () => {
+    const h = harness();
+    await h.call("browser_navigate", { url: "http://127.0.0.1:4317/login" });
+    const r = await h.call("browser_press", { key: "Hyper+a" });
+    expect(r).toMatchObject({ ok: false, text: expect.stringContaining("Shift+Tab") });
+    expect(r.text).toContain("Hyper+a");
+  });
+
   it("a site off this computer asks first: once, always, block", async () => {
     const h = harness();
     const p = h.call("browser_navigate", { url: "https://docs.example.com/" });

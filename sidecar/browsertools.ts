@@ -13,7 +13,7 @@ export const BROWSER_TOOLS = [
   { name: "browser_snapshot", description: "Read the page as text: headings, text, links, buttons and form fields, each interactive element with a ref like e7 to use in other browser tools.", parameters: S({}) },
   { name: "browser_click", description: "Click the element with this ref (from browser_snapshot).", parameters: S({ ref: { type: "string" } }, ["ref"]) },
   { name: "browser_type", description: "Type text into the field with this ref. submit presses Enter afterwards.", parameters: S({ ref: { type: "string" }, text: { type: "string" }, submit: { type: "boolean" } }, ["ref", "text"]) },
-  { name: "browser_press", description: "Press a key on the page, e.g. Enter, Escape, Tab, ArrowDown.", parameters: S({ key: { type: "string" } }, ["key"]) },
+  { name: "browser_press", description: "Press a key on the page: Enter, Tab, Escape, Backspace, Delete, Space, Home, End, PageUp, PageDown, the arrow keys, F1 to F12, a letter or a digit. Put modifiers in front with +: Shift+Tab, Control+a, Control+Enter, Alt+ArrowLeft, Meta+a.", parameters: S({ key: { type: "string" } }, ["key"]) },
   { name: "browser_scroll", description: "Scroll the page up or down by about a screen.", parameters: S({ direction: { type: "string", enum: ["up", "down"] } }, ["direction"]) },
   { name: "browser_wait_for", description: "Wait until this text appears on the page (or the timeout, default 5000 ms).", parameters: S({ text: { type: "string" }, timeout_ms: { type: "number" } }, ["text"]) },
   { name: "browser_screenshot", description: "Take a screenshot of the page and post it in the chat with a one-line caption.", parameters: S({ caption: { type: "string" } }, ["caption"]) },

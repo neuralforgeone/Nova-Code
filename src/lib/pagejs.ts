@@ -149,22 +149,58 @@ export const hasTextJs = (text: string) => `JSON.stringify((document.body ? docu
 
 export const PAGE_INFO_JS = `JSON.stringify({ url: location.href, title: document.title, ready: document.readyState })`;
 
-/** CDP key events for browser_press. */
-export function keyEvents(key: string): { key: string; code: string; windowsVirtualKeyCode: number; text?: string }[] | null {
-  const map: Record<string, [string, number, string?]> = {
-    Enter: ["Enter", 13, "\r"],
-    Tab: ["Tab", 9],
-    Escape: ["Escape", 27],
-    Backspace: ["Backspace", 8],
-    ArrowDown: ["ArrowDown", 40],
-    ArrowUp: ["ArrowUp", 38],
-    ArrowLeft: ["ArrowLeft", 37],
-    ArrowRight: ["ArrowRight", 39],
-    Space: ["Space", 32, " "],
-    PageDown: ["PageDown", 34],
-    PageUp: ["PageUp", 33],
-  };
-  const m = map[key] ?? map[key.charAt(0).toUpperCase() + key.slice(1)];
-  if (!m) return null;
-  return [{ key: m[0] === "Space" ? " " : m[0], code: m[0], windowsVirtualKeyCode: m[1], ...(m[2] ? { text: m[2] } : {}) }];
+/** A CDP key event for browser_press. `modifiers` is CDP's bitmask: Alt 1, Control 2, Meta 4, Shift 8. */
+export interface KeyEvent {
+  key: string;
+  code: string;
+  windowsVirtualKeyCode: number;
+  modifiers: number;
+  text?: string;
+}
+
+const MODIFIER_BITS: Record<string, number> = { alt: 1, control: 2, meta: 4, shift: 8 };
+
+const NAMED_KEYS: Record<string, { key: string; code: string; vk: number; text?: string }> = {
+  enter: { key: "Enter", code: "Enter", vk: 13, text: "\r" },
+  tab: { key: "Tab", code: "Tab", vk: 9 },
+  escape: { key: "Escape", code: "Escape", vk: 27 },
+  backspace: { key: "Backspace", code: "Backspace", vk: 8 },
+  delete: { key: "Delete", code: "Delete", vk: 46 },
+  space: { key: " ", code: "Space", vk: 32, text: " " },
+  home: { key: "Home", code: "Home", vk: 36 },
+  end: { key: "End", code: "End", vk: 35 },
+  pageup: { key: "PageUp", code: "PageUp", vk: 33 },
+  pagedown: { key: "PageDown", code: "PageDown", vk: 34 },
+  arrowup: { key: "ArrowUp", code: "ArrowUp", vk: 38 },
+  arrowdown: { key: "ArrowDown", code: "ArrowDown", vk: 40 },
+  arrowleft: { key: "ArrowLeft", code: "ArrowLeft", vk: 37 },
+  arrowright: { key: "ArrowRight", code: "ArrowRight", vk: 39 },
+};
+for (let i = 1; i <= 12; i++) NAMED_KEYS[`f${i}`] = { key: `F${i}`, code: `F${i}`, vk: 111 + i };
+
+/** CDP key event for a key such as "Enter", "a" or "Shift+Tab"; null when the key is not supported. */
+export function keyEvents(combo: string): KeyEvent | null {
+  const parts = combo.split("+");
+  const main = parts.pop() ?? "";
+  let modifiers = 0;
+  for (const m of parts) {
+    const bit = MODIFIER_BITS[m.toLowerCase()];
+    if (!bit) return null;
+    modifiers |= bit;
+  }
+  const shift = (modifiers & MODIFIER_BITS.shift) !== 0;
+  const typed = (modifiers & (MODIFIER_BITS.alt | MODIFIER_BITS.control | MODIFIER_BITS.meta)) === 0;
+  let spec: { key: string; code: string; vk: number; text?: string };
+  if (/^[a-z]$/i.test(main)) {
+    const up = main.toUpperCase();
+    const key = shift ? up : main.toLowerCase();
+    spec = { key, code: `Key${up}`, vk: up.charCodeAt(0), text: key };
+  } else if (/^[0-9]$/.test(main)) {
+    spec = { key: main, code: `Digit${main}`, vk: main.charCodeAt(0), text: main };
+  } else {
+    const named = NAMED_KEYS[main.toLowerCase()];
+    if (!named) return null;
+    spec = named;
+  }
+  return { key: spec.key, code: spec.code, windowsVirtualKeyCode: spec.vk, modifiers, ...(typed && spec.text !== undefined ? { text: spec.text } : {}) };
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { centerJs, focusJs, SNAPSHOT_JS } from "./pagejs";
+import { centerJs, focusJs, keyEvents, SNAPSHOT_JS } from "./pagejs";
 
 // A small DOM stand-in (the test environment has no DOM): enough for the page scripts,
 // with open shadow roots, same-origin frames, focus and element rectangles.
@@ -137,5 +137,42 @@ describe("page scripts reach into shadow roots and frames", () => {
     const p = samplePage();
     runPageScript(SNAPSHOT_JS, p.doc);
     expect(runPageScript(centerJs("e99"), p.doc)).toBeNull();
+  });
+});
+
+describe("keys for browser_press", () => {
+  it("modifier combos set the CDP modifiers bitmask (Alt 1, Control 2, Meta 4, Shift 8)", () => {
+    expect(keyEvents("Shift+Tab")).toEqual({ key: "Tab", code: "Tab", windowsVirtualKeyCode: 9, modifiers: 8 });
+    expect(keyEvents("Control+a")).toEqual({ key: "a", code: "KeyA", windowsVirtualKeyCode: 65, modifiers: 2 });
+    expect(keyEvents("Control+Enter")).toEqual({ key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, modifiers: 2 });
+    expect(keyEvents("Alt+F4")).toEqual({ key: "F4", code: "F4", windowsVirtualKeyCode: 115, modifiers: 1 });
+    expect(keyEvents("Meta+ArrowLeft")).toEqual({ key: "ArrowLeft", code: "ArrowLeft", windowsVirtualKeyCode: 37, modifiers: 4 });
+    expect(keyEvents("Control+Shift+a")).toMatchObject({ key: "A", code: "KeyA", modifiers: 10 });
+  });
+
+  it("text is typed only for plain letters, digits, Enter and Space", () => {
+    expect(keyEvents("a")).toMatchObject({ key: "a", text: "a" });
+    expect(keyEvents("Shift+a")).toMatchObject({ key: "A", text: "A", modifiers: 8 });
+    expect(keyEvents("7")).toMatchObject({ key: "7", code: "Digit7", windowsVirtualKeyCode: 55, text: "7" });
+    expect(keyEvents("Enter")).toMatchObject({ text: "\r" });
+    expect(keyEvents("Space")).toMatchObject({ key: " ", text: " " });
+    expect(keyEvents("Control+a")).not.toHaveProperty("text");
+  });
+
+  it("the named keys, F1 to F12, Home, End, PageUp, PageDown and Delete are supported", () => {
+    expect(keyEvents("Home")).toMatchObject({ key: "Home", windowsVirtualKeyCode: 36 });
+    expect(keyEvents("End")).toMatchObject({ key: "End", windowsVirtualKeyCode: 35 });
+    expect(keyEvents("PageUp")).toMatchObject({ key: "PageUp", windowsVirtualKeyCode: 33 });
+    expect(keyEvents("PageDown")).toMatchObject({ key: "PageDown", windowsVirtualKeyCode: 34 });
+    expect(keyEvents("Delete")).toMatchObject({ key: "Delete", windowsVirtualKeyCode: 46 });
+    expect(keyEvents("F1")).toMatchObject({ key: "F1", windowsVirtualKeyCode: 112 });
+    expect(keyEvents("F12")).toMatchObject({ key: "F12", windowsVirtualKeyCode: 123 });
+    expect(keyEvents("F13")).toBeNull();
+  });
+
+  it("unknown keys and unknown modifiers are refused", () => {
+    expect(keyEvents("Hyper+a")).toBeNull();
+    expect(keyEvents("Shift+")).toBeNull();
+    expect(keyEvents("Banana")).toBeNull();
   });
 });
