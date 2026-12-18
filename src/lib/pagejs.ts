@@ -2,15 +2,35 @@
 // element refs, element centers for mouse input, the agent cursor, the picker and text
 // waits. They run in the page's own context and return JSON strings.
 
+// Refs reach into open shadow roots and same-origin iframes. A frame's element is placed
+// by the frame's own offset, so its center is in the top page's viewport.
+const PAGE_TREE_JS = `
+  const frameDoc = (el) => { try { return el.tagName === "IFRAME" ? el.contentDocument : null; } catch (e) { return null; } };
+  const kids = (el) => { const d = frameDoc(el); return [...(el.shadowRoot ? el.shadowRoot.children : []), ...(d && d.body ? [d.body] : []), ...el.children]; };
+  const eachNode = (el, ox, oy, f) => {
+    f(el, ox, oy);
+    const d = frameDoc(el);
+    if (d && d.body) { const r = el.getBoundingClientRect(); eachNode(d.body, ox + r.left + el.clientLeft, oy + r.top + el.clientTop, f); }
+    if (el.shadowRoot) for (const c of el.shadowRoot.children) eachNode(c, ox, oy, f);
+    for (const c of el.children) eachNode(c, ox, oy, f);
+  };
+  const locate = (ref) => { let hit = null; eachNode(document.documentElement, 0, 0, (el, ox, oy) => { if (!hit && el.getAttribute && el.getAttribute("data-nova-ref") === ref) hit = { el, ox, oy }; }); return hit; };
+  const activeEl = () => { let a = document.activeElement; for (;;) { const d = a && frameDoc(a); if (d && d.activeElement) a = d.activeElement; else if (a && a.shadowRoot && a.shadowRoot.activeElement) a = a.shadowRoot.activeElement; else return a; } };
+`;
+
 /** Accessibility-style snapshot: roles, names, text; interactive elements get refs (e1, e2…). */
 export const SNAPSHOT_JS = `(() => {
+  ${PAGE_TREE_JS}
   const out = []; let n = 0;
+  const focused = activeEl();
   const vis = (el) => { const r = el.getBoundingClientRect(); const s = getComputedStyle(el); return r.width > 0 && r.height > 0 && s.visibility !== "hidden" && s.display !== "none"; };
   const clean = (s) => String(s || "").replace(/\\s+/g, " ").trim().slice(0, 80);
   const name = (el) => clean(el.getAttribute("aria-label") || (el.labels && el.labels[0] && el.labels[0].textContent) || el.getAttribute("placeholder") || el.getAttribute("title") || el.getAttribute("alt") || (el.tagName === "INPUT" ? "" : el.textContent) || el.getAttribute("name"));
   const role = (el) => {
     const t = el.tagName.toLowerCase(); const ty = (el.getAttribute("type") || "").toLowerCase();
     if (el.getAttribute("role")) return el.getAttribute("role");
+    const ce = el.getAttribute("contenteditable");
+    if (ce !== null && ce !== "false") return "textbox";
     if (t === "a" && el.hasAttribute("href")) return "link";
     if (t === "button" || (t === "input" && ["submit", "button", "reset"].includes(ty))) return "button";
     if (t === "input" && ty === "checkbox") return "checkbox";
@@ -22,21 +42,23 @@ export const SNAPSHOT_JS = `(() => {
     if (t === "img") return "img";
     return null;
   };
-  document.querySelectorAll("[data-nova-ref]").forEach((e) => e.removeAttribute("data-nova-ref"));
+  eachNode(document.documentElement, 0, 0, (el) => { if (el.removeAttribute) el.removeAttribute("data-nova-ref"); });
   const walk = (el) => {
-    for (const c of el.children) {
+    for (const c of kids(el)) {
       if (c.id === "__nova_cursor" || c.id === "__nova_pick") continue;
-      if (["SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE"].includes(c.tagName) || !vis(c)) continue;
-      const r = role(c);
-      const inter = r && !["heading", "img", "alert", "status"].includes(r);
+      if (["SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE"].includes(c.tagName)) continue;
+      const shown = vis(c);
+      const r = shown ? role(c) : null;
       if (r) {
+        const inter = !["heading", "img", "alert", "status"].includes(r);
         let line = r + ' "' + name(c) + '"';
         if (inter) { const ref = "e" + (++n); c.setAttribute("data-nova-ref", ref); line += " [ref=" + ref + "]"; }
+        if (c === focused) line += " [focused]";
         if (c.type === "password") line += " (password)";
         else if (r === "textbox" && c.value) line += ' value="' + clean(c.value).slice(0, 40) + '"';
         out.push(line);
         if (inter) continue;
-      } else if (c.children.length === 0) {
+      } else if (shown && c.children.length === 0) {
         const t = clean(c.textContent);
         if (t) out.push("text: " + String(c.textContent).replace(/\\s+/g, " ").trim().slice(0, 200));
       }
@@ -50,19 +72,23 @@ export const SNAPSHOT_JS = `(() => {
 
 /** The element's center in viewport pixels (scrolled into view first), or null. */
 export const centerJs = (ref: string) => `(() => {
-  const el = document.querySelector('[data-nova-ref="${ref.replace(/[^\w-]/g, "")}"]');
-  if (!el) return JSON.stringify(null);
-  el.scrollIntoView({ block: "center", inline: "center" });
+  ${PAGE_TREE_JS}
+  const id = ${JSON.stringify(ref.replace(/[^\w-]/g, ""))};
+  const first = locate(id);
+  if (!first) return JSON.stringify(null);
+  first.el.scrollIntoView({ block: "center", inline: "center" });
+  const { el, ox, oy } = locate(id);
   const r = el.getBoundingClientRect();
   const text = (s) => String(s || "").replace(/\\s+/g, " ").trim();
-  return JSON.stringify({ x: r.left + r.width / 2, y: r.top + r.height / 2, tag: el.tagName, type: (el.getAttribute("type") || "").toLowerCase(), label: text(el.getAttribute("aria-label") || el.textContent || el.getAttribute("name")).slice(0, 40), id: el.id || "", autocomplete: text(el.getAttribute("autocomplete")).toLowerCase(), labelText: text([...(el.labels || [])].map((l) => l.textContent).join(" ")).slice(0, 80) });
+  return JSON.stringify({ x: ox + r.left + r.width / 2, y: oy + r.top + r.height / 2, tag: el.tagName, type: (el.getAttribute("type") || "").toLowerCase(), label: text(el.getAttribute("aria-label") || el.textContent || el.getAttribute("name")).slice(0, 40), id: el.id || "", autocomplete: text(el.getAttribute("autocomplete")).toLowerCase(), labelText: text([...(el.labels || [])].map((l) => l.textContent).join(" ")).slice(0, 80) });
 })()`;
 
 /** Focuses a field and selects its text, so typing replaces it. */
 export const focusJs = (ref: string) => `(() => {
-  const el = document.querySelector('[data-nova-ref="${ref.replace(/[^\w-]/g, "")}"]');
-  if (!el) return JSON.stringify(false);
-  el.focus(); if (typeof el.select === "function") el.select();
+  ${PAGE_TREE_JS}
+  const hit = locate(${JSON.stringify(ref.replace(/[^\w-]/g, ""))});
+  if (!hit) return JSON.stringify(false);
+  hit.el.focus(); if (typeof hit.el.select === "function") hit.el.select();
   return JSON.stringify(true);
 })()`;
 
