@@ -188,6 +188,14 @@ const NAMED_KEYS: Record<string, { key: string; code: string; vk: number; text?:
 };
 for (let i = 1; i <= 12; i++) NAMED_KEYS[`f${i}`] = { key: `F${i}`, code: `F${i}`, vk: 111 + i };
 
+/** Paste (Control+v, Meta+v, with or without Shift) and Shift+Insert: they would bring in the user's clipboard. */
+export function isPasteCombo(combo: string): boolean {
+  const parts = combo.toLowerCase().split("+");
+  const main = parts.pop() ?? "";
+  const has = (m: string) => parts.includes(m);
+  return (main === "v" && (has("control") || has("meta"))) || (main === "insert" && has("shift"));
+}
+
 /** CDP key event for a key such as "Enter", "a" or "Shift+Tab"; null when the key is not supported. */
 export function keyEvents(combo: string): KeyEvent | null {
   const parts = combo.split("+");

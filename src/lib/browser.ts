@@ -8,7 +8,7 @@ import { stepLabel } from "../../sidecar/browsertools.ts";
 import { isLocalOrigin, originOf, siteVerdict, VIEWPORTS, type BrowserSettings, type Viewport } from "./browsercfg";
 import { t } from "./i18n";
 import { shotRef } from "./images";
-import { centerJs, CURSOR_HIDE_JS, cursorJs, FOCUSED_FIELD_JS, focusJs, hasTextJs, keyEvents, PAGE_INFO_JS, PICK_CANCEL_JS, PICK_POLL_JS, PICK_START_JS, SNAPSHOT_JS } from "./pagejs";
+import { centerJs, CURSOR_HIDE_JS, cursorJs, FOCUSED_FIELD_JS, focusJs, hasTextJs, isPasteCombo, keyEvents, PAGE_INFO_JS, PICK_CANCEL_JS, PICK_POLL_JS, PICK_START_JS, SNAPSHOT_JS } from "./pagejs";
 
 export interface Bounds {
   x: number;
@@ -135,6 +135,7 @@ const CREDENTIAL = /(?<![a-z])(pass(word|code|phrase)|token|api[-_ ]?key|secret|
 /** Autocomplete values that mark a credential field. */
 const CREDENTIAL_AUTOCOMPLETE = new Set(["current-password", "new-password", "one-time-code"]);
 const CREDENTIAL_REFUSAL = "NovaCode does not type credentials into fields on sites that are not on this computer. Ask the user to sign in themselves.";
+const PASTE_REFUSAL = "NovaCode does not paste from the clipboard. Use browser_type to enter text.";
 
 interface FieldInfo {
   type?: string;
@@ -488,6 +489,7 @@ export function createBrowser(d: BrowserDeps) {
       }
       case "browser_press": {
         await need();
+        if (isPasteCombo(s("key"))) return { ok: false, text: PASTE_REFUSAL };
         if (await typesCredential(s("key"))) return { ok: false, text: CREDENTIAL_REFUSAL };
         if (!(await pressKey(s("key")))) return { ok: false, text: `Unknown key ${s("key")}. Use Enter, Tab, Escape, Backspace, Delete, Home, End, PageUp, PageDown, Space, the arrow keys, F1 to F12, a letter or a digit, with Shift+, Control+, Alt+ or Meta+ in front (e.g. Shift+Tab, Control+a).` };
         await sleep(200);

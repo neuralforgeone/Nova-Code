@@ -304,4 +304,15 @@ describe("browser_type and browser_press on a page with a credential field", () 
     expect(r).toMatchObject({ ok: false, text: expect.stringContaining("does not type credentials") });
   });
 
+  it("paste combos are refused on every site", async () => {
+    for (const url of [LOCAL, SITE]) {
+      const br = pageBrowser(shadowLoginPage().doc, url);
+      await br.call("browser_navigate", { url });
+      for (const key of ["Control+v", "Control+V", "Meta+v", "Control+Shift+v", "Shift+Insert"]) {
+        const r = await br.call("browser_press", { key });
+        expect(r, `${url} ${key}`).toMatchObject({ ok: false, text: expect.stringContaining("does not paste") });
+      }
+      expect(br.cdp.some((c) => c.method === "Input.dispatchKeyEvent")).toBe(false);
+    }
+  });
 });
