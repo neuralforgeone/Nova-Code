@@ -8,7 +8,7 @@ import { stepLabel } from "../../sidecar/browsertools.ts";
 import { isLocalOrigin, originOf, siteVerdict, VIEWPORTS, type BrowserSettings, type Viewport } from "./browsercfg";
 import { t } from "./i18n";
 import { shotRef } from "./images";
-import { centerJs, CURSOR_HIDE_JS, cursorJs, focusJs, hasTextJs, keyEvents, PAGE_INFO_JS, PICK_CANCEL_JS, PICK_POLL_JS, PICK_START_JS, SNAPSHOT_JS } from "./pagejs";
+import { centerJs, CURSOR_HIDE_JS, cursorJs, FOCUSED_FIELD_JS, focusJs, hasTextJs, keyEvents, PAGE_INFO_JS, PICK_CANCEL_JS, PICK_POLL_JS, PICK_START_JS, SNAPSHOT_JS } from "./pagejs";
 
 export interface Bounds {
   x: number;
@@ -134,6 +134,7 @@ const PRESS_BEFORE = 420;
 const CREDENTIAL = /(?<![a-z])(pass(word|code|phrase)|token|api[-_ ]?key|secret|one[-_ ]?time|otp)(?![a-z])/i;
 /** Autocomplete values that mark a credential field. */
 const CREDENTIAL_AUTOCOMPLETE = new Set(["current-password", "new-password", "one-time-code"]);
+const CREDENTIAL_REFUSAL = "NovaCode does not type credentials into fields on sites that are not on this computer. Ask the user to sign in themselves.";
 
 interface FieldInfo {
   type?: string;
@@ -352,6 +353,15 @@ export function createBrowser(d: BrowserDeps) {
     return true;
   }
 
+  /** Whether a printable key would type into a credential field, or into a frame we cannot read, off this computer. */
+  async function typesCredential(key: string): Promise<boolean> {
+    const ev = keyEvents(key);
+    if (!ev || ev.text === undefined || ev.key === "Enter") return false;
+    if (isLocalOrigin(origin(), testExternal())) return false;
+    const f = await evalJs<FieldInfo & { unreadable?: boolean }>(FOCUSED_FIELD_JS);
+    return !!f && (!!f.unreadable || isCredentialField(f));
+  }
+
   const origin = () => originOf(url()) ?? "about:blank";
 
   /** A waiting state in the session's status line (a hold names its own wait). */
@@ -463,7 +473,7 @@ export function createBrowser(d: BrowserDeps) {
         if (!c) return { ok: false, text: `No element ${s("ref")} on the page. Take a new snapshot.` };
         const secret = isCredentialField(c);
         // Credentials only ever go to sites on this computer.
-        if (secret && !isLocalOrigin(origin(), testExternal())) return { ok: false, text: "NovaCode does not type credentials into fields on sites that are not on this computer. Ask the user to sign in themselves." };
+        if (secret && !isLocalOrigin(origin(), testExternal())) return { ok: false, text: CREDENTIAL_REFUSAL };
         await evalJs(cursorJs(c.x, c.y, secret ? t("typing ••••") : t("typing “{text}”", { text: s("text").slice(0, 24) }), true)).catch(() => {});
         await sleep(PRESS_BEFORE);
         await mouseClick(c.x, c.y);
@@ -478,6 +488,7 @@ export function createBrowser(d: BrowserDeps) {
       }
       case "browser_press": {
         await need();
+        if (await typesCredential(s("key"))) return { ok: false, text: CREDENTIAL_REFUSAL };
         if (!(await pressKey(s("key")))) return { ok: false, text: `Unknown key ${s("key")}. Use Enter, Tab, Escape, Backspace, Delete, Home, End, PageUp, PageDown, Space, the arrow keys, F1 to F12, a letter or a digit, with Shift+, Control+, Alt+ or Meta+ in front (e.g. Shift+Tab, Control+a).` };
         await sleep(200);
         await settle(3000);

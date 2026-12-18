@@ -16,6 +16,7 @@ const PAGE_TREE_JS = `
   };
   const locate = (ref) => { let hit = null; eachNode(document.documentElement, 0, 0, (el, ox, oy) => { if (!hit && el.getAttribute && el.getAttribute("data-nova-ref") === ref) hit = { el, ox, oy }; }); return hit; };
   const activeEl = () => { let a = document.activeElement; for (;;) { const d = a && frameDoc(a); if (d && d.activeElement) a = d.activeElement; else if (a && a.shadowRoot && a.shadowRoot.activeElement) a = a.shadowRoot.activeElement; else return a; } };
+  const fieldInfo = (el) => { const text = (s) => String(s || "").replace(/\\s+/g, " ").trim(); return { type: (el.getAttribute("type") || "").toLowerCase(), label: text(el.getAttribute("aria-label") || el.textContent || el.getAttribute("name")).slice(0, 40), id: el.id || "", autocomplete: text(el.getAttribute("autocomplete")).toLowerCase(), labelText: text([...(el.labels || [])].map((l) => l.textContent).join(" ")).slice(0, 80) }; };
 `;
 
 /** Accessibility-style snapshot: roles, names, text; interactive elements get refs (e1, e2…). */
@@ -79,8 +80,17 @@ export const centerJs = (ref: string) => `(() => {
   first.el.scrollIntoView({ block: "center", inline: "center" });
   const { el, ox, oy } = locate(id);
   const r = el.getBoundingClientRect();
-  const text = (s) => String(s || "").replace(/\\s+/g, " ").trim();
-  return JSON.stringify({ x: ox + r.left + r.width / 2, y: oy + r.top + r.height / 2, tag: el.tagName, type: (el.getAttribute("type") || "").toLowerCase(), label: text(el.getAttribute("aria-label") || el.textContent || el.getAttribute("name")).slice(0, 40), id: el.id || "", autocomplete: text(el.getAttribute("autocomplete")).toLowerCase(), labelText: text([...(el.labels || [])].map((l) => l.textContent).join(" ")).slice(0, 80) });
+  return JSON.stringify({ x: ox + r.left + r.width / 2, y: oy + r.top + r.height / 2, tag: el.tagName, ...fieldInfo(el) });
+})()`;
+
+/** The focused field's details before a printable key is typed; `unreadable` when focus is in a frame we cannot read. */
+export const FOCUSED_FIELD_JS = `(() => {
+  ${PAGE_TREE_JS}
+  const el = activeEl();
+  if (!el) return JSON.stringify(null);
+  if (el.tagName === "IFRAME" && !frameDoc(el)) return JSON.stringify({ unreadable: true });
+  const typing = ["INPUT", "TEXTAREA"].includes(el.tagName) || (el.getAttribute("contenteditable") ?? "false") !== "false";
+  return JSON.stringify(typing ? fieldInfo(el) : null);
 })()`;
 
 /** Focuses a field and selects its text, so typing replaces it. */

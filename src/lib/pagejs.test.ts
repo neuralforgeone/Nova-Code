@@ -1,10 +1,14 @@
+import { createRoot } from "solid-js";
 import { describe, expect, it } from "vitest";
+import type { AgentEvent, BrowserOp, Envelope } from "../../sidecar/protocol.ts";
+import { createBrowser, type BrowserAnswer, type BrowserApi } from "./browser";
+import { DEFAULT_BROWSER, type BrowserSettings } from "./browsercfg";
 import { centerJs, focusJs, keyEvents, SNAPSHOT_JS } from "./pagejs";
 
 // A small DOM stand-in (the test environment has no DOM): enough for the page scripts,
 // with open shadow roots, same-origin frames, focus and element rectangles.
 interface Rect { left: number; top: number; width: number; height: number }
-interface Scope { activeElement: Node_ | null; host: Node_ | null; children: Node_[]; body?: Node_; documentElement?: Node_; title?: string }
+interface Scope { activeElement: Node_ | null; host: Node_ | null; children: Node_[]; body?: Node_; documentElement?: Node_; title?: string; readyState: string }
 
 class Node_ {
   children: Node_[] = [];
@@ -46,7 +50,7 @@ class Node_ {
 }
 
 function makeScope(host: Node_ | null = null): Scope {
-  return { activeElement: null, host, children: [] };
+  return { activeElement: null, host, children: [], readyState: "complete" };
 }
 
 function element(tag: string, scope: Scope, attrs: Record<string, string> = {}, text = "") {
@@ -77,12 +81,87 @@ function samplePage() {
   return { doc, body, host, textarea, post, cancel };
 }
 
-function runPageScript(script: string, doc: Scope) {
-  const location = { href: "http://127.0.0.1:4317/post" };
+function runRaw(script: string, doc: Scope, href = "http://127.0.0.1:4317/post"): string {
   const gcs = () => ({ visibility: "visible", display: "block" });
-  const out = new Function("document", "location", "getComputedStyle", `return ${script};`)(doc, location, gcs);
-  return JSON.parse(out as string);
+  return new Function("document", "location", "getComputedStyle", `return ${script};`)(doc, { href }, gcs) as string;
 }
+
+function runPageScript(script: string, doc: Scope) {
+  return JSON.parse(runRaw(script, doc));
+}
+
+/** A login form: the password field sits in an open shadow root, a light-DOM button follows. */
+function shadowLoginPage() {
+  const doc: Scope = makeScope();
+  const html = element("html", doc);
+  const body = element("body", doc);
+  doc.documentElement = html;
+  doc.body = body;
+  doc.title = "Sign in";
+  html.append(body);
+  const host = element("login-form", doc);
+  const shadow = makeScope(host);
+  host.shadowRoot = shadow;
+  const password = element("input", shadow, { type: "password", "aria-label": "Password" });
+  shadow.children.push(password);
+  body.append(host, element("button", doc, {}, "Sign in"));
+  return { doc };
+}
+
+/** A browser whose page is the stand-in DOM: every page script runs for real. */
+function pageBrowser(doc: Scope, url: string) {
+  const cdp: { method: string; params: Record<string, unknown> }[] = [];
+  const api: BrowserApi = {
+    open: async () => {},
+    place: async () => {},
+    close: async () => {},
+    cdp: async (method, params) => {
+      cdp.push({ method, params });
+      if (method !== "Runtime.evaluate") return {};
+      return { result: { value: runRaw(String(params.expression), doc, url) } };
+    },
+    screenshot: async () => ({ file: "", url: "" }),
+    shotRead: async () => "",
+    openExternal: async () => {},
+    clearData: async () => {},
+    testExternal: async () => null,
+    events: async () => {},
+    devStart: async () => {},
+    devStop: async () => {},
+  };
+  let settings: BrowserSettings = { ...DEFAULT_BROWSER, sites: {} };
+  const answers = new Map<string, BrowserAnswer>();
+  const b = createRoot(() =>
+    createBrowser({
+      api,
+      settings: () => settings,
+      setSettings: (s) => (settings = s),
+      answer: async (_sid, id, a) => void answers.set(id, a),
+      inject: () => {},
+      addExtra: () => {},
+      currentSid: () => "s1",
+      approvals: () => "full auto",
+      titleOf: () => "s1",
+      devFor: async () => ({ cwd: "C:/w/wt", command: "npm run dev", vars: {} }),
+      showTab: () => {},
+      showDevLogs: () => {},
+      toast: () => {},
+      covered: () => false,
+      sleep: () => new Promise((r) => setTimeout(r, 0)),
+    }),
+  );
+  b.setHost({ x: 300, y: 80, w: 900, h: 600 });
+  let n = 0;
+  const call = async (op: BrowserOp, args: Record<string, unknown> = {}): Promise<BrowserAnswer> => {
+    const id = `c${++n}`;
+    await b.handle({ sid: "s1", t: "browser_call", id, op, args } as Envelope<Extract<AgentEvent, { t: "browser_call" }>>);
+    return answers.get(id)!;
+  };
+  return { call, cdp, focus: (ref: string) => runRaw(focusJs(ref), doc, url) };
+}
+
+const LOCAL = "http://127.0.0.1:4317/login";
+const SITE = "https://docs.example.com/login";
 
 describe("page scripts reach into shadow roots and frames", () => {
   it("the snapshot lists the shadow textarea, the contenteditable and the Post button with refs", () => {
@@ -175,4 +254,54 @@ describe("keys for browser_press", () => {
     expect(keyEvents("Shift+")).toBeNull();
     expect(keyEvents("Banana")).toBeNull();
   });
+});
+
+describe("browser_type and browser_press on a page with a credential field", () => {
+  it("browser_type refuses a credential field inside a shadow root off this computer", async () => {
+    const br = pageBrowser(shadowLoginPage().doc, SITE);
+    await br.call("browser_navigate", { url: SITE });
+    await br.call("browser_snapshot");
+    const r = await br.call("browser_type", { ref: "e1", text: "hunter2" });
+    expect(r).toMatchObject({ ok: false, text: expect.stringContaining("does not type credentials") });
+    expect(br.cdp.some((c) => c.method === "Input.insertText")).toBe(false);
+  });
+
+  it("browser_press refuses printable keys while that credential field has focus off this computer", async () => {
+    const br = pageBrowser(shadowLoginPage().doc, SITE);
+    await br.call("browser_navigate", { url: SITE });
+    await br.call("browser_snapshot");
+    br.focus("e1");
+    for (const key of ["a", "Shift+a", "7", "Space"]) {
+      const r = await br.call("browser_press", { key });
+      expect(r, key).toMatchObject({ ok: false, text: expect.stringContaining("does not type credentials") });
+    }
+    expect(br.cdp.some((c) => c.method === "Input.dispatchKeyEvent")).toBe(false);
+  });
+
+  it("printable keys are allowed in that field on localhost, and in a field that is not a credential", async () => {
+    const local = pageBrowser(shadowLoginPage().doc, LOCAL);
+    await local.call("browser_navigate", { url: LOCAL });
+    await local.call("browser_snapshot");
+    local.focus("e1");
+    expect((await local.call("browser_press", { key: "a" })).ok).toBe(true);
+
+    const post = pageBrowser(samplePage().doc, SITE);
+    await post.call("browser_navigate", { url: SITE });
+    await post.call("browser_snapshot");
+    post.focus("e1");
+    expect((await post.call("browser_press", { key: "a" })).ok).toBe(true);
+  });
+
+  it("printable keys are refused while focus is in a cross-origin frame off this computer", async () => {
+    const p = samplePage();
+    const frame = element("iframe", p.doc);
+    Object.defineProperty(frame, "contentDocument", { get() { throw new Error("cross-origin"); } });
+    p.body.append(frame);
+    const br = pageBrowser(p.doc, SITE);
+    await br.call("browser_navigate", { url: SITE });
+    frame.focus();
+    const r = await br.call("browser_press", { key: "a" });
+    expect(r).toMatchObject({ ok: false, text: expect.stringContaining("does not type credentials") });
+  });
+
 });
