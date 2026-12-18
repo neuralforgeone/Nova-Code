@@ -4,7 +4,26 @@ NovaCode is a desktop app for running AI coding agents in parallel. Every sessio
 
 ![NovaCode with a finished session, its diff and the chat](docs/images/novacode.png)
 
-> Status: 0.1, early. Windows is the tested platform. macOS and Linux build in CI but have not been tested by hand. A Windows installer is on the [Releases](https://github.com/neuralforgeone/Nova-Code/releases) page. It is not code-signed yet, so SmartScreen warns on first run. On macOS and Linux, build from source.
+> Status: 0.1, early. Windows is the tested platform. macOS and Linux build in CI but have not been tested by hand. A Windows installer is on the [Releases](https://github.com/neuralforgeone/Nova-Code/releases) page. It is not code-signed yet, so SmartScreen warns on first run. See [Windows: SmartScreen and checking the download](#windows-smartscreen-and-checking-the-download). On macOS and Linux, build from source.
+
+## Windows: SmartScreen and checking the download
+
+The Windows installer is not code-signed yet. On first run, Windows shows "Windows protected your PC". To start the installer anyway:
+
+1. Click **More info**.
+2. Click **Run anyway**.
+
+To check that the installer is the file from the release:
+
+1. On the [Releases](https://github.com/neuralforgeone/Nova-Code/releases) page, download the installer and `SHA256SUMS.txt` from the same release. Put both files in one folder.
+2. Open PowerShell in that folder and run this, with the version from the file name, for example `0.1.10`:
+
+   ```powershell
+   Get-FileHash .\NovaCode_<version>_x64-setup.exe -Algorithm SHA256
+   ```
+
+3. Find the line for that installer in `SHA256SUMS.txt`. The line may start with a folder name, such as `nsis/`, so match the file name at the end of the line.
+4. Compare the two hashes. They must be the same. PowerShell prints capital letters and `SHA256SUMS.txt` uses lowercase, so ignore case. If they differ, do not run the installer. Download it again.
 
 ## What it does
 
@@ -63,7 +82,7 @@ cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
 | `sidecar/` | The agent sidecar (Node): the event protocol, NovaCode's own tool loop, the provider adapters and the Claude Agent SDK path. |
 | `src-tauri/` | The Rust core: windows, keychain, git, worktrees, terminals, the browser, GitHub and updates. |
 | `test-fixtures/` | The sample project, an MCP test server and a local update feed. |
-| `docs/` | The [user guide](docs/user/README.md), [developer docs](docs/dev/README.md) and the [design](docs/design/DESIGN.md). |
+| `docs/` | The [user guide](docs/user/README.md), with the [two-agent walkthrough](docs/user/two-agents-walkthrough.md), [developer docs](docs/dev/README.md) and the [design](docs/design/DESIGN.md). |
 
 ## Roadmap
 
