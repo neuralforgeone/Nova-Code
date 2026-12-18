@@ -316,3 +316,47 @@ describe("browser_type and browser_press on a page with a credential field", () 
     }
   });
 });
+
+describe("snapshot budget", () => {
+  it("a page with more nodes than the budget is cut short, and the snapshot says so", async () => {
+    const p = samplePage();
+    for (let i = 0; i < 30000; i++) p.body.append(element("div", p.doc));
+    p.body.append(element("button", p.doc, {}, "Late"));
+    const br = pageBrowser(p.doc, SITE);
+    await br.call("browser_navigate", { url: SITE });
+    const r = await br.call("browser_snapshot");
+    expect(r.text).toContain("stops early");
+    expect(r.page?.text).not.toContain("Late");
+  });
+
+  it("a page nested deeper than the depth limit is cut short, and the snapshot says so", async () => {
+    const p = samplePage();
+    let parent = p.body;
+    for (let i = 0; i < 300; i++) {
+      const d = element("div", p.doc);
+      parent.append(d);
+      parent = d;
+    }
+    parent.append(element("button", p.doc, {}, "Deep"));
+    const br = pageBrowser(p.doc, SITE);
+    await br.call("browser_navigate", { url: SITE });
+    const r = await br.call("browser_snapshot");
+    expect(r.text).toContain("stops early");
+    expect(r.page?.text).not.toContain("Deep");
+  });
+
+  it("a cross-origin iframe is skipped and the rest of the page is still listed", () => {
+    const p = samplePage();
+    const frame = element("iframe", p.doc);
+    Object.defineProperty(frame, "contentDocument", { get() { throw new Error("cross-origin"); } });
+    p.body.append(frame);
+    const snap = runPageScript(SNAPSHOT_JS, p.doc);
+    expect(snap.lines).toEqual([
+      'textbox "Post body" [ref=e1]',
+      'textbox "Rich text" [ref=e2]',
+      'button "Post" [ref=e3]',
+      'button "Cancel" [ref=e4]',
+    ]);
+    expect(snap.cut).toBe(false);
+  });
+});

@@ -453,9 +453,10 @@ export function createBrowser(d: BrowserDeps) {
       }
       case "browser_snapshot": {
         await need();
-        const r = await evalJs<{ url: string; title: string; lines: string[] }>(SNAPSHOT_JS);
+        const r = await evalJs<{ url: string; title: string; lines: string[]; cut: boolean }>(SNAPSHOT_JS);
         if (!r) return { ok: false, text: "The page did not answer." };
-        return { ok: true, text: `Snapshot of ${r.url}: ${r.lines.length} lines. Use the refs with browser_click and browser_type.`, page: { origin: originOf(r.url) ?? origin(), text: [`title: ${r.title}`, ...r.lines].join("\n") } };
+        const cut = r.cut ? " The page is too large, so the snapshot stops early and leaves out the rest." : "";
+        return { ok: true, text: `Snapshot of ${r.url}: ${r.lines.length} lines.${cut} Use the refs with browser_click and browser_type.`, page: { origin: originOf(r.url) ?? origin(), text: [`title: ${r.title}`, ...r.lines].join("\n") } };
       }
       case "browser_click": {
         await need();

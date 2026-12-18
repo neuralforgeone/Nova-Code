@@ -7,13 +7,17 @@
 const PAGE_TREE_JS = `
   const frameDoc = (el) => { try { return el.tagName === "IFRAME" ? el.contentDocument : null; } catch (e) { return null; } };
   const kids = (el) => { const d = frameDoc(el); return [...(el.shadowRoot ? el.shadowRoot.children : []), ...(d && d.body ? [d.body] : []), ...el.children]; };
-  const eachNode = (el, ox, oy, f) => {
+  const LIMIT = { nodes: 20000, depth: 200 };
+  const visit = (el, ox, oy, f, depth, st) => {
+    if (st.cut) return;
+    if (++st.n > LIMIT.nodes || depth > LIMIT.depth) { st.cut = true; return; }
     f(el, ox, oy);
     const d = frameDoc(el);
-    if (d && d.body) { const r = el.getBoundingClientRect(); eachNode(d.body, ox + r.left + el.clientLeft, oy + r.top + el.clientTop, f); }
-    if (el.shadowRoot) for (const c of el.shadowRoot.children) eachNode(c, ox, oy, f);
-    for (const c of el.children) eachNode(c, ox, oy, f);
+    if (d && d.body) { const r = el.getBoundingClientRect(); visit(d.body, ox + r.left + el.clientLeft, oy + r.top + el.clientTop, f, depth + 1, st); }
+    if (el.shadowRoot) for (const c of el.shadowRoot.children) visit(c, ox, oy, f, depth + 1, st);
+    for (const c of el.children) visit(c, ox, oy, f, depth + 1, st);
   };
+  const eachNode = (el, ox, oy, f) => { const st = { n: 0, cut: false }; visit(el, ox, oy, f, 0, st); return st; };
   const locate = (ref) => { let hit = null; eachNode(document.documentElement, 0, 0, (el, ox, oy) => { if (!hit && el.getAttribute && el.getAttribute("data-nova-ref") === ref) hit = { el, ox, oy }; }); return hit; };
   const activeEl = () => { let a = document.activeElement; for (;;) { const d = a && frameDoc(a); if (d && d.activeElement) a = d.activeElement; else if (a && a.shadowRoot && a.shadowRoot.activeElement) a = a.shadowRoot.activeElement; else return a; } };
   const fieldInfo = (el) => { const text = (s) => String(s || "").replace(/\\s+/g, " ").trim(); return { type: (el.getAttribute("type") || "").toLowerCase(), label: text(el.getAttribute("aria-label") || el.textContent || el.getAttribute("name")).slice(0, 40), id: el.id || "", autocomplete: text(el.getAttribute("autocomplete")).toLowerCase(), labelText: text([...(el.labels || [])].map((l) => l.textContent).join(" ")).slice(0, 80) }; };
@@ -22,7 +26,7 @@ const PAGE_TREE_JS = `
 /** Accessibility-style snapshot: roles, names, text; interactive elements get refs (e1, e2…). */
 export const SNAPSHOT_JS = `(() => {
   ${PAGE_TREE_JS}
-  const out = []; let n = 0;
+  const out = []; let n = 0; let seen = 0; let cut = false;
   const focused = activeEl();
   const vis = (el) => { const r = el.getBoundingClientRect(); const s = getComputedStyle(el); return r.width > 0 && r.height > 0 && s.visibility !== "hidden" && s.display !== "none"; };
   const clean = (s) => String(s || "").replace(/\\s+/g, " ").trim().slice(0, 80);
@@ -44,8 +48,10 @@ export const SNAPSHOT_JS = `(() => {
     return null;
   };
   eachNode(document.documentElement, 0, 0, (el) => { if (el.removeAttribute) el.removeAttribute("data-nova-ref"); });
-  const walk = (el) => {
+  const walk = (el, depth) => {
     for (const c of kids(el)) {
+      if (cut) return;
+      if (++seen > LIMIT.nodes || depth > LIMIT.depth) { cut = true; return; }
       if (c.id === "__nova_cursor" || c.id === "__nova_pick") continue;
       if (["SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE"].includes(c.tagName)) continue;
       const shown = vis(c);
@@ -63,12 +69,12 @@ export const SNAPSHOT_JS = `(() => {
         const t = clean(c.textContent);
         if (t) out.push("text: " + String(c.textContent).replace(/\\s+/g, " ").trim().slice(0, 200));
       }
-      walk(c);
+      walk(c, depth + 1);
       if (out.length > 400) return;
     }
   };
-  walk(document.body || document.documentElement);
-  return JSON.stringify({ url: location.href, title: document.title, lines: out.slice(0, 400) });
+  walk(document.body || document.documentElement, 0);
+  return JSON.stringify({ url: location.href, title: document.title, lines: out.slice(0, 400), cut: cut || out.length > 400 });
 })()`;
 
 /** The element's center in viewport pixels (scrolled into view first), or null. */
