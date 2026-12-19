@@ -552,4 +552,12 @@ export const TR_CHAT: Record<string, string> = {
   "session cost": "bu oturumun maliyeti",
   "about {usd}, from {n} past runs": "yaklaşık {usd}, {n} önceki çalıştırmadan",
   "no estimate yet": "henüz tahmin yok",
+  "Works in its own worktree": "Kendi worktree'sinde çalışır",
+  "Works in the project folder": "Proje klasöründe çalışır",
+  "asks before every edit and command": "her düzenleme ve komuttan önce sorar",
+  "edits files without asking, asks before commands": "dosyaları sormadan düzenler, komutlardan önce sorar",
+  "edits and runs commands without asking": "sormadan düzenler ve komut çalıştırır",
+  "edits and runs commands without asking and may touch files outside the project": "sormadan düzenler ve komut çalıştırır, proje dışındaki dosyalara da dokunabilir",
+  "only reads": "yalnızca okur",
+  "role: {name}": "rol: {name}",
 };

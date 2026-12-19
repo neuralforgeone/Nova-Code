@@ -184,6 +184,9 @@ export function Thread(props: {
   readShot?: (f: string) => Promise<string>;
   openShot?: (dataUrl: string) => void;
   decideSite?: (id: string, d: "once" | "always" | "block") => void;
+  /** The empty session's line: where the agent works and what it may do without asking. */
+  start?: string;
+  openAgent?: () => void;
 }): JSX.Element {
   const chat = props.chat;
   const [finished, setFinished] = createSignal<object | null>(null);
@@ -276,6 +279,13 @@ export function Thread(props: {
         <div class="empty">
           <b>{t("Start with a task")}</b>
           {fill(t("Describe what to build or fix. Type {slash} for commands and {at} to attach a file."), { slash: <code>/</code>, at: <code>@</code> })}
+          <Show when={props.start}>
+            <div style={{ "margin-top": "12px" }}>
+              <button type="button" class="ms" style={{ background: "none", border: "0", padding: "0", cursor: "pointer", "text-align": "left" }} onClick={() => props.openAgent?.()}>
+                {props.start}
+              </button>
+            </div>
+          </Show>
         </div>
       </Show>
       <Index each={chat.thread().items}>

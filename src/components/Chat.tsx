@@ -21,6 +21,7 @@ import { titleText } from "../lib/sessions";
 import { t } from "../lib/i18n";
 import { layer } from "../lib/layers";
 import { displayCombo } from "../lib/keybindings";
+import { startLine } from "../lib/startline";
 
 export function Chat(props: { app: AppState }): JSX.Element {
   const app = props.app;
@@ -238,6 +239,14 @@ function ChatView(props: { app: AppState; chat: ChatStore }): JSX.Element {
   /** A multi-run waiting for a pick shows the compare view instead of a thread. */
   const comparing = () => !!meta()?.multi && !meta()!.multi!.picked;
   const parent = () => (meta()?.runOf ? app.sessions.meta(meta()!.runOf!) : undefined);
+  const startText = () => {
+    const m = meta();
+    const r = role();
+    if (!m || !r) return "";
+    const provider = app.settings().agent.providers.find((p) => p.id === eff().model?.provider);
+    return startLine({ worktree: m.envType === "worktree" || m.worktree, approvals: eff().approvals, claude: provider?.kind === "anthropic", outsideFolder: eff().outsideFolder, role: r });
+  };
+  const openAgent = () => host.querySelector<HTMLElement>('[data-chip="agent"]')?.click();
   return (
     <div class="chatcol" ref={host}>
       <div class="sky">
@@ -351,6 +360,8 @@ function ChatView(props: { app: AppState; chat: ChatStore }): JSX.Element {
         readShot={(f) => app.browser.shotRead(f)}
         openShot={(u) => app.browser.setLightbox(u)}
         decideSite={(id, d) => app.browser.decideSite(id, d)}
+        start={startText()}
+        openAgent={openAgent}
       />
       <StatusLine status={chat.thread().status} tokens={chat.thread().tokens} mine={chat.thread().running} />
       </Show>
