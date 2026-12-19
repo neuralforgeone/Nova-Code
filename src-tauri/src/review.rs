@@ -54,6 +54,13 @@ pub fn changed_files(root: &Path, base: &str) -> Result<Vec<String>, String> {
     Ok(files.into_iter().collect())
 }
 
+/// True when `ancestor` is `of` or one of its ancestors.
+fn is_ancestor(root: &Path, ancestor: &str, of: &str) -> bool {
+    let mut c = git(root);
+    c.args(["merge-base", "--is-ancestor", ancestor, of]);
+    run(c).is_ok()
+}
+
 fn nul_list(out: &[u8]) -> Vec<String> {
     String::from_utf8_lossy(out).split('\0').filter(|s| !s.is_empty()).map(str::to_string).collect()
 }
@@ -136,9 +143,19 @@ pub fn merge_session(main: &Path, session: &Path, branch: &str, base: &str, squa
     let before = rev(main, "HEAD").ok_or("The project folder has no commit yet.")?;
     if squash {
         squash_into(main, &from, &before, branch, title)
+    } else if is_ancestor(main, &before, &from) {
+        fast_forward(main, &from)
     } else {
         merge_no_ff(main, &from, branch, title)
     }
+}
+
+/// The base has not moved since the branch was cut: the branch's commits just go on top.
+fn fast_forward(main: &Path, from: &str) -> Result<MergeResult, String> {
+    let mut c = git(main);
+    c.args(["merge", "--ff-only", from]);
+    run(c).map_err(or_default)?;
+    Ok(MergeResult::Merged { sha: rev(main, "HEAD").unwrap_or_default() })
 }
 
 fn merge_message(branch: &str, title: &str) -> String {
@@ -409,6 +426,19 @@ mod tests {
         g(main.path(), &["commit", "-qam", "main side"]);
         merge_session(main.path(), wt.path(), "nova/x", "main", false, "  ").unwrap();
         assert_eq!(g(main.path(), &["log", "-1", "--format=%s"]).trim(), "Merge nova/x");
+    }
+
+    #[test]
+    fn merge_fast_forwards_when_the_base_has_not_moved() {
+        let main = repo();
+        let wt = add_session(main.path(), "a.txt", "x\n");
+        let branch_tip = g(main.path(), &["rev-parse", "nova/x"]).trim().to_string();
+        let r = merge_session(main.path(), wt.path(), "nova/x", "main", false, "Add x").unwrap();
+        assert_eq!(r, MergeResult::Merged { sha: branch_tip.clone() });
+        assert_eq!(head(main.path()), branch_tip);
+        assert_eq!(parents(main.path()), 1);
+        assert_eq!(fs::read_to_string(main.path().join("a.txt")).unwrap(), "x\n");
+        assert_eq!(status(main.path()), "");
     }
 
     #[test]
