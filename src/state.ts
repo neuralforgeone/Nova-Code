@@ -65,6 +65,8 @@ import {
   type LayoutState,
   type Panel,
 } from "./lib/layout";
+import { carryProject, fingerprintOf } from "./lib/projectmove";
+import { missingPaths } from "./lib/recent";
 import {
   pushRecent,
   type BottomTab,
@@ -537,7 +539,11 @@ export function createAppState(store: SettingsStore) {
       await sessionsLoaded;
       const info = await ws.openProject(path);
       setProjectRoot(info.root);
-      update({ recentProjects: pushRecent(settings().recentProjects, info.root) });
+      const recents = pushRecent(settings().recentProjects, info.root);
+      const print = await fingerprintOf(info.root);
+      const gone = await missingPaths(recents);
+      const moved = carryProject(settings().agent, settings().projectPrints, info.root, print, gone);
+      update({ recentProjects: recents, agent: moved.agent, projectPrints: moved.prints });
       if (!info.watching) toast(tx("Live updates are off for this folder; use refresh in the Explorer"));
       if (info.gitError) toast(tx("Git cannot read this folder, so worktree sessions, snapshots and rewind are off: {why}", { why: info.gitError }));
       const saved = settings().sessions[info.root];

@@ -36,6 +36,7 @@ permissions = [
   "allow-data-inventory",
   "allow-data-wipe",
   "allow-project-branch",
+  "allow-project-print",
   "allow-list-dir",
   "allow-read-file",
   "allow-write-file",

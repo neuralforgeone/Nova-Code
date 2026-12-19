@@ -88,6 +88,16 @@ pub async fn project_branch(ws: State<'_, Workspace>) -> Result<Option<String>, 
     blocking(move || Ok(git::branch(&root))).await
 }
 
+/// The project's identity for moved folders (see `git::fingerprint`).
+#[tauri::command]
+pub fn project_print(path: String) -> Option<String> {
+    let p = std::path::PathBuf::from(path);
+    if !p.is_absolute() || !p.is_dir() {
+        return None;
+    }
+    git::fingerprint(&p)
+}
+
 #[tauri::command]
 pub async fn list_dir(ws: State<'_, Workspace>, rel: String) -> Result<Vec<tree::Entry>, String> {
     let root = ws.root()?;

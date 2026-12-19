@@ -139,6 +139,7 @@ pub fn run() {
             wipe::data_inventory,
             wipe::data_wipe,
             commands::project_branch,
+            commands::project_print,
             commands::list_dir,
             commands::read_file,
             commands::write_file,

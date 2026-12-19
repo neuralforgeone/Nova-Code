@@ -195,6 +195,23 @@ pub fn branch(root: &Path) -> Option<String> {
     run(c).ok().map(|o| format!("detached at {}", String::from_utf8_lossy(&o).trim()))
 }
 
+/// What identifies a repo when its folder moves: the origin URL without credentials,
+/// and the root commits. None when there is no origin or no commit.
+pub fn fingerprint(root: &Path) -> Option<String> {
+    let mut c = git(root);
+    c.args(["remote", "get-url", "origin"]);
+    let url = String::from_utf8_lossy(&run(c).ok()?).trim().to_string();
+    let url = match url.split_once("://") {
+        Some((scheme, rest)) => format!("{scheme}://{}", rest.rsplit_once('@').map_or(rest, |(_, host)| host)),
+        None => url,
+    };
+    let mut c = git(root);
+    c.args(["rev-list", "--max-parents=0", "HEAD"]);
+    let mut roots: Vec<String> = String::from_utf8_lossy(&run(c).ok()?).lines().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect();
+    roots.sort();
+    (!url.is_empty() && !roots.is_empty()).then(|| format!("{url}\n{}", roots.join(",")))
+}
+
 /// The real git directory (for a worktree that is `.git/worktrees/<name>` in
 /// the main repository) and the common directory that holds refs.
 pub fn git_dirs(root: &Path) -> Option<(std::path::PathBuf, std::path::PathBuf)> {

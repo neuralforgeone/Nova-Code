@@ -39,6 +39,8 @@ export interface Settings {
   bottomTab: BottomTab;
   /** Absolute folder paths, most recent first. The first one reopens on launch. */
   recentProjects: string[];
+  /** Fingerprint (origin URL and root commits) per recent project, so a moved folder keeps its settings. */
+  projectPrints: Record<string, string>;
   terminal: TerminalSettings;
   diffLayout: DiffLayout;
   /** Open editor tabs per recent project, restored when the project opens. */
@@ -63,6 +65,7 @@ export const DEFAULT_SETTINGS: Readonly<Settings> = Object.freeze({
   sidebarView: "sessions",
   bottomTab: "terminal",
   recentProjects: [],
+  projectPrints: {},
   terminal: { scrollback: SCROLLBACK.default, shell: null, fontFamily: "" },
   diffLayout: "unified",
   sessions: {},
@@ -76,6 +79,14 @@ export const DEFAULT_SETTINGS: Readonly<Settings> = Object.freeze({
 
 const oneOf = <T extends string>(list: readonly T[], v: unknown, d: T): T =>
   (list as readonly unknown[]).includes(v) ? (v as T) : d;
+
+/** Fingerprints of the recent projects only. */
+function sanitizePrints(v: unknown, recents: readonly string[]): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!v || typeof v !== "object" || Array.isArray(v)) return out;
+  for (const [k, p] of Object.entries(v)) if (recents.includes(k) && typeof p === "string" && p.length <= 4096) out[k] = p;
+  return out;
+}
 
 function sanitizeRecents(v: unknown): string[] {
   if (!Array.isArray(v)) return [];
@@ -115,6 +126,7 @@ export function sanitizeSettings(raw: unknown): Settings {
     sidebarView: oneOf(SIDEBAR_VIEWS, r.sidebarView, DEFAULT_SETTINGS.sidebarView),
     bottomTab: oneOf(BOTTOM_TABS, r.bottomTab, DEFAULT_SETTINGS.bottomTab),
     recentProjects,
+    projectPrints: sanitizePrints(r.projectPrints, recentProjects),
     terminal: sanitizeTerminal(r.terminal),
     diffLayout: oneOf(DIFF_LAYOUTS, r.diffLayout, DEFAULT_SETTINGS.diffLayout),
     sessions: sanitizeSessions(r.sessions, recentProjects),
