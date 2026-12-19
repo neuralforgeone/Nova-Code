@@ -149,7 +149,7 @@ export function createAppState(store: SettingsStore) {
 
   const aapi = agentApi();
   const setAgent = (a: AgentSettings) => update({ agent: a });
-  const providers = createProviders({ api: aapi, agent: () => settings().agent, setAgent, onChanged: () => sessions.restartAll() });
+  const providers = createProviders({ api: aapi, agent: () => settings().agent, setAgent, onChanged: () => sessions.restartAll(), toast });
 
   /** Shows a session's folder in the Explorer, editor and Changes. */
   async function showFolder(folder: string) {

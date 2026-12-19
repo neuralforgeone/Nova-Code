@@ -539,6 +539,7 @@ export const TR_CHAT: Record<string, string> = {
   "Paste a key first.": "Önce bir anahtar yapıştır.",
   "Could not save the key in the keychain: {err}": "Anahtar anahtar zincirine kaydedilemedi: {err}",
   "Could not save the key: {err}": "Anahtar kaydedilemedi: {err}",
+  "{model} is no longer offered by {provider}. Pick another model in the chat.": "{provider} artık {model} modelini sunmuyor. Sohbette başka bir model seç.",
   // provider catalog (agentcfg CATALOG desc; shown in Providers)
   "Claude models · API key": "Claude modelleri · API anahtarı",
   "API key": "API anahtarı",

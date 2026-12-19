@@ -1,7 +1,7 @@
 import { createRoot } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AgentCommand, AgentEvent, Envelope } from "../../sidecar/protocol.ts";
-import { DEFAULT_AGENT, type AgentSettings } from "./agentcfg";
+import { DEFAULT_AGENT, type AgentSettings, type ModelRef } from "./agentcfg";
 import type { AgentApi } from "./agentapi";
 import { createProviders } from "./providers";
 
@@ -9,11 +9,11 @@ const UNREACHABLE = "Could not reach https://api.anthropic.com. Is it running, a
 
 /**
  * A fake core: the keychain by provider id. listModels rejects the key "bad", fails to
- * connect for "offline", and never answers for "slow".
+ * connect for "offline", never answers for "slow", and offers only Sonnet for "slim".
  */
-function setup() {
+function setup(o: { toast?: (text: string) => void; model?: ModelRef | null } = {}) {
   const keys = new Map<string, string>([["anthropic", "good"]]);
-  let agent: AgentSettings = { ...DEFAULT_AGENT, providers: [{ id: "anthropic", preset: "anthropic", kind: "anthropic", name: "Anthropic", hasKey: true, models: [{ id: "claude-opus-5-5", name: "Opus 5.5", on: true }] }] };
+  let agent: AgentSettings = { ...DEFAULT_AGENT, model: o.model ?? null, providers: [{ id: "anthropic", preset: "anthropic", kind: "anthropic", name: "Anthropic", hasKey: true, models: [{ id: "claude-opus-5-5", name: "Opus 5.5", on: true }] }] };
   let deliver: (e: Envelope<AgentEvent>) => void = () => {};
   const api: AgentApi = {
     attach: async (f) => void (deliver = f),
@@ -22,7 +22,8 @@ function setup() {
       const k = keys.get(c.provider.id);
       if (k === "slow") return;
       const error = k === "offline" ? UNREACHABLE : !k || k === "bad" ? "invalid key" : undefined;
-      const e: Envelope<AgentEvent> = error ? { sid: c.sid, t: "models", provider: c.provider.id, models: [], error } : { sid: c.sid, t: "models", provider: c.provider.id, models: [{ id: "claude-opus-5-5", name: "Opus 5.5" }] };
+      const models = k === "slim" ? [{ id: "claude-sonnet-5", name: "Sonnet 5" }] : [{ id: "claude-opus-5-5", name: "Opus 5.5" }];
+      const e: Envelope<AgentEvent> = error ? { sid: c.sid, t: "models", provider: c.provider.id, models: [], error } : { sid: c.sid, t: "models", provider: c.provider.id, models };
       queueMicrotask(() => deliver(e));
     },
     secretSet: async (p, k) => void keys.set(p, k),
@@ -32,7 +33,7 @@ function setup() {
     chatSave: async () => {}, chatSetAside: async () => {},
     listFiles: async () => [],
   };
-  const providers = createRoot(() => createProviders({ api, agent: () => agent, setAgent: (a) => (agent = a) }));
+  const providers = createRoot(() => createProviders({ api, agent: () => agent, setAgent: (a) => (agent = a), toast: o.toast }));
   void api.attach((e) => providers.onEvent(e));
   return { providers, keys, agent: () => agent };
 }
@@ -76,5 +77,26 @@ describe("replacing a provider's key", () => {
     expect(err).toBeNull();
     expect(h.keys.get("anthropic")).toBe("good-2");
     expect([...h.keys.keys()]).toEqual(["anthropic"]);
+  });
+});
+
+describe("a picked model that the provider stops offering", () => {
+  it("says so once when the reloaded list drops it", async () => {
+    const toast = vi.fn();
+    const h = setup({ toast, model: { provider: "anthropic", id: "claude-opus-5-5" } });
+    h.keys.set("anthropic", "slim");
+    expect(await h.providers.loadModels("anthropic")).toBeNull();
+    expect(toast).toHaveBeenCalledOnce();
+    expect(toast).toHaveBeenCalledWith("Opus 5.5 is no longer offered by Anthropic. Pick another model in the chat.");
+  });
+
+  it("stays quiet while the picked model is still offered, or was another provider's", async () => {
+    const toast = vi.fn();
+    const h = setup({ toast, model: { provider: "anthropic", id: "claude-opus-5-5" } });
+    await h.providers.loadModels("anthropic");
+    const other = setup({ toast, model: { provider: "openai", id: "gpt-x" } });
+    other.keys.set("anthropic", "slim");
+    await other.providers.loadModels("anthropic");
+    expect(toast).not.toHaveBeenCalled();
   });
 });

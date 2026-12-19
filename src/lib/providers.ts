@@ -21,6 +21,7 @@ export interface ProvidersDeps {
   setAgent: (a: AgentSettings) => void;
   /** Called when a provider's key or address changed (sessions restart their engine). */
   onChanged?: (id: string) => void;
+  toast?: (text: string) => void;
 }
 
 export function createProviders(d: ProvidersDeps) {
@@ -71,6 +72,11 @@ export function createProviders(d: ProvidersDeps) {
     });
     const a = d.agent();
     d.setAgent({ ...a, providers: a.providers.map((x) => (x.id === id ? { ...x, models } : x)) });
+    const picked = a.model?.provider === id ? a.model : null;
+    if (picked && !models.some((m) => m.id === picked.id)) {
+      const name = old.get(picked.id)?.name ?? picked.id;
+      d.toast?.(t("{model} is no longer offered by {provider}. Pick another model in the chat.", { model: name, provider: p.name }));
+    }
     return null;
   }
 
