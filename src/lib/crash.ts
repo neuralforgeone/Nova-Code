@@ -3,6 +3,7 @@
 // tokens and anything that looks like code are removed before the preview.
 
 import { createSignal } from "solid-js";
+import { redactReport } from "../../sidecar/redact.ts";
 import { t } from "./i18n";
 
 export interface CrashReport {
@@ -14,57 +15,6 @@ export interface CrashReport {
   kind: "ui-error" | "unhandled-rejection" | "agent-exit" | "core-panic";
   message: string;
   stack: string;
-}
-
-const KEYISH = [
-  /sk-ant-[A-Za-z0-9_-]{8,}/g,
-  /sk-[A-Za-z0-9_-]{16,}/g,
-  /gh[pousr]_[A-Za-z0-9]{20,}/g,
-  /github_pat_[A-Za-z0-9_]{20,}/g,
-  /xox[abprs]-[A-Za-z0-9-]{10,}/g,
-  /AKIA[0-9A-Z]{16}/g,
-  /(bearer|token|authorization|api[_-]?key|password|secret)(\s*[:=]\s*|\s+)["']?[^\s"',;]{6,}/gi,
-  /-----BEGIN [A-Z ]+PRIVATE KEY-----[\s\S]*?-----END [A-Z ]+PRIVATE KEY-----/g,
-];
-
-const esc = (x: string) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-/** One path segment: no separators, spaces, quotes, brackets or the ":" before a line number. */
-const SEG = String.raw`[^\\/\s"'<>|:*?()\[\]]+`;
-/** An absolute path (drive, ~, /…, file:///…) where a word may start. */
-const ABS = new RegExp(String.raw`(?<=^|[\s"'(\[=@])(?:file:\/\/\/?)?(?:[A-Za-z]:|~)?((?:[\\/]+` + SEG + String.raw`)+)`, "g");
-
-/** Removes what must never leave the computer: home paths, project folder names, keys,
- * tokens, quoted file text. Paths under a project root become repo-relative
- * ("src/app.ts"); every other absolute path keeps only its file name. */
-export function redact(text: string, home: string[], roots: string[] = []): string {
-  let s = text;
-  // Project roots first, longest first (a worktree inside a project wins): repo-relative.
-  for (const r of [...new Set(roots.filter((x) => x && x.length > 3))].sort((a, b) => b.length - a.length)) {
-    const base = r.replace(/[\\/]+$/, "");
-    const forms = new Set([base, base.replace(/\\/g, "/"), base.replace(/\//g, "\\"), encodeURI(base.replace(/\\/g, "/"))]);
-    for (const v of forms) {
-      const re = new RegExp(String.raw`(?:file:\/\/\/?)?` + esc(v) + String.raw`((?:[\\/]` + SEG + String.raw`)*)`, "gi");
-      s = s.replace(re, (_m, rest: string) => (rest ? rest.replace(/^[\\/]/, "").replace(/\\/g, "/") : "."));
-    }
-  }
-  for (const h of home.filter((x) => x && x.length > 3)) {
-    const variants = [h, h.replace(/\\/g, "/"), h.replace(/\//g, "\\")];
-    for (const v of variants) s = s.split(v).join("~");
-    // file:/// URLs and lower-case drive letters.
-    s = s.split(encodeURI(h.replace(/\\/g, "/"))).join("~");
-  }
-  // Any other user folder that slipped through (another account, a URL-encoded one).
-  s = s.replace(/[A-Za-z]:[\\/]+Users[\\/]+[^\\/\s"']+/gi, "~").replace(/\/(home|Users)\/[^/\s"']+/g, "~");
-  // Every other absolute path keeps only its file name: folder names such as
-  // "secret-project" never leave the computer.
-  s = s.replace(ABS, (m, path: string) => {
-    const parts = path.split(/[\\/]+/).filter(Boolean);
-    return parts.length ? parts[parts.length - 1] : m;
-  });
-  for (const re of KEYISH) s = s.replace(re, (m, k?: string, sep?: string) => (typeof k === "string" && typeof sep === "string" && !m.startsWith("-----") ? `${k}${sep}[redacted]` : "[redacted]"));
-  // Long quoted strings may be file contents or prompts: drop them.
-  s = s.replace(/(["'`])(?:(?!\1)[^\n]){120,}\1/g, "[text removed]");
-  return s.slice(0, 8000);
 }
 
 /** OS name, version and web view version from a user agent, and nothing else from it:
@@ -104,8 +54,8 @@ export function createCrash(d: CrashDeps) {
       os: typeof navigator !== "undefined" ? osLine(navigator.userAgent) : "unknown",
       time: new Date().toISOString(),
       kind,
-      message: redact(message, home, roots).slice(0, 1000),
-      stack: redact(stack, home, roots).slice(0, 6000),
+      message: redactReport(message, home, roots).slice(0, 1000),
+      stack: redactReport(stack, home, roots).slice(0, 6000),
     };
   }
 

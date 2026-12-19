@@ -5,7 +5,7 @@
 import { createSignal } from "solid-js";
 import type { ProviderConfig } from "./agentcfg";
 import type { McpStatus } from "./power";
-import { redact } from "./crash";
+import { redactReport } from "../../sidecar/redact.ts";
 import { t, tn } from "./i18n";
 
 export type Dot = "ok" | "no" | "mid" | "off";
@@ -120,5 +120,5 @@ export function diagnostics(rows: HealthRow[], info: { version: string; os: stri
     "",
     ...rows.map((r) => `${r.dot === "ok" ? "ok  " : r.dot === "no" ? "FAIL" : "-   "} ${r.name}: ${r.text}`),
   ];
-  return redact(lines.join("\n"), home, roots);
+  return redactReport(lines.join("\n"), home, roots);
 }

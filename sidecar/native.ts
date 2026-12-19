@@ -2,7 +2,8 @@
 // OpenAI-compatible endpoints, Ollama, and the scripted demo model. It runs the
 // same tools and emits the same events as the SDK path.
 
-import { CONTINUE_OVERFLOW, Interrupted, Waiters, carryIntro, errorKind, errorText, estTokens, fitCarry, isContextError, isNarration, newId, redact, sleep, withAttachments, type Emit, type Engine } from "./engine.ts";
+import { CONTINUE_OVERFLOW, Interrupted, Waiters, carryIntro, errorKind, errorText, estTokens, fitCarry, isContextError, isNarration, newId, sleep, withAttachments, type Emit, type Engine } from "./engine.ts";
+import { redactSecrets } from "./redact.ts";
 import { Policy, type ToolClass } from "./policy.ts";
 import type { CommandLists } from "./cmdlist.ts";
 import { instructionsPrompt } from "./instructions.ts";
@@ -554,7 +555,7 @@ export class NativeEngine implements Engine {
         this.closeOpenCalls();
       } else {
         reason = "error";
-        this.emit({ t: "error", kind: errorKind(e), message: redact(errorText(e), this.o.secrets ?? []) });
+        this.emit({ t: "error", kind: errorKind(e), message: redactSecrets(errorText(e), this.o.secrets ?? []) });
         this.closeOpenCalls();
       }
     } finally {
@@ -611,7 +612,7 @@ export class NativeEngine implements Engine {
     } catch (e) {
       if (e instanceof Interrupted || signal.aborted) throw new Interrupted();
       this.midRunFailed = true;
-      this.emit({ t: "error", kind: "internal", message: `Could not compact the conversation during the run (${redact(errorText(e), this.o.secrets ?? [])}). The run goes on, but it may hit the context limit.` });
+      this.emit({ t: "error", kind: "internal", message: `Could not compact the conversation during the run (${redactSecrets(errorText(e), this.o.secrets ?? [])}). The run goes on, but it may hit the context limit.` });
       return;
     }
     const again = estTokens(request.content) < this.o.window * 0.25;

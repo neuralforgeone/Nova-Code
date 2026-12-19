@@ -1,0 +1,92 @@
+[
+  {
+    "name": "a secret, as typed and in its base64 forms",
+    "secrets": ["abcdef"],
+    "input": "raw abcdef, b64 YWJjZGVm, git eC1hY2Nlc3MtdG9rZW46YWJjZGVm",
+    "output": "raw [redacted], b64 [redacted], git [redacted]"
+  },
+  {
+    "name": "a secret shorter than six characters is not a secret",
+    "secrets": ["abc"],
+    "input": "abc stays",
+    "output": "abc stays"
+  },
+  {
+    "name": "git's Basic auth header",
+    "secrets": [],
+    "input": "> Authorization: Basic eC1hY2Nlc3MtdG9rZW46YWJjZGVm",
+    "output": "> Authorization: [redacted]"
+  },
+  {
+    "name": "a token in a remote URL",
+    "secrets": [],
+    "input": "remote: Invalid username or password for https://x-access-token:ghp_abcdefghijklmnopqrstuvwxyz0123@github.com/o/r.git",
+    "output": "remote: Invalid username or password for https://[redacted]@github.com/o/r.git"
+  },
+  {
+    "name": "a user and password in a URL",
+    "secrets": [],
+    "input": "clone https://alice:s3cret-pass@git.example.com/r.git failed",
+    "output": "clone https://[redacted]@git.example.com/r.git failed"
+  },
+  {
+    "name": "a bearer or token word followed by a long value",
+    "secrets": [],
+    "input": "authorization: bearer abcdefghijklmnop and token abcdefghijklmnopqrstu expired",
+    "output": "authorization: [redacted] and token [redacted] expired"
+  },
+  {
+    "name": "a fine-grained GitHub token",
+    "secrets": [],
+    "input": "github_pat_11ABCDEFG0123456789_abcdefghijklmnopqrstuvwxyz",
+    "output": "[redacted]"
+  },
+  {
+    "name": "OAuth codes in a JSON answer",
+    "secrets": [],
+    "input": "{\"access_token\":\"gho_16C7e42F292c6912E7710c838347Ae178B4a\",\"token_type\":\"bearer\"}",
+    "output": "{\"access_token\":\"[redacted]\",\"token_type\":\"bearer\"}"
+  },
+  {
+    "name": "OAuth codes in a query string",
+    "secrets": [],
+    "input": "access_token=gho_16C7e42F292c6912E7710c838347Ae178B4a&scope=repo",
+    "output": "access_token=[redacted]"
+  },
+  {
+    "name": "a device code in a JSON answer",
+    "secrets": [],
+    "input": "{\"device_code\":\"3584d83530557fdd1f46af8289938c8ef79f9dc5\"}",
+    "output": "{\"device_code\":\"[redacted]\"}"
+  },
+  {
+    "name": "provider and cloud key shapes",
+    "secrets": [],
+    "input": "key sk-ant-api03-abcdefghijklmnop and sk-abcdefghijklmnopqrstu and xoxb-1234567890-abcdef and AKIAABCDEFGHIJKLMNOP",
+    "output": "key [redacted] and [redacted] and [redacted] and [redacted]"
+  },
+  {
+    "name": "a private key block",
+    "secrets": [],
+    "input": "before\n-----BEGIN RSA PRIVATE KEY-----\nMIIE\n-----END RSA PRIVATE KEY-----\nafter",
+    "output": "before\n[redacted]\nafter"
+  },
+  {
+    "name": "a keyword followed by a value",
+    "secrets": [],
+    "input": "password: hunter22hunter22 and secret=abcdef99",
+    "output": "password: [redacted] and secret=[redacted]"
+  },
+  {
+    "name": "an x-access-token pair in plain text",
+    "secrets": [],
+    "input": "fatal: x-access-token:abcdefghijkl@host",
+    "output": "fatal: x-access-token:[redacted]"
+  },
+  {
+    "name": "ordinary git output is left alone",
+    "secrets": [],
+    "input": "To http://127.0.0.1:5999/nova/nova-api.git\n * [new branch]      HEAD -> nova/add-rate-limiting\nbranch 'nova/add-rate-limiting' set up to track 'origin/nova/add-rate-limiting'.",
+    "output": "To http://127.0.0.1:5999/nova/nova-api.git\n * [new branch]      HEAD -> nova/add-rate-limiting\nbranch 'nova/add-rate-limiting' set up to track 'origin/nova/add-rate-limiting'."
+  }
+]

@@ -3,7 +3,9 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { redact, secretsOf } from "./engine.ts";
+import { readFileSync } from "node:fs";
+import { secretsOf } from "./engine.ts";
+import { redactSecrets as redact } from "./redact.ts";
 import { NativeEngine, type ChatModel } from "./native.ts";
 import { SdkEngine } from "./sdk.ts";
 import type { AgentEvent } from "./protocol.ts";
@@ -17,6 +19,13 @@ const root = () => {
   dirs.push(d);
   return d;
 };
+
+describe("shared redaction fixtures", () => {
+  const cases = JSON.parse(readFileSync(new URL("../test-fixtures/redact.json", import.meta.url), "utf8")) as { name: string; secrets: string[]; input: string; output: string }[];
+  it.each(cases.map((c) => [c.name, c] as const))("%s", (_name, c) => {
+    expect(redact(c.input, c.secrets)).toBe(c.output);
+  });
+});
 
 describe("redacting provider secrets", () => {
   it("replaces the key and the secrets in the base URL as literal text", () => {

@@ -3,7 +3,8 @@
 
 import { createRoot } from "solid-js";
 import { describe, expect, it } from "vitest";
-import { createCrash, osLine, redact } from "./crash";
+import { createCrash, osLine } from "./crash";
+import { redactReport as redact } from "../../sidecar/redact.ts";
 import { dictionaries, fmtNumber, lang, setLang, t } from "./i18n";
 import { createNotify } from "./notify";
 import { sanitizePrefs } from "./prefs";

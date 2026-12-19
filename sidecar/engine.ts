@@ -130,11 +130,6 @@ function unescapeOr(s: string): string {
   }
 }
 
-/** Replaces each secret in text, as literal text, with [redacted]. */
-export function redact(text: string, secrets: string[]): string {
-  return secrets.reduce((t, s) => t.split(s).join("[redacted]"), text);
-}
-
 /** An error's message plus the reason Node keeps in `cause` ("fetch failed" alone says nothing). */
 export function errorText(e: unknown): string {
   const msg = String((e as Error)?.message ?? e);

@@ -6,7 +6,8 @@ import { randomUUID, type UUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import type { CanUseTool, HookCallback, Options, Query, SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
-import { CONTINUE_OVERFLOW, Interrupted, Waiters, carryIntro, compactPct, errorKind, fitCarry, isContextError, newId, redact, secretsOf, withAttachments, type Emit, type Engine } from "./engine.ts";
+import { CONTINUE_OVERFLOW, Interrupted, Waiters, carryIntro, compactPct, errorKind, fitCarry, isContextError, newId, secretsOf, withAttachments, type Emit, type Engine } from "./engine.ts";
+import { redactSecrets } from "./redact.ts";
 import { Policy, type ToolClass } from "./policy.ts";
 import { answerText, asAnswer, type Answer, type Approvals, type Attachment, type ContextPart, type Decision, type Effort, type ImageRef, type StartOptions, type StepDetail } from "./protocol.ts";
 import { anthropicContent, imageNote, imagesOf, readImage, type ImageLoader } from "./images.ts";
@@ -194,7 +195,7 @@ export class SdkEngine implements Engine {
     if (this.capStep > 0 && this.spent >= this.capStep) this.o.spendCap = (Math.floor(this.spent / this.capStep) + 1) * this.capStep;
     // SDK error text names the engine it bundles; NovaCode never shows that name.
     const secrets = secretsOf(o.provider);
-    this.emit = (e) => emit(e.t === "error" || e.t === "log" ? { ...e, message: redact(unbrand(e.message), secrets) } : e);
+    this.emit = (e) => emit(e.t === "error" || e.t === "log" ? { ...e, message: redactSecrets(unbrand(e.message), secrets) } : e);
     this.policy = new Policy(o.approvals, o.allow, o.role, o.commands);
     const r = o.resume as { sdk?: string } | undefined;
     this.session = r?.sdk ?? null;

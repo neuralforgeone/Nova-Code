@@ -3,7 +3,7 @@
 // picks in the save dialog; nothing is sent anywhere.
 
 import { goalLabel, threadNote } from "./notes";
-import { redact } from "./crash";
+import { redactReport } from "../../sidecar/redact.ts";
 import { fmtDate, t } from "./i18n";
 import { stepMeta, stepTarget } from "./stepmeta";
 import type { Item } from "./thread";
@@ -98,7 +98,7 @@ export interface BugFacts {
 
 /** /bug: a local Markdown report to fill in. Paths, keys and tokens are removed from the diagnostics. */
 export function bugMarkdown(f: BugFacts, now = Date.now()): string {
-  const errs = f.errors.slice(-5).map((e) => `- ${redact(e, f.home, f.roots).replace(/\s+/g, " ").slice(0, 400)}`);
+  const errs = f.errors.slice(-5).map((e) => `- ${redactReport(e, f.home, f.roots).replace(/\s+/g, " ").slice(0, 400)}`);
   return [
     `# ${t("NovaCode bug report")}`,
     "",
