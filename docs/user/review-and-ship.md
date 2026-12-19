@@ -111,9 +111,11 @@ NovaCode 1.0 does not merge automatically when checks pass. Merging is always a 
 
 ## Review sessions
 
-The Review view lists the sessions of the open project that wait for a look: they have changes against their base and are not merged yet. The sidebar count is the same list.
+Review opens as a tab in the main editor area, titled **Review** with a count. Click the Review button in the sidebar to open it, or open it again to focus the tab that is already there. It lists the sessions of the open project that wait for a look: they have changes against their base and are not merged yet. The sidebar count is the same list.
 
-Each row shows its branch, its added and removed lines and its file count. All three come from one fresh diff of the branch against its base, committed and not.
+Each session is one line: its title, branch, added and removed lines, file count and its actions, aligned right. The counts come from one fresh diff of the branch against its base, committed and not. In a narrow tab the actions wrap under the title.
+
+Expand a row with ▸, or press Enter on it, to see its changed files and its test output below. The output box grows up to half the window's height and scrolls.
 
 - **Overlaps.** A row whose files another open session also changes shows an **overlaps** chip. Its tooltip names the shared files, and expanding the row lists them and highlights them among the files.
 - **Run tests.** Runs the project's test command in the session's worktree. **Stop** ends the run.
