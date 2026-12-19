@@ -7,6 +7,7 @@ import type { SkillInfo } from "../lib/power";
 import { toast } from "../lib/toast";
 import { t } from "../lib/i18n";
 import { errText } from "../lib/errtext";
+import { pickPaths } from "../lib/picker";
 import type { AppState } from "../state";
 
 export function SkillsSettings(props: { app: AppState }): JSX.Element {
@@ -32,10 +33,9 @@ export function SkillsSettings(props: { app: AppState }): JSX.Element {
 
   const importFolder = async () => {
     try {
-      const { open } = await import("@tauri-apps/plugin-dialog");
-      const r = await open({ directory: true, multiple: false, title: t("Import a skill folder (it must hold a SKILL.md)") });
-      if (typeof r !== "string") return;
-      const to = await app.power.api.skillsImport(r);
+      const r = await pickPaths({ directory: true, title: t("Import a skill folder (it must hold a SKILL.md)") });
+      if (!r) return;
+      const to = await app.power.api.skillsImport(r[0]);
       await refresh();
       toast(t("Imported into {folder}", { folder: to }));
     } catch (e) {

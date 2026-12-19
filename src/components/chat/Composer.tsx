@@ -20,6 +20,7 @@ import { Icon } from "../Icon";
 import { fmtTokens } from "./StatusLine";
 import { t, tn } from "../../lib/i18n";
 import { errText } from "../../lib/errtext";
+import { pickPaths } from "../../lib/picker";
 import { providerHint, providerModel } from "../../lib/labels";
 import { ctxBlocks } from "../../lib/ctxbar";
 import { IMAGE_EXTS, fileBase64, imageApi, imageBlock, imageProblem, imageRoom } from "../../lib/images";
@@ -295,11 +296,10 @@ export function Composer(props: { app: AppState; chat: Chat }): JSX.Element {
     const root = app.ws.project()?.root;
     if (!root) return toast(t("Open a folder first"));
     try {
-      const { open } = await import("@tauri-apps/plugin-dialog");
-      const r = await open({ directory: true, multiple: false, defaultPath: root, title: t("Attach a folder from the project") });
-      if (typeof r !== "string") return;
+      const r = await pickPaths({ directory: true, defaultPath: root, title: t("Attach a folder from the project") });
+      if (!r) return;
       const norm = (x: string) => x.split(String.fromCharCode(92)).join("/").replace(/\/+$/, "");
-      const a = norm(r);
+      const a = norm(r[0]);
       const b = norm(root);
       if (a.toLowerCase() !== b.toLowerCase() && !a.toLowerCase().startsWith(b.toLowerCase() + "/")) return toast(t("Pick a folder inside the project"));
       const rel = a.length > b.length ? a.slice(b.length + 1) : "";
@@ -322,9 +322,7 @@ export function Composer(props: { app: AppState; chat: Chat }): JSX.Element {
   async function attachImage() {
     setMenu(null);
     try {
-      const { open } = await import("@tauri-apps/plugin-dialog");
-      const r = await open({ directory: false, multiple: true, title: t("Attach an image"), filters: [{ name: t("Images"), extensions: IMAGE_EXTS }] });
-      const paths = r === null ? [] : Array.isArray(r) ? r : [r];
+      const paths = (await pickPaths({ multiple: true, title: t("Attach an image"), filters: [{ name: t("Images"), extensions: IMAGE_EXTS }] })) ?? [];
       if (!paths.length) return;
       const room = imageRoom(chat.images().length);
       if (paths.length > room) tooMany();
@@ -362,11 +360,10 @@ export function Composer(props: { app: AppState; chat: Chat }): JSX.Element {
     const root = app.ws.project()?.root;
     if (!root) return toast(t("Open a folder first"));
     try {
-      const { open } = await import("@tauri-apps/plugin-dialog");
-      const r = await open({ directory: false, multiple: false, defaultPath: root, title: t("Attach a file from the project") });
-      if (typeof r !== "string") return;
+      const r = await pickPaths({ defaultPath: root, title: t("Attach a file from the project") });
+      if (!r) return;
       const norm = (s: string) => s.replace(/\\/g, "/").replace(/\/+$/, "");
-      const a = norm(r);
+      const a = norm(r[0]);
       const b = norm(root);
       if (!a.toLowerCase().startsWith(b.toLowerCase() + "/")) return toast(t("Pick a file inside the project folder"));
       chat.attach(a.slice(b.length + 1));

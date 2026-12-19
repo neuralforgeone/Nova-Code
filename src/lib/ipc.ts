@@ -3,6 +3,7 @@
 // The workspace store takes this as an interface, so tests use a fake.
 
 import { inTauri } from "./platform";
+import { pickPaths } from "./picker";
 
 export interface ProjectInfo {
   root: string;
@@ -107,9 +108,8 @@ async function invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T
 
 export const tauriApi: WorkspaceApi = {
   async pickFolder() {
-    const { open } = await import("@tauri-apps/plugin-dialog");
-    const r = await open({ directory: true, multiple: false, title: "Open folder" });
-    return typeof r === "string" ? r : null;
+    const r = await pickPaths({ directory: true, title: "Open folder" });
+    return r?.[0] ?? null;
   },
   openProject: (path) => invoke("open_project", { path }),
   closeProject: () => invoke("close_project"),

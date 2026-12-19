@@ -11,6 +11,7 @@ mod git;
 mod images;
 mod power;
 mod github;
+mod picker;
 mod pty;
 mod redact;
 mod reveal;
@@ -110,6 +111,7 @@ pub fn run() {
             settings_guard::settings_load,
             settings_guard::settings_save,
             commands::open_project,
+            picker::pick_paths,
             crash::crash_optin,
             crash::crash_take_pending,
             crash::crash_test_panic,

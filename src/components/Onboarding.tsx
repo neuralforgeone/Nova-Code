@@ -8,6 +8,7 @@ import { noModelsText } from "../lib/agentcfg";
 import { LANGS, t, type Lang } from "../lib/i18n";
 import { layer } from "../lib/layers";
 import { errText } from "../lib/errtext";
+import { pickPaths } from "../lib/picker";
 import { ACCENTS, LOOKS } from "../lib/theme";
 import { toast } from "../lib/toast";
 import type { AppState } from "../state";
@@ -79,10 +80,9 @@ export function Onboarding(props: { app: AppState; onDone: () => void }): JSX.El
 
   const openFolder = async () => {
     try {
-      const { open } = await import("@tauri-apps/plugin-dialog");
-      const r = await open({ directory: true, multiple: false, title: t("Open a project folder") });
-      if (typeof r !== "string") return;
-      if (await app.actions.openProjectPath(r)) go(1);
+      const r = await pickPaths({ directory: true, title: t("Open a project folder") });
+      if (!r) return;
+      if (await app.actions.openProjectPath(r[0])) go(1);
     } catch (e) {
       setMsg(errText(e));
     }
@@ -91,9 +91,9 @@ export function Onboarding(props: { app: AppState; onDone: () => void }): JSX.El
   const clone = async () => {
     if (!url().trim()) return setMsg(t("Paste a repository URL first"));
     try {
-      const { open } = await import("@tauri-apps/plugin-dialog");
-      const parent = await open({ directory: true, multiple: false, title: t("Pick the folder to clone into") });
-      if (typeof parent !== "string") return;
+      const picked = await pickPaths({ directory: true, title: t("Pick the folder to clone into") });
+      if (!picked) return;
+      const parent = picked[0];
       setBusy(true);
       setMsg(t("Cloning…"));
       const dest = await app.power.api.projectClone(url().trim(), parent);
