@@ -16,6 +16,9 @@ export interface McpTool {
 
 const PROTOCOL = "2025-06-18";
 const CLIENT = { name: "novacode", version: "0.1.0" };
+/** The stderr lines kept, and the length of each, that an error quotes. */
+const STDERR_LINES = 10;
+const STDERR_CUT = 200;
 
 /** The name a tool gets in the model's tool list: mcp__<server>__<tool>. */
 export const fullName = (server: string, tool: string) => `mcp__${slug(server)}__${slug(tool)}`.slice(0, 64);
@@ -40,7 +43,9 @@ export class McpClient {
   private seq = 0;
   private pending = new Map<number, Pending>();
   private session: string | null = null;
-  private stderr = "";
+  /** The last lines a stdio server wrote to stderr: why it failed when it exits. */
+  private errLines: string[] = [];
+  private errPart = "";
   private closed = false;
   private dead: Error | null = null;
   private env: NodeJS.ProcessEnv = {};
@@ -55,8 +60,15 @@ export class McpClient {
   }
 
   private fail(msg: string): Error {
-    const tail = this.stderr.trim().split("\n").slice(-3).join("\n");
+    const tail = [...this.errLines, this.errPart.slice(0, STDERR_CUT)].filter((l) => l.trim()).slice(-STDERR_LINES).join("\n");
     return new Error(scrub(tail ? `${msg}\n${tail}` : msg, this.spec.secretValues));
+  }
+
+  private onErr(d: string) {
+    const parts = (this.errPart + d).split("\n");
+    this.errPart = parts.pop() ?? "";
+    for (const l of parts) if (l.trim()) this.errLines.push(l.trim().slice(0, STDERR_CUT));
+    this.errLines.splice(0, Math.max(0, this.errLines.length - STDERR_LINES));
   }
 
   /** Starts (stdio) and initializes the server. */
@@ -82,11 +94,13 @@ export class McpClient {
       this.child = child;
       this.dead = null;
       this.buf = "";
+      this.errLines = [];
+      this.errPart = "";
       // As strings, so a character split across two chunks is joined first.
       child.stdout?.setEncoding("utf8");
       child.stderr?.setEncoding("utf8");
       child.stdout?.on("data", (d: string) => this.onData(d));
-      child.stderr?.on("data", (d: string) => (this.stderr = (this.stderr + d).slice(-4000)));
+      child.stderr?.on("data", (d: string) => this.onErr(d));
       child.on("error", (e) => this.died(child, this.fail(`Could not start the server: ${e.message}`)));
       child.on("close", (code) => this.died(child, this.fail(`The server exited${code === null ? "" : ` with code ${code}`}.`)));
       child.stdin?.on("error", () => {});
@@ -298,7 +312,7 @@ export async function probe(spec: McpServerSpec, env: NodeJS.ProcessEnv, cwd: st
     const tools = await c.listTools();
     return { ok: true, tools: tools.map((t) => ({ name: t.name, description: t.description.slice(0, 300) })) };
   } catch (e) {
-    return { ok: false, error: (e as Error).message.slice(0, 1000), tools: [] };
+    return { ok: false, error: (e as Error).message.slice(0, 2500), tools: [] };
   } finally {
     c.close();
   }

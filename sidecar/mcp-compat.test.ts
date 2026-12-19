@@ -118,6 +118,28 @@ describe("a stdio server that crashes", () => {
   });
 });
 
+describe("a stdio server that exits during the handshake", () => {
+  const NOISY = `
+for (let i = 1; i <= 12; i++) process.stderr.write("stderr-" + String(i).padStart(2, "0") + (i === 12 ? " token " + process.env.TOK + "\\n" : "\\n"));
+process.stderr.write("", () => process.exit(1));
+`;
+
+  it("says why in its error: the last 10 stderr lines, secrets removed", async () => {
+    const d = tmp("nova-mcpstderr-");
+    writeFileSync(path.join(d, "noisy.cjs"), NOISY);
+    const s = spec({ command: "node", args: [path.join(d, "noisy.cjs")], env: {}, secretValues: { TOK: "s3cr3t-value" } });
+    const r = await probe(s, process.env, d);
+    expect(r.ok).toBe(false);
+    expect(r.error).toMatch(/exited with code 1/);
+    expect(r.error).toContain("stderr-03");
+    expect(r.error).toContain("stderr-12");
+    expect(r.error).not.toContain("stderr-02");
+    expect(r.error).not.toContain("s3cr3t-value");
+    expect(r.error).toContain("[secret]");
+    await expect(new McpClient(s).connect(process.env, d)).rejects.toThrow(/stderr-12/);
+  });
+});
+
 describe("HTTP servers that keep their event stream open", () => {
   it("answer a call as soon as its message arrives", async () => {
     const open: http.ServerResponse[] = [];
