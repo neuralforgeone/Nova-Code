@@ -22,8 +22,8 @@ export interface PowerApi {
   skillsDir(): Promise<string>;
   repoConfig(project: string, kind: "mcp" | "hooks" | "agents" | "nova" | "claude"): Promise<string | null>;
   runBranchDelete(repo: string, branch: string): Promise<void>;
-  /** Onboarding: git clone into parent; resolves with the new folder. */
-  projectClone(url: string, parent: string): Promise<string>;
+  /** git clone into parent/name (the repository's name when omitted); resolves with the new folder. */
+  projectClone(url: string, parent: string, name?: string): Promise<string>;
   /** The bundled sample project, copied to Documents/NovaCode (made once). */
   sampleProject(): Promise<string>;
 }
@@ -40,7 +40,7 @@ export const tauriPowerApi: PowerApi = {
   skillsDir: () => invoke("skills_dir"),
   repoConfig: (project, kind) => invoke("repo_config", { project, kind }),
   runBranchDelete: (repo, branch) => invoke("run_branch_delete", { repo, branch }),
-  projectClone: (url, parent) => invoke("project_clone", { url, parent }),
+  projectClone: (url, parent, name) => invoke("project_clone", { url, parent, name }),
   sampleProject: () => invoke("sample_project"),
 };
 

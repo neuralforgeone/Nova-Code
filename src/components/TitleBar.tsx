@@ -158,8 +158,15 @@ export function TitleBar(props: { app: AppState }): JSX.Element {
                 {t("Close project")}
               </button>
             </Show>
-            <button class="it2" role="menuitem" disabled>
-              {t("Clone from GitHub…")}<span class="k">{t("arrives later")}</span>
+            <button
+              class="it2"
+              role="menuitem"
+              onClick={() => {
+                setProjOpen(false);
+                app.setCloneOpen(true);
+              }}
+            >
+              {t("Clone from GitHub…")}
             </button>
           </div>
         </Show>

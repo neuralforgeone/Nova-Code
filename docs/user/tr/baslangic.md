@@ -48,7 +48,7 @@ Ne üzerinde çalışacağını seç:
 - **Bir repo klonla.** Bir repo adresi yapıştır, **klonla…** düğmesine tıkla ve klonlanacağı klasörü seç. Özel repolar için senin kendi git ayarların kullanılır. NovaCode hiçbir kimlik bilgisi eklemez.
 - **Örnek projeyi aç.** **örneği aç** düğmesine tıkla. NovaCode küçük bir Rust giriş servisini yeni bir git reposu olarak `Documents/NovaCode/nova-api-sample` klasörüne kopyalar ve açar. Kopya zaten varsa onu olduğu gibi açar. Senaryolu demo bu projeyi tanır.
 
-Sonra başka bir projeyi **ctrl o** ile açabilirsin.
+Sonra başka bir projeyi **ctrl o** ile açabilirsin, ya da proje menüsünden **Klasör aç…** ya da **GitHub'dan klonla…** seçebilirsin. Klonla penceresinde bir repo adresi ya da GitHub reposu için `owner/name` yazarsın. Üst klasör son projenin klasöründen başlar (yoksa `Documents/GitHub`), klasör adını istediğin gibi değiştirebilirsin. Klonlama git'in ilerlemesini gösterir; başarısız olursa git'in son mesajlarını gösterir. Klonlanan klasör proje olarak açılır. Klasör olmamalı ya da boş olmalı. Özel repolar kendi git ayarını kullanır.
 
 ### 4. Güven
 

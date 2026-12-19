@@ -241,35 +241,61 @@ pub async fn run_branch_delete(repo: String, branch: String) -> Result<(), Strin
     .map_err(|e| e.to_string())?
 }
 
+/// A folder name a clone can use: letters, digits, `-`, `_` and `.`, but not `.` or `..`.
+pub fn folder_name_ok(name: &str) -> bool {
+    !name.is_empty() && name != "." && name != ".." && name.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))
+}
+
 /// The folder name a clone of `url` gets: the last path part without `.git`.
 pub fn clone_name(url: &str) -> Option<String> {
     let last = url.trim().trim_end_matches(['/', '\\']).rsplit(['/', '\\', ':']).next()?;
     let name = last.strip_suffix(".git").unwrap_or(last);
-    let ok = !name.is_empty() && name != "." && name != ".." && name.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c));
-    ok.then(|| name.to_string())
+    folder_name_ok(name).then(|| name.to_string())
 }
 
-/// Onboarding › project › clone: `git clone` into `parent/<name>`. No credentials
-/// are added; a private repository needs the user's own git credential setup.
+/// A clone may go into a missing folder or an empty one, never over existing files.
+pub fn dest_free(dest: &Path) -> Result<(), String> {
+    if !dest.exists() {
+        return Ok(());
+    }
+    let empty = dest.is_dir() && fs::read_dir(dest).map(|mut d| d.next().is_none()).unwrap_or(false);
+    if empty {
+        Ok(())
+    } else {
+        Err(format!("{} already exists and is not empty.", dest.display()))
+    }
+}
+
+/// The last `n` non-empty lines of git's output: the reason, without the progress noise.
+fn last_lines(s: &str, n: usize) -> String {
+    let lines: Vec<&str> = s.lines().map(str::trim_end).filter(|l| !l.is_empty()).collect();
+    lines[lines.len().saturating_sub(n)..].join("\n")
+}
+
+/// Onboarding and the Clone dialog: `git clone` into `parent/<name>`, the name
+/// defaulting to the repository's. No credentials are added; a private repository
+/// needs the user's own git credential setup.
 #[tauri::command]
-pub async fn project_clone(url: String, parent: String) -> Result<String, String> {
+pub async fn project_clone(url: String, parent: String, name: Option<String>) -> Result<String, String> {
     let u = url.trim().to_string();
     if u.is_empty() || u.starts_with('-') || u.chars().any(char::is_whitespace) {
         return Err("That is not a repository URL.".into());
     }
-    let name = clone_name(&u).ok_or("Could not tell the folder name from that URL.")?;
+    let name = match name {
+        Some(n) if folder_name_ok(&n) => n,
+        Some(_) => return Err("That folder name is not valid.".into()),
+        None => clone_name(&u).ok_or("Could not tell the folder name from that URL.")?,
+    };
     let dest = Path::new(&parent).join(&name);
-    if dest.exists() {
-        return Err(format!("{} already exists.", dest.display()));
-    }
+    dest_free(&dest)?;
     let d = dest.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let out = crate::util::git(Path::new(&parent)).args(["clone", "--", &u]).arg(&d).env("GIT_TERMINAL_PROMPT", "0").output().map_err(|e| e.to_string())?;
         if out.status.success() {
-            Ok(d.to_string_lossy().to_string())
-        } else {
-            Err(String::from_utf8_lossy(&out.stderr).trim().to_string())
+            return Ok(d.to_string_lossy().to_string());
         }
+        let err = last_lines(&String::from_utf8_lossy(&out.stderr), 6);
+        Err(if err.is_empty() { "git clone failed.".to_string() } else { err })
     })
     .await
     .map_err(|e| e.to_string())?
@@ -429,9 +455,27 @@ mod tests {
         fs::create_dir_all(&t).unwrap();
         assert!(crate::util::git(&t).args(["init", "-q", "--bare"]).arg(&bare).status().unwrap().success());
         fs::create_dir_all(t.join("out")).unwrap();
-        let dest = tauri::async_runtime::block_on(project_clone(bare.to_string_lossy().to_string(), t.join("out").to_string_lossy().to_string())).unwrap();
+        let dest = tauri::async_runtime::block_on(project_clone(bare.to_string_lossy().to_string(), t.join("out").to_string_lossy().to_string(), None)).unwrap();
         assert!(Path::new(&dest).join(".git").exists());
-        assert!(tauri::async_runtime::block_on(project_clone("--upload-pack=x".into(), t.to_string_lossy().to_string())).is_err());
+        assert!(tauri::async_runtime::block_on(project_clone("--upload-pack=x".into(), t.to_string_lossy().to_string(), None)).is_err());
+        let _ = fs::remove_dir_all(&t);
+    }
+
+    #[test]
+    fn clone_destination_must_be_free() {
+        let t = std::env::temp_dir().join(format!("nova-dest-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&t);
+        fs::create_dir_all(&t).unwrap();
+        assert!(dest_free(&t.join("missing")).is_ok());
+        fs::create_dir_all(t.join("empty")).unwrap();
+        assert!(dest_free(&t.join("empty")).is_ok());
+        fs::create_dir_all(t.join("used")).unwrap();
+        fs::write(t.join("used").join("a.txt"), "x").unwrap();
+        assert!(dest_free(&t.join("used")).is_err());
+        fs::write(t.join("file"), "x").unwrap();
+        assert!(dest_free(&t.join("file")).is_err());
+        assert!(folder_name_ok("nova-api") && !folder_name_ok("a b") && !folder_name_ok(".."));
+        assert_eq!(last_lines("a\n\nb\nc\n", 2), "b\nc");
         let _ = fs::remove_dir_all(&t);
     }
 

@@ -46,7 +46,7 @@ Choose what to work on:
 - **Clone a repository.** Paste a repository address and click **clone…**, then pick the folder to clone into. Private repositories use your own git setup. NovaCode adds no credentials.
 - **Open the sample project.** Click **open the sample**. NovaCode copies a small Rust sign-in service to `Documents/NovaCode/nova-api-sample` as a new git repository and opens it. If the copy is already there, NovaCode opens it as it is. The scripted demo knows this project.
 
-Later, you can open another project with **ctrl o**.
+Later, you can open another project with **ctrl o**, or from the project menu: **Open folder…** picks a folder, and **Clone from GitHub…** clones a repository. In that dialog, type a repository URL or `owner/name` for a GitHub repository. Choose the parent folder (it starts at the folder of your last project, or `Documents/GitHub`), and change the folder name if you like. Clone shows git's progress and, if it fails, git's last messages. The cloned folder then opens as the project. The folder must be missing or empty. Private repositories use your own git setup.
 
 ### 4. Trust
 

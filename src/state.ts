@@ -124,6 +124,8 @@ export function createAppState(store: SettingsStore) {
   const [dashOpen, setDashOpen] = createSignal(false);
   /** Settings › General › Show the welcome steps. */
   const [onboardingOpen, setOnboardingOpen] = createSignal(false);
+  /** Project menu › Clone from GitHub. */
+  const [cloneOpen, setCloneOpen] = createSignal(false);
   // True once startup has reopened the last project (or found none), so the
   // first terminal starts in the project folder rather than the home folder.
   const [started, setStarted] = createSignal(false);
@@ -900,6 +902,8 @@ export function createAppState(store: SettingsStore) {
     setDashOpen,
     onboardingOpen,
     setOnboardingOpen,
+    cloneOpen,
+    setCloneOpen,
     /** Opens the always-on-top mini chat window. */
     openMini: async () => {
       try {

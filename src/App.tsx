@@ -22,6 +22,7 @@ import type { AppState } from "./state";
 const SettingsPanel = lazy(() => import("./components/SettingsPanel").then((m) => ({ default: m.SettingsPanel })));
 const Dashboard = lazy(() => import("./components/Dashboard").then((m) => ({ default: m.Dashboard })));
 const FindInFiles = lazy(() => import("./components/FindInFiles").then((m) => ({ default: m.FindInFiles })));
+const CloneDialog = lazy(() => import("./components/CloneDialog").then((m) => ({ default: m.CloneDialog })));
 const Onboarding = lazy(() => import("./components/Onboarding").then((m) => ({ default: m.Onboarding })));
 
 export function App(props: { app: AppState }): JSX.Element {
@@ -216,6 +217,9 @@ export function App(props: { app: AppState }): JSX.Element {
       </Show>
       <Show when={app.findOpen()}>
         <FindInFiles app={app} />
+      </Show>
+      <Show when={app.cloneOpen()}>
+        <CloneDialog app={app} />
       </Show>
       <Dialog />
       <Show when={app.onboardingOpen() || (bootDone() && app.started() && !app.settings().prefs.onboarded)}>

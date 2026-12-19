@@ -97,6 +97,7 @@
 .onbmsg{color:var(--del);font-size:12.5px;white-space:pre-wrap;overflow-wrap:anywhere}
 .onbfoot{display:flex;gap:8px;align-items:center;margin-top:16px;flex-wrap:wrap}
 .onbfoot .sp{flex:1}
+.clonespin{display:inline-block;width:11px;height:11px;border:2px solid var(--line2);border-top-color:var(--acc);border-radius:50%;vertical-align:-1px;animation:spin .8s linear infinite}
 
 /* Accessibility: tablists hold only tabs; the session row opens through one stretched button. */
 .tablist{display:contents}
