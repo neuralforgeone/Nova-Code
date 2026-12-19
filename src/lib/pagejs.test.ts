@@ -21,6 +21,7 @@ class Node_ {
   kids: Node_[] = [];
   get children() { return collection(this.kids); }
   attrs: Record<string, string> = {};
+  css: Record<string, string> = {};
   shadowRoot: Scope | null = null;
   contentDocument: Scope | null = null;
   labels: Node_[] = [];
@@ -46,6 +47,7 @@ class Node_ {
   setAttribute(n: string, v: string) { this.attrs[n] = String(v); }
   removeAttribute(n: string) { delete this.attrs[n]; }
   hasAttribute(n: string) { return n in this.attrs; }
+  get isContentEditable() { const v = this.attrs.contenteditable; return v !== undefined && v !== "false"; }
   getBoundingClientRect(): Rect { return this.rect ?? { left: 0, top: 0, width: 0, height: 0 }; }
   scrollIntoView() {}
   select() {}
@@ -95,7 +97,7 @@ function samplePage() {
 }
 
 function runRaw(script: string, doc: Scope, href = "http://127.0.0.1:4317/post"): string {
-  const gcs = () => ({ visibility: "visible", display: "block" });
+  const gcs = (el: Node_) => ({ visibility: el.css.visibility ?? "visible", display: el.css.display ?? "block" });
   return new Function("document", "location", "getComputedStyle", `return ${script};`)(doc, { href }, gcs) as string;
 }
 
@@ -119,6 +121,23 @@ function shadowLoginPage() {
   shadow.children.push(password);
   body.append(host, element("button", doc, {}, "Sign in"));
   return { doc };
+}
+
+/** A comment box like Reddit's: a contenteditable editor inside the shadow root of a custom element. */
+function composerPage() {
+  const doc = makeScope();
+  const html = element("html", doc);
+  const body = element("body", doc);
+  doc.documentElement = html;
+  doc.body = body;
+  html.append(body);
+  const host = element("shreddit-composer", doc);
+  const shadow = makeScope(host);
+  host.shadowRoot = shadow;
+  const editor = element("div", shadow, { contenteditable: "true", "aria-placeholder": "Join the conversation" });
+  shadow.children.push(editor);
+  body.append(host);
+  return { doc, host, editor };
 }
 
 /** A browser whose page is the stand-in DOM: every page script runs for real. */
@@ -286,6 +305,67 @@ describe("page scripts reach into shadow roots and frames", () => {
     const p = samplePage();
     runPageScript(SNAPSHOT_JS, p.doc);
     expect(runPageScript(centerJs("e99"), p.doc)).toBeNull();
+  });
+
+  it("an editor inside a shadow root is listed as a textbox with a ref, named by its placeholder", () => {
+    const c = composerPage();
+    expect(runPageScript(SNAPSHOT_JS, c.doc).lines).toEqual(['textbox "Join the conversation" [ref=e1]']);
+    expect(runPageScript(centerJs("e1"), c.doc)).toMatchObject({ tag: "DIV" });
+  });
+
+  it("focus inside two nested shadow roots is the focused field", async () => {
+    const doc = makeScope();
+    const html = element("html", doc);
+    const body = element("body", doc);
+    doc.documentElement = html;
+    doc.body = body;
+    html.append(body);
+    const outer = element("login-page", doc);
+    const outerRoot = makeScope(outer);
+    outer.shadowRoot = outerRoot;
+    const inner = element("login-form", outerRoot);
+    const innerRoot = makeScope(inner);
+    inner.shadowRoot = innerRoot;
+    const input = element("input", innerRoot, { "aria-label": "Search" });
+    innerRoot.children.push(input);
+    outerRoot.children.push(inner);
+    body.append(outer);
+    input.focus();
+    expect(runPageScript(FOCUSED_FIELD_JS, doc)).toMatchObject({ label: "Search" });
+    const br = pageBrowser(doc, SITE);
+    await br.call("browser_navigate", { url: SITE });
+    const r = await br.call("browser_type", { text: "rust" });
+    expect(r.ok).toBe(true);
+    expect(br.cdp.find((x) => x.method === "Input.insertText")?.params).toEqual({ text: "rust" });
+  });
+
+  it("browser_type with a ref focuses a shadow editor and inserts the text", async () => {
+    const c = composerPage();
+    const br = pageBrowser(c.doc, SITE);
+    await br.call("browser_navigate", { url: SITE });
+    await br.call("browser_snapshot");
+    const r = await br.call("browser_type", { ref: "e1", text: "Nice post" });
+    expect(r.ok).toBe(true);
+    expect(c.host.shadowRoot!.activeElement).toBe(c.editor);
+    expect(br.cdp.find((x) => x.method === "Input.insertText")?.params).toEqual({ text: "Nice post" });
+  });
+
+  it("hidden form fields get no ref: zero size, display none, the hidden attribute, or under aria-hidden", () => {
+    const doc = makeScope();
+    const html = element("html", doc);
+    const body = element("body", doc);
+    doc.documentElement = html;
+    doc.body = body;
+    html.append(body);
+    const zero = element("textarea", doc, { "aria-label": "Zero size" });
+    zero.rect = { left: 0, top: 0, width: 0, height: 0 };
+    const none = element("textarea", doc, { "aria-label": "Display none" });
+    none.css.display = "none";
+    const hiddenAttr = element("textarea", doc, { "aria-label": "Hidden attribute", hidden: "" });
+    const masked = element("div", doc, { "aria-hidden": "true" });
+    masked.append(element("textarea", doc, { "aria-label": "Under aria-hidden" }));
+    body.append(zero, none, hiddenAttr, masked, element("textarea", doc, { "aria-label": "Visible" }));
+    expect(runPageScript(SNAPSHOT_JS, doc).lines).toEqual(['textbox "Visible" [ref=e1]']);
   });
 });
 

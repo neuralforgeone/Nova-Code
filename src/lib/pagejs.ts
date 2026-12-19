@@ -31,14 +31,14 @@ export const SNAPSHOT_JS = `(() => {
   const CONTAINERS = ["article", "section", "region", "group", "main", "nav", "aside", "form", "li"];
   const out = []; let n = 0; let seen = 0; let cut = false;
   const focused = activeEl();
-  const vis = (el) => { const r = el.getBoundingClientRect(); const s = getComputedStyle(el); return r.width > 0 && r.height > 0 && s.visibility !== "hidden" && s.display !== "none"; };
+  const vis = (el) => { if (el.hasAttribute("hidden")) return false; const r = el.getBoundingClientRect(); const s = getComputedStyle(el); return r.width > 0 && r.height > 0 && s.visibility !== "hidden" && s.display !== "none"; };
   const clean = (s) => String(s || "").replace(/\\s+/g, " ").trim().slice(0, 80);
-  const name = (el) => clean(el.getAttribute("aria-label") || (el.labels && el.labels[0] && el.labels[0].textContent) || el.getAttribute("placeholder") || el.getAttribute("title") || el.getAttribute("alt") || (el.tagName === "INPUT" ? "" : textOf(el)) || el.getAttribute("name"));
+  const name = (el) => clean(el.getAttribute("aria-label") || (el.labels && el.labels[0] && el.labels[0].textContent) || el.getAttribute("placeholder") || el.getAttribute("aria-placeholder") || el.getAttribute("data-placeholder") || el.getAttribute("title") || el.getAttribute("alt") || (el.tagName === "INPUT" ? "" : textOf(el)) || el.getAttribute("name"));
   const role = (el) => {
     const t = el.tagName.toLowerCase(); const ty = (el.getAttribute("type") || "").toLowerCase();
     if (el.getAttribute("role")) return el.getAttribute("role");
     const ce = el.getAttribute("contenteditable");
-    if (ce !== null && ce !== "false") return "textbox";
+    if (el.isContentEditable || (ce !== null && ce !== "false")) return "textbox";
     if (t === "a" && el.hasAttribute("href")) return "link";
     if (t === "button" || (t === "input" && ["submit", "button", "reset"].includes(ty))) return "button";
     if (t === "input" && ty === "checkbox") return "checkbox";
@@ -57,6 +57,7 @@ export const SNAPSHOT_JS = `(() => {
       if (++seen > LIMIT.nodes || depth > LIMIT.depth) { cut = true; return; }
       if (c.id === "__nova_cursor" || c.id === "__nova_pick") continue;
       if (["SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE"].includes(c.tagName)) continue;
+      if (c.getAttribute("aria-hidden") === "true") continue;
       const shown = vis(c);
       const r = shown ? role(c) : null;
       if (shown && CONTAINERS.includes(r ?? c.tagName.toLowerCase())) {
@@ -102,7 +103,7 @@ export const FOCUSED_FIELD_JS = `(() => {
   if (!el) return JSON.stringify(null);
   if (el.tagName === "IFRAME" && !frameDoc(el)) return JSON.stringify({ unreadable: true });
   const notText = ["button", "checkbox", "color", "file", "hidden", "image", "radio", "range", "reset", "submit"];
-  const typing = (el.tagName === "TEXTAREA" || (el.tagName === "INPUT" && !notText.includes((el.getAttribute("type") || "text").toLowerCase()))) || (el.getAttribute("contenteditable") ?? "false") !== "false";
+  const typing = (el.tagName === "TEXTAREA" || (el.tagName === "INPUT" && !notText.includes((el.getAttribute("type") || "text").toLowerCase()))) || el.isContentEditable || (el.getAttribute("contenteditable") ?? "false") !== "false" || el.getAttribute("role") === "textbox";
   return JSON.stringify(typing ? fieldInfo(el) : null);
 })()`;
 
