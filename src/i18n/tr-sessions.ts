@@ -1,6 +1,13 @@
 // More Turkish UI text: /rewind, /fork, message and session menus, export, slash commands.
 
 export const TR_SESSIONS: Record<string, string> = {
+  // Copy into new worktrees (setup steps)
+  "copy into worktree": "worktree'ye kopyala",
+  "copied {n} file ({names})": "{n} dosya kopyalandı ({names})",
+  "copied {n} files ({names})": "{n} dosya kopyalandı ({names})",
+  "copied {path} ({n} files)": "{path} kopyalandı ({n} dosya)",
+  "warning": "uyarı",
+
   // /rewind
   "Nothing to rewind": "Geri alınacak bir tur yok",
   "Rewind the last turn?": "Son tur geri alınsın mı?",

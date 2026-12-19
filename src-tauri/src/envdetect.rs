@@ -21,6 +21,8 @@ pub struct Detected {
     pub sources: Vec<String>,
     /// For a container: the devcontainer.json path, relative.
     pub target: String,
+    /// "Copy into new worktrees" patterns: `.env*` when git ignores an env file.
+    pub copy_files: Vec<String>,
 }
 
 /// Contents of the files detection looks at (None when absent).
@@ -32,6 +34,8 @@ pub struct Files {
     pub lock: Option<&'static str>,
     pub devcontainer: Option<String>,
     pub env_example: Option<String>,
+    /// Env files in the project root that git ignores (`.env.local`…).
+    pub ignored_env: Vec<String>,
 }
 
 pub fn looks_secret(name: &str) -> bool {
@@ -163,11 +167,32 @@ pub fn detect(f: &Files) -> Detected {
         }
     }
     d.secrets = d.vars.iter().filter(|v| looks_secret(v)).cloned().collect();
+    if !f.ignored_env.is_empty() {
+        d.copy_files = vec![".env*".into()];
+    }
     d.setup = setup.join(" && ");
     if d.name.is_empty() {
         d.name = if names.is_empty() { "Detected".into() } else { format!("Detected: {}", names.join(" + ")) };
     }
     d
+}
+
+/// The `.env*` files in the project root that git ignores (none outside a repository).
+fn ignored_env(root: &Path) -> Vec<String> {
+    let names: Vec<String> = std::fs::read_dir(root)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().starts_with(".env") && e.path().is_file())
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
+    if names.is_empty() {
+        return Vec::new();
+    }
+    // Exits 1 when nothing is ignored: the error is the empty answer.
+    let mut c = crate::util::git(root);
+    c.args(["check-ignore", "--"]).args(&names);
+    crate::util::run(c).map(|out| String::from_utf8_lossy(&out).lines().map(str::to_string).collect()).unwrap_or_default()
 }
 
 /// Reads the files from a project folder and detects.
@@ -191,6 +216,7 @@ pub fn detect_dir(root: &Path) -> Detected {
         lock,
         devcontainer: read(".devcontainer/devcontainer.json").or_else(|| read(".devcontainer.json")),
         env_example: read(".env.example"),
+        ignored_env: ignored_env(root),
     })
 }
 
@@ -249,5 +275,30 @@ mod tests {
         std::fs::write(t.path().join("src/main.rs"), "fn main(){}").unwrap();
         let d = detect_dir(t.path());
         assert_eq!((d.setup.as_str(), d.dev.as_str()), ("cargo fetch", "cargo run"));
+        assert!(d.copy_files.is_empty());
+    }
+
+    #[test]
+    fn ignored_env_files_propose_copying_them() {
+        let d = detect(&Files { ignored_env: vec![".env.local".into()], ..Default::default() });
+        assert_eq!(d.copy_files, vec![".env*"]);
+        assert!(detect(&Files::default()).copy_files.is_empty());
+    }
+
+    #[test]
+    fn git_decides_which_env_files_are_ignored() {
+        let t = tempfile::tempdir().unwrap();
+        let mut c = crate::util::git(t.path());
+        c.args(["init", "-q"]);
+        crate::util::run(c).unwrap();
+        std::fs::write(t.path().join(".gitignore"), ".env\n").unwrap();
+        std::fs::write(t.path().join(".env"), "A=1").unwrap();
+        std::fs::write(t.path().join(".env.notes"), "B=1").unwrap();
+        assert_eq!(detect_dir(t.path()).copy_files, vec![".env*"]);
+        assert_eq!(ignored_env(t.path()), vec![".env"]);
+        // Not a repository: nothing is ignored, so nothing is proposed.
+        let plain = tempfile::tempdir().unwrap();
+        std::fs::write(plain.path().join(".env"), "A=1").unwrap();
+        assert!(detect_dir(plain.path()).copy_files.is_empty());
     }
 }

@@ -198,6 +198,8 @@ export const TR_SETTINGS: Record<string, string> = {
   "+ new environment": "+ yeni ortam",
   "reading the repo…": "repo okunuyor…",
   "detect from repo": "repodan algıla",
+  "Copy into new worktrees": "Yeni worktree'lere kopyala",
+  "Files git ignores, like .env, copied from the project folder into each new worktree.": "Git'in yok saydığı dosyalar, örneğin .env, proje klasöründen her yeni worktree'ye kopyalanır.",
 
   // Memory
   "Not saved: it looks like it contains {what}. Memories never hold secrets.": "Kaydedilmedi: içinde {what} var gibi görünüyor. Bellek asla gizli bilgi tutmaz.",

@@ -18,6 +18,8 @@ export interface EnvConfig {
   container?: string;
   /** SSH: host from the user's ssh config, and the project folder on it. */
   ssh?: { host: string; folder: string };
+  /** Patterns of ignored files copied from the project into each new worktree. */
+  copyFiles: string[];
   /** Built-in environments cannot be deleted. */
   builtin?: boolean;
 }
@@ -30,9 +32,40 @@ export const ENV_TYPES: Record<EnvType, [string, string]> = {
 };
 
 export const BUILTIN_ENVS: readonly EnvConfig[] = [
-  { id: "local", name: "This folder", type: "local", setup: "", vars: {}, secrets: [], builtin: true },
-  { id: "worktree", name: "Worktree", type: "worktree", setup: "", vars: {}, secrets: [], builtin: true },
+  { id: "local", name: "This folder", type: "local", setup: "", vars: {}, secrets: [], copyFiles: [], builtin: true },
+  { id: "worktree", name: "Worktree", type: "worktree", setup: "", vars: {}, secrets: [], copyFiles: [], builtin: true },
 ];
+
+/** Copy patterns as typed or detected: strings only, trimmed, at most 50, relative and without `..`. */
+export function sanitizeCopyFiles(v: unknown): string[] {
+  const out: string[] = [];
+  if (!Array.isArray(v)) return out;
+  for (const p of v) {
+    if (typeof p !== "string") continue;
+    const s = p.trim().slice(0, 200);
+    if (!s || /^[/\\]|^[A-Za-z]:/.test(s) || s.split(/[\\/]/).includes("..") || out.includes(s)) continue;
+    out.push(s);
+    if (out.length === 50) break;
+  }
+  return out;
+}
+
+/** An environment draft from "Detect from repo" (Settings › Environments). */
+export function envFromDetect(d: { name: string; kind: string; setup: string; dev: string; vars: string[]; secrets: string[]; target: string; copyFiles?: string[] }): EnvConfig {
+  const vars: Record<string, string> = {};
+  for (const v of d.vars) if (!d.secrets.includes(v)) vars[v] = "";
+  return {
+    id: "",
+    name: d.name,
+    type: d.kind === "container" ? "container" : "worktree",
+    setup: d.setup,
+    dev: d.dev || undefined,
+    vars,
+    secrets: [],
+    container: d.target || undefined,
+    copyFiles: sanitizeCopyFiles(d.copyFiles),
+  };
+}
 
 const ID = /^[a-z0-9_-]{1,64}$/i;
 const VAR = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
@@ -59,6 +92,7 @@ export function sanitizeEnv(v: unknown): EnvConfig | null {
     secrets,
     container: typeof r.container === "string" && r.container ? r.container : undefined,
     ssh: ssh && typeof ssh.host === "string" && /^[A-Za-z0-9_.@-]+$/.test(ssh.host) ? { host: ssh.host, folder: typeof ssh.folder === "string" ? ssh.folder : "" } : undefined,
+    copyFiles: sanitizeCopyFiles(r.copyFiles),
     builtin: r.id === "local" || r.id === "worktree" ? true : undefined,
   };
 }

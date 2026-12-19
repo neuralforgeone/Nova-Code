@@ -187,7 +187,8 @@ export interface SessionApi {
   branchName(text: string, prefix?: string): Promise<string>;
   /** `unborn`: the repository has no commit yet. With a detached HEAD, `default` can be a commit id. */
   branches(repo: string): Promise<{ branches: string[]; current: string | null; default: string | null; unborn?: boolean }>;
-  worktreeCreate(repo: string, branch: string, base: string): Promise<{ path: string; branch: string; base: string }>;
+  /** `copyFiles`: the environment's patterns for ignored files to copy in; `copied` says what came along. */
+  worktreeCreate(repo: string, branch: string, base: string, copyFiles?: string[]): Promise<{ path: string; branch: string; base: string; copied?: CopyReport }>;
   worktreeDirty(path: string): Promise<boolean>;
   worktreeRemove(repo: string, path: string, force: boolean): Promise<void>;
   /** Relinks worktrees of a project that moved here; resolves to the folders that work again. */
@@ -341,6 +342,28 @@ export function untouchedChat(text: string | null): boolean {
   } catch {
     return false;
   }
+}
+
+/** What "copy into new worktrees" brought along (the worktree's `copied`). */
+export interface CopyReport {
+  copied: { path: string; files: number; dir: boolean }[];
+  failed: string[];
+}
+
+/** The step line for a copy: `copied 2 files (.env, .env.local)`, `copied node_modules (1,203 files)`. */
+export function copiedLine(c: CopyReport): string {
+  if (!c.copied.length) return tr("copy into worktree");
+  if (c.copied.length === 1 && c.copied[0].dir) return tr("copied {path} ({n} files)", { path: c.copied[0].path, n: c.copied[0].files });
+  const files = c.copied.reduce((n, x) => n + x.files, 0);
+  return tn(files, "copied {n} file ({names})", "copied {n} files ({names})", { names: c.copied.map((x) => x.path).join(", ") });
+}
+
+/** A trace step for what the copy brought in; problems are a warning, never a stop. */
+function copyStep(id: string, c: CopyReport, chat: Chat) {
+  if (!c.copied.length && !c.failed.length) return;
+  const sid = `copy-${id}`;
+  chat.inject({ t: "step", id: sid, kind: "setup", target: copiedLine(c) });
+  chat.inject(c.failed.length ? { t: "step_end", id: sid, ok: true, meta: tr("warning"), detail: { kind: "text", text: c.failed.join("\n") } } : { t: "step_end", id: sid, ok: true, meta: "done" });
 }
 
 /** Merged, and its worktree is gone: the session is finished and takes no new messages. */
@@ -714,8 +737,9 @@ export function createSessions(d: SessionsDeps) {
     chat.inject({ t: "step", id: stepId, kind: "setup", target: `worktree ${wanted} from ${from}` });
     const t0 = performance.now();
     try {
-      const w = await d.sapi.worktreeCreate(m.project, wanted, from);
+      const w = await d.sapi.worktreeCreate(m.project, wanted, from, envOf(m.envId).copyFiles);
       chat.inject({ t: "step_end", id: stepId, ok: true, meta: `${((performance.now() - t0) / 1000).toFixed(1)} s`, detail: { kind: "text", text: tr("Created {path} on branch {branch}, from {base}. The agent's files and commands stay in this folder.", { path: w.path, branch: w.branch, base: w.base }) } });
+      if (w.copied) copyStep(id, w.copied, chat);
       patch(id, { folder: w.path, branch: w.branch, base, baseRef: from === base ? null : from, worktree: true }, true);
       if (currentId() === id) await d.showFolder(w.path);
       return true;

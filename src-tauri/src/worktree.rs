@@ -173,6 +173,8 @@ pub struct Created {
     pub path: String,
     pub branch: String,
     pub base: String,
+    /// Ignored files copied in by the environment's patterns; empty unless the caller copies.
+    pub copied: crate::copyfiles::Copied,
 }
 
 /// Creates a worktree on a new branch `wanted` (made unique) from `base`.
@@ -215,7 +217,7 @@ pub fn create(data: &Path, repo: &Path, wanted: &str, base: &str) -> Result<Crea
         discard_failed(repo, &path, &branch);
         return Err(e);
     }
-    Ok(Created { path: path.to_string_lossy().into_owned(), branch, base: base.to_string() })
+    Ok(Created { path: path.to_string_lossy().into_owned(), branch, base: base.to_string(), copied: Default::default() })
 }
 
 /// After a failed `worktree add`: git made the branch before it checked out the

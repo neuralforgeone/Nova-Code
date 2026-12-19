@@ -5,7 +5,7 @@
 import { For, Show, createSignal, onMount, type JSX } from "solid-js";
 import type { EnvType } from "../../sidecar/protocol.ts";
 import { envApi } from "../lib/agentapi";
-import { ENV_TYPES, describeVars, looksSecret, newEnvId, type EnvConfig } from "../lib/envcfg";
+import { ENV_TYPES, describeVars, envFromDetect, looksSecret, newEnvId, sanitizeCopyFiles, type EnvConfig } from "../lib/envcfg";
 import { inTauri, isMac } from "../lib/platform";
 import { toast } from "../lib/toast";
 import { t } from "../lib/i18n";
@@ -24,6 +24,7 @@ function EnvForm(props: { app: AppState; env: EnvConfig; isNew: boolean; tools: 
   const [name, setName] = createSignal(e0.name);
   const [type, setType] = createSignal<EnvType>(e0.type);
   const [setup, setSetup] = createSignal(e0.setup);
+  const [copy, setCopy] = createSignal(e0.copyFiles.join("\n"));
   const [dev, setDev] = createSignal(e0.dev ?? "");
   const [container, setContainer] = createSignal(e0.container ?? ".devcontainer/devcontainer.json");
   const [host, setHost] = createSignal(e0.ssh?.host ?? "");
@@ -83,6 +84,7 @@ function EnvForm(props: { app: AppState; env: EnvConfig; isNew: boolean; tools: 
       name: n,
       type: type(),
       setup: setup().trim(),
+      copyFiles: sanitizeCopyFiles(copy().split("\n")),
       dev: dev().trim() || undefined,
       vars: vars(),
       secrets: secrets(),
@@ -130,6 +132,13 @@ function EnvForm(props: { app: AppState; env: EnvConfig; isNew: boolean; tools: 
       </Show>
       <span>{t("setup script")}</span>
       <textarea value={setup()} onInput={(e) => setSetup(e.currentTarget.value)} placeholder="cargo fetch" spellcheck={false} />
+      <Show when={type() === "worktree"}>
+        <span>{t("Copy into new worktrees")}</span>
+        <div>
+          <textarea value={copy()} onInput={(e) => setCopy(e.currentTarget.value)} placeholder=".env*" spellcheck={false} aria-label={t("Copy into new worktrees")} />
+          <div class="envnote">{t("Files git ignores, like .env, copied from the project folder into each new worktree.")}</div>
+        </div>
+      </Show>
       <span>{t("dev server")}</span>
       <div>
         <input class="sin" value={dev()} onInput={(e) => setDev(e.currentTarget.value)} placeholder="npm run dev" spellcheck={false} aria-label={t("dev-server command")} />
@@ -228,9 +237,7 @@ export function Environments(props: { app: AppState }): JSX.Element {
     setDetecting(true);
     try {
       const d = await envApi.detect(root);
-      const vars: Record<string, string> = {};
-      for (const v of d.vars) if (!d.secrets.includes(v)) vars[v] = "";
-      setDraft({ id: "", name: d.name, type: d.kind === "container" ? "container" : "worktree", setup: d.setup, dev: d.dev || undefined, vars, secrets: [], container: d.target || undefined });
+      setDraft(envFromDetect(d));
       setEditing("new");
       toast(
         d.sources.length
@@ -321,7 +328,7 @@ export function Environments(props: { app: AppState }): JSX.Element {
         <button
           class="btn pri"
           onClick={() => {
-            setDraft({ id: "", name: t("New environment"), type: "worktree", setup: "", vars: {}, secrets: [] });
+            setDraft({ id: "", name: t("New environment"), type: "worktree", setup: "", vars: {}, secrets: [], copyFiles: [] });
             setEditing("new");
           }}
         >

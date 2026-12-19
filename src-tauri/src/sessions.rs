@@ -10,7 +10,7 @@ use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
 use crate::chats::{fnv, write_atomic};
 use crate::secrets::{env_account, Keychain, SecretStore};
 use crate::util::blocking;
-use crate::{envdetect, git, worktree};
+use crate::{copyfiles, envdetect, git, worktree};
 
 fn data(app: &AppHandle) -> Result<PathBuf, String> {
     app.path().app_data_dir().map_err(|e| e.to_string())
@@ -49,10 +49,15 @@ pub fn branch_name(text: String, prefix: Option<String>) -> Result<String, Strin
 }
 
 #[tauri::command]
-pub async fn worktree_create(app: AppHandle, repo: String, branch: String, base: String) -> Result<worktree::Created, String> {
+pub async fn worktree_create(app: AppHandle, repo: String, branch: String, base: String, copy_files: Option<Vec<String>>) -> Result<worktree::Created, String> {
     let r = folder(&repo)?;
     let d = data(&app)?;
-    blocking(move || worktree::create(&d, &r, &branch, &base)).await
+    blocking(move || {
+        let mut w = worktree::create(&d, &r, &branch, &base)?;
+        w.copied = copyfiles::copy_into(&r, Path::new(&w.path), &copy_files.unwrap_or_default());
+        Ok(w)
+    })
+    .await
 }
 
 /// True when the worktree has uncommitted changes (the UI asks before deleting).

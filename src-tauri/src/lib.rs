@@ -3,6 +3,7 @@ mod browser;
 mod chats;
 mod commands;
 mod chrome;
+mod copyfiles;
 mod crash;
 mod wipe;
 mod devserver;

@@ -69,7 +69,7 @@ export const tauriSessionApi: SessionApi = {
   branchName: (text, prefix) => invoke("branch_name", { text, prefix: prefix ?? null }),
   deleteMergedBranch: (repo, branch, mergedHead) => invoke("ship_delete_branch", { repo, branch, mergedHead }),
   branches: (repo) => invoke("git_branches", { repo }),
-  worktreeCreate: (repo, branch, base) => invoke("worktree_create", { repo, branch, base }),
+  worktreeCreate: (repo, branch, base, copyFiles) => invoke("worktree_create", { repo, branch, base, copyFiles: copyFiles ?? null }),
   worktreeDirty: (path) => invoke("worktree_dirty", { path }),
   worktreeRemove: (repo, path, force) => invoke("worktree_remove", { repo, path, force }),
   worktreeReconnect: (repo, sessions) => invoke("worktree_reconnect", { repo, sessions }),
@@ -110,7 +110,7 @@ export const sessionApi = (): SessionApi => (inTauri() ? tauriSessionApi : brows
 /** Other Rust calls the settings pages use. */
 export const envApi = {
   detect: (root: string) =>
-    invoke<{ name: string; kind: string; setup: string; dev: string; vars: string[]; secrets: string[]; sources: string[]; target: string }>("env_detect", { root }),
+    invoke<{ name: string; kind: string; setup: string; dev: string; vars: string[]; secrets: string[]; sources: string[]; target: string; copyFiles: string[] }>("env_detect", { root }),
   tools: () => invoke<{ git: boolean; docker: boolean; devcontainer: boolean; ssh: boolean }>("env_tools"),
   secretSet: (env: string, name: string, value: string) => invoke<void>("env_secret_set", { env, name, value }),
   secretDelete: (env: string, name: string) => invoke<void>("env_secret_delete", { env, name }),
