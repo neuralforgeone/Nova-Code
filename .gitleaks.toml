@@ -1,0 +1,7 @@
+[extend]
+useDefault = true
+
+# Fake token shapes that the redaction tests must see, and key names that look like secrets.
+[allowlist]
+paths = ['''test-fixtures/redact\.json''']
+regexes = ['''Shift\+Arrow(Up|Down|Left|Right)''']
