@@ -210,8 +210,13 @@ export function createBrowser(d: BrowserDeps) {
   }
 
   const onScreen = (p: string | null) => !d.project || (!!p && !!d.project() && folderKey(p) === folderKey(d.project()!));
-  /** A page of another project stays hidden: its session never shows over this project. */
   const visible = () => opened() && !!host() && onScreen(pageProject()) && !d.covered() && !menu() && !lightbox();
+  /**
+   * A page of another project stays rendering far off the left edge: its session never shows over
+   * this project. Far enough that a window resize, which Tauri scales by position, keeps it off screen.
+   */
+  const PARK_X = -100000;
+  const parked = (b: Bounds): Bounds => ({ ...b, x: PARK_X });
 
   /**
    * Keeps the native webview over the tab, or hidden when something covers it. One move at a
@@ -236,7 +241,8 @@ export function createBrowser(d: BrowserDeps) {
         again = false;
         const b = bounds();
         if (!opened()) return;
-        await d.api.place(b ?? { x: 0, y: 0, w: 1, h: 1 }, visible() && !!b).catch(() => {});
+        if (!onScreen(pageProject())) await d.api.place(parked(b ?? { x: 0, y: 0, w: 800, h: 600 }), true).catch(() => {});
+        else await d.api.place(b ?? { x: 0, y: 0, w: 1, h: 1 }, visible() && !!b).catch(() => {});
       } while (again);
     } finally {
       placing = false;
@@ -315,7 +321,7 @@ export function createBrowser(d: BrowserDeps) {
     for (let i = 0; i < 20 && onScreen(from) && !host(); i++) await sleep(50);
     const b = bounds() ?? { x: 0, y: 0, w: 800, h: 600 };
     await listen();
-    await d.api.open(target, b, d.settings().cookies);
+    await d.api.open(target, onScreen(from) ? b : parked(b), d.settings().cookies);
     setOpened(true);
     setUrl(target);
     setAddress(target);

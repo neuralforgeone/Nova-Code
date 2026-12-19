@@ -1,7 +1,7 @@
 import { createRoot, createSignal } from "solid-js";
 import { describe, expect, it } from "vitest";
 import type { AgentEvent, Approvals, BrowserOp, Envelope } from "../../sidecar/protocol.ts";
-import { createBrowser, type BrowserAnswer, type BrowserApi, type Extra } from "./browser";
+import { createBrowser, type BrowserAnswer, type BrowserApi, type Bounds, type Extra } from "./browser";
 import { addressOf, DEFAULT_BROWSER, isLocalOrigin, sanitizeBrowser, siteVerdict, type BrowserSettings } from "./browsercfg";
 import { PICK_START_JS } from "./pagejs";
 
@@ -12,6 +12,8 @@ const OTHER = "C:/w/other";
 
 function harness(o: { sessions?: Record<string, string>; url?: string; testExternal?: string | null; dev?: boolean; devFails?: string; failPick?: boolean; field?: { label?: string; id?: string; autocomplete?: string; labelText?: string }; covered?: () => boolean; approvals?: Approvals } = {}) {
   const places: boolean[] = [];
+  const spots: Bounds[] = [];
+  const opens: Bounds[] = [];
   let settings: BrowserSettings = { ...DEFAULT_BROWSER, sites: {} };
   const cdp: { method: string; params: Record<string, unknown> }[] = [];
   const answers: { sid: string; id: string; a: BrowserAnswer }[] = [];
@@ -24,8 +26,14 @@ function harness(o: { sessions?: Record<string, string>; url?: string; testExter
   const [project, setProject] = createSignal<string | null>(NOVA);
   let tabs = 0;
   const api: BrowserApi = {
-    open: async (url) => void (page = url),
-    place: async (_b, visible) => void places.push(visible),
+    open: async (url, b) => {
+      page = url;
+      opens.push(b);
+    },
+    place: async (b, visible) => {
+      places.push(visible);
+      spots.push(b);
+    },
     close: async () => {},
     cdp: async (method, params) => {
       cdp.push({ method, params });
@@ -81,7 +89,7 @@ function harness(o: { sessions?: Record<string, string>; url?: string; testExter
     await b.handle({ sid, t: "browser_call", id, op, args } as Envelope<Extract<AgentEvent, { t: "browser_call" }>>);
     return answers.find((x) => x.id === id)!.a;
   };
-  return { b, places, call, tabs: () => tabs, setProject,  cdp, answers, injected, extras, settings: () => settings, setPassword: (v: boolean) => (passwordField = v), devCb: () => devCb, devStops, setPage: (u: string) => (page = u) };
+  return { b, places, spots, opens, call, tabs: () => tabs, setProject,  cdp, answers, injected, extras, settings: () => settings, setPassword: (v: boolean) => (passwordField = v), devCb: () => devCb, devStops, setPage: (u: string) => (page = u) };
 }
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
@@ -457,12 +465,14 @@ describe("the agent's browser calls", () => {
 describe("the browser and the project on screen", () => {
   const NAV = { url: "http://127.0.0.1:4317/login" };
 
-  it("an agent navigation from another project does not open the tab and keeps the page hidden", async () => {
+  it("an agent navigation from another project does not open the tab and parks the page off screen", async () => {
     const h = harness({ sessions: { s2: OTHER } });
     expect((await h.call("browser_navigate", NAV, "s2")).ok).toBe(true);
     await tick();
     expect(h.tabs()).toBe(0);
-    expect(h.places[h.places.length - 1]).toBe(false);
+    expect(h.opens[0].x).toBeLessThan(0);
+    expect(h.places[h.places.length - 1]).toBe(true);
+    expect(h.spots[h.spots.length - 1].x).toBeLessThan(0);
   });
 
   it("an agent navigation from the project on screen opens the tab and shows the page", async () => {
