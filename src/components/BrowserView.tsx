@@ -116,6 +116,9 @@ export function BrowserView(props: { app: AppState }): JSX.Element {
           {t("Address")}
         </label>
         <input id="pvaddr" class="pvaddr" value={b.address()} onInput={(e) => b.setAddress(e.currentTarget.value)} placeholder="localhost:4317/login" autocomplete="off" spellcheck={false} />
+        <Show when={b.ownerLabel()}>
+          <span class="pvowner" style={{ color: "var(--dim)", "white-space": "nowrap", overflow: "hidden", "text-overflow": "ellipsis", "min-width": "0" }}>{b.ownerLabel()}</span>
+        </Show>
         <div class="pvm">
           <button type="button" class="csel" aria-haspopup="true" aria-expanded={b.menu() === "viewport"} data-tip={t("viewport")} onClick={() => b.setMenu(b.menu() === "viewport" ? null : "viewport")}>
             {viewportLabel()} <Icon name="chev" size={12} />

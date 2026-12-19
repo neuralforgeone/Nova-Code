@@ -1,4 +1,4 @@
-import { createRoot } from "solid-js";
+import { createRoot, createSignal } from "solid-js";
 import { describe, expect, it } from "vitest";
 import type { AgentEvent, Approvals, BrowserOp, Envelope } from "../../sidecar/protocol.ts";
 import { createBrowser, type BrowserAnswer, type BrowserApi, type Extra } from "./browser";
@@ -7,7 +7,10 @@ import { PICK_START_JS } from "./pagejs";
 
 const SNAP = { url: "http://127.0.0.1:4317/login", title: "Sign in", lines: ['textbox "Email" [ref=e1]', 'textbox "Password" [ref=e2] (password)', 'button "Sign in" [ref=e3]'] };
 
-function harness(o: { url?: string; testExternal?: string | null; dev?: boolean; devFails?: string; failPick?: boolean; field?: { label?: string; id?: string; autocomplete?: string; labelText?: string }; covered?: () => boolean; approvals?: Approvals } = {}) {
+const NOVA = "C:/w/nova";
+const OTHER = "C:/w/other";
+
+function harness(o: { sessions?: Record<string, string>; url?: string; testExternal?: string | null; dev?: boolean; devFails?: string; failPick?: boolean; field?: { label?: string; id?: string; autocomplete?: string; labelText?: string }; covered?: () => boolean; approvals?: Approvals } = {}) {
   const places: boolean[] = [];
   let settings: BrowserSettings = { ...DEFAULT_BROWSER, sites: {} };
   const cdp: { method: string; params: Record<string, unknown> }[] = [];
@@ -18,6 +21,8 @@ function harness(o: { url?: string; testExternal?: string | null; dev?: boolean;
   let passwordField = true;
   let devCb: ((e: Record<string, unknown>) => void) | null = null;
   const devStops: string[] = [];
+  const [project, setProject] = createSignal<string | null>(NOVA);
+  let tabs = 0;
   const api: BrowserApi = {
     open: async (url) => void (page = url),
     place: async (_b, visible) => void places.push(visible),
@@ -57,10 +62,12 @@ function harness(o: { url?: string; testExternal?: string | null; dev?: boolean;
       inject: (_sid, e) => void injected.push(e),
       addExtra: (x) => void extras.push(x),
       currentSid: () => "s1",
+      project,
+      projectOf: (sid) => o.sessions?.[sid] ?? NOVA,
       approvals: () => o.approvals ?? "ask",
       titleOf: (sid) => (sid === "s1" ? "the first session" : "another"),
       devFor: async () => ({ cwd: "C:/w/wt", command: "npm run dev", vars: {} }),
-      showTab: () => {},
+      showTab: () => void tabs++,
       showDevLogs: () => {},
       toast: () => {},
       covered: o.covered ?? (() => false),
@@ -69,12 +76,12 @@ function harness(o: { url?: string; testExternal?: string | null; dev?: boolean;
   );
   b.setHost({ x: 300, y: 80, w: 900, h: 600 });
   let n = 0;
-  const call = async (op: BrowserOp, args: Record<string, unknown> = {}) => {
+  const call = async (op: BrowserOp, args: Record<string, unknown> = {}, sid = "s1") => {
     const id = `c${++n}`;
-    await b.handle({ sid: "s1", t: "browser_call", id, op, args } as Envelope<Extract<AgentEvent, { t: "browser_call" }>>);
+    await b.handle({ sid, t: "browser_call", id, op, args } as Envelope<Extract<AgentEvent, { t: "browser_call" }>>);
     return answers.find((x) => x.id === id)!.a;
   };
-  return { b, places, call, cdp, answers, injected, extras, settings: () => settings, setPassword: (v: boolean) => (passwordField = v), devCb: () => devCb, devStops, setPage: (u: string) => (page = u) };
+  return { b, places, call, tabs: () => tabs, setProject,  cdp, answers, injected, extras, settings: () => settings, setPassword: (v: boolean) => (passwordField = v), devCb: () => devCb, devStops, setPage: (u: string) => (page = u) };
 }
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
@@ -444,5 +451,42 @@ describe("the agent's browser calls", () => {
     await h.b.screenshotToChat();
     expect(h.extras[0]).toMatchObject({ image: "s1/1.png" });
     expect(h.extras[0].label).toContain("127.0.0.1:4317");
+  });
+});
+
+describe("the browser and the project on screen", () => {
+  const NAV = { url: "http://127.0.0.1:4317/login" };
+
+  it("an agent navigation from another project does not open the tab and keeps the page hidden", async () => {
+    const h = harness({ sessions: { s2: OTHER } });
+    expect((await h.call("browser_navigate", NAV, "s2")).ok).toBe(true);
+    await tick();
+    expect(h.tabs()).toBe(0);
+    expect(h.places[h.places.length - 1]).toBe(false);
+  });
+
+  it("an agent navigation from the project on screen opens the tab and shows the page", async () => {
+    const h = harness({ sessions: { s1: NOVA } });
+    expect((await h.call("browser_navigate", NAV)).ok).toBe(true);
+    await tick();
+    expect(h.tabs()).toBe(1);
+    expect(h.places[h.places.length - 1]).toBe(true);
+  });
+
+  it("switching to the project whose session loaded the page shows it", async () => {
+    const h = harness({ sessions: { s2: OTHER } });
+    await h.call("browser_navigate", NAV, "s2");
+    h.setProject(OTHER);
+    await h.b.sync();
+    expect(h.places[h.places.length - 1]).toBe(true);
+  });
+
+  it("names the session and project that use the browser while the session owns it", async () => {
+    const h = harness({ sessions: { s2: OTHER } });
+    expect(h.b.ownerLabel()).toBeNull();
+    await h.call("browser_navigate", NAV, "s2");
+    expect(h.b.ownerLabel()).toBe("in use by another · other");
+    h.b.runEnded("s2");
+    expect(h.b.ownerLabel()).toBeNull();
   });
 });

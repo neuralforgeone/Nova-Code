@@ -28,6 +28,7 @@ export const TR_MISC: Record<string, string> = {
   "This cannot be undone": "Bu geri alınamaz",
   "NovaCode deletes the files and keychain entries listed before, then restarts as on first run.": "NovaCode az önce listelenen dosyaları ve anahtar zinciri kayıtlarını siler, sonra ilk açılıştaki gibi yeniden başlar.",
   "keep my data": "verilerimi koru",
+  "in use by {session} · {project}": "{session} oturumu kullanıyor · {project}",
   "delete everything": "her şeyi sil",
   "• nothing yet": "• henüz bir şey yok",
   "• none": "• yok",

@@ -104,6 +104,9 @@ export interface BrowserDeps {
   /** The folder, dev command and variables for a session's dev server. */
   devFor: (sid: string) => Promise<{ cwd: string; command: string; vars: Record<string, string>; envId?: string; secrets?: string[]; project?: string } | null>;
   showTab: () => void;
+  /** The project on screen, and the project a session belongs to. Without them every page counts as on screen. */
+  project?: () => string | null;
+  projectOf?: (sid: string) => string | null;
   showDevLogs: () => void;
   toast: (s: string, action?: { label: string; run: () => void }) => void;
   /** Overlays (settings, palette, dialogs, menus) the native webview would cover. */
@@ -149,6 +152,9 @@ function isCredentialField(f: FieldInfo): boolean {
   return f.type === "password" || [f.label, f.id, f.labelText].some((s) => CREDENTIAL.test(s ?? "")) || (f.autocomplete ?? "").toLowerCase().split(/\s+/).some((t) => CREDENTIAL_AUTOCOMPLETE.has(t));
 }
 
+const folderKey = (p: string) => p.replace(/[\\/]+$/, "").replace(/\\/g, "/").toLowerCase();
+const folderName = (p: string | null) => (p ?? "").replace(/[\\/]+$/, "").split(/[\\/]/).pop() ?? "";
+
 /** The value inside a Runtime.evaluate answer (our scripts return JSON strings). */
 function evalValue<T>(r: Record<string, unknown>): T | null {
   const res = (r.result ?? {}) as { value?: unknown };
@@ -176,6 +182,8 @@ export function createBrowser(d: BrowserDeps) {
   const [lightbox, setLightbox] = createSignal<string | null>(null);
   /** The session driving the browser; another session's calls wait for it. */
   const [owner, setOwner] = createSignal<string | null>(null);
+  /** The project whose session loaded the page now in the webview. */
+  const [pageProject, setPageProject] = createSignal<string | null>(null);
   let freed: (() => void)[] = [];
   const [testExternal, setTestExternal] = createSignal<string | null>(null);
   const stopped = new Set<string>();
@@ -201,7 +209,9 @@ export function createBrowser(d: BrowserDeps) {
     return { x: h.x + Math.round((h.w - w) / 2), y: h.y, w, h: h.h };
   }
 
-  const visible = () => opened() && !!host() && !d.covered() && !menu() && !lightbox();
+  const onScreen = (p: string | null) => !d.project || (!!p && !!d.project() && folderKey(p) === folderKey(d.project()!));
+  /** A page of another project stays hidden: its session never shows over this project. */
+  const visible = () => opened() && !!host() && onScreen(pageProject()) && !d.covered() && !menu() && !lightbox();
 
   /**
    * Keeps the native webview over the tab, or hidden when something covers it. One move at a
@@ -247,7 +257,7 @@ export function createBrowser(d: BrowserDeps) {
   function onEvent(e: Record<string, unknown>) {
     if (e.kind === "newWindow" && typeof e.url === "string") {
       if (d.settings().openLinks === "default") void d.api.openExternal(e.url).catch(() => {});
-      else void go(e.url);
+      else void go(e.url, pageProject());
       return;
     }
     if (e.kind !== "cdp") return;
@@ -299,9 +309,10 @@ export function createBrowser(d: BrowserDeps) {
   }
 
   /** Opens `target` in the browser (the tab is brought up first). */
-  async function go(target: string) {
-    d.showTab();
-    for (let i = 0; i < 20 && !host(); i++) await sleep(50);
+  async function go(target: string, from: string | null = d.project?.() ?? null) {
+    setPageProject(from);
+    if (onScreen(from)) d.showTab();
+    for (let i = 0; i < 20 && onScreen(from) && !host(); i++) await sleep(50);
     const b = bounds() ?? { x: 0, y: 0, w: 800, h: 600 };
     await listen();
     await d.api.open(target, b, d.settings().cookies);
@@ -389,6 +400,13 @@ export function createBrowser(d: BrowserDeps) {
     f.forEach((x) => x());
   }
 
+  /** "in use by <session> · <project>" while a session drives the browser. */
+  const ownerLabel = () => {
+    const o = owner();
+    if (!o) return null;
+    return t("in use by {session} · {project}", { session: d.titleOf?.(o) ?? t("another session"), project: folderName(d.projectOf?.(o) ?? null) });
+  };
+
   async function askSite(sid: string, o: string): Promise<"once" | "always" | "block"> {
     const id = `site-${now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
     const p = new Promise<"once" | "always" | "block">((r) => siteWaits.set(id, r));
@@ -446,7 +464,7 @@ export function createBrowser(d: BrowserDeps) {
         if (!o) return { ok: false, text: `${target} is not an http(s) address.` };
         const v = await gate(sid, target);
         if (v === "block") return { ok: false, text: `The user blocked ${o}. Do not open it again; tell the user what you wanted to check there.` };
-        await go(target);
+        await go(target, d.projectOf?.(sid) ?? null);
         const i = await info();
         // The title is the page's own text: it goes inside the untrusted fence.
         return { ok: true, text: `Opened ${i?.url ?? target}.`, page: { origin: originOf(i?.url ?? target) ?? o, text: `title: ${i?.title ?? ""}` } };
@@ -763,6 +781,7 @@ export function createBrowser(d: BrowserDeps) {
     errors,
     agent,
     owner,
+    ownerLabel,
     takeover,
     picking,
     menu,

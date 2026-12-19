@@ -443,6 +443,8 @@ export function createAppState(store: SettingsStore) {
       }
       return { cwd: m.folder, command, vars: env?.vars ?? {}, envId: env?.id, secrets: env?.secrets ?? [], project: m.project };
     },
+    project: () => projectRoot(),
+    projectOf: (sid) => sessions.meta(sid)?.project ?? null,
     showTab: () => ws.openBrowser(),
     showDevLogs: () => {
       actions.setBottomTab("devserver");
@@ -451,7 +453,7 @@ export function createAppState(store: SettingsStore) {
     toast,
     covered: () => settingsOpen() || paletteOpen() || dashOpen() || !!dialogState.current() || !!chatMenu() || layerOpen() || resizing(),
   });
-  createEffect(on(() => [settingsOpen(), paletteOpen(), dashOpen(), dialogState.current(), chatMenu(), layerOpen(), resizing()], () => void browser.sync(), { defer: true }));
+  createEffect(on(() => [settingsOpen(), paletteOpen(), dashOpen(), dialogState.current(), chatMenu(), layerOpen(), resizing(), projectRoot()], () => void browser.sync(), { defer: true }));
   createEffect(on(() => sessions.currentId(), () => void ship.refresh()));
   // Preferences take effect at once: language, motion, density, editor.
   createEffect(() => {
