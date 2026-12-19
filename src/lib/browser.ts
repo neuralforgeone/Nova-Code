@@ -8,7 +8,7 @@ import { stepLabel } from "../../sidecar/browsertools.ts";
 import { isLocalOrigin, originOf, siteVerdict, VIEWPORTS, type BrowserSettings, type Viewport } from "./browsercfg";
 import { t } from "./i18n";
 import { shotRef } from "./images";
-import { centerJs, CURSOR_HIDE_JS, cursorJs, FOCUSED_FIELD_JS, focusJs, hasTextJs, isPasteCombo, keyEvents, PAGE_INFO_JS, PICK_CANCEL_JS, PICK_POLL_JS, PICK_START_JS, SNAPSHOT_JS } from "./pagejs";
+import { centerJs, CURSOR_HIDE_JS, cursorJs, FOCUSED_FIELD_JS, focusJs, hasTextJs, isPasteCombo, keyEvents, NEW_OVERLAYS_JS, OVERLAY_MARK_JS, PAGE_INFO_JS, PICK_CANCEL_JS, PICK_POLL_JS, PICK_START_JS, SNAPSHOT_JS } from "./pagejs";
 
 export interface Bounds {
   x: number;
@@ -496,12 +496,17 @@ export function createBrowser(d: BrowserDeps) {
         await need();
         const c = await evalJs<{ x: number; y: number; label: string }>(centerJs(s("ref")));
         if (!c) return { ok: false, text: `No element ${s("ref")} on the page. Take a new snapshot.` };
+        await evalJs(OVERLAY_MARK_JS).catch(() => {});
         await evalJs(cursorJs(c.x, c.y, "", true)).catch(() => {});
         await sleep(PRESS_BEFORE);
         await mouseClick(c.x, c.y);
         await sleep(250);
         await settle(5000);
-        return { ok: true, text: `Clicked ${s("ref")}. The page is now ${url()}.`, page: { origin: origin(), text: `clicked element: ${c.label}` } };
+        // A dialog or menu the click opened: its name is the page's own text, so it goes in the page part.
+        const pop = (await evalJs<{ kind: string; name: string }[]>(NEW_OVERLAYS_JS).catch(() => null))?.[0];
+        const opened = pop ? ` A ${pop.kind} opened: its name is in the page part. Close it or use it before clicking elsewhere.` : "";
+        const lines = [`clicked element: ${c.label}`, ...(pop ? [`${pop.kind} opened: "${pop.name}"`] : [])];
+        return { ok: true, text: `Clicked ${s("ref")}. The page is now ${url()}.${opened}`, page: { origin: origin(), text: lines.join("\n") } };
       }
       case "browser_type": {
         await need();

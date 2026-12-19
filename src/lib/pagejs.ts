@@ -106,6 +106,32 @@ export const FOCUSED_FIELD_JS = `(() => {
   return JSON.stringify(typing ? fieldInfo(el) : null);
 })()`;
 
+const OVERLAY_SEL = JSON.stringify("[role=dialog],[role=menu],[aria-modal=true],dialog[open]");
+const SHOWN_JS = `const shown = (el) => { const r = el.getBoundingClientRect(); const s = getComputedStyle(el); return r.width > 0 && r.height > 0 && s.visibility !== "hidden" && s.display !== "none"; };`;
+
+/** Before a click: remembers the dialogs and menus already shown, so the check after it finds only new ones. */
+export const OVERLAY_MARK_JS = `(() => {
+  ${SHOWN_JS}
+  const seen = new WeakSet();
+  for (const el of document.querySelectorAll(${OVERLAY_SEL})) if (shown(el)) seen.add(el);
+  window.__novaOverlays = seen;
+  return JSON.stringify(true);
+})()`;
+
+/** After a click: the dialogs and menus shown now that were not before, with their names. */
+export const NEW_OVERLAYS_JS = `(() => {
+  ${SHOWN_JS}
+  const seen = window.__novaOverlays || new WeakSet();
+  const out = [];
+  for (const el of document.querySelectorAll(${OVERLAY_SEL})) {
+    if (seen.has(el) || !shown(el)) continue;
+    const by = el.getAttribute("aria-labelledby");
+    const named = el.getAttribute("aria-label") || (by && document.getElementById(by.split(" ")[0])?.textContent) || el.querySelector("h1,h2,h3,[role=heading]")?.textContent || "";
+    out.push({ kind: el.getAttribute("role") === "menu" ? "menu" : "dialog", name: String(named).replace(/\\s+/g, " ").trim().slice(0, 80) });
+  }
+  return JSON.stringify(out.slice(0, 3));
+})()`;
+
 /** Focuses a field and selects its text, so typing replaces it. */
 export const focusJs = (ref: string) => `(() => {
   ${PAGE_TREE_JS}

@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { AgentEvent, Approvals, BrowserOp, Envelope } from "../../sidecar/protocol.ts";
 import { createBrowser, type BrowserAnswer, type BrowserApi, type Bounds, type Extra } from "./browser";
 import { addressOf, DEFAULT_BROWSER, isLocalOrigin, sanitizeBrowser, siteVerdict, type BrowserSettings } from "./browsercfg";
-import { FOCUSED_FIELD_JS, PICK_START_JS } from "./pagejs";
+import { FOCUSED_FIELD_JS, NEW_OVERLAYS_JS, PICK_START_JS } from "./pagejs";
 
 const SNAP = { url: "http://127.0.0.1:4317/login", title: "Sign in", lines: ['textbox "Email" [ref=e1]', 'textbox "Password" [ref=e2] (password)', 'button "Sign in" [ref=e3]'] };
 
@@ -23,6 +23,8 @@ function harness(o: { sessions?: Record<string, string>; folders?: Record<string
   const extras: Extra[] = [];
   let page = o.url ?? "http://127.0.0.1:4317/login";
   let passwordField = true;
+  /** A dialog or menu the page shows after a click. */
+  let overlay: { kind: string; name: string } | null = null;
   let devCb: ((e: Record<string, unknown>) => void) | null = null;
   const devStops: string[] = [];
   /** The folder each dev server start was given; each start gets its own port, like Vite after a taken one. */
@@ -47,6 +49,7 @@ function harness(o: { sessions?: Record<string, string>; folders?: Record<string
       if (o.failPick && ex === PICK_START_JS) throw new Error("the page script failed");
       const v = (x: unknown) => ({ result: { value: JSON.stringify(x) } });
       if (ex === FOCUSED_FIELD_JS) return v(o.focused === undefined ? { type: "text", label: "Search" } : o.focused);
+      if (ex === NEW_OVERLAYS_JS) return v(overlay ? [overlay] : []);
       if (ex.includes("data-nova-ref") && ex.includes("lines")) return v({ ...SNAP, url: page });
       if (ex.includes("location.href, title")) return v({ url: page, title: "Sign in", ready: "complete" });
       if (ex.includes("getBoundingClientRect") && ex.includes("scrollIntoView")) return v({ x: 100, y: 200, tag: "INPUT", type: ex.includes('"e2"') && passwordField ? "password" : "email", label: o.field?.label ?? "Email", id: o.field?.id ?? "", autocomplete: o.field?.autocomplete ?? "", labelText: o.field?.labelText ?? "" });
@@ -97,7 +100,7 @@ function harness(o: { sessions?: Record<string, string>; folders?: Record<string
     await b.handle({ sid, t: "browser_call", id, op, args } as Envelope<Extract<AgentEvent, { t: "browser_call" }>>);
     return answers.find((x) => x.id === id)!.a;
   };
-  return { b, places, spots, opens, call, tabs: () => tabs, setProject,  cdp, answers, injected, extras, settings: () => settings, setPassword: (v: boolean) => (passwordField = v), devCb: () => devCb, devStops, starts, setPage: (u: string) => (page = u) };
+  return { b, places, spots, opens, call, tabs: () => tabs, setProject,  cdp, answers, injected, extras, settings: () => settings, setPassword: (v: boolean) => (passwordField = v), setOverlay: (v: { kind: string; name: string } | null) => (overlay = v), devCb: () => devCb, devStops, starts, setPage: (u: string) => (page = u) };
 }
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
@@ -359,6 +362,20 @@ describe("the agent's browser calls", () => {
     const c = await h.call("browser_click", { ref: "e3" });
     expect(c.text).not.toContain("Email");
     expect(c.page?.text).toContain("clicked element");
+  });
+
+  it("a click that opens a dialog says so, and the dialog's name stays in the page part", async () => {
+    const h = harness();
+    await h.call("browser_navigate", { url: "http://127.0.0.1:4317/login" });
+    h.setOverlay({ kind: "dialog", name: "Delete post?" });
+    const r = await h.call("browser_click", { ref: "e3" });
+    expect(r.text).toContain("A dialog opened");
+    expect(r.text).not.toContain("Delete post?");
+    expect(r.page?.text).toContain('dialog opened: "Delete post?"');
+    h.setOverlay(null);
+    const quiet = await h.call("browser_click", { ref: "e3" });
+    expect(quiet.text).not.toContain("opened");
+    expect(quiet.page?.text).not.toContain("opened");
   });
 
   it("never types a password into a site that is not on this computer", async () => {
