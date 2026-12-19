@@ -7,6 +7,9 @@ import type { Instructions } from "./protocol.ts";
 /** Each file and the global text are cut here, so one huge file cannot fill the context. */
 export const MAX_INSTRUCTIONS = 40_000;
 
+/** The rule for the user's desktop, in the prompt of every engine. */
+export const DESKTOP_PROMPT = "Do not open apps or files on the user's desktop (default apps, editors, file explorer) unless the user asks.";
+
 const cut = (s: string) => (s.length > MAX_INSTRUCTIONS ? s.slice(0, MAX_INSTRUCTIONS) + "\n…(cut: the file is longer)" : s);
 
 /** The instructions sections for the system prompt ("" when there are none). */

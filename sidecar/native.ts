@@ -6,7 +6,7 @@ import { CONTINUE_OVERFLOW, Interrupted, Waiters, carryIntro, errorKind, errorTe
 import { redactSecrets } from "./redact.ts";
 import { Policy, type ToolClass } from "./policy.ts";
 import type { CommandLists } from "./cmdlist.ts";
-import { instructionsPrompt } from "./instructions.ts";
+import { DESKTOP_PROMPT, instructionsPrompt } from "./instructions.ts";
 import { makeEnvironment, type Environment } from "./env.ts";
 import { MEMORY_TOOL, memoryPrompt, type MemoryStore } from "./memory.ts";
 import { BROWSER_PROMPT, BROWSER_TOOLS, BROWSER_TOOL_NAMES, BrowserBridge, stepLabel, toolText, type BrowserAnswer } from "./browsertools.ts";
@@ -156,6 +156,7 @@ export const SYSTEM_PROMPT = (root: string) =>
     "Work in small steps: read before you edit, keep edits minimal, and run the project's tests after changing code.",
     "Before each group of tool calls, write one short sentence saying what you are about to do.",
     "Use ask_user only when a decision is genuinely the user's. Finish with a short summary of what changed.",
+    DESKTOP_PROMPT,
   ].join("\n");
 
 const CLASS: Record<string, ToolClass> = {

@@ -196,6 +196,56 @@ export function wholeDiskScan(command: string): string | null {
   return null;
 }
 
+const GUI_PROGRAMS = new Set(["explorer", "code", "cursor", "notepad", "notepad++", "open", "xdg-open"]);
+const HEADLESS_PROGRAMS = new Set(["node", "npm", "pnpm", "npx", "python", "cargo", "git", "vite"]);
+const START_VALUE_FLAG = /^-(filepath|argumentlist|args|verb|workingdirectory|windowstyle|credential|redirectstandard\w*)$/i;
+
+function opensIn(words: string[]): string | null {
+  const [prog, ...args] = words;
+  const name = bare(prog).toLowerCase();
+  const text = words.join(" ").slice(0, 120);
+  if (name === "invoke-item" || name === "ii" || GUI_PROGRAMS.has(name)) return text;
+  if (name === "cmd" && args.some((a) => /^\/[ck]$/i.test(a))) {
+    const k = args.findIndex((a) => /^\/[ck]$/i.test(a));
+    const inner = args.slice(k + 1);
+    if (inner[0]?.toLowerCase() === "start") return text;
+    return inner.length ? opensIn(inner) : null;
+  }
+  if (name !== "start-process" && name !== "saps" && name !== "start") return null;
+  let file: string | undefined;
+  for (let i = 0; i < args.length && file === undefined; i++) {
+    const a = args[i];
+    if (/^-filepath$/i.test(a)) file = args[i + 1];
+    else if (START_VALUE_FLAG.test(a)) i++;
+    else if (!/^-/.test(a) && !/^\/(b|min|max|wait|separate|shared|i)$/i.test(a)) file = a;
+  }
+  if (!file) return null;
+  const base = file.replace(/^.*[\\/]/, "");
+  if (GUI_PROGRAMS.has(bare(file).toLowerCase())) return text;
+  const ext = /\.([^.]+)$/.exec(base)?.[1]?.toLowerCase();
+  if (!ext) return null;
+  const headless = args.some((a) => /^-nonewwindow$/i.test(a)) || args.some((a, i) => /^-windowstyle$/i.test(a) && /^hidden$/i.test(args[i + 1] ?? ""));
+  if (ext === "exe" && headless) return null;
+  return HEADLESS_PROGRAMS.has(bare(file).toLowerCase()) ? null : text;
+}
+
+/**
+ * The part of the command that would open a GUI app or a file in its default
+ * app on the user's desktop (a .ps1 via Start-Process, Invoke-Item, explorer,
+ * an editor, open, xdg-open), or null. Each chained part is checked.
+ */
+export function opensDesktopApp(command: string): string | null {
+  const c = command.replace(/\\(?=[()])/g, "");
+  for (const text of new Set([c, dropEscapes(c)])) {
+    for (const seg of segments(tokens(text))) {
+      if (!seg.words.length) continue;
+      const hit = opensIn(seg.words);
+      if (hit) return hit;
+    }
+  }
+  return null;
+}
+
 // Anything that hides or redirects work never runs on the allow list alone.
 const RISKY = /\$\(|`|[<>]|(^|[^&])&($|[^&])|\(|\)/;
 

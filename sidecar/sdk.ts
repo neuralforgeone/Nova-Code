@@ -23,7 +23,7 @@ import { ANTHROPIC_WINDOW } from "./adapters.ts";
 import { SKILL_TOOL, loadSkill, skillCommand, skillsPrompt } from "./skills.ts";
 import { COMMENT_TOOL, lineOf, powerPrompt } from "./power.ts";
 import { USAGE_PROMPT, USAGE_TOOL, sessionLimits, usageText, type Limits } from "./limits.ts";
-import { instructionsPrompt } from "./instructions.ts";
+import { DESKTOP_PROMPT, instructionsPrompt } from "./instructions.ts";
 import { commandEnv } from "./session.ts";
 import type { McpServerSpec } from "./protocol.ts";
 
@@ -586,6 +586,7 @@ export class SdkEngine implements Engine {
           (memIndex ? "\n\n" + memIndex : "") +
           (plan.browser ? "\n\n" + BROWSER_PROMPT : "") +
           "\n\n" + USAGE_PROMPT +
+          "\n\n" + DESKTOP_PROMPT +
           (plan.prompt ? "\n\n" + plan.prompt : ""),
       },
       stderr: (s) => this.emit({ t: "log", level: "warn", message: s.trim().slice(0, 500) }),

@@ -9,7 +9,7 @@ import path from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { CONTINUE_OVERFLOW, Interrupted, Waiters, carryIntro, fitCarry, isContextError, newId, withAttachments, type Emit, type Engine } from "./engine.ts";
 import { Policy } from "./policy.ts";
-import { instructionsPrompt } from "./instructions.ts";
+import { DESKTOP_PROMPT, instructionsPrompt } from "./instructions.ts";
 import { answerText, asAnswer, type Answer, type Approvals, type Attachment, type Decision, type Effort, type ModelInfo, type StartOptions, type StepKind } from "./protocol.ts";
 import { killTree } from "./tools.ts";
 import { knownWindow, takesMax } from "./modelinfo.ts";
@@ -193,7 +193,7 @@ export class MuseEngine implements Engine {
 
   /** Muse takes no system prompt: a new Muse session gets the instructions with its first message, and the carried thread. */
   private primeNewSession() {
-    this.instructions = instructionsPrompt(this.o.instructions) || null;
+    this.instructions = [DESKTOP_PROMPT, instructionsPrompt(this.o.instructions)].filter(Boolean).join("\n\n");
     if (this.o.carry) this.carry = this.o.carry;
   }
 

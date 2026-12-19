@@ -5,7 +5,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { allowedBy, cleanList, deniedBy, wholeDiskScan } from "./cmdlist.ts";
+import { allowedBy, cleanList, deniedBy, opensDesktopApp, wholeDiskScan } from "./cmdlist.ts";
 import { DEFAULT_COMMANDS } from "../src/lib/agentcfg.ts";
 import { instructionsPrompt } from "./instructions.ts";
 import { NativeEngine, type ChatModel, type Chunk, type ModelRequest } from "./native.ts";
@@ -208,10 +208,68 @@ describe("never allowed commands", () => {
     expect(wholeDiskScan(cmd)).toBeNull();
   });
 
+  it.each([
+    "Start-Process .\\check.ps1",
+    "Start-Process -FilePath C:\\Users\\me\\run.ps1 -Wait",
+    "Start-Process -WindowStyle Hidden run.ps1",
+    "saps report.txt",
+    "start C:\\Users\\me\\notes.txt",
+    "start \"\" index.html",
+    "Start-Process tool.exe",
+    "Start-Process notepad",
+    "Invoke-Item .\\a.ps1",
+    "ii a.ps1",
+    "Invoke-Item .",
+    "explorer",
+    "explorer.exe C:\\Users\\me",
+    "code .",
+    "code.cmd --reuse-window x.ts",
+    "cursor .",
+    "notepad a.txt",
+    "notepad++ a.txt",
+    "cmd /c start a.txt",
+    "cmd.exe /c \"start x.pdf\"",
+    "cmd /c explorer .",
+    "open index.html",
+    "xdg-open report.pdf",
+    "cd app && Invoke-Item a",
+    "echo ok; start a.txt",
+  ])("stops an app or file opening on the desktop: %j", (cmd) => {
+    expect(opensDesktopApp(cmd)).not.toBeNull();
+  });
+
+  it.each([
+    "Start-Process tool.exe -NoNewWindow",
+    "Start-Process -FilePath tool.exe -WindowStyle Hidden",
+    "Start-Process node server.js",
+    "saps npm -ArgumentList test",
+    "start node.exe x.js",
+    "npm start",
+    "pnpm start",
+    "pnpm -r start",
+    "git stash start",
+    "git commit -m start",
+    "node start.js",
+    "grep -r open src",
+    "echo open",
+    "Start-Sleep 1",
+    "vite build",
+    "pnpm test",
+  ])("lets a headless command through: %j", (cmd) => {
+    expect(opensDesktopApp(cmd)).toBeNull();
+  });
+
   it("stops a whole-disk search in every approval mode", () => {
     for (const mode of ["ask", "auto edits", "full auto"] as const) {
       const p = new Policy(mode, { edits: false, commands: ["find / -name a"] }, BUILD, { allow: ["find"], deny: [] });
       expect(p.blocked("find / -name a")).toMatch(/Searching the whole disk \(`find \/`\)/);
+    }
+  });
+
+  it("stops an app opening on the desktop in every approval mode", () => {
+    for (const mode of ["ask", "auto edits", "full auto"] as const) {
+      const p = new Policy(mode, { edits: false, commands: ["Start-Process check.ps1"] }, BUILD, { allow: ["Start-Process"], deny: [] });
+      expect(p.blocked("Start-Process check.ps1")).toMatch(/Opening `Start-Process check\.ps1` would start an app on the user's desktop/);
     }
   });
 
