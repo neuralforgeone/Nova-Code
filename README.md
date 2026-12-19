@@ -16,7 +16,7 @@ The Windows installer is not code-signed yet. On first run, Windows shows "Windo
 To check that the installer is the file from the release:
 
 1. On the [Releases](https://github.com/neuralforgeone/Nova-Code/releases) page, download the installer and `SHA256SUMS.txt` from the same release. Put both files in one folder.
-2. Open PowerShell in that folder and run this, with the version from the file name, for example `0.1.10`:
+2. Open PowerShell in that folder and run this, with the version from the file name, for example `0.1.13`:
 
    ```powershell
    Get-FileHash .\NovaCode_<version>_x64-setup.exe -Algorithm SHA256
@@ -28,11 +28,14 @@ To check that the installer is the file from the release:
 ## What it does
 
 - Runs several agent sessions side by side, each in its own worktree on a `nova/<task>` branch. Kill the app mid-run and the session comes back marked as interrupted, with your unsent draft.
-- Shows the agent's work as it happens: files read, searches, edits as inline diff cards, commands and their output. You choose how much it may do alone: ask before every edit and command, auto-approve edits, or full auto. Always-allowed and never-allowed command lists and per-role tool limits are enforced outside the model.
-- Reviews and ships: stage by hunk, commit, push, open a pull request, watch its checks, send a failing check or a review comment back to the agent, then merge.
-- Has a built-in browser the agent can drive to check its own work, with a visible cursor, take over, and a prompt before it opens a new site. It starts your dev server when you approve it.
+- Shows the agent's work as it happens: files read, searches, edits as inline diff cards, commands and their output. You choose how much it may do alone: ask before every edit and command, auto-approve edits, or full auto. Always-allowed and never-allowed command lists and per-role tool limits are enforced outside the model, and so are built-in refusals for whole-disk searches such as `find /`.
+- Has a Review view for finished sessions: each one's diff, an "overlaps" mark when two sessions change the same files, a test run, and a local merge or squash into the base branch. When a merge would conflict, one button asks that session's agent to resolve it.
+- Ships from the same window: stage by hunk, commit, push, open a pull request, watch its checks, send a failing check or a review comment back to the agent, then merge.
+- Has a built-in browser the agent can drive to check its own work, at any screen width, with a visible cursor, take over, and a prompt before it opens a new site. Each worktree gets its own dev server when you approve it.
+- Lets agents see their budget: a `usage_limits` tool with the session's cost and spend cap, and a note with each message once half is used. The spend cap pauses mid-turn (Claude models).
 - Sends one prompt to two to five models, each in its own worktree. Compare the diffs, test results and token counts, keep one run, or ask a model to merge the best parts.
-- Supports agent roles, skills, MCP servers, hooks, session goals with a turn limit, scheduled tasks, `/fork` and `/rewind`. Project files such as `AGENTS.md`, `.nova/mcp.json` and `.nova/hooks.json` only take effect after you trust the project.
+- Opens a project from a folder or clones one from GitHub.
+- Supports agent roles, skills, MCP servers (each one in every session, or only where you turn it on), hooks, session goals with a turn limit, scheduled tasks, `/fork` and `/rewind`. Project files such as `AGENTS.md`, `.nova/mcp.json` and `.nova/hooks.json` only take effect after you trust the project.
 - Keeps memory per project and globally, as plain Markdown files on your computer. It refuses to store anything that looks like a key or password.
 - Comes with an editor (CodeMirror), real terminals, find in files, a command palette, three looks (soft, hard, paper) and an English or Turkish interface.
 
