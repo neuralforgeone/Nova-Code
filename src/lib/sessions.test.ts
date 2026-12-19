@@ -6,7 +6,7 @@ import type { AgentApi } from "./agentapi";
 import { chatKey } from "./chat";
 import { BUILTIN_ENVS, describeVars, sanitizeEnvs, type EnvConfig } from "./envcfg";
 import { createProviders } from "./providers";
-import { changesText, createSessions, isRetired, metaLine, restoreList, stateOf, type SessionApi, type SessionMeta } from "./sessions";
+import { changesText, createSessions, isRetired, metaLine, restoreList, stateOf, type SessionApi, type SessionMeta, unmergedSibling } from "./sessions";
 
 type Branches = Awaited<ReturnType<SessionApi["branches"]>>;
 
@@ -686,5 +686,31 @@ describe("session names", () => {
     resolve("Model name");
     await tick();
     expect(h2.s.meta(m2.id)!.title).toBe("My own name");
+  });
+});
+
+describe("unmergedSibling", () => {
+  const base = { id: "a", project: "C:/p", title: "", createdAt: 0, updatedAt: 1, envId: "wt", envType: "worktree", envName: "Worktree", folder: "C:/wt/a", branch: "nova/a", base: "main", worktree: true, changes: { added: 3, removed: 0 } } as unknown as SessionMeta;
+  const other = (p: Partial<SessionMeta>): SessionMeta => ({ ...base, id: "b", title: "Other", folder: "C:/wt/b", branch: "nova/b", ...p });
+  const me = { ...base, id: "me", branch: null, changes: { added: 0, removed: 0 } } as SessionMeta;
+
+  it("finds a sibling with work the base lacks", () => {
+    expect(unmergedSibling([me, other({})], me, "main")?.id).toBe("b");
+  });
+
+  it("skips merged, empty, foreign and own sessions", () => {
+    const list = [
+      me,
+      other({ id: "m", pr: { state: "merged" } as SessionMeta["pr"] }),
+      other({ id: "e", changes: { added: 0, removed: 0 } }),
+      other({ id: "p", project: "C:/q" }),
+      other({ id: "l", worktree: false }),
+      other({ id: "s", branch: "main" }),
+    ];
+    expect(unmergedSibling(list, me, "main")).toBeUndefined();
+  });
+
+  it("prefers the most recently updated", () => {
+    expect(unmergedSibling([me, other({ id: "x", updatedAt: 5 }), other({ id: "y", updatedAt: 9 })], me, "main")?.id).toBe("y");
   });
 });

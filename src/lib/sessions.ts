@@ -89,6 +89,13 @@ export interface SessionMeta {
 
 /** Snapshots kept per session; the same number as KEEP in src-tauri/src/snapshot.rs. */
 export const SNAP_KEEP = 5;
+
+/** The most recent worktree session of the project whose branch has work the base lacks (not merged, not the one's own branch). */
+export function unmergedSibling(list: SessionMeta[], m: SessionMeta, base: string): SessionMeta | undefined {
+  return list
+    .filter((s) => s.project === m.project && s.id !== m.id && s.worktree && !s.archived && !s.runOf && !!s.branch && s.branch !== base && s.pr?.state !== "merged" && s.changes.added + s.changes.removed > 0)
+    .sort((a, b) => b.updatedAt - a.updatedAt)[0];
+}
 export const MAX_TAGS = 8;
 
 /** A tag as typed in the row menu: no leading #, no spaces, at most 24 characters. */

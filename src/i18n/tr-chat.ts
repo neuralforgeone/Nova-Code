@@ -364,6 +364,8 @@ export const TR_CHAT: Record<string, string> = {
   "Manage environments…": "Ortamları yönet…",
   "base branch": "temel branch",
   "start from": "şuradan başla",
+  "{title} has work that isn't on {base} yet.": "{title} içinde {base} dalında henüz olmayan işler var.",
+  "start from its branch": "onun dalından başla",
   "No branches found.": "Branch bulunamadı.",
   "default branch": "varsayılan branch",
   "the project's current branch": "projenin mevcut branch'i",

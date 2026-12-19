@@ -5,7 +5,7 @@
 import { For, Show, createEffect, createSignal, on, onCleanup, onMount, type JSX, lazy } from "solid-js";
 // The compare view loads when a multi-run first shows.
 const RunsPanel = lazy(() => import("./Runs").then((m) => ({ default: m.RunsPanel })));
-import { isRetired, prLine } from "../lib/sessions";
+import { isRetired, prLine, unmergedSibling } from "../lib/sessions";
 import type { Chat as ChatStore } from "../lib/chat";
 import { ENV_TYPES } from "../lib/envcfg";
 import type { SessionMeta } from "../lib/sessions";
@@ -404,6 +404,7 @@ function EnvBar(props: { app: AppState; meta: SessionMeta }): JSX.Element {
   const m = () => props.meta;
   const local = () => m().envType === "local" || m().envType === "ssh";
   const base = () => m().base ?? branches()?.default ?? branches()?.current ?? "main";
+  const sibling = () => unmergedSibling(app.sessions.list(), m(), base());
   onMount(() => {
     void import("../lib/agentapi").then(({ sessionApi }) =>
       sessionApi()
@@ -439,6 +440,16 @@ function EnvBar(props: { app: AppState; meta: SessionMeta }): JSX.Element {
         </Show>
         <span class="k envbr">{local() ? (m().envType === "ssh" ? t("runs on the SSH host") : t("works on your current branch")) : t("branch named from your first message")}</span>
       </div>
+      <Show when={!local() && sibling()}>
+        {(s) => (
+          <div class="envnote" role="status">
+            {t("{title} has work that isn't on {base} yet.", { title: s().title, base: base() })}{" "}
+            <button type="button" class="btn" onClick={() => app.sessions.setBase(m().id, s().branch!)}>
+              {t("start from its branch")}
+            </button>
+          </div>
+        )}
+      </Show>
       <Show when={menu() === "env"}>
         <div class="pop menu envpop" ref={(el) => (layer(), requestAnimationFrame(() => place(el, envBtn)))} role="menu" aria-label={t("environment")}>
           <div class="h">{t("run this session in")}</div>
