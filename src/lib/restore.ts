@@ -59,7 +59,12 @@ export function sanitizeSessions(v: unknown, recents: readonly string[]): Sessio
 /** The session to save for the current tabs. `lineOf` gives a file's cursor line. */
 export function snapshot(tabs: TabsState, lineOf: (path: string) => number | undefined): ProjectSession | null {
   if (!tabs.tabs.length) return null;
-  const saved = tabs.tabs.slice(0, MAX_TABS).map((t) => ({ kind: t.kind, path: t.path }));
+  // Only files and diffs come back on restore; the others would shift the active index.
+  const saved = tabs.tabs
+    .filter((t) => t.kind === "file" || t.kind === "diff")
+    .slice(0, MAX_TABS)
+    .map((t) => ({ kind: t.kind, path: t.path }));
+  if (!saved.length) return null;
   const lines: Record<string, number> = {};
   for (const t of saved) {
     if (t.kind !== "file") continue;

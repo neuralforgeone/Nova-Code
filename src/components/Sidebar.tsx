@@ -8,13 +8,13 @@ import type { AppState } from "../state";
 import { Grip } from "./Grip";
 import { Changes } from "./Changes";
 import { Explorer } from "./Explorer";
-import { Review } from "./Review";
+import { reviewCount } from "./Review";
 import { Icon, type IconName } from "./Icon";
 import { SessionList } from "./SessionList";
 import { displayCombo } from "../lib/keybindings";
-import { reviewable } from "../lib/review";
 
-const VIEWS: [SidebarView, IconName, string][] = [
+// Review is not a sidebar view: its button opens the Review tab in the editor area.
+const VIEWS: [SidebarView | "review", IconName, string][] = [
   ["sessions", "sessions", "Sessions"],
   ["explorer", "files", "Explorer"],
   ["changes", "branch", "Changes"],
@@ -24,16 +24,19 @@ const VIEWS: [SidebarView, IconName, string][] = [
 export function Sidebar(props: { app: AppState }): JSX.Element {
   const app = props.app;
   const view = () => app.settings().sidebarView;
-  const reviewCount = () => reviewable(app.sessions.list(), app.projectRoot(), new Set(app.sessions.running().map((m) => m.id))).length;
-  const tabName = (v: string, label: string) => (v === "changes" && (app.ws.status()?.files.length ?? 0) > 0 ? `${t(label)} · ${app.ws.status()!.files.length}` : v === "review" && reviewCount() > 0 ? `${t(label)} · ${reviewCount()}` : t(label));
+  const reviews = () => reviewCount(app);
+  const tabName = (v: string, label: string) => (v === "changes" && (app.ws.status()?.files.length ?? 0) > 0 ? `${t(label)} · ${app.ws.status()!.files.length}` : v === "review" && reviews() > 0 ? `${t(label)} · ${reviews()}` : t(label));
   const missed = () => app.scheduler.tasks().some((x) => x.missed);
+  const pick = (v: SidebarView | "review") => (v === "review" ? app.ws.openReview() : app.actions.setSidebarView(v));
 
+  // Arrows move between the buttons and pick each one, as the tabs of a tablist do.
   const onTabKey = (e: KeyboardEvent) => {
     if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
     e.preventDefault();
-    const i = VIEWS.findIndex((v) => v[0] === view());
+    const from = (e.target as HTMLElement).closest<HTMLElement>("[data-v]")?.dataset.v;
+    const i = VIEWS.findIndex((v) => v[0] === from);
     const next = VIEWS[(i + (e.key === "ArrowRight" ? 1 : VIEWS.length - 1)) % VIEWS.length][0];
-    app.actions.setSidebarView(next);
+    pick(next);
     (e.currentTarget as HTMLElement).querySelector<HTMLElement>(`[data-v="${next}"]`)?.focus();
   };
 
@@ -50,18 +53,18 @@ export function Sidebar(props: { app: AppState }): JSX.Element {
             <button
               role="tab"
               data-v={v}
-              aria-selected={view() === v}
-              tabIndex={view() === v ? 0 : -1}
+              aria-selected={v !== "review" && view() === v}
+              tabIndex={v !== "review" && view() === v ? 0 : -1}
               aria-label={tabName(v, label)}
               data-tip={tabName(v, label)}
-              onClick={() => app.actions.setSidebarView(v)}
+              onClick={() => pick(v)}
             >
               <Icon name={ic} size={14} />
               <Show when={v === "changes" && (app.ws.status()?.files.length ?? 0) > 0}>
                 <span class="n">{app.ws.status()!.files.length}</span>
               </Show>
-              <Show when={v === "review" && reviewCount() > 0}>
-                <span class="n">{reviewCount()}</span>
+              <Show when={v === "review" && reviews() > 0}>
+                <span class="n">{reviews()}</span>
               </Show>
             </button>
           ))}
@@ -78,9 +81,6 @@ export function Sidebar(props: { app: AppState }): JSX.Element {
           </Match>
           <Match when={view() === "changes"}>
             <Changes app={app} />
-          </Match>
-          <Match when={view() === "review"}>
-            <Review app={app} />
           </Match>
         </Switch>
       </div>

@@ -16,6 +16,14 @@ describe("editor tabs", () => {
     expect(again.active).toBe("file:b.rs");
   });
 
+  it("keeps one review tab: opening it again focuses it", () => {
+    let s = openTab(EMPTY_TABS, "file", "a.rs");
+    s = openTab(s, "review", "review");
+    s = openTab({ ...s, active: "file:a.rs" }, "review", "review");
+    expect(ids(s)).toEqual(["file:a.rs", "review:review"]);
+    expect(s.active).toBe("review:review");
+  });
+
   it("keeps a file and its diff as separate tabs", () => {
     let s = openTab(EMPTY_TABS, "file", "src/main.rs");
     s = openTab(s, "diff", "src/main.rs");

@@ -155,6 +155,7 @@ function ReviewRow(p: RowProps): JSX.Element {
 
   const test = async () => {
     setBusy("test");
+    setOpen(true);
     setRun(null);
     setStopped(false);
     setNote("");
@@ -222,8 +223,17 @@ function ReviewRow(p: RowProps): JSX.Element {
   };
 
   return (
-    <div class="rvrow" data-session={p.m.id}>
-      <div class="rvtop">
+    <div
+      class="rvrow"
+      data-session={p.m.id}
+      tabIndex={0}
+      onKeyDown={(e) => {
+        if (e.key !== "Enter" || e.target !== e.currentTarget || p.m.merged) return;
+        e.preventDefault();
+        setOpen(!open());
+      }}
+    >
+      <div class="rvline">
         <Show when={!p.m.merged}>
           <button class="rvtog" aria-expanded={open()} aria-label={`${t("Files")}: ${titleText(p.m.title)}`} onClick={() => setOpen(!open())}>
             {open() ? "▾" : "▸"}
@@ -240,96 +250,93 @@ function ReviewRow(p: RowProps): JSX.Element {
         <Show when={hasUncommitted(p.m)}>
           <span class="rvunc">{t("{n} uncommitted", { n: c().uncommitted })}</span>
         </Show>
-      </div>
-      <div class="rvmeta">
+        <span class="rvmeta">{p.m.branch}</span>
         <Show
           when={!p.m.merged}
-          fallback={
-            <>
-              {p.m.branch} · {t("merged into {base}", { base: p.m.base ?? "" })}
-            </>
-          }
+          fallback={<span class="rvstat">· {t("merged into {base}", { base: p.m.base ?? "" })}</span>}
         >
-          {p.m.branch}
           <Show when={p.changes}>
             {(f) => (
-              <>
-                {" · "}
-                <span class="da">+{f().added}</span> <span class="dr">−{f().removed}</span> · {tn(f().files.length, "{n} file", "{n} files")}
-              </>
+              <span class="rvstat">
+                · <span class="da">+{f().added}</span> <span class="dr">−{f().removed}</span> · {tn(f().files.length, "{n} file", "{n} files")}
+              </span>
             )}
           </Show>
         </Show>
-      </div>
-      <Show when={open() && p.overlap}>{(o) => <div class="rvov">{t("Also changed in another session: {files}", { files: o().shared.join(", ") })}</div>}</Show>
-      <Show when={open() && p.changes}>
-        {(f) => (
-          <div class="rvfiles">
-            <For each={f().files}>{(file) => <span class={shared().has(file) ? "sh" : ""}>{file}</span>}</For>
-          </div>
-        )}
-      </Show>
-      <Show
-        when={!p.m.merged}
-        fallback={
+        <Show
+          when={!p.m.merged}
+          fallback={
+            <div class="rvact">
+              <button class="btn" onClick={() => void openSession()}>
+                {t("Open")}
+              </button>
+              <button class="btn" disabled={!!busy()} onClick={() => void retire()}>
+                {t("Remove worktree and branch")}
+              </button>
+            </div>
+          }
+        >
           <div class="rvact">
             <button class="btn" onClick={() => void openSession()}>
               {t("Open")}
             </button>
-            <button class="btn" disabled={!!busy()} onClick={() => void retire()}>
-              {t("Remove worktree and branch")}
+            <input
+              class="rvcmd"
+              aria-label={t("Test command")}
+              placeholder={t("test command")}
+              value={p.command}
+              onInput={(e) => p.onCommand(e.currentTarget.value)}
+              onChange={(e) => p.onSaveCommand(e.currentTarget.value)}
+            />
+            <button class="btn" disabled={!!busy() || !p.command.trim()} onClick={() => void test()}>
+              {busy() === "test" ? t("Running…") : t("Run tests")}
+            </button>
+            <Show when={busy() === "test"}>
+              <button class="btn" onClick={stopTests}>
+                {t("Stop")}
+              </button>
+            </Show>
+            <button class="btn" disabled={!!busy()} onClick={() => void merge(false)}>
+              {t("Merge")}
+            </button>
+            <button class="btn" disabled={!!busy()} onClick={() => void merge(true)}>
+              {t("Squash")}
+            </button>
+            <button class="btn" disabled={!!busy()} onClick={() => void openShip()}>
+              {t("Open PR")}
+            </button>
+            <Show when={hasUncommitted(p.m)}>
+              <button class="btn" onClick={() => void openShip()}>
+                {t("Commit first")}
+              </button>
+            </Show>
+            <button class="btn danger" disabled={!!busy()} onClick={() => void discard()}>
+              {t("Discard")}
             </button>
           </div>
-        }
-      >
-        <div class="rvact">
-          <button class="btn" onClick={() => void openSession()}>
-            {t("Open")}
-          </button>
-          <input
-            class="rvcmd"
-            aria-label={t("Test command")}
-            placeholder={t("test command")}
-            value={p.command}
-            onInput={(e) => p.onCommand(e.currentTarget.value)}
-            onChange={(e) => p.onSaveCommand(e.currentTarget.value)}
-          />
-          <button class="btn" disabled={!!busy() || !p.command.trim()} onClick={() => void test()}>
-            {busy() === "test" ? t("Running…") : t("Run tests")}
-          </button>
-          <Show when={busy() === "test"}>
-            <button class="btn" onClick={stopTests}>
-              {t("Stop")}
-            </button>
+        </Show>
+      </div>
+      <Show when={open()}>
+        <div class="rvbody">
+          <Show when={p.overlap}>{(o) => <div class="rvov">{t("Also changed in another session: {files}", { files: o().shared.join(", ") })}</div>}</Show>
+          <Show when={p.changes}>
+            {(f) => (
+              <div class="rvfiles">
+                <For each={f().files}>{(file) => <span class={shared().has(file) ? "sh" : ""}>{file}</span>}</For>
+              </div>
+            )}
           </Show>
-          <button class="btn" disabled={!!busy()} onClick={() => void merge(false)}>
-            {t("Merge")}
-          </button>
-          <button class="btn" disabled={!!busy()} onClick={() => void merge(true)}>
-            {t("Squash")}
-          </button>
-          <button class="btn" disabled={!!busy()} onClick={() => void openShip()}>
-            {t("Open PR")}
-          </button>
-          <Show when={hasUncommitted(p.m)}>
-            <button class="btn" onClick={() => void openShip()}>
-              {t("Commit first")}
-            </button>
+          <Show when={run()}>
+            {(r) => (
+              <>
+                <div class={outcome() === "passed" ? "rvres ok" : "rvres bad"}>{testText(r(), outcome()!)}</div>
+                <Show when={r().tail}>
+                  <pre class="rvtest">{r().tail}</pre>
+                </Show>
+              </>
+            )}
           </Show>
-          <button class="btn danger" disabled={!!busy()} onClick={() => void discard()}>
-            {t("Discard")}
-          </button>
         </div>
-      </Show>
-      <Show when={run()}>
-        {(r) => (
-          <>
-            <div class={outcome() === "passed" ? "rvres ok" : "rvres bad"}>{testText(r(), outcome()!)}</div>
-            <Show when={r().tail}>
-              <pre class="rvtest">{r().tail}</pre>
-            </Show>
-          </>
-        )}
       </Show>
       <Show when={note()}>
         <div class="rvnote" role="status">
@@ -337,15 +344,22 @@ function ReviewRow(p: RowProps): JSX.Element {
         </div>
       </Show>
       <Show when={conflicts().length}>
-        <div class="rvfiles">
-          <For each={conflicts()}>{(f) => <span class="sh">{f}</span>}</For>
-        </div>
-        <div class="rvact">
-          <button class="btn" disabled={!!busy()} onClick={() => void resolve()}>
-            {t("Resolve with agent")}
-          </button>
+        <div class="rvbody">
+          <div class="rvfiles">
+            <For each={conflicts()}>{(f) => <span class="sh">{f}</span>}</For>
+          </div>
+          <div class="rvact">
+            <button class="btn" disabled={!!busy()} onClick={() => void resolve()}>
+              {t("Resolve with agent")}
+            </button>
+          </div>
         </div>
       </Show>
     </div>
   );
+}
+
+/** Sessions that wait for a look: the sidebar count and the Review tab's. */
+export function reviewCount(app: AppState): number {
+  return reviewable(app.sessions.list(), app.projectRoot(), new Set(app.sessions.running().map((m) => m.id))).length;
 }
