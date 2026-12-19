@@ -21,6 +21,18 @@ describe("questions on the SDK engine", () => {
     expect(await done).toMatchObject({ behavior: "allow", updatedInput: { answers: { "Which checks?": "Tests, Types" } } });
   });
 
+  it("keeps a label with a comma as one pick", async () => {
+    const { eng, q, done } = ask(true);
+    eng.answer(q.id, { picks: ["Tests, unit", "Types"], text: "" });
+    expect(await done).toMatchObject({ updatedInput: { answers: { "Which checks?": `"Tests, unit", Types` } } });
+  });
+
+  it("sends the ticked options with the user's own answer", async () => {
+    const { eng, q, done } = ask(true);
+    eng.answer(q.id, { picks: ["Lint"], text: "and the e2e suite" });
+    expect(await done).toMatchObject({ updatedInput: { answers: { "Which checks?": "Lint, and the e2e suite" } } });
+  });
+
   it("leaves a single-choice question unmarked", async () => {
     const { eng, q, done } = ask(false);
     expect(q.multi).toBeUndefined();

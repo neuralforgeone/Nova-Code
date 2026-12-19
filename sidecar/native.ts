@@ -10,7 +10,7 @@ import { makeEnvironment, type Environment } from "./env.ts";
 import { MEMORY_TOOL, memoryPrompt, type MemoryStore } from "./memory.ts";
 import { BROWSER_PROMPT, BROWSER_TOOLS, BROWSER_TOOL_NAMES, BrowserBridge, stepLabel, toolText, type BrowserAnswer } from "./browsertools.ts";
 import { imagesOf } from "./images.ts";
-import type { Approvals, Attachment, Decision, Effort, HookSpec, ImageRef, Instructions, McpServerSpec, ProjectAllow, RoleSpec, SkillRef, StatusKind, StepDetail, StepKind } from "./protocol.ts";
+import { answerText, asAnswer, type Answer, type Approvals, type Attachment, type Decision, type Effort, type HookSpec, type ImageRef, type Instructions, type McpServerSpec, type ProjectAllow, type RoleSpec, type SkillRef, type StatusKind, type StepDetail, type StepKind } from "./protocol.ts";
 import { runHooks, withHookContext } from "./hooks.ts";
 import { McpHub } from "./mcp.ts";
 import { SKILL_TOOL, loadSkill, skillCommand, skillsPrompt } from "./skills.ts";
@@ -202,7 +202,7 @@ export class NativeEngine implements Engine {
   private policy: Policy;
   private ctl: AbortController | null = null;
   private approvals = new Waiters<Decision>();
-  private answers = new Waiters<string | null>();
+  private answers = new Waiters<Answer | null>();
   private lastContext = 0;
   /** Part of the current model call's reply is on screen, so it cannot be tried again. */
   private replyShown = false;
@@ -427,8 +427,8 @@ export class NativeEngine implements Engine {
   approve(id: string, d: Decision) {
     this.approvals.resolve(id, d);
   }
-  answer(id: string, a: string | null) {
-    this.answers.resolve(id, a);
+  answer(id: string, a: Answer | string | null) {
+    this.answers.resolve(id, asAnswer(a));
   }
   clear() {
     this.history = [{ role: "system", content: systemFor(this.o) }];
@@ -942,16 +942,16 @@ export class NativeEngine implements Engine {
       : [];
     this.emit({ t: "status", kind: "ask", target: question });
     this.emit({ t: "question", id, question, options });
-    let ans: string | null;
+    let ans: Answer | null;
     try {
       ans = await this.answers.wait(id, signal);
     } catch (e) {
       this.emit({ t: "question_end", id, answer: null });
       throw e;
     }
-    this.emit({ t: "question_end", id, answer: ans });
+    this.emit({ t: "question_end", id, answer: ans === null ? null : answerText(ans) });
     this.emit({ t: "status", kind: "think" });
-    return ans === null ? "The user declined to answer. Pick the most common choice and say which one you picked." : `The user answered: ${ans}`;
+    return ans === null ? "The user declined to answer. Pick the most common choice and say which one you picked." : `The user answered: ${answerText(ans)}`;
   }
 
   /** Replaces older turns with a model-written summary. Inside a turn, `turn` is the turn's

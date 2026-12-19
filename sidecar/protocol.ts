@@ -71,6 +71,23 @@ export interface QuestionOption {
   recommended?: boolean;
 }
 
+/** A question's answer: the options ticked (a list, labels may hold commas) and the user's own words. */
+export interface Answer {
+  picks: string[];
+  text: string;
+}
+
+/** The answer as the model reads it. A label with a comma is quoted, so it stays one pick. */
+export function answerText(a: Answer): string {
+  const picks = a.picks.map((p) => (p.includes(",") ? JSON.stringify(p) : p));
+  return [...picks, a.text].filter(Boolean).join(", ");
+}
+
+/** An answer from an engine caller: a plain string is a text-only answer. */
+export function asAnswer(a: Answer | string | null): Answer | null {
+  return typeof a === "string" ? { picks: [], text: a } : a;
+}
+
 export interface Usage {
   /** Tokens in the prompt of the latest model call (what fills the context). */
   context: number;
@@ -106,7 +123,7 @@ export type AgentEvent =
   | { t: "sub"; parent: string; line: SubLine }
   | { t: "approval"; id: string; tool: "edit" | "command" | "mcp"; title: string; detail?: StepDetail }
   | { t: "approval_end"; id: string; decision: Decision }
-  /** `multi`: several options may be picked; the answer lists them, separated by ", ". */
+  /** `multi`: several options may be picked; the picks come back as a list. */
   | { t: "question"; id: string; question: string; options: QuestionOption[]; multi?: boolean }
   | { t: "question_end"; id: string; answer: string | null }
   | { t: "usage"; usage: Usage }
@@ -290,7 +307,7 @@ export type AgentCommand =
   | { c: "unsteer"; id: string }
   | { c: "interrupt" }
   | { c: "approve"; id: string; decision: Decision }
-  | { c: "answer"; id: string; answer: string | null }
+  | { c: "answer"; id: string; answer: Answer | null }
   | { c: "set"; model?: string; window?: number; effort?: Effort; approvals?: Approvals; compactAt?: number; spendCap?: number; subagentModel?: "haiku" | "sonnet" | "opus" | null }
   | { c: "compact" }
   | { c: "clear" }

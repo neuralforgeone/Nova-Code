@@ -10,7 +10,7 @@ import { StringDecoder } from "node:string_decoder";
 import { CONTINUE_OVERFLOW, Interrupted, Waiters, carryIntro, fitCarry, isContextError, newId, withAttachments, type Emit, type Engine } from "./engine.ts";
 import { Policy } from "./policy.ts";
 import { instructionsPrompt } from "./instructions.ts";
-import type { Approvals, Attachment, Decision, Effort, ModelInfo, StartOptions, StepKind } from "./protocol.ts";
+import { answerText, asAnswer, type Answer, type Approvals, type Attachment, type Decision, type Effort, type ModelInfo, type StartOptions, type StepKind } from "./protocol.ts";
 import { killTree } from "./tools.ts";
 import { knownWindow, takesMax } from "./modelinfo.ts";
 import { imagesOf, museContent } from "./images.ts";
@@ -175,7 +175,7 @@ export class MuseEngine implements Engine {
   private turnDone: (() => void) | null = null;
   private ctl: AbortController | null = null;
   private approvals = new Waiters<Decision>();
-  private answers = new Waiters<string | null>();
+  private answers = new Waiters<Answer | null>();
   private policy: Policy;
   private texts = new Map<string, string>();
   /** Approval and question cards waiting for an answer, by id. */
@@ -375,9 +375,10 @@ export class MuseEngine implements Engine {
     this.open.add(id);
     const a = await this.answers.wait(id, this.ctl?.signal ?? new AbortController().signal).catch(() => null);
     this.open.delete(id);
-    this.emit({ t: "question_end", id, answer: a });
-    if (a === null) await this.c?.request("userInput/cancel", { sessionId: this.sessionId, requestId: p.requestId }).catch(() => {});
-    else await this.c?.request("userInput/answer", { sessionId: this.sessionId, requestId: p.requestId, answer: a }).catch(() => {});
+    const text = a === null ? null : answerText(a);
+    this.emit({ t: "question_end", id, answer: text });
+    if (text === null) await this.c?.request("userInput/cancel", { sessionId: this.sessionId, requestId: p.requestId }).catch(() => {});
+    else await this.c?.request("userInput/answer", { sessionId: this.sessionId, requestId: p.requestId, answer: text }).catch(() => {});
   }
 
   /** The other engine's thread, sent with the first message (then dropped). */
@@ -562,8 +563,8 @@ export class MuseEngine implements Engine {
   approve(id: string, d: Decision) {
     this.approvals.resolve(id, d);
   }
-  answer(id: string, a: string | null) {
-    this.answers.resolve(id, a);
+  answer(id: string, a: Answer | string | null) {
+    this.answers.resolve(id, asAnswer(a));
   }
   set(o: { model?: string; effort?: Effort; approvals?: Approvals; compactAt?: number }) {
     if (o.effort) this.o.effort = o.effort;

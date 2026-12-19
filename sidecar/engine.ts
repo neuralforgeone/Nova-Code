@@ -1,6 +1,6 @@
 // What every agent path implements, and the small helpers they share.
 
-import type { AgentEvent, Approvals, Attachment, Decision, Effort, ImageRef } from "./protocol.ts";
+import type { AgentEvent, Answer, Approvals, Attachment, Decision, Effort, ImageRef } from "./protocol.ts";
 import type { BrowserAnswer } from "./browsertools.ts";
 
 export type Emit = (e: AgentEvent) => void;
@@ -10,7 +10,7 @@ export interface Engine {
   send(text: string, attachments: Attachment[]): Promise<void>;
   interrupt(): void;
   approve(id: string, decision: Decision): void;
-  answer(id: string, answer: string | null): void;
+  answer(id: string, answer: Answer | string | null): void;
   set(o: { model?: string; window?: number; effort?: Effort; approvals?: Approvals; compactAt?: number }): void;
   /** Summarizes older turns. `auto` when the threshold triggered it. */
   compact(auto: boolean): Promise<void>;

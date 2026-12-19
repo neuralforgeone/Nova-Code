@@ -3,7 +3,7 @@
 // (throttled), and it sends back what the user does (send, approve, answer).
 
 import { createEffect, createRoot, on } from "solid-js";
-import type { Decision, StatusKind } from "../../sidecar/protocol.ts";
+import type { Answer, Decision, StatusKind } from "../../sidecar/protocol.ts";
 import { lang, type Lang } from "./i18n";
 import type { Sessions } from "./sessions";
 
@@ -33,7 +33,7 @@ export type MiniCmd =
   | { type: "hello" }
   | { type: "send"; sid: string; text: string }
   | { type: "approve"; sid: string; id: string; decision: Decision }
-  | { type: "answer"; sid: string; id: string; answer: string | null }
+  | { type: "answer"; sid: string; id: string; answer: Answer | null }
   | { type: "stop"; sid: string };
 
 export const MINI_STATE = "nova://mini-state";

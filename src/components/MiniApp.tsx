@@ -5,6 +5,7 @@ import { For, Show, createMemo, createSignal, onCleanup, onMount, type JSX } fro
 import { lang, setLang, t } from "../lib/i18n";
 import { renderMarkdown } from "../lib/markdown";
 import { onCopyClick } from "../lib/copycode";
+import { NO_TICKS, isTicked, ticksOf, toggleTick, type Ticks } from "../lib/ticks";
 import { MINI_CMD, MINI_STATE, type MiniCmd, type MiniSnapshot } from "../lib/mini";
 import { localTitle } from "./chat/Cards";
 import { StatusLine } from "./chat/StatusLine";
@@ -16,10 +17,10 @@ export function MiniApp(): JSX.Element {
   const [picked, setPicked] = createSignal<string | null>(null);
   const [text, setText] = createSignal("");
   const [hint, setHint] = createSignal("Message this session");
-  /** Options ticked so far on a multi-select question, by question id. */
-  const [chosen, setChosen] = createSignal<Record<string, string[]>>({});
-  const isChosen = (id: string, o: string) => (chosen()[id] ?? []).includes(o);
-  const toggleChosen = (id: string, o: string) => setChosen((c) => ({ ...c, [id]: isChosen(id, o) ? c[id].filter((x) => x !== o) : [...(c[id] ?? []), o] }));
+  /** Options ticked so far on a multi-select question. */
+  const [chosen, setChosen] = createSignal<Ticks>(NO_TICKS);
+  const isChosen = (id: string, o: string) => isTicked(chosen(), id, o);
+  const toggleChosen = (id: string, o: string) => setChosen((c) => toggleTick(c, id, o));
   let emitFn: ((e: string, p: unknown) => Promise<void>) | null = null;
   const cmd = (c: MiniCmd) => void emitFn?.(MINI_CMD, c);
 
@@ -117,7 +118,7 @@ export function MiniApp(): JSX.Element {
                             <button
                               class="opt2"
                               aria-pressed={q().multi ? isChosen(q().id, o) : undefined}
-                              onClick={() => (q().multi ? toggleChosen(q().id, o) : cmd({ type: "answer", sid: s().id, id: q().id, answer: o }))}
+                              onClick={() => (q().multi ? toggleChosen(q().id, o) : cmd({ type: "answer", sid: s().id, id: q().id, answer: { picks: [o], text: "" } }))}
                             >
                               {o}
                             </button>
@@ -126,8 +127,8 @@ export function MiniApp(): JSX.Element {
                         <Show when={q().multi}>
                           <button
                             class="btn pri"
-                            disabled={!chosen()[q().id]?.length}
-                            onClick={() => cmd({ type: "answer", sid: s().id, id: q().id, answer: q().options.filter((o) => isChosen(q().id, o)).join(", ") })}
+                            disabled={!ticksOf(chosen(), q().id, q().options).length}
+                            onClick={() => cmd({ type: "answer", sid: s().id, id: q().id, answer: { picks: ticksOf(chosen(), q().id, q().options), text: "" } })}
                           >
                             {t("send selected")}
                           </button>

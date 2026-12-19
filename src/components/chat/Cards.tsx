@@ -2,8 +2,8 @@
 // plus the approval and question cards. Clicking a diff line, read line, match or card
 // path opens the real file at that line.
 
-import { For, Match, Show, Switch, createSignal, onCleanup, onMount, type JSX } from "solid-js";
-import type { DiffLine, QuestionOption, StepDetail, SubLine } from "../../../sidecar/protocol.ts";
+import { For, Match, Show, Switch, createEffect, createSignal, on, onCleanup, onMount, type JSX } from "solid-js";
+import type { Answer, DiffLine, QuestionOption, StepDetail, SubLine } from "../../../sidecar/protocol.ts";
 import type { Decision } from "../../lib/thread";
 import { esc, renderMarkdown } from "../../lib/markdown";
 import { copyFrom } from "../../lib/copycode";
@@ -444,14 +444,18 @@ export function ApprovalCard(props: { title: string; tool: "edit" | "command" | 
   );
 }
 
-export function QuestionCard(props: { question: string; options: QuestionOption[]; multi?: boolean; done: boolean; answer?: string | null; expired?: boolean; onAnswer: (a: string | null) => void }): JSX.Element {
+export function QuestionCard(props: { question: string; options: QuestionOption[]; multi?: boolean; done: boolean; answer?: string | null; expired?: boolean; onAnswer: (a: Answer | null) => void }): JSX.Element {
   const [own, setOwn] = createSignal(false);
   const [text, setText] = createSignal("");
   const [picked, setPicked] = createSignal<string[]>([]);
   const toggle = (label: string) => setPicked((p) => (p.includes(label) ? p.filter((l) => l !== label) : [...p, label]));
+  // A new question starts with nothing ticked.
+  createEffect(on(() => props.question, () => setPicked([]), { defer: true }));
   // In the options' order, whatever order they were clicked in.
-  const sendPicked = () => props.onAnswer(props.options.filter((o) => picked().includes(o.label)).map((o) => o.label).join(", "));
+  const picks = () => props.options.map((o) => o.label).filter((l) => picked().includes(l));
+  const sendPicked = () => props.onAnswer({ picks: picks(), text: "" });
   let input!: HTMLInputElement;
+  // Ticked options go with the own answer too.
   const sendOwn = () => {
     const v = text().trim();
     if (!v) {
@@ -459,7 +463,7 @@ export function QuestionCard(props: { question: string; options: QuestionOption[
       input.focus();
       return;
     }
-    props.onAnswer(v);
+    props.onAnswer({ picks: props.multi ? picks() : [], text: v });
   };
   return (
     <div class="ask" classList={{ expired: !!props.expired }} data-wait={props.done ? undefined : ""} role="group" aria-label={t("question from the agent")}>
@@ -488,7 +492,7 @@ export function QuestionCard(props: { question: string; options: QuestionOption[
               <button
                 class="opt2"
                 aria-pressed={props.multi ? picked().includes(o.label) : undefined}
-                onClick={() => (props.multi ? toggle(o.label) : props.onAnswer(o.label))}
+                onClick={() => (props.multi ? toggle(o.label) : props.onAnswer({ picks: [o.label], text: "" }))}
                 data-tip={o.description}
               >
                 {o.label}

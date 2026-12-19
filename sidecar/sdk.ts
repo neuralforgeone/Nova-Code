@@ -8,7 +8,7 @@ import path from "node:path";
 import type { CanUseTool, HookCallback, Options, Query, SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { CONTINUE_OVERFLOW, Interrupted, Waiters, carryIntro, compactPct, errorKind, fitCarry, isContextError, newId, redact, secretsOf, withAttachments, type Emit, type Engine } from "./engine.ts";
 import { Policy, type ToolClass } from "./policy.ts";
-import type { Approvals, Attachment, ContextPart, Decision, Effort, ImageRef, StartOptions, StepDetail } from "./protocol.ts";
+import { answerText, asAnswer, type Answer, type Approvals, type Attachment, type ContextPart, type Decision, type Effort, type ImageRef, type StartOptions, type StepDetail } from "./protocol.ts";
 import { anthropicContent, imageNote, imagesOf, readImage, type ImageLoader } from "./images.ts";
 import { SdkMapper } from "./sdkmap.ts";
 import { envVars, makeEnvironment } from "./env.ts";
@@ -177,7 +177,7 @@ export class SdkEngine implements Engine {
   private session: string | null;
   private turn: { done: () => void; ctl: AbortController } | null = null;
   private approvals = new Waiters<Decision>();
-  private answers = new Waiters<string | null>();
+  private answers = new Waiters<Answer | null>();
   private restart = false;
   private context = 0;
   private turnFailed = false;
@@ -424,15 +424,15 @@ export class SdkEngine implements Engine {
       const id = newId("q");
       this.emit({ t: "status", kind: "ask", target: q.question });
       this.emit({ t: "question", id, question: q.question, options: (q.options ?? []).map((o, i) => ({ label: o.label, description: o.description, recommended: i === 0 && /recommend/i.test(o.description ?? o.label) })), ...(q.multiSelect ? { multi: true } : {}) });
-      let a: string | null;
+      let a: Answer | null;
       try {
         a = await this.answers.wait(id, signal);
       } catch {
         this.emit({ t: "question_end", id, answer: null });
         return { behavior: "deny" as const, message: "Stopped by the user.", interrupt: true };
       }
-      this.emit({ t: "question_end", id, answer: a });
-      answers[q.question] = a ?? "The user declined to answer; pick the most common choice and say so.";
+      this.emit({ t: "question_end", id, answer: a === null ? null : answerText(a) });
+      answers[q.question] = a === null ? "The user declined to answer; pick the most common choice and say so." : answerText(a);
     }
     this.emit({ t: "status", kind: "think" });
     return { behavior: "allow" as const, updatedInput: { ...input, answers } };
@@ -689,14 +689,15 @@ export class SdkEngine implements Engine {
     const question = `This session has spent $${this.spent.toFixed(2)} of its $${cap.toFixed(2)} cap. Keep going?`;
     this.emit({ t: "status", kind: "ask", target: question });
     this.emit({ t: "question", id, question, options: [{ label: "Keep going" }, { label: "Stop" }] });
-    let a: string | null;
+    let a: Answer | null;
     try {
       a = await this.answers.wait(id, signal);
     } catch {
       a = null;
     }
-    this.emit({ t: "question_end", id, answer: a });
-    if (a !== "Keep going") return true;
+    const text = a === null ? null : answerText(a);
+    this.emit({ t: "question_end", id, answer: text });
+    if (text !== "Keep going") return true;
     this.o.spendCap = cap + this.capStep;
     this.emit({ t: "status", kind: "think" });
     return false;
@@ -959,8 +960,8 @@ export class SdkEngine implements Engine {
   approve(id: string, d: Decision) {
     this.approvals.resolve(id, d);
   }
-  answer(id: string, a: string | null) {
-    this.answers.resolve(id, a);
+  answer(id: string, a: Answer | string | null) {
+    this.answers.resolve(id, asAnswer(a));
   }
   /**
    * The auto-compact window the CLI is given: the model's window, at least its known Claude window

@@ -6,7 +6,7 @@ import { batch, createSignal } from "solid-js";
 import { t as tr } from "./i18n";
 import { errText } from "./errtext";
 import { en, MUSE_INSTRUCTIONS, GOAL_LIMIT_NOTE, GOAL_MET_MANY, GOAL_MET_ONE, GOAL_TURN, NO_LEFT } from "./notes";
-import { isWaiting, type AgentCommand, type AgentEvent, type Approvals, type Attachment, type Decision, type Effort, type Envelope, type StartOptions, type StepDetail } from "../../sidecar/protocol.ts";
+import { isWaiting, type AgentCommand, type AgentEvent, type Answer, type Approvals, type Attachment, type Decision, type Effort, type Envelope, type StartOptions, type StepDetail } from "../../sidecar/protocol.ts";
 import { providerRef, resolveModel, windowOf, type AgentSettings, type ModelEntry, type ProviderConfig, type SubagentModel } from "./agentcfg";
 import type { AgentApi } from "./agentapi";
 import { NOTHING, carries, enqueue, editQueued, removeQueued, restoreQueued, takeNext, type Carried, type Queued } from "./queue";
@@ -782,7 +782,7 @@ export function createChat(d: ChatDeps) {
     if (decision === "project") d.toast(tr("Allowed in this project from now on"));
     void d.api.send({ sid, c: "approve", id, decision }).catch((e) => d.toast(errText(e)));
   }
-  function answer(id: string, a: string | null) {
+  function answer(id: string, a: Answer | null) {
     void d.api.send({ sid, c: "answer", id, answer: a }).catch((e) => d.toast(errText(e)));
   }
 
