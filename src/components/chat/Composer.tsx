@@ -120,7 +120,6 @@ export function Composer(props: { app: AppState; chat: Chat }): JSX.Element {
   const running = () => chat.thread().running;
   const waitingSubagent = () => chat.thread().status?.kind === "agent";
   // The Muse engine takes no steer message mid-turn: those wait for the turn to end.
-  const midTurn = () => cur()?.provider.kind !== "muse";
   const pct = () => contextPct(chat.thread().usage);
   /** The current model reports no window: the ring works against the fallback size. */
   const assumed = () => {
@@ -462,8 +461,8 @@ export function Composer(props: { app: AppState; chat: Chat }): JSX.Element {
         </Show>
         <For each={chat.steers()}>
           {(s) => (
-            <span class="chip qchip steer" data-tip={midTurn() ? t("The agent reads this after its current step: {text}", { text: s.text }) : t("Sent once the agent finishes this turn: {text}", { text: s.text })}>
-              <span class="qt">{t(waitingSubagent() ? "waits for subagent: {text}" : midTurn() ? "next step: {text}" : "after this turn: {text}", { text: chipText(s.text) })}</span>
+            <span class="chip qchip steer" data-tip={t("The agent reads this after its current step: {text}", { text: s.text })}>
+              <span class="qt">{t(waitingSubagent() ? "waits for subagent: {text}" : "next step: {text}", { text: chipText(s.text) })}</span>
               <button type="button" class="k" aria-label={t("take back this message")} onClick={() => chat.cancelSteer(s.id)}>
                 ×
               </button>
