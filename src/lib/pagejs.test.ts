@@ -27,6 +27,11 @@ class Node_ {
     this.tagName = tagName.toUpperCase();
     this.scope = scope;
   }
+  nodeType = 1;
+  /** Its own text first, then its element children, as the DOM lists them. */
+  get childNodes(): { nodeType: number; textContent: string }[] {
+    return [...(this.textContent ? [{ nodeType: 3, textContent: this.textContent }] : []), ...this.children];
+  }
   get id() { return this.attrs.id ?? ""; }
   get type() { return (this.attrs.type ?? (this.tagName === "INPUT" ? "text" : "")).toLowerCase(); }
   getAttribute(n: string) { return n in this.attrs ? this.attrs[n] : null; }
@@ -230,6 +235,28 @@ describe("page scripts reach into shadow roots and frames", () => {
       'textbox "Reply box" [ref=e2]',
       'heading "Comments"',
       'button "Edit" [ref=e3]',
+    ]);
+  });
+
+  it("style and script text is not part of a name or a text line", () => {
+    const doc = makeScope();
+    const html = element("html", doc);
+    const body = element("body", doc);
+    doc.documentElement = html;
+    doc.body = body;
+    html.append(body);
+    const section = element("section", doc, { role: "region" });
+    section.append(element("style", doc, {}, ".x{color:red}"), element("script", doc, {}, "track()"));
+    section.append(element("button", doc, {}, "Save"));
+    const label = element("div", doc, { role: "button" });
+    label.append(element("style", doc, {}, ".y{}"), element("span", doc, {}, "Open"));
+    const para = element("p", doc);
+    para.append(element("style", doc, {}, ".z{}"), element("span", doc, {}, "Hello"));
+    body.append(section, label, para);
+    expect(runPageScript(SNAPSHOT_JS, doc).lines).toEqual([
+      'button "Save" [ref=e1]',
+      'button "Open" [ref=e2]',
+      "text: Hello",
     ]);
   });
 

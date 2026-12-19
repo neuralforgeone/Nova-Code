@@ -8,6 +8,8 @@ const PAGE_TREE_JS = `
   const frameDoc = (el) => { try { return el.tagName === "IFRAME" ? el.contentDocument : null; } catch (e) { return null; } };
   const kids = (el) => { const d = frameDoc(el); return [...(el.shadowRoot ? el.shadowRoot.children : []), ...(d && d.body ? [d.body] : []), ...el.children]; };
   const LIMIT = { nodes: 20000, depth: 200 };
+  const NO_TEXT = ["SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE"];
+  const textOf = (el) => { let s = ""; for (const n of el.childNodes) { if (n.nodeType === 3) s += n.textContent + " "; else if (n.nodeType === 1 && !NO_TEXT.includes(n.tagName.toUpperCase())) s += textOf(n) + " "; } return s; };
   const visit = (el, ox, oy, f, depth, st) => {
     if (st.cut) return;
     if (++st.n > LIMIT.nodes || depth > LIMIT.depth) { st.cut = true; return; }
@@ -20,7 +22,7 @@ const PAGE_TREE_JS = `
   const eachNode = (el, ox, oy, f) => { const st = { n: 0, cut: false }; visit(el, ox, oy, f, 0, st); return st; };
   const locate = (ref) => { let hit = null; eachNode(document.documentElement, 0, 0, (el, ox, oy) => { if (!hit && el.getAttribute && el.getAttribute("data-nova-ref") === ref) hit = { el, ox, oy }; }); return hit; };
   const activeEl = () => { let a = document.activeElement; for (;;) { const d = a && frameDoc(a); if (d && d.activeElement) a = d.activeElement; else if (a && a.shadowRoot && a.shadowRoot.activeElement) a = a.shadowRoot.activeElement; else return a; } };
-  const fieldInfo = (el) => { const text = (s) => String(s || "").replace(/\\s+/g, " ").trim(); return { type: (el.getAttribute("type") || "").toLowerCase(), label: text(el.getAttribute("aria-label") || el.textContent || el.getAttribute("name")).slice(0, 40), id: el.id || "", autocomplete: text(el.getAttribute("autocomplete")).toLowerCase(), labelText: text([...(el.labels || [])].map((l) => l.textContent).join(" ")).slice(0, 80) }; };
+  const fieldInfo = (el) => { const text = (s) => String(s || "").replace(/\\s+/g, " ").trim(); return { type: (el.getAttribute("type") || "").toLowerCase(), label: text(el.getAttribute("aria-label") || textOf(el) || el.getAttribute("name")).slice(0, 40), id: el.id || "", autocomplete: text(el.getAttribute("autocomplete")).toLowerCase(), labelText: text([...(el.labels || [])].map((l) => l.textContent).join(" ")).slice(0, 80) }; };
 `;
 
 /** Accessibility-style snapshot: roles, names, text; interactive elements get refs (e1, e2…). */
@@ -31,7 +33,7 @@ export const SNAPSHOT_JS = `(() => {
   const focused = activeEl();
   const vis = (el) => { const r = el.getBoundingClientRect(); const s = getComputedStyle(el); return r.width > 0 && r.height > 0 && s.visibility !== "hidden" && s.display !== "none"; };
   const clean = (s) => String(s || "").replace(/\\s+/g, " ").trim().slice(0, 80);
-  const name = (el) => clean(el.getAttribute("aria-label") || (el.labels && el.labels[0] && el.labels[0].textContent) || el.getAttribute("placeholder") || el.getAttribute("title") || el.getAttribute("alt") || (el.tagName === "INPUT" ? "" : el.textContent) || el.getAttribute("name"));
+  const name = (el) => clean(el.getAttribute("aria-label") || (el.labels && el.labels[0] && el.labels[0].textContent) || el.getAttribute("placeholder") || el.getAttribute("title") || el.getAttribute("alt") || (el.tagName === "INPUT" ? "" : textOf(el)) || el.getAttribute("name"));
   const role = (el) => {
     const t = el.tagName.toLowerCase(); const ty = (el.getAttribute("type") || "").toLowerCase();
     if (el.getAttribute("role")) return el.getAttribute("role");
@@ -69,9 +71,9 @@ export const SNAPSHOT_JS = `(() => {
         else if (r === "textbox" && c.value) line += ' value="' + clean(c.value).slice(0, 40) + '"';
         out.push(line);
         if (inter) continue;
-      } else if (shown && c.children.length === 0) {
-        const t = clean(c.textContent);
-        if (t) out.push("text: " + String(c.textContent).replace(/\\s+/g, " ").trim().slice(0, 200));
+      } else if (shown && c.children.every((k) => NO_TEXT.includes(k.tagName))) {
+        const t = clean(textOf(c));
+        if (t) out.push("text: " + textOf(c).replace(/\\s+/g, " ").trim().slice(0, 200));
       }
       walk(c, depth + 1);
       if (out.length > 400) return;
