@@ -10,7 +10,7 @@ import { StringDecoder } from "node:string_decoder";
 import { CONTINUE_OVERFLOW, Interrupted, Waiters, carryIntro, fitCarry, isContextError, newId, withAttachments, type Emit, type Engine } from "./engine.ts";
 import { Policy } from "./policy.ts";
 import { DESKTOP_PROMPT, instructionsPrompt } from "./instructions.ts";
-import { answerText, asAnswer, type Answer, type Approvals, type Attachment, type Decision, type Effort, type ModelInfo, type StartOptions, type StepKind } from "./protocol.ts";
+import { answerText, asAnswer, type Answer, type Approvals, type Attachment, type Decision, type Effort, type ImageRef, type ModelInfo, type StartOptions, type StepKind } from "./protocol.ts";
 import { killTree } from "./tools.ts";
 import { knownWindow, takesMax } from "./modelinfo.ts";
 import { imagesOf, museContent } from "./images.ts";
@@ -559,6 +559,21 @@ export class MuseEngine implements Engine {
     void c.request("turn/interrupt", { commandId: uuidv7(), sessionId: this.sessionId, turnId: this.turnId }, 5000).catch(() => {
       c.kill();
     });
+  }
+  /** A message for the running turn: Muse's turn/steer, read at its next step. Refused (unsteered) when Muse does not take it. */
+  steer(id: string, text: string, images: ImageRef[] = []): boolean {
+    const c = this.c;
+    const turnId = this.turnId;
+    const t = text.trim();
+    if (!c || !this.turnDone || !turnId || (!t && !images.length) || this.ctl?.signal.aborted) return false;
+    const input = museContent(t, images, takesImages("muse", this.o.model));
+    void c
+      .request<{ status?: string }>("turn/steer", { commandId: uuidv7(), sessionId: this.sessionId, expectedTurnId: turnId, input }, 20_000)
+      .then(
+        (r) => this.emit(r?.status === "rejected" || r?.status === "superseded" ? { t: "unsteered", id } : { t: "steered", id, text: t }),
+        () => this.emit({ t: "unsteered", id }),
+      );
+    return true;
   }
   approve(id: string, d: Decision) {
     this.approvals.resolve(id, d);
