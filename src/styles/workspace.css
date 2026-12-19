@@ -198,7 +198,7 @@
 .dlg p{margin:0 0 14px;color:var(--mid);font:13.5px/1.55 var(--prose);white-space:pre-line;overflow-wrap:anywhere;max-height:50vh;overflow:auto}
 .dlg .da{display:flex;justify-content:flex-end;gap:6px}
 
-.proj .pn{color:var(--fg)}
+.proj .pn{color:var(--fg);font-weight:500}
 .proj .br{color:var(--dim);max-width:220px;overflow:hidden;text-overflow:ellipsis}
 .projpop{min-width:300px;max-width:440px}
 .projpop .rrow{display:flex;align-items:center;gap:2px}
