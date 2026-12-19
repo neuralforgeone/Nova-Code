@@ -7,6 +7,7 @@ export interface TestRun {
   ok: boolean;
   code: number | null;
   tail: string;
+  timedOut: boolean;
 }
 
 async function invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
@@ -19,4 +20,5 @@ export const reviewApi = {
   merge: (project: string, session: string, branch: string, base: string, squash: boolean, title: string) =>
     invoke<MergeResult>("review_merge", { project, session, branch, base, squash, title }),
   runTests: (folder: string, command: string) => invoke<TestRun>("review_run_tests", { folder, command }),
+  stopTests: (folder: string) => invoke<void>("review_stop_tests", { folder }),
 };

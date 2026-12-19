@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { detectTestCommand, hasChanges, hasUncommitted, overlaps, reviewable, sanitizeTestCommands } from "./review";
+import { detectTestCommand, hasChanges, hasUncommitted, overlaps, reviewable, sanitizeTestCommands, testOutcome } from "./review";
 import type { SessionMeta } from "./sessions";
 
 function meta(over: Partial<SessionMeta> & { id: string }): SessionMeta {
@@ -103,5 +103,14 @@ describe("test command detection", () => {
   it("keeps only string commands per project", () => {
     expect(sanitizeTestCommands({ "/repo": "pnpm test", "/x": 3, "/y": "  " })).toEqual({ "/repo": "pnpm test" });
     expect(sanitizeTestCommands("nope")).toEqual({});
+  });
+});
+
+describe("how a test run ended", () => {
+  it("is passed, failed, stopped by the user, or timed out", () => {
+    expect(testOutcome({ ok: true, timedOut: false }, false)).toBe("passed");
+    expect(testOutcome({ ok: false, timedOut: false }, false)).toBe("failed");
+    expect(testOutcome({ ok: false, timedOut: false }, true)).toBe("stopped");
+    expect(testOutcome({ ok: false, timedOut: true }, false)).toBe("timedOut");
   });
 });

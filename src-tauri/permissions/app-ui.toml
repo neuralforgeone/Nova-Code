@@ -109,6 +109,7 @@ permissions = [
   "allow-review-changed-files",
   "allow-review-merge",
   "allow-review-run-tests",
+  "allow-review-stop-tests",
   "allow-browser-open",
   "allow-browser-place",
   "allow-browser-close",

@@ -19,6 +19,9 @@ export const TR_WORK: Record<string, string> = {
   Discard: "Sil",
   "Tests passed": "Testler geçti",
   "Tests failed (exit {code})": "Testler başarısız (çıkış {code})",
+  "Tests stopped": "Testler durduruldu",
+  "Tests timed out after 10 minutes": "Testler 10 dakika sonra zaman aşımına uğradı",
+  Stop: "Durdur",
   "Remove worktree and branch": "Worktree'yi ve dalı kaldır",
   // Changes: files and hunks (components/Changes.tsx)
   new: "yeni",

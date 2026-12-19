@@ -7,7 +7,7 @@ import { createStore } from "solid-js/store";
 import { errText } from "../lib/errtext";
 import { workspaceApi } from "../lib/ipc";
 import { t, tn } from "../lib/i18n";
-import { REVIEW_STATE, detectTestCommand, hasUncommitted, overlaps, reviewable, sanitizeTestCommands, uncommittedLines, type Overlap } from "../lib/review";
+import { REVIEW_STATE, detectTestCommand, hasUncommitted, overlaps, reviewable, sanitizeTestCommands, testOutcome, uncommittedLines, type Overlap } from "../lib/review";
 import { reviewApi, type TestRun } from "../lib/reviewapi";
 import { changesText, titleText, type SessionMeta } from "../lib/sessions";
 import { shipApi } from "../lib/shipapi";
@@ -119,6 +119,13 @@ interface RowProps {
   onDone: (id: string) => void;
 }
 
+function testText(r: TestRun, o: ReturnType<typeof testOutcome>): string {
+  if (o === "passed") return t("Tests passed");
+  if (o === "stopped") return t("Tests stopped");
+  if (o === "timedOut") return t("Tests timed out after 10 minutes");
+  return t("Tests failed (exit {code})", { code: r.code ?? "?" });
+}
+
 function ReviewRow(p: RowProps): JSX.Element {
   const s = p.app.sessions;
   const [open, setOpen] = createSignal(false);
@@ -126,6 +133,8 @@ function ReviewRow(p: RowProps): JSX.Element {
   const [note, setNote] = createSignal("");
   const [conflicts, setConflicts] = createSignal<string[]>([]);
   const [run, setRun] = createSignal<TestRun | null>(null);
+  const [stopped, setStopped] = createSignal(false);
+  const outcome = () => (run() ? testOutcome(run()!, stopped()) : null);
   const [mergedHead, setMergedHead] = createSignal<string | null>(null);
 
   const c = () => changesText(p.m.changes);
@@ -144,6 +153,7 @@ function ReviewRow(p: RowProps): JSX.Element {
   const test = async () => {
     setBusy("test");
     setRun(null);
+    setStopped(false);
     setNote("");
     try {
       setRun(await reviewApi.runTests(p.m.folder, p.command));
@@ -152,6 +162,11 @@ function ReviewRow(p: RowProps): JSX.Element {
     } finally {
       setBusy("");
     }
+  };
+
+  const stopTests = () => {
+    setStopped(true);
+    reviewApi.stopTests(p.m.folder).catch((e) => setNote(errText(e)));
   };
 
   const merge = async (squash: boolean) => {
@@ -245,6 +260,11 @@ function ReviewRow(p: RowProps): JSX.Element {
         <button class="btn" disabled={!!busy() || !p.command.trim()} onClick={() => void test()}>
           {busy() === "test" ? t("Running…") : t("Run tests")}
         </button>
+        <Show when={busy() === "test"}>
+          <button class="btn" onClick={stopTests}>
+            {t("Stop")}
+          </button>
+        </Show>
         <button class="btn" disabled={!!busy()} onClick={() => void merge(false)}>
           {t("Merge")}
         </button>
@@ -266,7 +286,7 @@ function ReviewRow(p: RowProps): JSX.Element {
       <Show when={run()}>
         {(r) => (
           <>
-            <div class={r().ok ? "rvres ok" : "rvres bad"}>{r().ok ? t("Tests passed") : t("Tests failed (exit {code})", { code: r().code ?? "?" })}</div>
+            <div class={outcome() === "passed" ? "rvres ok" : "rvres bad"}>{testText(r(), outcome()!)}</div>
             <Show when={r().tail}>
               <pre class="rvtest">{r().tail}</pre>
             </Show>

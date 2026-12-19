@@ -101,3 +101,10 @@ export function sanitizeTestCommands(raw: unknown): Record<string, string> {
   }
   return out;
 }
+
+/** How a test run ended: it passed, failed, was stopped by the user, or ran past its time limit. */
+export function testOutcome(run: { ok: boolean; timedOut: boolean }, stopped: boolean): "passed" | "failed" | "stopped" | "timedOut" {
+  if (run.timedOut) return "timedOut";
+  if (stopped) return "stopped";
+  return run.ok ? "passed" : "failed";
+}

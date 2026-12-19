@@ -67,6 +67,7 @@ pub fn run() {
         .manage(devserver::DevServers::default())
         .manage(updates::Updates::default())
         .manage(settings_guard::SettingsFile::default())
+        .manage(review::TestRuns::default())
         .setup(|app| {
             if let Ok(dir) = app.path().app_data_dir() {
                 // Settings › Privacy › Delete all NovaCode data: the files go now, before anything reads them.
@@ -211,6 +212,7 @@ pub fn run() {
             review::review_changed_files,
             review::review_merge,
             review::review_run_tests,
+            review::review_stop_tests,
             browser::browser_open,
             browser::browser_place,
             browser::browser_close,
