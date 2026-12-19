@@ -26,6 +26,7 @@ const PAGE_TREE_JS = `
 /** Accessibility-style snapshot: roles, names, text; interactive elements get refs (e1, e2…). */
 export const SNAPSHOT_JS = `(() => {
   ${PAGE_TREE_JS}
+  const CONTAINERS = ["article", "section", "region", "group", "main", "nav", "aside", "form", "li"];
   const out = []; let n = 0; let seen = 0; let cut = false;
   const focused = activeEl();
   const vis = (el) => { const r = el.getBoundingClientRect(); const s = getComputedStyle(el); return r.width > 0 && r.height > 0 && s.visibility !== "hidden" && s.display !== "none"; };
@@ -56,7 +57,10 @@ export const SNAPSHOT_JS = `(() => {
       if (["SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE"].includes(c.tagName)) continue;
       const shown = vis(c);
       const r = shown ? role(c) : null;
-      if (r) {
+      if (shown && CONTAINERS.includes(r ?? c.tagName.toLowerCase())) {
+        const label = clean(c.getAttribute("aria-label"));
+        if (label) out.push('heading "' + label + '"');
+      } else if (r) {
         const inter = !["heading", "img", "alert", "status"].includes(r);
         let line = r + ' "' + name(c) + '"';
         if (inter) { const ref = "e" + (++n); c.setAttribute("data-nova-ref", ref); line += " [ref=" + ref + "]"; }

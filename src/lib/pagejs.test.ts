@@ -212,6 +212,27 @@ describe("page scripts reach into shadow roots and frames", () => {
     expect(p.host.shadowRoot!.activeElement).toBe(p.textarea);
   });
 
+  it("a named container is a heading line, and the controls inside it keep their refs", () => {
+    const doc = makeScope();
+    const html = element("html", doc);
+    const body = element("body", doc);
+    doc.documentElement = html;
+    doc.body = body;
+    html.append(body);
+    const article = element("article", doc, { "aria-label": "Comment by ada" });
+    article.append(element("button", doc, {}, "Reply"), element("textarea", doc, { "aria-label": "Reply box" }));
+    const region = element("div", doc, { role: "region", "aria-label": "Comments" });
+    region.append(element("button", doc, {}, "Edit"));
+    body.append(article, region);
+    expect(runPageScript(SNAPSHOT_JS, doc).lines).toEqual([
+      'heading "Comment by ada"',
+      'button "Reply" [ref=e1]',
+      'textbox "Reply box" [ref=e2]',
+      'heading "Comments"',
+      'button "Edit" [ref=e3]',
+    ]);
+  });
+
   it("a ref that is not on the page is reported as missing", () => {
     const p = samplePage();
     runPageScript(SNAPSHOT_JS, p.doc);
