@@ -46,6 +46,10 @@ Add and remove model providers: Anthropic, Meta (Muse Spark models through Meta'
 
 The default approvals mode (ask, auto edits, full auto), the thinking effort, and when NovaCode compacts a long conversation to free up context. Changes apply to the open chat at once and to new ones.
 
+**Spend cap per session** is the most US dollars a session may spend; 0 turns it off. Cost is counted for Anthropic (Claude) sessions only. When a session reaches its cap, NovaCode asks before the next tool step or turn: **Keep going** raises the cap by one more cap amount, and **Stop** ends the turn.
+
+The agent can check its usage with the `usage_limits` tool. It reports the session's cost against the cap, and the plan's limit windows (such as 5h or weekly) when NovaCode knows them. Before a large task, the agent checks this, and asks you first if the task would use up a limit. When a known window or the cap is more than half used, each message you send carries one usage line for the agent, such as `Usage: 5h 72% (resets 14:30), weekly 41%, cap 25%.` That line goes to the agent only and does not appear in the thread. Below half, nothing is added.
+
 ### Agents
 
 The agent roles: Build, Plan, Review, Explore and your own. Choose the **Default role** that new sessions start in. Set each role's instructions, default model, effort, approvals and allowed tools, and save changes for one project. See [Power features](power-features.md#agent-roles).
