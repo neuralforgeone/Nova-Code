@@ -5,7 +5,7 @@
 import { randomUUID, type UUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import type { CanUseTool, HookCallback, Options, Query, SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
+import type { CanUseTool, HookCallback, McpServerStatus, Options, Query, SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { CONTINUE_OVERFLOW, Interrupted, Waiters, carryIntro, compactPct, errorKind, fitCarry, isContextError, newId, secretsOf, withAttachments, type Emit, type Engine } from "./engine.ts";
 import { redactSecrets } from "./redact.ts";
 import { estimateCost, type CallUsage } from "./price.ts";
@@ -623,6 +623,10 @@ export class SdkEngine implements Engine {
         if (this.offlineStop(m, q)) continue;
         if (m.type === "assistant") this.ackFolded(m.user_message_uuids ?? []);
         if (m.type === "assistant") this.noteEstimate(m);
+        if (m.type === "system" && m.subtype === "init" && !this.mcpReported) {
+          this.mcpReported = true;
+          void this.reportMcp(q);
+        }
         const st = m as unknown as { type: string; subtype?: string; state?: string };
         if (st.type === "system" && st.subtype === "session_state_changed" && st.state) this.engineState = st.state;
         if (!this.turnOn && !this.turn && selfStarted(m)) this.wake();
@@ -686,6 +690,44 @@ export class SdkEngine implements Engine {
   /** The session's spend so far and its cap (0 or absent: none), for the usage tool and the turn note. */
   spend(): Limits["cost"] {
     return { usd: this.spent, capUsd: this.o.spendCap };
+  }
+
+  /** The MCP connect steps were shown for this session (once, at its first start). */
+  private mcpReported = false;
+
+  /** The MCP servers the SDK could not connect, each as a failed connect step. */
+  private async reportMcp(q: Query) {
+    let all: McpServerStatus[];
+    try {
+      all = await q.mcpServerStatus();
+    } catch {
+      return;
+    }
+    const ours = new Set(sdkPlan(this.o, false).servers.map((s) => s.id));
+    for (const s of all) if (s.status === "failed" && ours.has(s.name)) this.mcpStep(s.name, s);
+  }
+
+  /** The user asked to connect a server again: the running query does it, and a step shows the new status. */
+  async mcpReconnect(server: string) {
+    const q = this.q;
+    if (!q || !sdkPlan(this.o, false).servers.some((s) => s.id === server)) return;
+    let status: { status: string; error?: string };
+    try {
+      await q.reconnectMcpServer(server);
+      status = (await q.mcpServerStatus()).find((s) => s.name === server) ?? { status: "failed", error: "The server is not listed." };
+    } catch (e) {
+      status = { status: "failed", error: (e as Error).message };
+    }
+    this.mcpStep(server, status);
+  }
+
+  /** A connect step for an MCP server: ok when connected, else failed with the SDK's error and a reconnect. */
+  private mcpStep(server: string, s: { status: string; error?: string }) {
+    const ok = s.status === "connected";
+    const id = newId("mc");
+    this.emit({ t: "step", id, kind: "mcp", target: `connect ${this.o.mcp?.find((x) => x.id === server)?.name ?? server}` });
+    const text = ok ? "connected" : redactSecrets(unbrand(s.error || s.status), secretsOf(this.o.provider));
+    this.emit({ t: "step_end", id, ok, meta: ok ? "connected" : "error", detail: { kind: "text", text }, ...(ok ? {} : { reconnect: server }) });
   }
 
   /** Counts a call's estimated cost as it arrives, so the cap can pause the next tool step mid-turn. */
