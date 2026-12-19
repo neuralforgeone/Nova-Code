@@ -596,7 +596,8 @@ mod tests {
     #[test]
     fn a_test_run_past_its_limit_is_killed_and_reported() {
         let dir = tempfile::tempdir().unwrap();
-        let slow = if cfg!(windows) { "ping -n 30 127.0.0.1 >NUL" } else { "sleep 30" };
+        // A plain loop: ping can fail at once where ICMP is blocked (CI runners).
+        let slow = if cfg!(windows) { "for /l %i in (1,1,2000000000) do @rem" } else { "sleep 30" };
         let started = Instant::now();
         let r = run_tests(&TestRuns::default(), dir.path(), slow, Duration::from_millis(300)).unwrap();
         assert!(r.timed_out);
