@@ -147,7 +147,7 @@ fn note_url(slot: &mut Option<String>, line: &str) {
 /// Plain variables are not secrets and stay readable.
 pub fn clean_line(line: &str, secret_values: &[String]) -> String {
     let refs: Vec<&str> = secret_values.iter().map(String::as_str).collect();
-    redact(line, &refs)
+    redact(&crate::util::strip_ansi(line), &refs)
 }
 
 #[tauri::command]
@@ -214,6 +214,9 @@ mod tests {
         assert_eq!(local_url("ready on http://0.0.0.0:3000.").as_deref(), Some("http://localhost:3000"));
         assert_eq!(local_url("docs at http://example.com/x"), None);
         assert_eq!(local_url("no address here"), None);
+        // Vite colors the port; the line is cleaned before the address is read.
+        let line = clean_line("  \u{1b}[32m➜\u{1b}[39m  Local:   http://localhost:\u{1b}[1m5173\u{1b}[22m/", &[]);
+        assert_eq!(local_url(&line).as_deref(), Some("http://localhost:5173"));
     }
 
     #[test]

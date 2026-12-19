@@ -72,6 +72,42 @@ pub fn run(mut c: Command) -> Result<Vec<u8>, String> {
     }
 }
 
+/// Text without terminal escape sequences (colors, cursor moves, titles), for panels that show plain text.
+pub fn strip_ansi(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut it = s.chars().peekable();
+    while let Some(c) = it.next() {
+        if c != '\u{1b}' {
+            out.push(c);
+            continue;
+        }
+        match it.next() {
+            // CSI: parameters, then one final byte in @..~.
+            Some('[') => {
+                for d in it.by_ref() {
+                    if ('@'..='~').contains(&d) {
+                        break;
+                    }
+                }
+            }
+            // OSC: ends with BEL or ESC \.
+            Some(']') => {
+                while let Some(d) = it.next() {
+                    if d == '\u{7}' {
+                        break;
+                    }
+                    if d == '\u{1b}' {
+                        it.next_if_eq(&'\\');
+                        break;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
 /// Runs a blocking closure off the async runtime's worker threads.
 pub async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, String> {
     tauri::async_runtime::spawn_blocking(f).await.map_err(|e| e.to_string())?
@@ -80,6 +116,14 @@ pub async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T, String> +
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn strips_terminal_escapes() {
+        assert_eq!(strip_ansi("\u{1b}[32m  ➜\u{1b}[39m  Local:   http://localhost:\u{1b}[1m5173\u{1b}[22m/"), "  ➜  Local:   http://localhost:5173/");
+        assert_eq!(strip_ansi("\u{1b}]0;title\u{7}ok \u{1b}]8;;x\u{1b}\\link"), "ok link");
+        assert_eq!(strip_ansi("\u{1b}[1m\u{1b}[30m\u{1b}[46m RUN \u{1b}[49m"), " RUN ");
+        assert_eq!(strip_ansi("plain [1m text"), "plain [1m text");
+    }
 
     #[test]
     fn rel_paths_use_forward_slashes() {

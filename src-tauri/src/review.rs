@@ -262,7 +262,7 @@ fn collect(rx: &Receiver<Vec<u8>>, deadline: Instant) -> String {
     while let Ok(chunk) = rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
         out.extend(chunk);
     }
-    String::from_utf8_lossy(&out).into_owned()
+    crate::util::strip_ansi(&String::from_utf8_lossy(&out))
 }
 
 /// Ends a test run and everything it started: its process group on Unix, its process tree on Windows.
