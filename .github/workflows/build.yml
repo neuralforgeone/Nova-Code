@@ -44,6 +44,9 @@ jobs:
       - name: Install JS dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Text check (no NUL bytes, valid UTF-8)
+        run: pnpm check:text
+
       - name: Typecheck and unit tests (vitest)
         run: |
           pnpm typecheck

@@ -12,6 +12,7 @@
     "preview": "vite preview",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
+    "check:text": "node scripts/check-text.mjs",
     "tauri": "tauri",
     "release:prep": "node scripts/release-prep.mjs",
     "release": "node scripts/release.mjs --no-bundle --config src-tauri/tauri.release.conf.json",
