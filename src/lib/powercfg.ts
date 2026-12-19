@@ -37,6 +37,8 @@ export interface McpCfg {
   /** Secret names (values in the keychain). */
   secrets: string[];
   enabled: boolean;
+  /** Off: the server starts only in sessions that turn it on from + in the chat. */
+  everySession: boolean;
   tools: Record<string, McpToolCfg>;
   /** null: every project; else this project's root. */
   project: string | null;
@@ -195,6 +197,7 @@ function sanitizeMcp(v: unknown): McpCfg | null {
     env: strMap(r.env),
     secrets: strList(r.secrets, 50).filter((n) => /^[A-Za-z_][\w-]{0,127}$/.test(n)),
     enabled: r.enabled !== false,
+    everySession: r.everySession !== false,
     tools: sanitizeToolCfgs(r.tools),
     project: typeof r.project === "string" && r.project ? r.project : null,
   };
@@ -379,10 +382,17 @@ const TOKEN_PAGES: [RegExp, string][] = [
 /** Where a known MCP host hands out access tokens, or null. */
 export const tokenPage = (url: string): string | null => TOKEN_PAGES.find(([re]) => re.test(url.trim()))?.[1] ?? null;
 
-/** The MCP servers a session in `project` gets: enabled global and project ones, plus trusted repo ones. */
-export function mcpFor(p: PowerSettings, project: string, repo: { servers: RepoMcp[]; trusted: boolean } | null, role: RoleSpec): McpServerSpec[] {
-  const ok = (id: string) => role.tools.mcp === "all" || role.tools.mcp.includes(id);
-  const mine = p.mcp.filter((m) => m.enabled && (m.project === null || m.project === project) && ok(m.id)).map((m): McpServerSpec => ({ id: m.id, name: m.name, type: m.type, command: m.command, args: m.args, url: m.url, env: m.env, secrets: m.secrets, tools: m.tools }));
+const roleAllows = (role: { tools: RoleTools }, id: string) => role.tools.mcp === "all" || role.tools.mcp.includes(id);
+
+/** The servers a session in `project` can turn on from + in the chat: enabled, not started in every session, allowed by the role. */
+export function onDemandMcp(p: PowerSettings, project: string, role: { tools: RoleTools }): McpCfg[] {
+  return p.mcp.filter((m) => m.enabled && !m.everySession && (m.project === null || m.project === project) && roleAllows(role, m.id));
+}
+
+/** The MCP servers a session in `project` gets: enabled global and project ones, plus trusted repo ones. `on`: the on-demand servers this session turned on. */
+export function mcpFor(p: PowerSettings, project: string, repo: { servers: RepoMcp[]; trusted: boolean } | null, role: RoleSpec, on: readonly string[] = []): McpServerSpec[] {
+  const ok = (id: string) => roleAllows(role, id);
+  const mine = p.mcp.filter((m) => m.enabled && (m.project === null || m.project === project) && ok(m.id) && (m.everySession || on.includes(m.id))).map((m): McpServerSpec => ({ id: m.id, name: m.name, type: m.type, command: m.command, args: m.args, url: m.url, env: m.env, secrets: m.secrets, tools: m.tools }));
   const fromRepo =
     repo?.trusted
       ? repo.servers

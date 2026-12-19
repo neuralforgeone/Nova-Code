@@ -338,6 +338,10 @@ describe("row menu: pin, tags, duplicate, export", () => {
     expect(b.pinned).toBeUndefined();
     expect(b.tags).toBeUndefined();
     expect(cleanTag("  ##ui polish ")).toBe("ui-polish");
+    const [m] = restoreList({ sessions: [{ ...base, mcpOn: ["desk", 4, "echo"] }] });
+    expect(m.mcpOn).toEqual(["desk", "echo"]);
+    expect(restoreList({ sessions: [{ ...base, mcpOn: Array.from({ length: 40 }, (_, i) => `s${i}`) }] })[0].mcpOn).toHaveLength(32);
+    expect(b.mcpOn).toBeUndefined();
     // A pinned or tagged draft is kept on restart.
     expect(untouchedMeta({ ...b, envId: "local" }, "local")).toBe(true);
     expect(untouchedMeta({ ...b, envId: "local", pinned: true }, "local")).toBe(false);

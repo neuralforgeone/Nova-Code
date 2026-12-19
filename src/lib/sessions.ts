@@ -81,6 +81,8 @@ export interface SessionMeta {
   tags?: string[];
   /** Turns with a file snapshot to rewind to, oldest first (the Rust core keeps the same few). */
   snaps?: string[];
+  /** On-demand MCP servers (Settings › MCP, not every session) turned on in this session from + in the chat. */
+  mcpOn?: string[];
 }
 
 /** Snapshots kept per session; the same number as KEEP in src-tauri/src/snapshot.rs. */
@@ -366,6 +368,10 @@ function restorePower(r: Partial<SessionMeta>): Partial<SessionMeta> {
     const tags = [...new Set(r.tags.filter((x): x is string => typeof x === "string").map(cleanTag).filter(Boolean))].slice(0, MAX_TAGS);
     if (tags.length) o.tags = tags;
   }
+  if (Array.isArray(r.mcpOn)) {
+    const mcpOn = r.mcpOn.filter((x): x is string => typeof x === "string").slice(0, 32);
+    if (mcpOn.length) o.mcpOn = mcpOn;
+  }
   if (Array.isArray(r.snaps)) {
     const snaps = r.snaps.filter((x): x is string => typeof x === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(x)).slice(-SNAP_KEEP);
     if (snaps.length) o.snaps = snaps;
@@ -528,7 +534,7 @@ export function createSessions(d: SessionsDeps) {
         if (!m) return {};
         // Unattended starts never ask: a scheduled task, or a run of a multi-run (it uses the
         // project's stored decisions, the ones its parent session made).
-        const pw = d.power ? await d.power.startPower(m.project, m.role, !m.tag && !m.runOf, (t) => chats.get(id)?.note(t), (t) => chats.get(id)?.inject({ t: "status", kind: "hold", target: t })) : undefined;
+        const pw = d.power ? await d.power.startPower(m.project, m.role, !m.tag && !m.runOf, (t) => chats.get(id)?.note(t), (t) => chats.get(id)?.inject({ t: "status", kind: "hold", target: t }), m.mcpOn) : undefined;
         const e = envOf(m.envId);
         const env: EnvSpec = { id: e.id, name: e.name, type: e.type, setup: e.setup, dev: e.dev, vars: e.vars, secrets: e.secrets, container: e.container, ssh: e.ssh, firstRun: !m.setupDone };
         return {
@@ -1269,6 +1275,14 @@ export function createSessions(d: SessionsDeps) {
   function setBase(id: string, base: string) {
     patch(id, { base }, true);
   }
+  /** + › MCP: turns an on-demand server on or off for this session; the next message starts or stops it. */
+  function setMcpOn(id: string, server: string, on: boolean) {
+    const m = meta(id);
+    if (!m) return;
+    const cur = m.mcpOn ?? [];
+    const next = on ? [...new Set([...cur, server])].slice(0, 32) : cur.filter((x) => x !== server);
+    patch(id, { mcpOn: next.length ? next : undefined }, true);
+  }
   function toggleNoMemory(id: string) {
     const m = meta(id);
     if (!m) return;
@@ -1346,6 +1360,7 @@ export function createSessions(d: SessionsDeps) {
     setEnv,
     setBase,
     toggleNoMemory,
+    setMcpOn,
     refreshChanges,
     dispatch,
     restartAll,

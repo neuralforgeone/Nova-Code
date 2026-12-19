@@ -283,7 +283,7 @@ export function createPower(d: PowerDeps) {
    * What a session's start gets. Untrusted repo files are left out: asked
    * about first when `interactive`, else (a scheduled run) skipped with a note.
    */
-  async function startPower(project: string, roleId: string | undefined, interactive: boolean, note?: (t: string) => void, wait?: (t: string) => void): Promise<StartPower> {
+  async function startPower(project: string, roleId: string | undefined, interactive: boolean, note?: (t: string) => void, wait?: (t: string) => void, on?: readonly string[]): Promise<StartPower> {
     const [f, list] = await Promise.all([loadRepo(project), loadSkills(project)]);
     if (interactive) await askTrust(project, f, wait);
     else
@@ -299,7 +299,7 @@ export function createPower(d: PowerDeps) {
     return {
       role,
       skills: list.filter((s) => !off.has(s.dir)).map((s) => ({ name: s.name, description: s.description, dir: s.dir, scope: s.scope })),
-      mcp: mcpFor(p, project, f.mcp ? { servers: f.mcp.servers, trusted: trusted(project, "mcp", f) } : null, role),
+      mcp: mcpFor(p, project, f.mcp ? { servers: f.mcp.servers, trusted: trusted(project, "mcp", f) } : null, role, on),
       hooks: hooksFor(p, project, f.hooks ? { hooks: f.hooks.hooks, trusted: trusted(project, "hooks", f) } : null),
       ...(instructions ? { instructions } : {}),
       commands: { allow: [...c.allow], deny: [...c.deny] },

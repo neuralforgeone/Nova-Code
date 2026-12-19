@@ -40,3 +40,10 @@ describe("deleting a role", () => {
     expect(before["C:/a"]["my-role"]).toEqual({ prompt: "Use tabs." });
   });
 });
+
+describe("MCP start mode", () => {
+  it("starts in every session unless it is switched off", () => {
+    const p = sanitizePower({ mcp: [{ id: "echo", name: "Echo", command: "node" }, { id: "desk", name: "Desk", command: "node", everySession: false }] });
+    expect(p.mcp.map((m) => m.everySession)).toEqual([true, false]);
+  });
+});

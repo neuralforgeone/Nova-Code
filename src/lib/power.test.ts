@@ -8,7 +8,7 @@ import { DEFAULT_AGENT, sanitizeAgent, type AgentSettings } from "./agentcfg";
 import type { AgentApi } from "./agentapi";
 import { createChat, goalVerdict } from "./chat";
 import { createPower, type PowerApi } from "./power";
-import { BUILTIN_ROLES, bearerValue, effectiveRole, hooksFor, mcpFor, parseRepoHooks, parseRepoMcp, roleSpec, sanitizePower, tokenPage, trustHash } from "./powercfg";
+import { BUILTIN_ROLES, bearerValue, effectiveRole, hooksFor, mcpFor, onDemandMcp, parseRepoHooks, parseRepoMcp, roleSpec, sanitizePower, tokenPage, trustHash } from "./powercfg";
 import { createProviders } from "./providers";
 
 describe("MCP access tokens", () => {
@@ -223,5 +223,19 @@ describe("repo files need trust", () => {
     const review = roleSpec(effectiveRole(agent.power, "review", "C:/p"));
     expect(mcpFor(agent.power, "C:/p", { servers: parseRepoMcp(MCP).servers, trusted: true }, review)).toEqual([]);
     expect(hooksFor(agent.power, "C:/p", null)).toEqual([]);
+  });
+
+  it("an on-demand MCP server starts only in the sessions that turned it on", () => {
+    const p = sanitizePower({
+      mcp: [
+        { id: "desk", name: "Desk", command: "node", args: ["desk.mjs"], everySession: false },
+        { id: "echo", name: "Echo", command: "node" },
+      ],
+    });
+    const role = roleSpec(effectiveRole(p, undefined, "C:/p"));
+    expect(mcpFor(p, "C:/p", null, role).map((m) => m.id)).toEqual(["echo"]);
+    expect(mcpFor(p, "C:/p", null, role, ["desk"]).map((m) => m.id)).toEqual(["desk", "echo"]);
+    expect(onDemandMcp(p, "C:/p", role).map((m) => m.id)).toEqual(["desk"]);
+    expect(onDemandMcp(p, "C:/other", role).map((m) => m.id)).toEqual(["desk"]);
   });
 });
