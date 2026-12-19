@@ -89,6 +89,7 @@ NovaCode never uses credentials from other tools on the machine.
 
 - **"Always for this session"** remembers the exact command, or all edits, until the chat is cleared. **"Always in this project"** is stored per project root.
 - **Command lists (Settings › Agent):** never-allowed entries match anywhere in a command and in every chained part, and win over every mode and answer. A command runs without asking only if every part starts with an always-allowed entry.
+- **Whole-disk search check (built in, `wholeDiskScan` in `cmdlist.ts`):** a recursive `find`, `grep -r`, `rg`, `dir /s`, `Get-ChildItem -Recurse` and similar aimed at `/`, a drive root or `\` is refused in every mode, before the never-allowed list.
 - **Role limits** (Settings › Agents) are checked before any of this.
 
 ## Instructions

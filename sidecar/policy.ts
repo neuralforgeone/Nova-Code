@@ -2,7 +2,7 @@
 // limits) for every tool call first, then `blocked` (never-allowed commands),
 // then approvals. Dropping tools from the model's list is only a second line.
 
-import { allowedBy, deniedBy, type CommandLists } from "./cmdlist.ts";
+import { allowedBy, deniedBy, wholeDiskScan, type CommandLists } from "./cmdlist.ts";
 import type { Approvals, Decision, McpToolCfg, ProjectAllow, RoleSpec } from "./protocol.ts";
 
 export type ToolClass = "read" | "edit" | "command" | "question" | "browser" | "mcp" | "subagent" | "skill" | "comment" | "other";
@@ -70,6 +70,8 @@ export class Policy {
    * mode or "always" answer gets past it.
    */
   blocked(command: string): string | null {
+    const scan = wholeDiskScan(command);
+    if (scan) return `Searching the whole disk (\`${scan}\`) is very slow and can freeze the user's PC, so NovaCode stopped it. Search the project folder or a specific folder instead, or ask the user where the files are.`;
     const hit = deniedBy(command, this.lists.deny);
     return hit ? `\`${hit}\` is never allowed (Settings › Agent › Never allowed commands), so NovaCode denied it. Do not run it or a variant of it; do the task another way or ask the user.` : null;
   }

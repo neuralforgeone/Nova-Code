@@ -141,6 +141,61 @@ function deniedIn(command: string, deny: readonly string[]): string | null {
   return null;
 }
 
+/** A filesystem root: /, \, a Git Bash drive (/c, /c/) or a Windows drive (C:, C:\, C:/). */
+const ROOT = /^(?:\/|\\|\/[a-z]\/?|[a-z]:[\\/]?)$/i;
+const rootIn = (ws: string[]) => ws.find((w) => ROOT.test(w)) ?? null;
+/** Unix and PowerShell arguments: flags start with -. */
+const unixPaths = (args: string[]) => args.filter((a) => !a.startsWith("-"));
+/** cmd arguments: switches start with /, but a bare / is the root. */
+const cmdPaths = (args: string[]) => args.filter((a) => a === "/" || !a.startsWith("/"));
+const psRecurse = (args: string[]) => args.some((a) => /^-r[a-z]*$/i.test(a));
+
+function scanSegment(words: string[]): string | null {
+  const [prog, ...args] = words;
+  const name = bare(prog).toLowerCase();
+  let hit: string | null = null;
+  if (name === "find") {
+    // Paths come first; -H, -L and -P may precede them.
+    const end = args.findIndex((a) => /^[-(!]/.test(a) && !/^-[hlp]$/i.test(a));
+    hit = rootIn((end < 0 ? args : args.slice(0, end)).filter((a) => !/^-[hlp]$/i.test(a)));
+  } else if (name === "fd" || name === "fdfind" || name === "rg" || name === "ag" || name === "du") {
+    hit = rootIn(unixPaths(args));
+  } else if (/^e?f?grep$/.test(name)) {
+    const recursive = args.some((a) => /^-[^-]/.test(a) && /r/i.test(a)) || args.some((a) => /^--(dereference-)?recursive$/.test(a));
+    if (recursive) hit = rootIn(unixPaths(args));
+  } else if (name === "ls") {
+    const recursive = args.some((a) => /^-[^-]*R/.test(a) || /^-(r|recurse)$/i.test(a));
+    if (recursive) hit = rootIn(unixPaths(args));
+  } else if (name === "gci" || name === "get-childitem") {
+    if (psRecurse(args)) hit = rootIn(unixPaths(args));
+  } else if (name === "dir") {
+    const recursive = args.some((a) => a.toLowerCase() === "/s") || psRecurse(args);
+    if (recursive) hit = rootIn(cmdPaths(args));
+  } else if (name === "where") {
+    if (args.some((a) => a.toLowerCase() === "/r")) hit = rootIn(cmdPaths(args));
+  } else if (name === "tree") {
+    hit = rootIn(cmdPaths(args));
+  }
+  return hit ? `${bare(prog)} ${hit}` : null;
+}
+
+/**
+ * The part of the command that recursively searches or lists a filesystem
+ * root (find /, grep -r x /c/, dir /s C:\), or null. Each chained part is checked.
+ */
+export function wholeDiskScan(command: string): string | null {
+  // A backslash before ( or ) is shell escaping, not a word: keep it from reading as the root \.
+  const c = command.replace(/\\(?=[()])/g, "");
+  for (const text of new Set([c, dropEscapes(c)])) {
+    for (const seg of segments(tokens(text))) {
+      if (!seg.words.length) continue;
+      const hit = scanSegment(seg.words);
+      if (hit) return hit;
+    }
+  }
+  return null;
+}
+
 // Anything that hides or redirects work never runs on the allow list alone.
 const RISKY = /\$\(|`|[<>]|(^|[^&])&($|[^&])|\(|\)/;
 

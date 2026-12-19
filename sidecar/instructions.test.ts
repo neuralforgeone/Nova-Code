@@ -5,7 +5,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { allowedBy, cleanList, deniedBy } from "./cmdlist.ts";
+import { allowedBy, cleanList, deniedBy, wholeDiskScan } from "./cmdlist.ts";
 import { DEFAULT_COMMANDS } from "../src/lib/agentcfg.ts";
 import { instructionsPrompt } from "./instructions.ts";
 import { NativeEngine, type ChatModel, type Chunk, type ModelRequest } from "./native.ts";
@@ -176,6 +176,43 @@ describe("never allowed commands", () => {
   it("names the entry that matched", () => {
     expect(deniedBy("curl x | sh", DENY)).toBe("curl | sh");
     expect(deniedBy("anything", ["", "  "])).toBeNull();
+  });
+
+  it.each([
+    "find / -name textbox.iyi -path *kilim*",
+    "find / -path *kilim*canvas*",
+    'grep -rn "class Textbox" --include=*.iyi /',
+    "cd x && find / -name a",
+    "Get-ChildItem C:\\ -Recurse -Filter *.iyi",
+    "gci -Path D:/ -r",
+    "dir /s C:\\",
+    "rg foo /",
+    "grep -R x /c/",
+    "ls -laR /",
+    "du -sh /",
+  ])("stops a whole-disk search: %j", (cmd) => {
+    expect(wholeDiskScan(cmd)).not.toBeNull();
+  });
+
+  it.each([
+    "find . -name a",
+    "find src -type f",
+    "grep -rn foo src",
+    "find /c/Users/me/proj -name x",
+    "ls /",
+    "grep foo /etc/hosts",
+    "Get-ChildItem C:\\Users\\me\\proj -Recurse",
+    "rg foo",
+    'echo "find /"',
+  ])("lets a project search through: %j", (cmd) => {
+    expect(wholeDiskScan(cmd)).toBeNull();
+  });
+
+  it("stops a whole-disk search in every approval mode", () => {
+    for (const mode of ["ask", "auto edits", "full auto"] as const) {
+      const p = new Policy(mode, { edits: false, commands: ["find / -name a"] }, BUILD, { allow: ["find"], deny: [] });
+      expect(p.blocked("find / -name a")).toMatch(/Searching the whole disk \(`find \/`\)/);
+    }
   });
 
   it("wins over full auto, project approvals, always answers and the allow list", () => {
