@@ -118,6 +118,23 @@ describe("copies of a session", () => {
   });
 });
 
+describe("a model picked in a draft", () => {
+  it("stays with the draft until its first message, then the project remembers it", async () => {
+    const h = harness();
+    await h.api.attach(h.s.dispatch);
+    await h.s.load();
+    const app = h.agent().model;
+    const m = (await h.s.newSession())!;
+    h.s.chatFor(m.id).pickModel("scripted", "scripted-demo");
+    expect(h.s.meta(m.id)).toMatchObject({ model: { provider: "scripted", id: "scripted-demo" }, modelPick: true });
+    expect(h.agent().projectModels).toEqual({});
+    expect(h.agent().model).toEqual(app);
+    await h.s.chatFor(m.id).send("Add rate limiting to login");
+    expect(h.s.meta(m.id)).toMatchObject({ modelPick: undefined });
+    expect(h.agent().projectModels["C:/w/nova"]).toEqual({ provider: "scripted", id: "scripted-demo" });
+  });
+});
+
 describe("fetch base before a new session", () => {
   it("cuts the worktree from the fetched remote base and compares with it", async () => {
     const h = harness({ fetch: "ok" });

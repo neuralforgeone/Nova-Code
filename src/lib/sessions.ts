@@ -58,6 +58,8 @@ export interface SessionMeta {
   model?: ModelRef;
   /** The model in `model` came from keepModel at the first send, not from a pick. */
   modelKept?: boolean;
+  /** Picked in the unsent draft: the project remembers it at the first send, not at the pick. */
+  modelPick?: boolean;
   approvals?: Approvals;
   effort?: Effort;
   /** "scheduled": started by a scheduled task; "run": one run of a multi-run. */
@@ -501,20 +503,28 @@ export function createSessions(d: SessionsDeps) {
     const eff = effectiveAgent(id);
     const same = (x: ModelRef | null | undefined, y: ModelRef | null | undefined) => x?.provider === y?.provider && x?.id === y?.id;
     const newModel = !same(next.model, eff.model);
+    // A pick in an unsent draft stays with the draft: the project and the app keep their model until the first send.
+    const drafting = m.last === "none" && !chats.get(id)?.thread().items.length;
     const pinAppr = !!(m.approvals || r.approvals);
     const pinEffort = !!(m.effort || r.effort);
     const p: Partial<SessionMeta> = {};
-    if (newModel) Object.assign(p, { model: next.model ?? undefined, modelKept: undefined });
+    if (newModel) Object.assign(p, { model: next.model ?? undefined, modelKept: undefined, modelPick: drafting && next.model ? true : undefined });
     if (pinAppr && next.approvals !== eff.approvals) p.approvals = next.approvals;
     if (pinEffort && next.effort !== eff.effort) p.effort = next.effort;
     if (Object.keys(p).length) patch(id, p, true);
-    const projectModels = newModel && next.model ? { ...a.projectModels, [m.project]: next.model } : a.projectModels;
-    d.setAgent({ ...next, model: newModel ? next.model : a.model, projectModels, approvals: pinAppr ? a.approvals : next.approvals, effort: pinEffort ? a.effort : next.effort });
+    const pick = newModel && !drafting && next.model;
+    const projectModels = pick ? { ...a.projectModels, [m.project]: next.model! } : a.projectModels;
+    d.setAgent({ ...next, model: pick ? next.model : a.model, projectModels, approvals: pinAppr ? a.approvals : next.approvals, effort: pinEffort ? a.effort : next.effort });
   }
 
   /** A session keeps the model it first sends with, so a pick in another session of its project does not switch it. */
   function keepModel(id: string) {
     const m = meta(id);
+    if (m?.modelPick && m.model) {
+      patch(id, { modelPick: undefined }, true);
+      d.setAgent({ ...d.agent(), model: m.model, projectModels: { ...d.agent().projectModels, [m.project]: m.model } });
+      return;
+    }
     if (!m || m.model || roleOf(m).model) return;
     const model = effectiveAgent(id).model;
     if (model) patch(id, { model, modelKept: true }, true);

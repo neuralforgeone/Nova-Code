@@ -394,6 +394,9 @@ describe("model memory per session and project", () => {
     const b = h.s.create("C:/w/other");
     h.s.chatFor(a.id).pickModel(X.provider, X.id);
     expect(h.s.meta(a.id)!.model).toEqual(X);
+    // An unsent draft's pick is remembered for the project at its first message.
+    expect(h.agent().projectModels["C:/w/nova"]).toBeUndefined();
+    await h.s.chatFor(a.id).send("go");
     expect(h.agent().projectModels["C:/w/nova"]).toEqual(X);
 
     h.s.chatFor(b.id).pickModel(Y.provider, Y.id);
@@ -403,7 +406,8 @@ describe("model memory per session and project", () => {
     const a2 = h.s.create("C:/w/nova");
     expect(h.s.meta(a2.id)!.model).toBeUndefined();
     expect(h.s.effectiveAgent(a2.id).model).toEqual(X);
-    // A project with no model of its own starts with the one picked last.
+    // A project with no model of its own starts with the one picked last (and sent with).
+    await h.s.chatFor(b.id).send("go");
     expect(h.s.effectiveAgent(h.s.create("C:/w/third").id).model).toEqual(Y);
   });
 
