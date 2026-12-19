@@ -137,13 +137,18 @@ pub fn merge_session(main: &Path, session: &Path, branch: &str, base: &str, squa
     if squash {
         squash_into(main, &from, &before, branch, title)
     } else {
-        merge_no_ff(main, &from, &before)
+        merge_no_ff(main, &from, branch, title)
     }
 }
 
-fn merge_no_ff(main: &Path, from: &str, _before: &str) -> Result<MergeResult, String> {
+fn merge_message(branch: &str, title: &str) -> String {
+    let title = title.trim();
+    if title.is_empty() { format!("Merge {branch}") } else { format!("Merge {branch}: {title}") }
+}
+
+fn merge_no_ff(main: &Path, from: &str, branch: &str, title: &str) -> Result<MergeResult, String> {
     let mut c = git(main);
-    c.args(["merge", "--no-ff", "--no-edit", from]);
+    c.args(["merge", "--no-ff", "-m", &merge_message(branch, title), from]);
     match run(c) {
         Ok(_) => Ok(MergeResult::Merged { sha: rev(main, "HEAD").unwrap_or_default() }),
         Err(e) => {
@@ -386,11 +391,24 @@ mod tests {
     fn merge_without_ff_makes_a_merge_commit() {
         let main = repo();
         let wt = add_session(main.path(), "a.txt", "x\n");
+        fs::write(main.path().join("b.txt"), "main\n").unwrap();
+        g(main.path(), &["commit", "-qam", "main side"]);
         let r = merge_session(main.path(), wt.path(), "nova/x", "main", false, "Add x").unwrap();
         assert!(matches!(r, MergeResult::Merged { .. }));
         assert_eq!(parents(main.path()), 2);
+        assert_eq!(g(main.path(), &["log", "-1", "--format=%s"]).trim(), "Merge nova/x: Add x");
         assert_eq!(fs::read_to_string(main.path().join("a.txt")).unwrap(), "x\n");
         assert_eq!(status(main.path()), "");
+    }
+
+    #[test]
+    fn merge_without_a_title_names_the_branch() {
+        let main = repo();
+        let wt = add_session(main.path(), "a.txt", "x\n");
+        fs::write(main.path().join("b.txt"), "main\n").unwrap();
+        g(main.path(), &["commit", "-qam", "main side"]);
+        merge_session(main.path(), wt.path(), "nova/x", "main", false, "  ").unwrap();
+        assert_eq!(g(main.path(), &["log", "-1", "--format=%s"]).trim(), "Merge nova/x");
     }
 
     #[test]
