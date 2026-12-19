@@ -26,6 +26,8 @@ The system prompt says the same, and forbids credentials on sites that are not o
 
 **Typing:** `browser_type` with a ref clicks that field and types into it. Without a ref it types into the focused field, and refuses when no editable field has focus.
 
+**Shadow roots:** the snapshot and the focused field reach into open shadow roots and same-origin frames, so editors inside shadow roots (contenteditable, role="textbox") are found and typed into; hidden form fields (zero size, display none, `hidden`, under `aria-hidden`) are skipped and get no ref.
+
 **Clicks:** `browser_click` reports a dialog or menu the click opened, by kind and name, in the page part of the answer; the agent is told to close or use it before it clicks elsewhere.
 
 ## Security
