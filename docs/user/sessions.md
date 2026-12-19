@@ -71,7 +71,7 @@ Other things a row can show:
 
 - **Rename** gives a session a clearer name. The list also has a search box.
 - **Archive** hides a session from the list and keeps its files.
-- **Delete** asks first. If the worktree has uncommitted changes, it asks again and names them. Deleting stops the agent, closes the session's terminals, and removes the worktree and the session's chat. The session's branch is deleted only if it is fully merged, so no commit is lost. An unmerged branch stays in your repository.
+- **Delete** asks once. If the worktree has uncommitted changes, the dialog names them and its button reads **delete with changes**. Deleting stops the agent, closes the session's terminals, and removes the worktree and the session's chat. The session's branch is deleted only if it is fully merged, so no commit is lost. An unmerged branch stays in your repository.
 
 ### Terminals
 

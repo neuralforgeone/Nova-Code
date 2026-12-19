@@ -149,7 +149,7 @@ The compare view shows the runs side by side, each with:
 
 ### Keep one
 
-1. Click **Keep** on the run you want.
+1. Click **keep r1** (the run's number: r2, r3 and so on) on the run you want.
 2. NovaCode asks once and lists what you will lose from the other runs: their changes, any uncommitted work and their branches.
 3. The other runs stop, and their worktrees and branches are deleted.
 4. The kept run becomes the session, with its folder, branch, model and thread.
