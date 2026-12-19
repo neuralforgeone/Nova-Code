@@ -78,12 +78,25 @@ export const tauriSessionApi: SessionApi = {
   isRepo: (path) => invoke("is_repo", { path }),
 };
 
+/** Mirrors worktree::slug in src-tauri/src/worktree.rs: the words a branch name keeps. */
+const FILLER = new Set(["the", "a", "an", "in", "on", "of", "to", "for", "and", "or", "with", "from", "at", "by", "into", "about", "please", "can", "could", "would", "you", "i", "we", "it", "this", "that", "these", "those", "is", "are", "be", "so", "just", "some", "my", "our", "your", "me", "us", "make", "add"]);
+export function branchSlug(text: string): string {
+  const words = text.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+  const kept = words.filter((w) => !FILLER.has(w));
+  let out = "";
+  for (const w of (kept.length ? kept : words).slice(0, 5)) {
+    if (out.length + w.length + 1 > 40) break;
+    out = out ? `${out}-${w}` : w;
+  }
+  return out || "session";
+}
+
 const mem = new Map<string, string>();
 /** Browser preview: state lives in memory; nothing touches git. */
 export const browserSessionApi: SessionApi = {
   stateLoad: async (name) => mem.get(name) ?? null,
   stateSave: async (name, data) => void mem.set(name, data),
-  branchName: async (text, prefix) => `${prefix ?? "nova/"}${text.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").split("-").slice(0, 5).join("-") || "session"}`,
+  branchName: async (text, prefix) => `${prefix ?? "nova/"}${branchSlug(text)}`,
   branches: async () => ({ branches: [], current: null, default: null }),
   worktreeCreate: notInApp,
   worktreeDirty: async () => false,

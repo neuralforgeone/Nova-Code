@@ -32,8 +32,15 @@ pub fn prefix_ok(p: &str) -> bool {
             && (p.ends_with('/') || p.ends_with('-')))
 }
 
-/// A branch-safe slug from a message: lowercase words joined by dashes,
-/// at most five words and 40 characters.
+/// Words a branch name does not need. `add` and `make` go only while other words
+/// remain, so a message that is just "Add" keeps its verb.
+const FILLER: &[&str] = &[
+    "the", "a", "an", "in", "on", "of", "to", "for", "and", "or", "with", "from", "at", "by", "into", "about", "please", "can", "could", "would", "you", "i", "we", "it", "this", "that", "these", "those", "is", "are", "be", "so", "just", "some", "my", "our", "your", "me", "us", "make", "add",
+];
+
+/// A branch-safe slug from a message: lowercase words joined by dashes, without
+/// filler words, at most five words and 40 characters. A message of only filler
+/// words keeps them all.
 pub fn slug(text: &str) -> String {
     let mut words: Vec<String> = Vec::new();
     let mut cur = String::new();
@@ -47,6 +54,8 @@ pub fn slug(text: &str) -> String {
     if !cur.is_empty() {
         words.push(cur);
     }
+    let kept: Vec<String> = words.iter().filter(|w| !FILLER.contains(&w.as_str())).cloned().collect();
+    let words = if kept.is_empty() { words } else { kept };
     let mut out = String::new();
     for w in words.into_iter().take(5) {
         if out.len() + w.len() + 1 > 40 {
@@ -427,9 +436,12 @@ mod tests {
 
     #[test]
     fn slugs_and_unique_names() {
-        assert_eq!(slug("Add rate limiting to login, please!"), "add-rate-limiting-to-login");
+        assert_eq!(slug("Add rate limiting to login, please!"), "rate-limiting-login");
+        assert_eq!(slug("In the habit tracker, the color swatches next to the list"), "habit-tracker-color-swatches-next");
+        assert_eq!(slug("Add"), "add");
+        assert_eq!(slug("the a an"), "the-a-an");
         assert_eq!(slug("   ???  "), "session");
-        assert_eq!(slug("Fix the ÜBER bug"), "fix-the-ber-bug");
+        assert_eq!(slug("Fix the ÜBER bug"), "fix-ber-bug");
         assert!(slug(&"word ".repeat(30)).len() <= 40);
         let ex = vec!["nova/x".to_string(), "nova/x-2".to_string()];
         assert_eq!(unique_branch(&ex, "nova/x"), "nova/x-3");
