@@ -178,9 +178,12 @@ export interface KeyEvent {
   windowsVirtualKeyCode: number;
   modifiers: number;
   text?: string;
+  /** Editing command for an arrow key (with or without Shift), so the page moves the caret or selection the same way for every direction. */
+  commands?: string[];
 }
 
 const MODIFIER_BITS: Record<string, number> = { alt: 1, control: 2, meta: 4, shift: 8 };
+const ARROW_MOVES: Record<string, string> = { ArrowUp: "moveUp", ArrowDown: "moveDown", ArrowLeft: "moveLeft", ArrowRight: "moveRight" };
 
 const NAMED_KEYS: Record<string, { key: string; code: string; vk: number; text?: string }> = {
   enter: { key: "Enter", code: "Enter", vk: 13, text: "\r" },
@@ -232,5 +235,7 @@ export function keyEvents(combo: string): KeyEvent | null {
     if (!named) return null;
     spec = named;
   }
-  return { key: spec.key, code: spec.code, windowsVirtualKeyCode: spec.vk, modifiers, ...(typed && spec.text !== undefined ? { text: spec.text } : {}) };
+  const move = ARROW_MOVES[spec.key];
+  const commands = move && (modifiers & ~MODIFIER_BITS.shift) === 0 ? [shift ? `${move}AndModifySelection` : move] : undefined;
+  return { key: spec.key, code: spec.code, windowsVirtualKeyCode: spec.vk, modifiers, ...(typed && spec.text !== undefined ? { text: spec.text } : {}), ...(commands ? { commands } : {}) };
 }

@@ -237,6 +237,19 @@ describe("the agent's browser calls", () => {
     expect(h.cdp.some((c) => c.method === "Input.insertText")).toBe(false);
   });
 
+  it("Shift+ArrowDown and Shift+ArrowUp send the same command on keyDown only", async () => {
+    const h = harness();
+    await h.call("browser_navigate", { url: "http://127.0.0.1:4317/login" });
+    for (const key of ["Shift+ArrowDown", "Shift+ArrowUp"]) {
+      h.cdp.length = 0;
+      expect((await h.call("browser_press", { key })).ok).toBe(true);
+      const sent = h.cdp.filter((c) => c.method === "Input.dispatchKeyEvent").map((c) => c.params);
+      expect(sent).toHaveLength(2);
+      expect(sent[0]).toMatchObject({ type: "keyDown", modifiers: 8, commands: [key === "Shift+ArrowDown" ? "moveDownAndModifySelection" : "moveUpAndModifySelection"] });
+      expect(sent[1]).toEqual({ type: "keyUp", key: key.slice(6), code: key.slice(6), windowsVirtualKeyCode: key === "Shift+ArrowDown" ? 40 : 38, modifiers: 8 });
+    }
+  });
+
   it("browser_press refuses a key it does not know and lists the ones it does", async () => {
     const h = harness();
     await h.call("browser_navigate", { url: "http://127.0.0.1:4317/login" });

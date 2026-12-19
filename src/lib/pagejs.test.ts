@@ -277,6 +277,17 @@ describe("keys for browser_press", () => {
     expect(keyEvents("Control+Shift+a")).toMatchObject({ key: "A", code: "KeyA", modifiers: 10 });
   });
 
+  it("the four arrows, with and without Shift, carry their editing command", () => {
+    expect(keyEvents("ArrowUp")).toEqual({ key: "ArrowUp", code: "ArrowUp", windowsVirtualKeyCode: 38, modifiers: 0, commands: ["moveUp"] });
+    expect(keyEvents("Shift+ArrowUp")).toMatchObject({ windowsVirtualKeyCode: 38, modifiers: 8, commands: ["moveUpAndModifySelection"] });
+    expect(keyEvents("Shift+ArrowDown")).toEqual({ key: "ArrowDown", code: "ArrowDown", windowsVirtualKeyCode: 40, modifiers: 8, commands: ["moveDownAndModifySelection"] });
+    expect(keyEvents("ArrowDown")).toMatchObject({ commands: ["moveDown"] });
+    expect(keyEvents("Shift+ArrowLeft")).toMatchObject({ windowsVirtualKeyCode: 37, commands: ["moveLeftAndModifySelection"] });
+    expect(keyEvents("Shift+ArrowRight")).toMatchObject({ windowsVirtualKeyCode: 39, commands: ["moveRightAndModifySelection"] });
+    expect(keyEvents("Control+ArrowDown")).not.toHaveProperty("commands");
+    expect(keyEvents("Shift+Tab")).not.toHaveProperty("commands");
+  });
+
   it("text is typed only for plain letters, digits, Enter and Space", () => {
     expect(keyEvents("a")).toMatchObject({ key: "a", text: "a" });
     expect(keyEvents("Shift+a")).toMatchObject({ key: "A", text: "A", modifiers: 8 });
