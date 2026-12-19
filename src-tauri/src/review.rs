@@ -7,16 +7,19 @@ use std::collections::{BTreeSet, HashMap};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
+use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex};
-use std::thread::{self, JoinHandle};
+use std::thread;
 use std::time::{Duration, Instant};
 
-use crate::agent::kill_tree;
 use crate::ship::{merge_base, session_folder};
 use crate::util::{blocking, git, quiet_command, run};
 
 /// How long a test run may take before its process tree is killed.
 pub const TEST_LIMIT: Duration = Duration::from_secs(10 * 60);
+
+/// How long output is collected after a test run ends, for pipes a leftover process still holds open.
+const PIPE_GRACE: Duration = Duration::from_secs(2);
 
 /// The test runs in progress, by session folder, so Stop can reach them.
 #[derive(Clone, Default)]
@@ -201,6 +204,11 @@ pub fn run_tests(runs: &TestRuns, folder: &Path, command: &str, limit: Duration)
         c.args(["-c", cmd]);
         c
     };
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        c.process_group(0);
+    }
     c.current_dir(folder).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = c.spawn().map_err(|e| format!("could not run the tests: {e}"))?;
     let out = drain(child.stdout.take());
@@ -214,7 +222,7 @@ pub fn run_tests(runs: &TestRuns, folder: &Path, command: &str, limit: Duration)
             Ok(Some(s)) => break Ok((Some(s), false)),
             Err(e) => break Err(format!("could not run the tests: {e}")),
             Ok(None) if started.elapsed() >= limit => {
-                kill_tree(&mut child.lock().unwrap());
+                kill_run(&mut child.lock().unwrap());
                 break Ok((None, true));
             }
             Ok(None) => thread::sleep(Duration::from_millis(50)),
@@ -222,7 +230,8 @@ pub fn run_tests(runs: &TestRuns, folder: &Path, command: &str, limit: Duration)
     };
     runs.0.lock().unwrap().remove(folder);
     let (status, timed_out) = finished?;
-    let text = format!("{}\n{}", out.join().unwrap_or_default(), err.join().unwrap_or_default());
+    let deadline = Instant::now() + PIPE_GRACE;
+    let text = format!("{}\n{}", collect(&out, deadline), collect(&err, deadline));
     Ok(TestRun {
         ok: !timed_out && status.is_some_and(|s| s.success()),
         code: status.and_then(|s| s.code()),
@@ -231,21 +240,50 @@ pub fn run_tests(runs: &TestRuns, folder: &Path, command: &str, limit: Duration)
     })
 }
 
-fn drain<R: Read + Send + 'static>(pipe: Option<R>) -> JoinHandle<String> {
+/// Reads a pipe on its own thread, sending each chunk as it arrives.
+fn drain<R: Read + Send + 'static>(pipe: Option<R>) -> Receiver<Vec<u8>> {
+    let (tx, rx) = mpsc::channel();
     thread::spawn(move || {
-        let mut buf = Vec::new();
         if let Some(mut p) = pipe {
-            let _ = p.read_to_end(&mut buf);
+            let mut buf = [0u8; 8192];
+            while let Ok(n) = p.read(&mut buf) {
+                if n == 0 || tx.send(buf[..n].to_vec()).is_err() {
+                    break;
+                }
+            }
         }
-        String::from_utf8_lossy(&buf).into_owned()
-    })
+    });
+    rx
+}
+
+/// Everything read from a pipe until it closes or `deadline` passes, whichever is first.
+fn collect(rx: &Receiver<Vec<u8>>, deadline: Instant) -> String {
+    let mut out = Vec::new();
+    while let Ok(chunk) = rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+        out.extend(chunk);
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// Ends a test run and everything it started: its process group on Unix, its process tree on Windows.
+fn kill_run(child: &mut Child) {
+    #[cfg(windows)]
+    {
+        let _ = quiet_command("taskkill").args(["/PID", &child.id().to_string(), "/T", "/F"]).output();
+    }
+    #[cfg(unix)]
+    {
+        let _ = quiet_command("kill").args(["-KILL", "--", &format!("-{}", child.id())]).output();
+    }
+    let _ = child.kill();
+    let _ = child.wait();
 }
 
 /// Kills the test run in `folder`, if one is going.
 pub fn stop_tests(runs: &TestRuns, folder: &Path) {
     let child = runs.0.lock().unwrap().get(folder).cloned();
     if let Some(child) = child {
-        kill_tree(&mut child.lock().unwrap());
+        kill_run(&mut child.lock().unwrap());
     }
 }
 
@@ -473,7 +511,7 @@ mod tests {
     #[test]
     fn a_test_run_past_its_limit_is_killed_and_reported() {
         let dir = tempfile::tempdir().unwrap();
-        let slow = if cfg!(windows) { "ping -n 30 127.0.0.1 > nul" } else { "sleep 30" };
+        let slow = if cfg!(windows) { "ping -n 30 127.0.0.1 >NUL" } else { "sleep 30" };
         let started = Instant::now();
         let r = run_tests(&TestRuns::default(), dir.path(), slow, Duration::from_millis(300)).unwrap();
         assert!(r.timed_out);
