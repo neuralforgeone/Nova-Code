@@ -10,8 +10,16 @@ import { centerJs, FOCUSED_FIELD_JS, focusJs, keyEvents, NEW_OVERLAYS_JS, OVERLA
 interface Rect { left: number; top: number; width: number; height: number }
 interface Scope { activeElement: Node_ | null; host: Node_ | null; children: Node_[]; body?: Node_; documentElement?: Node_; title?: string; readyState: string }
 
+/** Like the DOM's HTMLCollection: indexed and iterable, with no array methods. */
+function collection<T>(a: T[]) {
+  const c = { length: a.length, item: (i: number) => a[i] ?? null, [Symbol.iterator]: () => a[Symbol.iterator]() } as unknown as Record<number, T> & { length: number };
+  a.forEach((x, i) => (c[i] = x));
+  return c;
+}
+
 class Node_ {
-  children: Node_[] = [];
+  kids: Node_[] = [];
+  get children() { return collection(this.kids); }
   attrs: Record<string, string> = {};
   shadowRoot: Scope | null = null;
   contentDocument: Scope | null = null;
@@ -30,7 +38,7 @@ class Node_ {
   nodeType = 1;
   /** Its own text first, then its element children, as the DOM lists them. */
   get childNodes(): { nodeType: number; textContent: string }[] {
-    return [...(this.textContent ? [{ nodeType: 3, textContent: this.textContent }] : []), ...this.children];
+    return [...(this.textContent ? [{ nodeType: 3, textContent: this.textContent }] : []), ...this.kids];
   }
   get id() { return this.attrs.id ?? ""; }
   get type() { return (this.attrs.type ?? (this.tagName === "INPUT" ? "text" : "")).toLowerCase(); }
@@ -51,7 +59,7 @@ class Node_ {
       s = el.scope;
     }
   }
-  append(...nodes: Node_[]) { for (const n of nodes) this.children.push(n); return this; }
+  append(...nodes: Node_[]) { for (const n of nodes) this.kids.push(n); return this; }
 }
 
 function makeScope(host: Node_ | null = null): Scope {

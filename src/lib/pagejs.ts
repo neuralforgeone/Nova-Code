@@ -71,7 +71,7 @@ export const SNAPSHOT_JS = `(() => {
         else if (r === "textbox" && c.value) line += ' value="' + clean(c.value).slice(0, 40) + '"';
         out.push(line);
         if (inter) continue;
-      } else if (shown && c.children.every((k) => NO_TEXT.includes(k.tagName))) {
+      } else if (shown && [...c.children].every((k) => NO_TEXT.includes(k.tagName))) {
         const t = clean(textOf(c));
         if (t) out.push("text: " + textOf(c).replace(/\\s+/g, " ").trim().slice(0, 200));
       }
