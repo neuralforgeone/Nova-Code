@@ -48,6 +48,8 @@ export interface SessionMeta {
   changes: { added: number; removed: number; uncommitted?: { added: number; removed: number } };
   /** The ref the branch was cut from and is compared with, e.g. origin/main after a fetch. */
   baseRef?: string | null;
+  /** Its branch went into the base (a Review merge, or found fully merged); the worktree may still be there. */
+  merged?: boolean;
   /** The session's pull request, as last read from GitHub. */
   pr?: SessionPr;
   /** Settings › Agents role ("build", "plan", …); the default role when absent. */
@@ -411,6 +413,7 @@ export function restoreList(raw: unknown): SessionMeta[] {
       note: r.last === "running" ? "interrupted" : typeof r.note === "string" ? r.note : "",
       changes: restoreChanges(r.changes),
       baseRef: typeof r.baseRef === "string" ? r.baseRef : null,
+      ...(r.merged === true ? { merged: true } : {}),
       pr: restorePr(r.pr),
       ...restorePower(r),
     });

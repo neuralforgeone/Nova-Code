@@ -7,6 +7,7 @@ export const TR_WORK: Record<string, string> = {
   "Squashed into {base}.": "{base} dalına squash edildi.",
   "Merged into {base}.": "{base} dalına birleştirildi.",
   "Also changed in: {names}": "Şurada da değişti: {names}",
+  "merged into {base}": "{base} dalına birleştirildi",
   Open: "Aç",
   "Test command": "Test komutu",
   "test command": "test komutu",

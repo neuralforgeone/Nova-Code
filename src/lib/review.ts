@@ -20,12 +20,8 @@ export function hasChanges(m: Pick<SessionMeta, "changes">): boolean {
   return m.changes.added + m.changes.removed > 0 || hasUncommitted(m);
 }
 
-/**
- * The sessions of the open project that wait for review: their own branch and
- * worktree, changes against their base, not running, not archived, not a run
- * of a multi-run. Newest first.
- */
-export function reviewable(list: SessionMeta[], project: string | null, running: Set<string>): SessionMeta[] {
+/** The sessions of the open project with their own branch and worktree, not running, archived or a run of a multi-run. */
+function withWorktree(list: SessionMeta[], project: string | null, running: Set<string>): SessionMeta[] {
   if (!project) return [];
   return list
     .filter(
@@ -37,10 +33,22 @@ export function reviewable(list: SessionMeta[], project: string | null, running:
         m.worktree &&
         !!m.branch &&
         !!m.base &&
-        !running.has(m.id) &&
-        hasChanges(m),
+        !running.has(m.id),
     )
     .sort((a, b) => b.updatedAt - a.updatedAt);
+}
+
+/**
+ * The sessions that wait for review: changes against their base and not merged
+ * yet. Newest first. The Review badge counts these.
+ */
+export function reviewable(list: SessionMeta[], project: string | null, running: Set<string>): SessionMeta[] {
+  return withWorktree(list, project, running).filter((m) => !m.merged && hasChanges(m));
+}
+
+/** The sessions whose branch is in its base and whose worktree is still there. Newest first. */
+export function mergedSessions(list: SessionMeta[], project: string | null, running: Set<string>): SessionMeta[] {
+  return withWorktree(list, project, running).filter((m) => !!m.merged);
 }
 
 export interface Overlap {

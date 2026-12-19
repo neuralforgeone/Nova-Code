@@ -41,17 +41,37 @@ pub struct TestRun {
     pub timed_out: bool,
 }
 
-/// Files the branch changed against `base`: committed work, uncommitted tracked
-/// files and new files git does not track yet. Sorted, no duplicates.
-pub fn changed_files(root: &Path, base: &str) -> Result<Vec<String>, String> {
+/// A session's change against its base, from one pass over git: the files
+/// (committed work, uncommitted tracked edits and new files git does not track
+/// yet, sorted, no duplicates), their lines, and whether the branch is already
+/// merged into the base.
+#[derive(Debug, Serialize, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewChanges {
+    pub files: Vec<String>,
+    pub added: u32,
+    pub removed: u32,
+    pub merged: bool,
+}
+
+pub fn changes_against(root: &Path, base: &str) -> Result<ReviewChanges, String> {
     let mb = merge_base(root, base).ok_or_else(|| format!("no common history with {base}"))?;
     let mut c = git(root);
-    c.args(["diff", "--name-only", "--no-renames", "-z", &mb, "--"]);
-    let mut files: BTreeSet<String> = nul_list(&run(c)?).into_iter().collect();
-    let mut u = git(root);
-    u.args(["ls-files", "--others", "--exclude-standard", "-z"]);
-    files.extend(nul_list(&run(u)?));
-    Ok(files.into_iter().collect())
+    c.args(["diff", "--numstat", "--no-renames", "-z", &mb, "--"]);
+    let stats = crate::git::parse_numstat(&run(c)?);
+    let mut out = ReviewChanges { merged: is_ancestor(root, "HEAD", base), ..Default::default() };
+    let mut files = BTreeSet::new();
+    for (path, (added, removed, _)) in stats {
+        out.added += added;
+        out.removed += removed;
+        files.insert(path);
+    }
+    for f in crate::git::status(root)?.files.into_iter().filter(|f| f.x == '?') {
+        out.added += f.added;
+        files.insert(f.path);
+    }
+    out.files = files.into_iter().collect();
+    Ok(out)
 }
 
 /// True when `ancestor` is `of` or one of its ancestors.
@@ -316,9 +336,9 @@ pub fn tail_lines(text: &str, n: usize) -> String {
 }
 
 #[tauri::command]
-pub async fn review_changed_files(folder: String, base: String) -> Result<Vec<String>, String> {
+pub async fn review_changed_files(folder: String, base: String) -> Result<ReviewChanges, String> {
     let f = session_folder(&folder)?;
-    blocking(move || changed_files(&f, &base)).await
+    blocking(move || changes_against(&f, &base)).await
 }
 
 #[tauri::command]
@@ -389,19 +409,25 @@ mod tests {
     }
 
     #[test]
-    fn changed_files_cover_commits_uncommitted_and_new_files() {
+    fn changes_cover_commits_uncommitted_and_new_files() {
         let main = repo();
         let wt = add_session(main.path(), "a.txt", "changed\n");
         fs::write(wt.path().join("b.txt"), "edited\n").unwrap();
         fs::write(wt.path().join("c.txt"), "new\n").unwrap();
-        assert_eq!(changed_files(wt.path(), "main").unwrap(), vec!["a.txt", "b.txt", "c.txt"]);
+        let c = changes_against(wt.path(), "main").unwrap();
+        assert_eq!(c.files, vec!["a.txt", "b.txt", "c.txt"]);
+        assert_eq!((c.added, c.removed), (3, 2));
+        assert!(!c.merged);
     }
 
     #[test]
-    fn changed_files_empty_without_changes() {
+    fn changes_empty_without_changes() {
         let main = repo();
         g(main.path(), &["branch", "nova/x"]);
-        assert!(changed_files(main.path(), "main").unwrap().is_empty());
+        let c = changes_against(main.path(), "main").unwrap();
+        assert!(c.files.is_empty());
+        assert_eq!((c.added, c.removed), (0, 0));
+        assert!(c.merged);
     }
 
     #[test]
@@ -439,6 +465,17 @@ mod tests {
         assert_eq!(parents(main.path()), 1);
         assert_eq!(fs::read_to_string(main.path().join("a.txt")).unwrap(), "x\n");
         assert_eq!(status(main.path()), "");
+    }
+
+    #[test]
+    fn merged_branch_reports_merged_with_no_changes() {
+        let main = repo();
+        let wt = add_session(main.path(), "a.txt", "x\n");
+        merge_session(main.path(), wt.path(), "nova/x", "main", false, "Add x").unwrap();
+        let c = changes_against(wt.path(), "main").unwrap();
+        assert!(c.merged);
+        assert!(c.files.is_empty());
+        assert_eq!((c.added, c.removed), (0, 0));
     }
 
     #[test]

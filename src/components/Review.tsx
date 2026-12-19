@@ -7,8 +7,8 @@ import { createStore } from "solid-js/store";
 import { errText } from "../lib/errtext";
 import { workspaceApi } from "../lib/ipc";
 import { t, tn } from "../lib/i18n";
-import { REVIEW_STATE, detectTestCommand, hasUncommitted, overlaps, reviewable, sanitizeTestCommands, testOutcome, uncommittedLines, type Overlap } from "../lib/review";
-import { reviewApi, type TestRun } from "../lib/reviewapi";
+import { REVIEW_STATE, detectTestCommand, hasChanges, hasUncommitted, mergedSessions, overlaps, reviewable, sanitizeTestCommands, testOutcome, type Overlap } from "../lib/review";
+import { reviewApi, type ReviewChanges, type TestRun } from "../lib/reviewapi";
 import { changesText, titleText, type SessionMeta } from "../lib/sessions";
 import { shipApi } from "../lib/shipapi";
 import type { AppState } from "../state";
@@ -18,28 +18,23 @@ type Busy = "" | "merge" | "squash" | "test" | "discard" | "retire";
 export function Review(props: { app: AppState }): JSX.Element {
   const app = props.app;
   const s = app.sessions;
-  const [files, setFiles] = createStore<Record<string, string[]>>({});
+  const [changes, setChanges] = createStore<Record<string, ReviewChanges>>({});
   const [saved, setSaved] = createSignal<Record<string, string>>({});
   const [draft, setDraft] = createSignal<Record<string, string>>({});
   const [detected, setDetected] = createSignal("");
-  // Sessions merged here stay listed until their worktree is gone.
-  const [done, setDone] = createSignal<string[]>([]);
 
+  // Open sessions first; the merged ones follow until their worktree is removed.
   const rows = createMemo(() => {
     const root = app.projectRoot();
     const running = new Set(s.running().map((m) => m.id));
-    const listed = reviewable(s.list(), root, running);
-    const kept = s
-      .list()
-      .filter((m) => done().includes(m.id) && m.project === root && m.worktree && !m.archived && !running.has(m.id) && !listed.some((x) => x.id === m.id));
-    return [...listed, ...kept];
+    return [...reviewable(s.list(), root, running), ...mergedSessions(s.list(), root, running)];
   });
 
   const overlap = createMemo(() =>
     overlaps(
       rows()
-        .filter((m) => files[m.id])
-        .map((m) => ({ id: m.id, title: titleText(m.title), files: files[m.id] })),
+        .filter((m) => !m.merged && changes[m.id])
+        .map((m) => ({ id: m.id, title: titleText(m.title), files: changes[m.id].files })),
     ),
   );
 
@@ -71,16 +66,19 @@ export function Review(props: { app: AppState }): JSX.Element {
     ),
   );
 
-  const sig = (m: SessionMeta) => [m.id, m.folder, m.base, m.updatedAt, m.changes.added, m.changes.removed, uncommittedLines(m.changes)].join(":");
-  const loadFiles = async (m: SessionMeta) => {
+  const sig = (m: SessionMeta) => [m.id, m.folder, m.base, m.updatedAt, m.merged ? 1 : 0, m.changes.added, m.changes.removed, m.changes.uncommitted?.added ?? 0, m.changes.uncommitted?.removed ?? 0].join(":");
+  const loadChanges = async (m: SessionMeta) => {
     if (!m.base) return;
-    const list = await reviewApi.changedFiles(m.folder, m.base).catch(() => null);
-    if (list) setFiles(m.id, list);
+    const c = await reviewApi.changes(m.folder, m.base).catch(() => null);
+    if (!c) return;
+    setChanges(m.id, c);
+    // Found in its base after it had work: it is merged, and leaves the open list.
+    if (c.merged && !m.merged && hasChanges(m)) s.patch(m.id, { merged: true });
   };
   createEffect(
     on(
       () => rows().map(sig).join("|"),
-      () => rows().forEach((m) => void loadFiles(m)),
+      () => rows().forEach((m) => void loadChanges(m)),
     ),
   );
 
@@ -94,11 +92,10 @@ export function Review(props: { app: AppState }): JSX.Element {
                 app={app}
                 m={m}
                 overlap={overlap().get(m.id)}
-                files={files[m.id]}
+                changes={changes[m.id]}
                 command={command(m.project)}
                 onCommand={(c) => setDraft({ ...draft(), [m.project]: c })}
                 onSaveCommand={(c) => saveCommand(m.project, c)}
-                onDone={(id) => setDone([...done().filter((x) => x !== id), id])}
               />
             )}
           </For>
@@ -112,11 +109,10 @@ interface RowProps {
   app: AppState;
   m: SessionMeta;
   overlap?: Overlap;
-  files?: string[];
+  changes?: ReviewChanges;
   command: string;
   onCommand: (c: string) => void;
   onSaveCommand: (c: string) => void;
-  onDone: (id: string) => void;
 }
 
 function testText(r: TestRun, o: ReturnType<typeof testOutcome>): string {
@@ -135,7 +131,6 @@ function ReviewRow(p: RowProps): JSX.Element {
   const [run, setRun] = createSignal<TestRun | null>(null);
   const [stopped, setStopped] = createSignal(false);
   const outcome = () => (run() ? testOutcome(run()!, stopped()) : null);
-  const [mergedHead, setMergedHead] = createSignal<string | null>(null);
 
   const c = () => changesText(p.m.changes);
   const shared = () => new Set(p.overlap?.shared ?? []);
@@ -179,14 +174,12 @@ function ReviewRow(p: RowProps): JSX.Element {
     }
     setBusy(squash ? "squash" : "merge");
     try {
-      const head = (await shipApi().branchInfo(p.m.folder, p.m.base!)).head;
       const r = await reviewApi.merge(p.m.project, p.m.folder, p.m.branch!, p.m.base!, squash, titleText(p.m.title));
       if (r.status === "conflict") {
         setConflicts(r.files);
         setNote(t("The merge would conflict, so nothing was changed. Resolve it on the session branch."));
       } else {
-        setMergedHead(head);
-        p.onDone(p.m.id);
+        await s.patch(p.m.id, { merged: true });
         setNote(squash ? t("Squashed into {base}.", { base: p.m.base ?? "" }) : t("Merged into {base}.", { base: p.m.base ?? "" }));
       }
     } catch (e) {
@@ -197,11 +190,11 @@ function ReviewRow(p: RowProps): JSX.Element {
   };
 
   const retire = async () => {
-    const head = mergedHead();
-    if (!head) return;
     setBusy("retire");
     try {
-      if (await s.retire(p.m.id, head)) setMergedHead(null);
+      // The session branch's tip: the merged branch goes only while it is still there.
+      const head = (await shipApi().branchInfo(p.m.folder, p.m.base!)).head;
+      if (head) await s.retire(p.m.id, head);
     } catch (e) {
       setNote(errText(e));
     } finally {
@@ -223,9 +216,11 @@ function ReviewRow(p: RowProps): JSX.Element {
   return (
     <div class="rvrow" data-session={p.m.id}>
       <div class="rvtop">
-        <button class="rvtog" aria-expanded={open()} aria-label={`${t("Files")}: ${titleText(p.m.title)}`} onClick={() => setOpen(!open())}>
-          {open() ? "▾" : "▸"}
-        </button>
+        <Show when={!p.m.merged}>
+          <button class="rvtog" aria-expanded={open()} aria-label={`${t("Files")}: ${titleText(p.m.title)}`} onClick={() => setOpen(!open())}>
+            {open() ? "▾" : "▸"}
+          </button>
+        </Show>
         <span class="rvtitle" data-tip={titleText(p.m.title)}>
           {titleText(p.m.title)}
         </span>
@@ -234,55 +229,85 @@ function ReviewRow(p: RowProps): JSX.Element {
         </Show>
       </div>
       <div class="rvmeta">
-        {p.m.branch} · <span class="da">+{c().added}</span> <span class="dr">−{c().removed}</span>
-        <Show when={p.files}>{(f) => <span> · {tn(f().length, "{n} file", "{n} files")}</span>}</Show>
+        <Show
+          when={!p.m.merged}
+          fallback={
+            <>
+              {p.m.branch} · {t("merged into {base}", { base: p.m.base ?? "" })}
+            </>
+          }
+        >
+          {p.m.branch}
+          <Show when={p.changes}>
+            {(f) => (
+              <>
+                {" · "}
+                <span class="da">+{f().added}</span> <span class="dr">−{f().removed}</span> · {tn(f().files.length, "{n} file", "{n} files")}
+              </>
+            )}
+          </Show>
+        </Show>
       </div>
       <Show when={p.overlap}>{(o) => <div class="rvov">{t("Also changed in: {names}", { names: o().others.join(", ") })}</div>}</Show>
-      <Show when={open() && p.files}>
+      <Show when={open() && p.changes}>
         {(f) => (
           <div class="rvfiles">
-            <For each={f()}>{(file) => <span class={shared().has(file) ? "sh" : ""}>{file}</span>}</For>
+            <For each={f().files}>{(file) => <span class={shared().has(file) ? "sh" : ""}>{file}</span>}</For>
           </div>
         )}
       </Show>
-      <div class="rvact">
-        <button class="btn" onClick={() => void openSession()}>
-          {t("Open")}
-        </button>
-        <input
-          class="rvcmd"
-          aria-label={t("Test command")}
-          placeholder={t("test command")}
-          value={p.command}
-          onInput={(e) => p.onCommand(e.currentTarget.value)}
-          onChange={(e) => p.onSaveCommand(e.currentTarget.value)}
-        />
-        <button class="btn" disabled={!!busy() || !p.command.trim()} onClick={() => void test()}>
-          {busy() === "test" ? t("Running…") : t("Run tests")}
-        </button>
-        <Show when={busy() === "test"}>
-          <button class="btn" onClick={stopTests}>
-            {t("Stop")}
+      <Show
+        when={!p.m.merged}
+        fallback={
+          <div class="rvact">
+            <button class="btn" onClick={() => void openSession()}>
+              {t("Open")}
+            </button>
+            <button class="btn" disabled={!!busy()} onClick={() => void retire()}>
+              {t("Remove worktree and branch")}
+            </button>
+          </div>
+        }
+      >
+        <div class="rvact">
+          <button class="btn" onClick={() => void openSession()}>
+            {t("Open")}
           </button>
-        </Show>
-        <button class="btn" disabled={!!busy()} onClick={() => void merge(false)}>
-          {t("Merge")}
-        </button>
-        <button class="btn" disabled={!!busy()} onClick={() => void merge(true)}>
-          {t("Squash")}
-        </button>
-        <button class="btn" disabled={!!busy()} onClick={() => void openShip()}>
-          {t("Open PR")}
-        </button>
-        <Show when={hasUncommitted(p.m)}>
-          <button class="btn" onClick={() => void openShip()}>
-            {t("Commit first")}
+          <input
+            class="rvcmd"
+            aria-label={t("Test command")}
+            placeholder={t("test command")}
+            value={p.command}
+            onInput={(e) => p.onCommand(e.currentTarget.value)}
+            onChange={(e) => p.onSaveCommand(e.currentTarget.value)}
+          />
+          <button class="btn" disabled={!!busy() || !p.command.trim()} onClick={() => void test()}>
+            {busy() === "test" ? t("Running…") : t("Run tests")}
           </button>
-        </Show>
-        <button class="btn danger" disabled={!!busy()} onClick={() => void discard()}>
-          {t("Discard")}
-        </button>
-      </div>
+          <Show when={busy() === "test"}>
+            <button class="btn" onClick={stopTests}>
+              {t("Stop")}
+            </button>
+          </Show>
+          <button class="btn" disabled={!!busy()} onClick={() => void merge(false)}>
+            {t("Merge")}
+          </button>
+          <button class="btn" disabled={!!busy()} onClick={() => void merge(true)}>
+            {t("Squash")}
+          </button>
+          <button class="btn" disabled={!!busy()} onClick={() => void openShip()}>
+            {t("Open PR")}
+          </button>
+          <Show when={hasUncommitted(p.m)}>
+            <button class="btn" onClick={() => void openShip()}>
+              {t("Commit first")}
+            </button>
+          </Show>
+          <button class="btn danger" disabled={!!busy()} onClick={() => void discard()}>
+            {t("Discard")}
+          </button>
+        </div>
+      </Show>
       <Show when={run()}>
         {(r) => (
           <>
@@ -301,15 +326,7 @@ function ReviewRow(p: RowProps): JSX.Element {
       <Show when={conflicts().length}>
         <div class="rvfiles">
           <For each={conflicts()}>{(f) => <span class="sh">{f}</span>}</For>
-        </div>
-      </Show>
-      <Show when={mergedHead()}>
-        <div class="rvact">
-          <button class="btn" disabled={!!busy()} onClick={() => void retire()}>
-            {t("Remove worktree and branch")}
-          </button>
-        </div>
-      </Show>
+        </div>      </Show>
     </div>
   );
 }

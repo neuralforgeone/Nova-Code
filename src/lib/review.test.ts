@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { detectTestCommand, hasChanges, hasUncommitted, overlaps, reviewable, sanitizeTestCommands, testOutcome } from "./review";
+import { detectTestCommand, hasChanges, hasUncommitted, mergedSessions, overlaps, reviewable, sanitizeTestCommands, testOutcome } from "./review";
 import type { SessionMeta } from "./sessions";
 
 function meta(over: Partial<SessionMeta> & { id: string }): SessionMeta {
@@ -42,6 +42,12 @@ describe("reviewable sessions", () => {
       meta({ id: "nobase", base: null, baseRef: null }),
     ];
     expect(reviewable(list, "/repo", new Set(["busy"])).map((m) => m.id)).toEqual(["new", "old"]);
+  });
+
+  it("leaves merged sessions out of the open list and lists them apart", () => {
+    const list = [meta({ id: "open", updatedAt: 1 }), meta({ id: "done", merged: true, updatedAt: 9 }), meta({ id: "gone", merged: true, worktree: false })];
+    expect(reviewable(list, "/repo", running).map((m) => m.id)).toEqual(["open"]);
+    expect(mergedSessions(list, "/repo", running).map((m) => m.id)).toEqual(["done"]);
   });
 
   it("counts a session whose only work is uncommitted", () => {
