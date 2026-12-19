@@ -93,7 +93,7 @@ The message is sent at once. If the agent is still working, it waits in the queu
 
 ## Merge
 
-1. Click merge on the pull request card.
+1. Click the merge button on the pull request card. It is named after the method: **squash and merge**, **rebase and merge** or **merge and merge**.
 2. NovaCode reads the pull request and its checks again first.
 3. If checks are failing or still running, you see an amber warning and the button changes to say what is not passing and "merge anyway", for example "2 checks failing · merge anyway", for 6 seconds. Only a second click merges.
 4. GitHub merges with your chosen method, and only if the branch is still at the commit NovaCode showed you.
@@ -109,6 +109,21 @@ The session is marked finished with "merged #12". To keep working, start a new s
 
 NovaCode 1.0 does not merge automatically when checks pass. Merging is always a click.
 
+## Review sessions
+
+The Review view lists the sessions of the open project that wait for a look: they have changes against their base and are not merged yet. The sidebar count is the same list.
+
+Each row shows its branch, its added and removed lines and its file count. All three come from one fresh diff of the branch against its base, committed and not.
+
+- **Overlaps.** A row whose files another open session also changes shows an **overlaps** chip. Its tooltip names the shared files, and expanding the row lists them and highlights them among the files.
+- **Run tests.** Runs the project's test command in the session's worktree. **Stop** ends the run.
+- **Merge** lands the branch on its base in the project folder. If the base has not moved since the branch was cut, the merge fast-forwards and makes no merge commit. Otherwise it makes a merge commit titled `Merge nova/<name>: <session title>`, or `Merge nova/<name>` for a session without a title.
+- **Squash** makes one commit on the base with the session's title.
+- A merge refuses when the project folder or the session has uncommitted work, or when it would overwrite ignored files. Nothing changes in that case.
+- A merge that would conflict also changes nothing. The row lists the conflicting files. **Resolve with agent** opens the session and sends its agent a message: merge the base into the branch, resolve the conflicts in those files, run the tests, then commit.
+
+After a merge, or when a session's branch is already in its base, the session shows once as "merged into {base}". Its row offers **Remove worktree and branch** instead of **Discard**. That removes the worktree and the local branch and keeps the chat thread. Once the worktree is gone, the session leaves the Review list and the count.
+
 ## Walk through the changes
 
 The walkthrough explains the session's changes one step at a time.
@@ -118,4 +133,4 @@ The walkthrough explains the session's changes one step at a time.
 3. Each step opens the file and highlights the lines.
 4. Move with the next and back buttons, ← and → (or j and k) on the card, or **alt ]** and **alt [** anywhere.
 
-The walkthrough and the pull request cover the whole branch, including committed work. The added and removed counts in the list cover uncommitted changes only.
+The walkthrough and the pull request cover the whole branch, including committed work. The added and removed counts in the session list also cover the whole branch against its base; the "uncommitted" count covers only the work not committed yet.
