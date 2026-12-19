@@ -604,7 +604,10 @@ export function Composer(props: { app: AppState; chat: Chat }): JSX.Element {
             <Icon name="plus" />
           </button>
           <button type="button" class="csel" ref={(el) => (anchors.agent = el)} aria-haspopup="true" aria-expanded={menu() === "agent"} data-chip="agent" data-tip={t("agent role {role} · approvals {approvals}", { role: roleLabel(), approvals: t(agent().approvals) })} onClick={() => toggleMenu("agent")}>
-            <span>
+            <span class="rico">
+              <Icon name="cursor" size={13} />
+            </span>
+            <span class="rl">
               {roleLabel()}
               <span class="ap"> · {t(agent().approvals)}</span>
             </span>

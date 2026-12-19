@@ -135,14 +135,17 @@ body.mini-body{background:var(--s2)}
 /* Narrow chat pane: the row stays one line down to the narrowest pane. The two pickers shrink
    (the model name ends in "…", its tooltip has it; the agent chip drops to its role); the
    buttons, the context ring and send keep their size. Nothing leaves the composer. */
+/* The model name has the room: the role chip is its icon, with a short label only where the composer is wide enough for it (its tooltip has the full role). */
+.composer{container:composer / inline-size}
 .chips{flex-wrap:nowrap;min-width:0}
 .chips .csel{min-width:0;flex:0 1 auto;max-width:max-content}
-/* The agent chip gives way too, faster than the model, so a long role never pushes send out. */
-.chips .csel[data-chip=agent]{flex:0 4 auto;min-width:44px}
+.chips .csel[data-chip=agent]{flex:0 0 auto;min-width:44px}
 .chips .csel[data-chip=model]{flex:1 1 auto;min-width:48px}
+.chips .csel[data-chip=agent] .rl{display:none;max-width:8em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+@container composer (min-width:440px){.chips .csel[data-chip=agent] .rl{display:inline}}
 /* The approvals part of the agent chip only where there is room for it (its tooltip has it). */
 .chips .csel[data-chip=agent] .ap{display:none}
-@container (min-width:560px){.chips .csel[data-chip=agent] .ap{display:inline}}
+@container composer (min-width:560px){.chips .csel[data-chip=agent] .ap{display:inline}}
 .chips .csel span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
 .chips .csel .k{flex:none;overflow:visible}
 .chips .cbtn,.chips .send,.chips .ctx{flex:none}
@@ -151,4 +154,4 @@ body.mini-body{background:var(--s2)}
 
 .dbtns{display:flex;gap:6px;justify-content:flex-end}
 /* The narrowest pane: the pickers drop their chevrons so the model name keeps more of itself. */
-@container (max-width:360px){.chips .csel svg{display:none}.chips .csel{padding-left:6px;padding-right:6px}}
+@container (max-width:360px){.chips .csel>svg{display:none}.chips .csel{padding-left:6px;padding-right:6px}}
