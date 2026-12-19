@@ -74,6 +74,10 @@ MCP servers give the agent extra tools. Add them in **Settings › MCP**.
 - A secret name with nothing stored in the keychain says "has no value" instead of counting as stored.
 - NovaCode speaks Streamable HTTP. A server that needs OAuth sign-in, or speaks only the older SSE transport, cannot be used yet, and **check** says which.
 
+### Start in every session
+
+Each session starts its own copy of every server that is on. A server that controls the desktop, such as Windows-MCP, is better off running in one session at a time. Clear **Start in every session** on its form (under **edit** or **add server**) and it starts only in the sessions where you turn it on: open **+** in the chat and click **MCP: <name>**. The check mark shows it is on for that session. The change takes effect with your next message, and the same item turns the server off again. The row shows **on demand** for these servers.
+
 ### A project's own MCP servers
 
 A project can include a `.nova/mcp.json` file that lists MCP servers. NovaCode never starts them until you trust that file. The file can use NovaCode's form (`{"servers": [{"name": ..., "command": ...}]}`), the `mcpServers` form Claude Code and Cursor use, or VS Code's `servers` form, so you can copy one of those files as it is. HTTP headers, `"type": "sse"` and `${VAR}` references are read too. If the file lists no server NovaCode can use, **Settings › MCP** says so.

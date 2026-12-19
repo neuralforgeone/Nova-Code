@@ -58,6 +58,7 @@ function ServerForm(props: { app: AppState; server?: McpCfg; have?: Record<strin
   const [secretNames, setSecretNames] = createSignal<string[]>(s?.secrets ?? []);
   const [secretNew, setSecretNew] = createSignal("");
   const [scope, setScope] = createSignal<"all" | "project">(s?.project ? "project" : "all");
+  const [everySession, setEverySession] = createSignal(s?.everySession ?? true);
   const project = () => app.projectRoot();
 
   const save = async () => {
@@ -87,6 +88,7 @@ function ServerForm(props: { app: AppState; server?: McpCfg; have?: Record<strin
       env: vars(env()),
       secrets: [...new Set([...secretNames(), ...Object.keys(fresh)])],
       enabled: s?.enabled ?? true,
+      everySession: everySession(),
       tools: s?.tools ?? {},
       project: scope() === "project" ? project() : null,
     };
@@ -145,7 +147,7 @@ function ServerForm(props: { app: AppState; server?: McpCfg; have?: Record<strin
           </>
         }
       >
-        <span>{t("command")}</span>
+        <span>{t("command and arguments")}</span>
         <input class="sin" aria-label={t("server command")} value={line()} onInput={(e) => setLine(e.currentTarget.value)} placeholder="node test-fixtures/mcp-echo/server.mjs" />
       </Show>
       <span>{type() === "stdio" ? t("variables") : t("headers")}</span>
@@ -178,6 +180,13 @@ function ServerForm(props: { app: AppState; server?: McpCfg; have?: Record<strin
         <button aria-pressed={scope() === "project"} disabled={!project()} onClick={() => setScope("project")}>
           {project() ? folderName(project()!) : t("this project")}
         </button>
+      </div>
+      <span />
+      <div>
+        <label class="rtool">
+          <input type="checkbox" checked={everySession()} onChange={(e) => setEverySession(e.currentTarget.checked)} /> {t("Start in every session")}
+        </label>
+        <small class="pst">{t("Off: it starts only in sessions where you turn it on, from + in the chat. Use this for servers that control the desktop.")}</small>
       </div>
       <span />
       <div class="acts">
@@ -311,6 +320,7 @@ export function McpSettings(props: { app: AppState }): JSX.Element {
                   {m.name}
                   <small>
                     {m.type === "http" ? m.url : joinCommand(m.command, m.args)} · {m.project ? folderName(m.project) : t("all projects")}
+                    {m.everySession ? "" : ` · ${t("on demand")}`}
                     {m.secrets.length > missing(m).length ? ` · ${tn(m.secrets.length - missing(m).length, "{n} secret in the keychain", "{n} secrets in the keychain")}` : ""}
                     <Show when={missing(m).length}>
                       {" · "}
@@ -396,7 +406,7 @@ export function McpSettings(props: { app: AppState }): JSX.Element {
           <div class="noresult">{t("No MCP servers yet. Add one below, or put a .nova/mcp.json in the project.")}</div>
         </Show>
       </div>
-      <p class="sub">{t("Changes apply to new sessions.")}</p>
+      <p class="sub">{t("Changes reach a session on its next message.")}</p>
       <Show when={form() === "new"} fallback={<div class="acts" style={{ "margin-top": "10px" }}><button class="btn" onClick={() => setForm("new")}>{t("add server")}</button></div>}>
         <ServerForm app={app} onDone={closeForm} />
       </Show>

@@ -12,6 +12,7 @@ import { fuzzyFiles, mentionAt, skillMatches, slashMatches, slashQuery } from ".
 import { cacheHitPct, contextPct, contextTone } from "../../lib/thread";
 import { fmtUsd } from "../../lib/usage";
 import { runEstimate } from "../../lib/multirun";
+import { onDemandMcp, type McpCfg } from "../../lib/powercfg";
 import { toast } from "../../lib/toast";
 import type { AppState } from "../../state";
 import type { Chat } from "../../lib/chat";
@@ -368,6 +369,18 @@ export function Composer(props: { app: AppState; chat: Chat }): JSX.Element {
     } catch (e) {
       toast(errText(e));
     }
+  }
+
+  /** + › MCP: the servers this session's project starts only when turned on, and which this session turned on. */
+  const onDemand = () => {
+    const m = meta();
+    return m ? onDemandMcp(app.power.power(), m.project, app.sessions.roleOf(m)) : [];
+  };
+  const mcpOn = () => meta()?.mcpOn ?? [];
+  function toggleMcp(m: McpCfg) {
+    const on = !mcpOn().includes(m.id);
+    app.sessions.setMcpOn(chat.sid, m.id, on);
+    toast(on ? t("{name} starts with your next message.", { name: m.name }) : t("{name} stops with your next message.", { name: m.name }));
   }
 
   // English labels (i18n keys), shown with t().
@@ -768,6 +781,18 @@ export function Composer(props: { app: AppState; chat: Chat }): JSX.Element {
             )}
           </For>
           <hr />
+          <Show when={onDemand().length}>
+            <For each={onDemand()}>
+              {(m) => (
+                <button class="it2" role="menuitemcheckbox" aria-checked={mcpOn().includes(m.id)} onClick={() => (toggleMcp(m), setMenu(null))}>
+                  {t("MCP: {name}", { name: m.name })}
+                  <span class="k">{mcpOn().includes(m.id) ? "✓" : ""}</span>
+                </button>
+              )}
+            </For>
+            <hr />
+          </Show>
+
           <button
             class="it2"
             role="menuitemcheckbox"
