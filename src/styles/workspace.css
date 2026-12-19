@@ -57,6 +57,9 @@
 .btn.pri:not(:disabled):hover{filter:brightness(1.06);background:var(--acc)}
 .btn.danger{border-color:var(--del);color:var(--del)}
 .btn.danger:hover{background:var(--delbg)}
+/* A primary danger button (the confirm default) is a solid red fill; --acc-ink reads on it in every look. */
+.btn.danger.pri:not(:disabled){background:var(--del);border-color:var(--del);color:var(--acc-ink)}
+.btn.danger.pri:not(:disabled):hover{background:var(--del)}
 .bench{container-type:inline-size}
 .edbar .p{flex:0 1 auto}
 @container (max-width:820px){.edbar .hint{display:none}}
