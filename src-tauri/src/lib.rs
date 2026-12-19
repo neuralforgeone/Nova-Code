@@ -18,6 +18,7 @@ mod search;
 mod secrets;
 mod sessions;
 mod settings_guard;
+mod review;
 mod ship;
 mod snapshot;
 mod toasts;
@@ -207,6 +208,9 @@ pub fn run() {
             ship::ship_push,
             ship::ship_delete_branch,
             ship::ship_fetch_base,
+            review::review_changed_files,
+            review::review_merge,
+            review::review_run_tests,
             browser::browser_open,
             browser::browser_place,
             browser::browser_close,
