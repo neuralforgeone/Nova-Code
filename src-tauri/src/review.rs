@@ -68,6 +68,20 @@ fn unmerged(root: &Path) -> Vec<String> {
     run(c).map(|o| nul_list(&o)).unwrap_or_default()
 }
 
+/// Files the branch adds or changes that exist as ignored files in the project folder: `status` does not
+/// show them, and a merge would overwrite them.
+fn ignored_in_the_way(root: &Path, from: &str) -> Result<Vec<String>, String> {
+    let mut d = git(root);
+    d.args(["diff", "--name-only", "--no-renames", "--diff-filter=AM", "-z", &format!("HEAD...{from}"), "--"]);
+    let paths = nul_list(&run(d)?);
+    if paths.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut i = git(root);
+    i.args(["ls-files", "--others", "--ignored", "--exclude-standard", "-z", "--"]).args(&paths);
+    Ok(nul_list(&run(i)?))
+}
+
 fn valid_branch(root: &Path, name: &str) -> bool {
     let mut c = git(root);
     c.args(["check-ref-format", &format!("refs/heads/{name}")]);
@@ -111,6 +125,10 @@ pub fn merge_session(main: &Path, session: &Path, branch: &str, base: &str, squa
     let from = format!("refs/heads/{branch}");
     if rev(main, &from).is_none() {
         return Err(format!("The branch {branch} is gone."));
+    }
+    let ignored = ignored_in_the_way(main, &from)?;
+    if !ignored.is_empty() {
+        return Err(format!("The merge would overwrite ignored files in the project folder: {}. Move or delete them first.", ignored.join(", ")));
     }
     let before = rev(main, "HEAD").ok_or("The project folder has no commit yet.")?;
     if squash {
@@ -402,6 +420,24 @@ mod tests {
         fs::write(wt.path().join("c.txt"), "new\n").unwrap();
         let e = merge_session(main.path(), wt.path(), "nova/x", "main", false, "Add x").unwrap_err();
         assert!(e.contains("uncommitted"), "{e}");
+    }
+
+    #[test]
+    fn refuses_a_merge_that_would_overwrite_an_ignored_file() {
+        let main = repo();
+        fs::write(main.path().join(".gitignore"), "*.local\n").unwrap();
+        g(main.path(), &["add", ".gitignore"]);
+        g(main.path(), &["commit", "-qm", "ignore local"]);
+        fs::write(main.path().join("note.local"), "mine\n").unwrap();
+        g(main.path(), &["branch", "nova/x"]);
+        let wt = tempfile::tempdir().unwrap();
+        g(main.path(), &["worktree", "add", "-q", wt.path().to_str().unwrap(), "nova/x"]);
+        fs::write(wt.path().join("note.local"), "theirs\n").unwrap();
+        g(wt.path(), &["add", "-f", "note.local"]);
+        g(wt.path(), &["commit", "-qm", "session"]);
+        let e = merge_session(main.path(), wt.path(), "nova/x", "main", false, "Add x").unwrap_err();
+        assert!(e.contains("note.local"), "{e}");
+        assert_eq!(fs::read_to_string(main.path().join("note.local")).unwrap(), "mine\n");
     }
 
     #[test]
