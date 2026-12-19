@@ -91,7 +91,7 @@ export function addNote(s: ThreadState, text: string): ThreadState {
 }
 
 /** Applies one agent event. `now` is performance.now(), for the status timer. */
-export function reduce(s: ThreadState, e: AgentEvent, now: number): ThreadState {
+export function reduce(s: ThreadState, e: AgentEvent, now: number, imgs: { file: string; name: string }[] = []): ThreadState {
   switch (e.t) {
     case "status": {
       const since = s.status?.since ?? now;
@@ -120,7 +120,7 @@ export function reduce(s: ThreadState, e: AgentEvent, now: number): ThreadState 
       return s.running ? s : { ...s, running: true, status: { kind: "think", target: "", since: now }, tokens: 0 };
     case "steered":
       if (s.items.some((i) => i.id === e.id)) return s;
-      return { ...s, items: [...s.items, { k: "user", id: e.id, text: e.text, atts: [], steered: true }] };
+      return { ...s, items: [...s.items, { k: "user", id: e.id, text: e.text, atts: [], ...(imgs.length ? { imgs } : {}), steered: true }] };
     case "thinking":
       if (!e.summary && e.ms < 500) return s;
       return { ...s, items: [...s.items, { k: "think", id: e.id, ms: e.ms, summary: e.summary }] };

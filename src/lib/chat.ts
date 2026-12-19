@@ -260,7 +260,8 @@ export function createChat(d: ChatDeps) {
     if (e.t === "status" && !thread().running) return;
     if (e.t === "status" && holdStatus(e)) return;
     if (e.t !== "status" && e.t !== "text" && e.t !== "usage") flushHeld(e.t === "done");
-    setThread(reduce(thread(), e, now()));
+    const sent = e.t === "steered" ? steers().find((x) => x.id === e.id) : undefined;
+    setThread(reduce(thread(), e, now(), sent?.carry?.images.map((im) => ({ file: im.file, name: im.name })) ?? []));
     if (e.t === "steered") setSteers(steers().filter((s) => s.id !== e.id));
     if (e.t === "unsteered") {
       const s = steers().find((x) => x.id === e.id);

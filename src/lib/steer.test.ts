@@ -152,6 +152,15 @@ describe("attachments on a message sent during a run", () => {
     expect(h.chat.steers()).toEqual([]);
   });
 
+  it("a steer with an image shows its thumbnail in the thread once the agent reads it", async () => {
+    const h = await running("anthropic", { key: "sk-ant-test" });
+    h.chat.addImage(shot("s1/1"));
+    await h.chat.send("what about this?");
+    const steer = h.sent.find((c) => c.c === "steer") as Extract<AgentCommand, { c: "steer" }>;
+    h.event({ t: "steered", id: steer.id, text: steer.text });
+    expect(h.chat.thread().items.at(-1)).toMatchObject({ k: "user", text: "what about this?", steered: true, imgs: [{ file: "s1/1", name: "s1/1.png" }] });
+  });
+
   it("a steer with an image the engine refused moves to the queue with its image", async () => {
     const h = await running("anthropic", { key: "sk-ant-test" });
     h.chat.addImage(shot("s1/1"));
