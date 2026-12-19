@@ -37,6 +37,8 @@ Open **Settings › Environments** to create or edit environments. Each one has 
 - Names that look secret (containing KEY, TOKEN, SECRET, PASSWORD and similar) become secrets with empty values. Fill them in yourself.
 - Secret values go to your system keychain. The settings show only `NAME=•••• keychain`, never the value.
 
+**Copy into new worktrees** lists patterns, one per line, for files that git ignores, such as `.env*` or `node_modules`. When a worktree session starts, NovaCode copies the matching files from your project folder into the new worktree, before the setup script runs. Patterns are relative to the project folder: `*` matches within one name, `**` matches at any depth, and a folder pattern copies the whole folder. Files git tracks are never copied, and a file the worktree already has is kept. Copying `node_modules` can be slow; for that, `pnpm install` in the setup script is usually faster. **Detect from repo** proposes `.env*` when git ignores your `.env` files.
+
 When a session starts, its setup steps show in the thread with a "setting up" status. If setup fails, the run ends with "Setting up the environment failed" and the session gets a red dot.
 
 ## Branches and the base branch
