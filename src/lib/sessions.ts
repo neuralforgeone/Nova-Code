@@ -14,6 +14,7 @@ import type { EnvConfig } from "./envcfg";
 import type { Providers } from "./providers";
 import { titleOf, type Item } from "./thread";
 import { t as tr, tn } from "./i18n";
+import { shortCommand } from "./runlabel";
 import { errText } from "./errtext";
 import { mdName, saveMarkdownFile, snapApi, type Restored, type SnapApi } from "./snapapi";
 import { sessionMarkdown } from "./exportmd";
@@ -300,12 +301,19 @@ export function metaLine(meta: SessionMeta, chat: Chat | undefined, now = Date.n
     // The hold target is English (the key): shortened first, then shown translated.
     if (s.kind === "hold") return tr(s.target.replace(/^Waiting for you to /, "").replace(/^Browser /, "browser "));
     const verb = tr({ think: "thinking", read: "reading", search: "searching", write: "writing", edit: "editing", run: "running", skill: "loading a skill", agent: "subagent", agentread: "reading subagent output", browse: "browser", setup: "setting up", reply: "writing the reply", pick: "pick a run", multi: "running in parallel" }[s.kind]);
+    if (s.kind === "run" && s.target) return tr("{verb} {target}", { verb, target: shortCommand(s.target) });
     return s.target ? tr("{verb} {target}", { verb, target: s.target.split("/").pop() ?? "" }) : verb;
   }
   if (meta.last === "interrupted") return `${tr("interrupted")} · ${ago(meta.updatedAt, now)}`;
   if (meta.last === "none") return t?.items.length ? tr("idle") : tr("draft");
   if (meta.pr) return `${prLine(meta.pr)} · ${ago(meta.updatedAt, now)}`;
   return `${meta.note ? noteText(meta.note) : tr(meta.last)} · ${ago(meta.updatedAt, now)}`;
+}
+
+/** The whole command a running session is on, for the status line's tooltip (the line shows its short form). */
+export function metaTip(chat: Chat | undefined): string | undefined {
+  const th = chat?.thread();
+  return th?.running && th.status?.kind === "run" && th.status.target ? `${tr("running")} ${th.status.target}` : undefined;
 }
 
 export function ago(t: number, now = Date.now()): string {
@@ -1386,6 +1394,7 @@ export function createSessions(d: SessionsDeps) {
     restartAll,
     state: (m: SessionMeta) => stateOf(m, chats.get(m.id), (r) => ({ chat: chats.get(r), meta: meta(r) })),
     metaLine: (m: SessionMeta) => metaLine(m, chats.get(m.id), Date.now(), (r) => ({ chat: chats.get(r), meta: meta(r) })),
+    metaTip: (m: SessionMeta) => metaTip(chats.get(m.id)),
     create,
     forget,
     fork,

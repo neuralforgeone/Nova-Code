@@ -160,7 +160,9 @@ export function SessionList(props: { app: AppState }): JSX.Element {
                         when={renaming() === m.id}
                         fallback={
                           <span class="strow">
-                            <span class="stitle">{titleText(m.title)}</span>
+                            <span class="stitle" data-tip={titleText(m.title)}>
+                              {titleText(m.title)}
+                            </span>
                             <Show when={m.changes.added || m.changes.removed}>
                               <span class="sdelta" data-tip={changesText(m.changes).uncommitted ? t("{n} lines not committed yet", { n: changesText(m.changes).uncommitted }) : t("all committed")}>
                                 <span class="da">+{m.changes.added}</span> <span class="dr">−{m.changes.removed}</span>
@@ -189,7 +191,7 @@ export function SessionList(props: { app: AppState }): JSX.Element {
                           }}
                         />
                       </Show>
-                      <span class="smeta">
+                      <span class="smeta" data-tip={s.metaTip(m)}>
                         {/* Tags first: the line ends in an ellipsis, and a tag is what the user picked to see. */}
                         <For each={m.tags ?? []}>{(tg) => <span class="tag2 stag">#{tg}</span>}</For>
                         <Show when={state() === "waiting"}>

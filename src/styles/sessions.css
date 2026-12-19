@@ -13,9 +13,9 @@
 .srow.on{background:var(--s3)}
 .sinfo{min-width:0}
 .strow{display:flex;align-items:baseline;gap:8px;min-width:0}
-.stitle{display:block;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:var(--prose);font-size:13px;color:var(--mid)}
+.stitle{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;flex:1;min-width:0;overflow:hidden;overflow-wrap:anywhere;font-family:var(--prose);font-size:13px;line-height:1.35;color:var(--mid)}
 .srow.on .stitle{color:var(--fg)}
-.smeta{display:block;font-size:11px;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.smeta{display:block;height:15px;line-height:15px;font-size:11px;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .smeta .need{color:var(--acc)}
 .smeta .fail{color:var(--del)}
 .smeta .sbr{color:var(--dim)}
