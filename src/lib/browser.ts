@@ -17,9 +17,21 @@ export interface Bounds {
   h: number;
 }
 
+/** Far enough that a window resize, which Tauri scales by position, keeps a parked page off screen. */
+export const PARK_X = -100000;
+/** A page not on screen: parked at the same size, never hidden or zero-sized, so it keeps rendering. */
+export const parked = (b: Bounds): Bounds => ({ ...b, x: PARK_X });
+
+/** Where the page's webview goes and whether it is shown: over the tab, else parked at the tab's last size. */
+export function placement(box: Bounds | null, last: Bounds, shown: boolean): { b: Bounds; shown: boolean } {
+  if (shown && box) return { b: box, shown: true };
+  return { b: parked(box ?? last), shown: false };
+}
+
 export interface BrowserApi {
   open(url: string, b: Bounds, cookies: string): Promise<void>;
-  place(b: Bounds, visible: boolean): Promise<void>;
+  /** Moves the page; `shown` false parks it off screen (the core never hides it). */
+  place(b: Bounds, shown: boolean): Promise<void>;
   close(): Promise<void>;
   cdp(method: string, params: Record<string, unknown>): Promise<Record<string, unknown>>;
   screenshot(sid: string, clip?: { x: number; y: number; width: number; height: number; scale: number } | null): Promise<{ file: string; url: string }>;
@@ -216,21 +228,19 @@ export function createBrowser(d: BrowserDeps) {
   }
 
   const onScreen = (p: string | null) => !d.project || (!!p && !!d.project() && folderKey(p) === folderKey(d.project()!));
+  /** Whether the page is on screen: the tab shows it, and no panel, menu or project's own session covers it. */
   const visible = () => opened() && !!host() && onScreen(pageProject()) && !d.covered() && !menu() && !lightbox();
-  /**
-   * A page of another project stays rendering far off the left edge: its session never shows over
-   * this project. Far enough that a window resize, which Tauri scales by position, keeps it off screen.
-   */
-  const PARK_X = -100000;
-  const parked = (b: Bounds): Bounds => ({ ...b, x: PARK_X });
 
   /**
-   * Keeps the native webview over the tab, or hidden when something covers it. One move at a
-   * time: calls that come while one runs end in a single move to where it is by then.
+   * Keeps the native webview over the tab, or parked off screen when it is not shown (another
+   * project's page, a hidden tab, a panel or menu over it). One move at a time: calls that come
+   * while one runs end in a single move to where it is by then.
    */
   let placing = false;
   let again = false;
   let current: Promise<void> = Promise.resolve();
+  /** The tab's last box: a parked page keeps its size while the tab is not shown. */
+  let lastBox: Bounds = { x: 0, y: 0, w: 800, h: 600 };
   function sync(): Promise<void> {
     if (placing) {
       again = true;
@@ -245,10 +255,11 @@ export function createBrowser(d: BrowserDeps) {
     try {
       do {
         again = false;
-        const b = bounds();
+        const box = bounds();
+        if (box) lastBox = box;
         if (!opened()) return;
-        if (!onScreen(pageProject())) await d.api.place(parked(b ?? { x: 0, y: 0, w: 800, h: 600 }), true).catch(() => {});
-        else await d.api.place(b ?? { x: 0, y: 0, w: 1, h: 1 }, visible() && !!b).catch(() => {});
+        const p = placement(box, lastBox, visible());
+        await d.api.place(p.b, p.shown).catch(() => {});
       } while (again);
     } finally {
       placing = false;
@@ -325,9 +336,10 @@ export function createBrowser(d: BrowserDeps) {
     setPageProject(from);
     if (onScreen(from)) d.showTab();
     for (let i = 0; i < 20 && onScreen(from) && !host(); i++) await sleep(50);
-    const b = bounds() ?? { x: 0, y: 0, w: 800, h: 600 };
+    const box = bounds();
     await listen();
-    await d.api.open(target, onScreen(from) ? b : parked(b), d.settings().cookies);
+    // Opened parked unless the tab shows it: the first sync() then places it over the tab.
+    await d.api.open(target, box && onScreen(from) ? box : parked(box ?? lastBox), d.settings().cookies);
     setOpened(true);
     setUrl(target);
     setAddress(target);

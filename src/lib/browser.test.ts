@@ -1,7 +1,7 @@
 import { createRoot, createSignal } from "solid-js";
 import { describe, expect, it } from "vitest";
 import type { AgentEvent, Approvals, BrowserOp, Envelope } from "../../sidecar/protocol.ts";
-import { createBrowser, type BrowserAnswer, type BrowserApi, type Bounds, type Extra } from "./browser";
+import { createBrowser, PARK_X, placement, type BrowserAnswer, type BrowserApi, type Bounds, type Extra } from "./browser";
 import { addressOf, DEFAULT_BROWSER, isLocalOrigin, sanitizeBrowser, siteVerdict, type BrowserSettings } from "./browsercfg";
 import { FOCUSED_FIELD_JS, NEW_OVERLAYS_JS, PICK_START_JS } from "./pagejs";
 
@@ -36,8 +36,8 @@ function harness(o: { sessions?: Record<string, string>; folders?: Record<string
       page = url;
       opens.push(b);
     },
-    place: async (b, visible) => {
-      places.push(visible);
+    place: async (b, shown) => {
+      places.push(shown);
       spots.push(b);
     },
     close: async () => {},
@@ -158,19 +158,38 @@ describe("placing the page over the tab", () => {
     expect(h.places.length - before).toBeLessThanOrEqual(2);
   });
 
-  it("hides the page while a panel is dragged or the window resized, and puts it back after", async () => {
+  it("parks the page off screen, at its size, while a panel is dragged or the window resized, and shows it after", async () => {
     let resizing = false;
     const h = harness({ covered: () => resizing });
     expect((await h.call("browser_navigate", { url: "http://127.0.0.1:4317/login" })).ok).toBe(true);
     resizing = true;
     await h.b.sync();
     expect(h.places.at(-1)).toBe(false);
+    expect(h.spots.at(-1)).toMatchObject({ x: PARK_X, w: 900, h: 600 });
     resizing = false;
     await h.b.sync();
     expect(h.places.at(-1)).toBe(true);
+    expect(h.spots.at(-1)).toMatchObject({ x: 300, w: 900 });
   });
 
-  it("hides the page while an app layer covers it", async () => {
+  it("parks a page whose tab is closed at the size the tab last had, never hides it", async () => {
+    const h = harness();
+    expect((await h.call("browser_navigate", { url: "http://127.0.0.1:4317/login" })).ok).toBe(true);
+    await tick();
+    h.b.setHost(null);
+    await h.b.sync();
+    expect(h.places.at(-1)).toBe(false);
+    expect(h.spots.at(-1)).toEqual({ x: PARK_X, y: 80, w: 900, h: 600 });
+  });
+
+  it("a page on screen is placed over the tab; a parked one keeps the tab's size", () => {
+    const tab = { x: 300, y: 80, w: 900, h: 600 };
+    expect(placement(tab, tab, true)).toEqual({ b: tab, shown: true });
+    expect(placement(tab, tab, false)).toEqual({ b: { x: PARK_X, y: 80, w: 900, h: 600 }, shown: false });
+    expect(placement(null, tab, true)).toEqual({ b: { x: PARK_X, y: 80, w: 900, h: 600 }, shown: false });
+  });
+
+  it("the page is not shown while an app layer covers it", async () => {
     const { layer, layerOpen } = await import("./layers");
     const h = harness({ covered: layerOpen });
     expect((await h.call("browser_navigate", { url: "http://127.0.0.1:4317/login" })).ok).toBe(true);
@@ -615,7 +634,7 @@ describe("the browser and the project on screen", () => {
     await tick();
     expect(h.tabs()).toBe(0);
     expect(h.opens[0].x).toBeLessThan(0);
-    expect(h.places[h.places.length - 1]).toBe(true);
+    expect(h.places[h.places.length - 1]).toBe(false);
     expect(h.spots[h.spots.length - 1].x).toBeLessThan(0);
   });
 

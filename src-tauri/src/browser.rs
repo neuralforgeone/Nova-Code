@@ -5,6 +5,7 @@
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, Url};
@@ -16,6 +17,8 @@ pub const LABEL: &str = "browser";
 #[derive(Default)]
 pub struct Browser {
     events: Mutex<Option<Channel<Value>>>,
+    /// Whether the page is on screen (false: parked off screen, still rendering).
+    shown: AtomicBool,
 }
 
 fn data(app: &AppHandle) -> Result<PathBuf, String> {
@@ -114,15 +117,27 @@ fn place(w: &tauri::Webview, b: Bounds) -> Result<(), String> {
     w.set_size(tauri::LogicalSize::new(b.w.max(1.0), b.h.max(1.0))).map_err(|e| e.to_string())
 }
 
-/// Moves the browser to follow the Browser tab, or hides it.
+/// Moves the browser to where the page is shown, or to where it is parked off screen at the
+/// same size. Never hidden: a hidden page does not paint, so its DevTools calls never answer.
 #[tauri::command]
-pub fn browser_place(app: AppHandle, b: Bounds, visible: bool) -> Result<(), String> {
+pub fn browser_place(app: AppHandle, b: Bounds, shown: bool) -> Result<(), String> {
     let Some(w) = app.get_webview(LABEL) else { return Ok(()) };
-    if visible {
-        place(&w, b)?;
-        w.show().map_err(|e| e.to_string())
+    place(&w, b)?;
+    app.state::<Browser>().shown.store(shown, Ordering::Relaxed);
+    w.show().map_err(|e| e.to_string())
+}
+
+/// Whether the page is on screen, as the last placement said.
+fn shown(app: &AppHandle) -> bool {
+    app.state::<Browser>().shown.load(Ordering::Relaxed)
+}
+
+/// What a DevTools call says when the page does not answer: a page off screen may not paint.
+fn no_answer(shown: bool) -> String {
+    if shown {
+        "The browser did not answer.".into()
     } else {
-        w.hide().map_err(|e| e.to_string())
+        "The browser page was not drawing: it is off screen (another session has it, or a tab or panel is over it). Try again.".into()
     }
 }
 
@@ -150,7 +165,7 @@ fn emit(app: &AppHandle, v: Value) {
 #[tauri::command]
 pub async fn browser_cdp(app: AppHandle, method: String, params: Value) -> Result<Value, String> {
     let w = app.get_webview(LABEL).ok_or("The browser is not open.")?;
-    cdp(&w, &method, &params).await
+    cdp(&w, &method, &params, shown(&app)).await
 }
 
 /// Captures the page (or a clip) as PNG into app data, next to the chats.
@@ -162,7 +177,7 @@ pub async fn browser_screenshot(app: AppHandle, sid: String, clip: Option<Value>
     if let Some(c) = clip {
         params["clip"] = c;
     }
-    let r = cdp(&w, "Page.captureScreenshot", &params).await?;
+    let r = cdp(&w, "Page.captureScreenshot", &params, shown(&app)).await?;
     let data64 = r.get("data").and_then(Value::as_str).ok_or("no image")?;
     let bytes = b64_decode(data64).ok_or("bad image data")?;
     save_shot(&data(&app)?, &sid, &bytes)
@@ -270,7 +285,7 @@ pub fn on_exit(app: &AppHandle) {
 
 
 #[cfg(windows)]
-async fn cdp(w: &tauri::Webview, method: &str, params: &Value) -> Result<Value, String> {
+async fn cdp(w: &tauri::Webview, method: &str, params: &Value, shown: bool) -> Result<Value, String> {
     use webview2_com::CallDevToolsProtocolMethodCompletedHandler;
     use windows::core::HSTRING;
     if method.is_empty() || !method.contains('.') {
@@ -295,14 +310,14 @@ async fn cdp(w: &tauri::Webview, method: &str, params: &Value) -> Result<Value, 
         }
     })
     .map_err(|e| e.to_string())?;
-    let text = tauri::async_runtime::spawn_blocking(move || rx.recv_timeout(std::time::Duration::from_secs(30)).map_err(|_| "The browser did not answer.".to_string()))
+    let text = tauri::async_runtime::spawn_blocking(move || rx.recv_timeout(std::time::Duration::from_secs(30)).map_err(|_| no_answer(shown)))
         .await
         .map_err(|e| e.to_string())???;
     serde_json::from_str(&text).map_err(|e| e.to_string())
 }
 
 #[cfg(not(windows))]
-async fn cdp(_w: &tauri::Webview, _method: &str, _params: &Value) -> Result<Value, String> {
+async fn cdp(_w: &tauri::Webview, _method: &str, _params: &Value, _shown: bool) -> Result<Value, String> {
     Err("Driving the browser is built for Windows first; see docs/dev/browser.md.".into())
 }
 
@@ -364,6 +379,12 @@ mod tests {
         assert!(!ok("javascript:alert(1)"));
         assert!(!ok("data:text/html,<script>1</script>"));
         assert!(!ok("about:srcdoc"));
+    }
+
+    #[test]
+    fn a_page_that_does_not_answer_says_whether_it_is_off_screen() {
+        assert_eq!(no_answer(true), "The browser did not answer.");
+        assert!(no_answer(false).contains("off screen"));
     }
 
     #[test]

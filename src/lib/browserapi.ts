@@ -11,7 +11,7 @@ async function invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T
 
 export const tauriBrowserApi: BrowserApi = {
   open: (url, b, cookies) => invoke("browser_open", { url, b, cookies }),
-  place: (b, visible) => invoke("browser_place", { b, visible }),
+  place: (b, shown) => invoke("browser_place", { b, shown }),
   close: () => invoke("browser_close"),
   cdp: (method, params) => invoke("browser_cdp", { method, params }),
   screenshot: (sid, clip) => invoke("browser_screenshot", { sid, clip: clip ?? null }),
