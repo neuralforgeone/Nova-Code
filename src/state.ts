@@ -581,9 +581,11 @@ export function createAppState(store: SettingsStore) {
       toast(tx("Panel sizes reset"));
     },
     /** A column's grip: moves it to position `to` (0 is leftmost). */
-    moveCol: (col: Col, to: number) => {
+    /** `persist: false` while a column is being dragged; the drop saves. */
+    moveCol: (col: Col, to: number, persist = true) => {
       const order = moveColumn(layout().order, col, to);
-      if (order) setLayout({ ...layout(), order });
+      if (order) setLayout({ ...layout(), order }, persist);
+      else if (persist) setLayout(layout());
     },
     resetLayout: () => {
       setLayout(resetLayout());

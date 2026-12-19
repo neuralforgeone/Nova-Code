@@ -232,12 +232,11 @@ html[data-density="compact"] body{zoom:.92}
 .setnav .setq{margin:0 4px 6px;font-size:12.5px}
 .setnav .noresult{color:var(--dim);font-size:12.5px;padding:8px 10px}
 /* Pane grips (v10 mockup): drag or arrow keys move a column; the accent line shows where it lands. */
-.grip{flex:none;cursor:grab;touch-action:none;color:var(--faint);padding:2px 4px;border-radius:4px;transition:color .2s;font-size:13px;line-height:1}
-.grip:hover,.grip:focus-visible{color:var(--fg)}
-.col.lifted{border-color:var(--acc)!important;opacity:.92;box-shadow:var(--shadow);z-index:2}
+.grip{flex:none;display:inline-grid;place-items:center;min-width:24px;min-height:24px;cursor:grab;touch-action:none;color:var(--dim);padding:0 4px;border-radius:4px;transition:color .2s,background .2s;font-size:14px;line-height:1}
+.grip:hover,.grip:focus-visible{color:var(--fg);background:var(--s3)}
+.col.lifted{border-color:var(--acc)!important;box-shadow:var(--shadow);z-index:2}
 .lifted .grip,body.moving,body.moving *{cursor:grabbing!important}
 .lifted .grip{color:var(--acc)}
-.dropmark{position:fixed;width:2px;margin-left:-1px;background:var(--acc);border-radius:1px;z-index:90;pointer-events:none;box-shadow:0 0 0 3px var(--accbg)}
 .sidehead{display:flex;align-items:center;gap:4px}
 /* A task that missed its run: a dot on the Scheduled icon (its label and tooltip say it). */
 .missdot{position:absolute;top:5px;right:6px;width:6px;height:6px;border-radius:50%;background:var(--acc)}
