@@ -10,6 +10,7 @@ import type { AgentEvent, ImageRef } from "./protocol.ts";
 const state: {
   options?: Record<string, any>;
   prompted?: () => void;
+  gate?: Promise<void>;
   put?: (...m: unknown[]) => void;
   received: any[];
 } = { received: [] };
@@ -22,7 +23,10 @@ vi.mock("@anthropic-ai/claude-agent-sdk", () => ({
     const out: unknown[] = [];
     let wake: (() => void) | null = null;
     state.put = (...ms) => (out.push(...ms), wake?.());
+    const gate = state.gate;
+    state.gate = undefined;
     void (async () => {
+      await gate;
       for await (const m of prompt) {
         state.received.push(m);
         state.prompted?.();
@@ -95,4 +99,37 @@ describe("steering with images", () => {
     state.put!(ok);
     await turn;
   });
+
+  it("withdraws an image steer the agent never took, so the app re-queues it once", async () => {
+    let open!: () => void;
+    state.gate = new Promise<void>((r) => (open = r));
+    const { eng, events } = engine();
+    const turn = eng.send("do the tasks", []);
+    await tick();
+    expect(eng.steer("s2", "withdrawn marker", [REF])).toBe(true);
+    await tick();
+    eng.interrupt();
+    state.put!(ok);
+    await turn;
+    open();
+    await tick();
+    expect(events.some((e) => e.t === "steered")).toBe(false);
+    expect(events.at(-1)).toEqual({ t: "done", reason: "interrupted" });
+    expect(state.received.some((m) => JSON.stringify(m).includes("withdrawn marker"))).toBe(false);
+  });
+
+  it("reports an image steer the agent read as steered when the turn stops before its ack", async () => {
+    const { eng, events } = engine();
+    const prompted = new Promise<void>((r) => (state.prompted = r));
+    const turn = eng.send("do the tasks", []);
+    await prompted;
+    expect(eng.steer("s4", "read before stop", [REF])).toBe(true);
+    await tick();
+    eng.interrupt();
+    state.put!(ok);
+    await turn;
+    expect(events.filter((e) => e.t === "steered")).toEqual([{ t: "steered", id: "s4", text: "read before stop" }]);
+    expect(events.at(-1)).toEqual({ t: "done", reason: "interrupted" });
+  });
+
 });

@@ -394,11 +394,14 @@ export class SdkEngine implements Engine {
     for (const s of all) this.emit({ t: "steered", id: s.id, text: s.text });
     return "The user sent this message while you were working. Read it and take it into account before you go on:\n\n" + all.map((s) => s.text).join("\n\n");
   }
-  /** Ends the turn: steer messages that never reached the model are dropped (the UI sends them next). */
+  /**
+   * Ends the turn: steer messages that never reached the model are dropped (the UI sends them next).
+   * A pushed image steer is withdrawn; only one the withdrawal did not take out counts as delivered.
+   */
   private finish(reason: "end" | "interrupted" | "error") {
     this.turnOn = false;
     this.steers = [];
-    for (const u of this.pushed.keys()) this.inbox?.withdraw(u);
+    for (const [u, s] of this.pushed) if (!this.inbox?.withdraw(u)) this.emit({ t: "steered", id: s.id, text: s.text });
     this.pushed.clear();
     this.emit({ t: "done", reason });
   }
