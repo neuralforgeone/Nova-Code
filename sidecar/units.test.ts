@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import path from "node:path";
 import { OllamaModel, OpenAIModel, listModels, toOllama, toOpenAI, type Fetch } from "./adapters.ts";
 import { unified, firstChangedLine } from "./diff.ts";
-import { isNarration, withAttachments, Waiters, Interrupted } from "./engine.ts";
+import { errorKind, isNarration, withAttachments, Waiters, Interrupted } from "./engine.ts";
 import { NativeEngine, type ChatModel, type Chunk, type Msg } from "./native.ts";
 import { Policy } from "./policy.ts";
 import type { AgentEvent } from "./protocol.ts";
@@ -404,6 +404,15 @@ describe("model list errors", () => {
       throw new TypeError("fetch failed");
     }) as unknown as Fetch;
     await expect(listModels({ id: "ollama", kind: "ollama" }, down)).rejects.toThrow("Could not reach http://localhost:11434. Is it running");
+  });
+});
+
+describe("provider error kinds", () => {
+  it("tells a missing model apart from a rejected key", () => {
+    const meta = new Error("chat request failed: HTTP 404 The requested model was not found. It may not exist, or this API key may not have access to it. Check the model name; GET /v1/models lists the models this API key can use.");
+    expect(errorKind(meta)).toBe("model");
+    expect(errorKind(new Error("chat request failed: HTTP 401 Invalid API key"))).toBe("auth");
+    expect(errorKind(new Error("chat request failed: HTTP 429 Too Many Requests"))).toBe("rate");
   });
 });
 

@@ -127,6 +127,7 @@ describe("model calls after a dropped connection", () => {
     expect(isTransient(new Error("Internal server error"))).toBe(true);
     expect(isTransient(new Error("chat request failed: HTTP 400 bad tool schema"))).toBe(false);
     expect(isTransient(new Error("The provider rejected the key (HTTP 401)"))).toBe(false);
+    expect(isTransient(new Error("chat request failed: HTTP 404 The requested model was not found."))).toBe(false);
     expect(isTransient(new Error("chat request failed: HTTP 429 context length exceeded"))).toBe(false);
   });
 

@@ -66,6 +66,7 @@ const ENV_FAIL = "Setting up the environment failed:";
 const WT_FAIL = "Could not create the worktree: ";
 /** English titles (i18n keys), shown with t(). */
 const ERR_TITLE: Record<string, string> = {
+  model: "This key can't use this model",
   auth: "The provider rejected the key",
   rate: "Rate limited",
   offline: "Could not reach the provider",
@@ -392,7 +393,7 @@ export function Thread(props: {
                           ? errText(e().message)
                           : e().message}
                   </p>
-                  <Show when={e().kind === "auth"}>
+                  <Show when={e().kind === "auth" || e().kind === "model"}>
                     <div class="acts">
                       <button class="btn" onClick={props.openProviders}>
                         {t("open Providers")}

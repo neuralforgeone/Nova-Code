@@ -213,6 +213,7 @@ export const TR_CHAT: Record<string, string> = {
   "compacted older turns · {before} → {after}": "eski turlar sıkıştırıldı · {before} → {after}",
   "Setting up the environment failed": "Ortam kurulamadı",
   "The provider rejected the key": "Sağlayıcı anahtarı reddetti",
+  "This key can't use this model": "Bu anahtar bu modeli kullanamıyor",
   "Rate limited": "Hız sınırına takıldı",
   "Could not reach the provider": "Sağlayıcıya ulaşılamadı",
   "The provider returned an error": "Sağlayıcı bir hata döndürdü",

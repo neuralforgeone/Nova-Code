@@ -22,7 +22,7 @@ You sent a message, but no model provider is set up.
 
 NovaCode never falls back to another login. Only the key you saved in **Settings › Providers** is used.
 
-If the thread says "Could not reach the provider", check your internet connection. If it says "Rate limited", wait and try again.
+If the thread says "Could not reach the provider", check your internet connection. If it says "Rate limited", wait and try again. If it says "This key can't use this model", the model name is wrong or the key has no access to it. Pick another model.
 
 ## Ollama is not running
 

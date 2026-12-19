@@ -190,6 +190,7 @@ const str = (v: unknown) => (typeof v === "string" ? v : v == null ? "" : String
 /** A dropped connection or a busy server: worth another try while none of the reply was shown. */
 export const isTransient = (e: unknown) =>
   !isContextError(e) &&
+  errorKind(e) !== "model" &&
   (errorKind(e) === "offline" ||
     /\bHTTP (429|500|502|503|504|529)\b|overloaded|failed to generate|internal (server )?error|server_error|temporarily unavailable|try again later/i.test(String((e as Error)?.message ?? e)));
 
@@ -629,7 +630,7 @@ export class NativeEngine implements Engine {
   private async retryAfterOverflow(e: unknown, signal: AbortSignal, output: number) {
     // "Too many tokens" is also how some servers word a rate limit: compacting would not help.
     const kind = errorKind(e);
-    if (!isContextError(e) || kind === "rate" || kind === "auth" || signal.aborted) throw e;
+    if (!isContextError(e) || kind === "rate" || kind === "auth" || kind === "model" || signal.aborted) throw e;
     const said = (e as Error).message ?? String(e);
     const tooLong = (why: string) =>
       new Error(`The conversation does not fit this model's context window${why}. Start a new thread, attach less, or pick a model with a larger window. The provider said: ${said}`);

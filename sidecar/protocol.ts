@@ -114,7 +114,7 @@ export type AgentEvent =
   /** Opaque resume state (native history or an SDK session id) for the chat file. */
   | { t: "checkpoint"; state: unknown }
   | { t: "done"; reason: "end" | "interrupted" | "error" }
-  | { t: "error"; kind: "auth" | "rate" | "offline" | "provider" | "internal"; message: string }
+  | { t: "error"; kind: "model" | "auth" | "rate" | "offline" | "provider" | "internal"; message: string }
   | { t: "models"; provider: string; models: ModelInfo[]; error?: string }
   /** The answer to a `draft` command: text, or why there is none. */
   | { t: "draft"; id: string; text?: string; error?: string }

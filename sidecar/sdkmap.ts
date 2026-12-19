@@ -329,7 +329,7 @@ export class SdkMapper {
       out.push(...this.flushText(false));
       if ((m.subtype !== "success" || m.is_error) && !this.errored) {
         const errs = m.subtype === "success" ? m.result : "errors" in m && Array.isArray(m.errors) ? m.errors.join("; ") : m.subtype;
-        out.push({ t: "error", kind: /auth|401|api key/i.test(errs) ? "auth" : /rate|429|overloaded/i.test(errs) ? "rate" : "provider", message: errs || "the run failed" });
+        out.push({ t: "error", kind: /\b404\b.*\bmodel\b|\bmodel\b.*(\bnot found\b|\bdoes not exist\b|\bnot available\b|\bno access\b)/i.test(errs) ? "model" : /auth|401|api key/i.test(errs) ? "auth" : /rate|429|overloaded/i.test(errs) ? "rate" : "provider", message: errs || "the run failed" });
       }
       this.errored = false;
       const mu = Object.values(m.modelUsage ?? {})[0];

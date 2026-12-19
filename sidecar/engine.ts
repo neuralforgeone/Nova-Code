@@ -154,8 +154,10 @@ export const sleep = (ms: number, signal: AbortSignal) =>
   });
 
 /** Classifies provider errors for the error card. */
-export function errorKind(e: unknown): "auth" | "rate" | "offline" | "provider" {
+export function errorKind(e: unknown): "model" | "auth" | "rate" | "offline" | "provider" {
   const s = String((e as Error)?.message ?? e);
+  // Checked first: a missing-model 404 often says "API key" too.
+  if (/\b404\b.*\bmodel\b|\bmodel\b.*(\bnot found\b|\bdoes not exist\b|\bnot available\b|\bno access\b)/i.test(s)) return "model";
   if (/\b401\b|\b403\b|unauthori[sz]ed|invalid.*key|api key|authentication/i.test(s)) return "auth";
   if (/\b429\b|rate.?limit|overloaded|\b529\b/i.test(s)) return "rate";
   if (/ECONNREFUSED|ENOTFOUND|EAI_AGAIN|fetch failed|network|ETIMEDOUT|ECONNRESET/i.test(s)) return "offline";
