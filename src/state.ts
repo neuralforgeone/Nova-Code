@@ -110,6 +110,8 @@ export function createAppState(store: SettingsStore) {
   const [findOpen, setFindOpen] = createSignal(false);
   /** A panel handle is being dragged or the window resized: the native browser waits it out hidden. */
   const [resizing, setResizing] = createSignal(false);
+  /** The chat's resize handle is being dragged: the chat shows the dragged size, not the idle width. */
+  const [chatDrag, setChatDrag] = createSignal(false);
   /** Which settings section opens next (the chat's "connect a provider" link). */
   const [settingsSection, setSettingsSection] = createSignal<string>("appearance");
   /** The composer popover that is open, if any. */
@@ -125,7 +127,6 @@ export function createAppState(store: SettingsStore) {
 
   const look = createMemo(() => resolveLook(settings().look, osLight()));
   const layout = () => settings().layout;
-  const columns = createMemo(() => effectiveColumns(layout(), avail() || 10_000));
   const bottom = createMemo(() => effectiveBottom(layout(), benchH() || 10_000));
 
   /** Updates settings; `persist: false` while a drag is in progress. */
@@ -138,6 +139,8 @@ export function createAppState(store: SettingsStore) {
 
   // Workspace: project, tree, git, editor documents.
   const ws = createWorkspace({ api: workspaceApi(), makeState: createEditorState, loadLanguage, onError: toast });
+  // With no editor tab open the chat widens into the editor's room.
+  const columns = createMemo(() => effectiveColumns(layout(), avail() || 10_000, { idle: ws.tabs().tabs.length === 0 && !chatDrag() }));
   // The editor view that shows the active file (set by EditorArea).
   let editorView: EditorView | null = null;
 
@@ -872,6 +875,7 @@ export function createAppState(store: SettingsStore) {
     settingsOpen,
     findOpen,
     setResizing,
+    setChatDrag,
     /** Projects with a session that finished or failed since they were last open. */
     unseen,
     settingsSection,

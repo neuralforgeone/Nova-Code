@@ -37,9 +37,10 @@ export function Resizer(props: Props): JSX.Element {
     el.setPointerCapture(e.pointerId);
     el.classList.add("drag");
     document.body.classList.add(vertical() ? "resizing-v" : "resizing");
-    props.onDragging(true);
+    // Read the size before onDragging: it can change the size on screen (the idle chat).
     const start = vertical() ? e.clientY : e.clientX;
     const s0 = props.size();
+    props.onDragging(true);
     let last = s0;
     let moved = false;
     const move = (ev: PointerEvent) => {

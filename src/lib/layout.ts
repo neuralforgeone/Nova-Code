@@ -143,10 +143,13 @@ export interface Columns {
  * When the desired sizes leave the editor under its minimum, the chat gives way
  * first, down to its minimum, then the sidebar. If even the minimums do not fit,
  * the editor takes what is left; the window's minWidth keeps that from happening.
+ * `idle` (no editor tab open) lets the chat widen into the room the editor would
+ * have had, up to its maximum, never under the editor minimum.
  */
-export function effectiveColumns(s: LayoutState, avail: number): Columns {
+export function effectiveColumns(s: LayoutState, avail: number, opts: { idle?: boolean } = {}): Columns {
   let sidebar = s.sidebarOpen ? s.sidebarW : 0;
   let chat = s.chatOpen ? s.chatW : 0;
+  if (opts.idle && s.chatOpen) chat = Math.max(chat, Math.min(LIMITS.chat.max, avail - sidebar - LIMITS.editorMin));
   let over = sidebar + chat + LIMITS.editorMin - avail;
   if (over > 0 && s.chatOpen) {
     const give = Math.min(over, chat - LIMITS.chat.min);

@@ -95,6 +95,39 @@ describe("effective columns on a small window", () => {
   });
 });
 
+describe("chat while no editor tab is open", () => {
+  const idle = { idle: true };
+
+  it("widens the chat up to its maximum", () => {
+    expect(effectiveColumns(base(), 2000, idle).chat).toBe(LIMITS.chat.max);
+  });
+
+  it("keeps the bench at the editor minimum", () => {
+    // 1200 - sidebar 272 leaves 928; the chat takes 568 and the editor keeps 360.
+    const a = effectiveColumns(base(), 1200, idle);
+    expect(a.chat).toBe(1200 - 272 - LIMITS.editorMin);
+    expect(a.editor).toBe(LIMITS.editorMin);
+    expect(effectiveColumns(base(), 1400, idle).editor).toBe(LIMITS.editorMin);
+  });
+
+  it("is unchanged when not idle", () => {
+    expect(effectiveColumns(base(), 1600, { idle: false })).toEqual({ sidebar: 272, chat: 440, editor: 888 });
+    expect(effectiveColumns(base(), 1600)).toEqual(effectiveColumns(base(), 1600, { idle: false }));
+  });
+
+  it("keeps a closed chat at 0", () => {
+    expect(effectiveColumns(toggle(base(), "chat"), 2000, idle).chat).toBe(0);
+  });
+
+  it("keeps a desired width that does not fit in the state, and shrinks it on screen as before", () => {
+    const s: LayoutState = { ...base(), chatW: 900 };
+    const c = effectiveColumns(s, 1000, idle);
+    expect(c.chat).toBe(1000 - 272 - LIMITS.editorMin);
+    expect(c.editor).toBe(LIMITS.editorMin);
+    expect(s.chatW).toBe(900);
+  });
+});
+
 describe("bottom panel", () => {
   it("clamp to 110..max(160, bench - 180)", () => {
     expect(bottomMax(800)).toBe(620);

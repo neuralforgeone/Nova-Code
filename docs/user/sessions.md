@@ -77,6 +77,10 @@ Other things a row can show:
 
 Each session has its own terminals. They open in the session's worktree. Press **ctrl j** to show or hide the bottom panel.
 
+### Chat width
+
+While no file is open in the editor, the chat widens to use the free room. Opening a file brings it back to the width you set.
+
 ### If NovaCode closes during a run
 
 NovaCode saves the thread as it goes. If the app closes or crashes during a run, the session shows "interrupted" when you start NovaCode again. Click **continue** in the thread or on the Dashboard. The agent picks up with the context it had.

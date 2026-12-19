@@ -168,7 +168,10 @@ export function App(props: { app: AppState }): JSX.Element {
             max={() => Math.min(LIMITS.chat.max, app.avail() - app.columns().sidebar - LIMITS.editorMin)}
             onResize={(v, commit) => app.actions.resizeColumn("chat", v, commit)}
             onReset={() => app.actions.resetPanel("chat")}
-            onDragging={setDragging}
+            onDragging={(on) => {
+              setDragging(on);
+              app.setChatDrag(on);
+            }}
           />
         </section>
       </main>
