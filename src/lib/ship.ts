@@ -19,7 +19,8 @@ export interface ShipDeps {
   api: ShipApi;
   draft(provider: ProviderRef, model: string, kind: DraftKind, input: DraftInput): Promise<string>;
   git: () => GitSettings;
-  agent: () => AgentSettings;
+  /** The agent settings a session sees; null when no session is on screen. */
+  agent: (id: string | null) => AgentSettings;
   meta: () => SessionMeta | null;
   patchMeta: (id: string, p: Partial<SessionMeta>) => void;
   chatOf: (id: string) => Chat | undefined;
@@ -248,7 +249,7 @@ export function createShip(d: ShipDeps) {
   }
 
   function provider(): { provider: ProviderRef; model: string } | null {
-    const r = resolveModel(d.agent());
+    const r = resolveModel(d.agent(m()?.id ?? null));
     return r ? { provider: providerRef(r.provider), model: r.model.id } : null;
   }
 

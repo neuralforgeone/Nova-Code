@@ -35,7 +35,7 @@ function meta(p: Partial<SessionMeta> = {}): SessionMeta {
 const pr = (p: Partial<Pr> = {}): Pr => ({ number: 12, url: "http://mock/pull/12", title: "Add rate limiting", state: "open", merged: false, draft: false, headRef: "nova/rl", headSha: "abc1234", baseRef: "main", mergeableState: null, ...p });
 const check = (name: string, status: string, conclusion: string | null, extra: Partial<Check> = {}): Check => ({ id: name.length, name, status, conclusion, startedAt: "2026-11-27T10:00:00Z", completedAt: status === "completed" ? "2026-11-27T10:01:05Z" : null, summary: "", url: "", ...extra });
 
-function harness(o: { identity?: boolean; connected?: boolean; checks?: Check[][]; noProvider?: boolean; hidden?: boolean } = {}) {
+function harness(o: { identity?: boolean; connected?: boolean; checks?: Check[][]; noProvider?: boolean; hidden?: boolean; sessionModel?: string } = {}) {
   const calls: string[] = [];
   let m = meta();
   let ahead = 1;
@@ -99,20 +99,23 @@ function harness(o: { identity?: boolean; connected?: boolean; checks?: Check[][
   let git: GitSettings = { ...DEFAULT_GIT, api: "http://127.0.0.1:5999" };
   const agent: AgentSettings = {
     ...DEFAULT_AGENT,
-    providers: o.noProvider ? [] : [{ id: "scripted", preset: "scripted", kind: "scripted", name: "Scripted demo", hasKey: false, models: [{ id: "scripted-demo", name: "Scripted demo", window: 200_000, on: true }] }],
+    providers: o.noProvider ? [] : [{ id: "scripted", preset: "scripted", kind: "scripted", name: "Scripted demo", hasKey: false, models: [{ id: "scripted-demo", name: "Scripted demo", window: 200_000, on: true }, { id: "scripted-alt", name: "Scripted alt", window: 200_000, on: true }] }],
   };
+  const sessionAgent: AgentSettings = { ...agent, model: { provider: "scripted", id: o.sessionModel ?? "scripted-demo" } };
   const drafts: string[] = [];
+  const models: string[] = [];
   const ship = createRoot(() =>
     createShip({
       api,
-      draft: async (_p, _m, kind) => {
+      draft: async (_p, model, kind) => {
         drafts.push(kind);
+        models.push(model);
         if (kind === "commit") return "Add per-IP rate limiting to login";
         if (kind === "pr") return "Add per-IP rate limiting to login\n\n## What changed\n- limiter";
         return JSON.stringify([{ file: "src/limiter.rs", start: 1, end: 3, reason: "A new limiter." }]);
       },
       git: () => git,
-      agent: () => agent,
+      agent: (id) => (id ? sessionAgent : agent),
       meta: () => m,
       patchMeta: (_id, p) => void (m = { ...m, ...p }),
       chatOf: () => ({ send: async (t: string) => void sent.push(t), thread: () => ({ items: [{ k: "user", id: "u", text: "Add rate limiting to login", atts: [] }] }) }) as never,
@@ -126,7 +129,7 @@ function harness(o: { identity?: boolean; connected?: boolean; checks?: Check[][
       clearTimer: () => {},
     }),
   );
-  return { ship, calls, sent, toasts, opened, timers, drafts, meta: () => m, setGit: (g: Partial<GitSettings>) => (git = { ...git, ...g }), setHidden: (h: boolean) => (hidden = h) };
+  return { ship, calls, sent, toasts, opened, timers, drafts, models, meta: () => m, setGit: (g: Partial<GitSettings>) => (git = { ...git, ...g }), setHidden: (h: boolean) => (hidden = h) };
 }
 
 describe("git settings", () => {
@@ -220,6 +223,13 @@ describe("review and ship store", () => {
     expect(await h.ship.saveIdentity("Ada", "ada@example.com")).toBe(true);
     expect(h.ship.identityMissing()).toBe(false);
     expect(await h.ship.commit()).toBe(true);
+  });
+
+  it("drafts with the session's model, not the app's", async () => {
+    const h = harness({ sessionModel: "scripted-alt" });
+    await h.ship.refresh();
+    await h.ship.generateMessage();
+    expect(h.models).toEqual(["scripted-alt"]);
   });
 
   it("without a provider, drafts fall back to NovaCode's own wording", async () => {

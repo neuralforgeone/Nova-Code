@@ -414,7 +414,7 @@ export function createAppState(store: SettingsStore) {
     api: shipApi(),
     draft: (p, model, kind, input) => drafts.request(p, model, kind, input),
     git: () => settings().git,
-    agent: () => settings().agent,
+    agent: (id) => (id ? sessions.effectiveAgent(id) : settings().agent),
     meta: () => sessions.currentMeta(),
     patchMeta: (id, p) => sessions.patch(id, p),
     chatOf: (id) => sessions.chat(id),
