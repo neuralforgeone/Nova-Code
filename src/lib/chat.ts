@@ -96,6 +96,20 @@ function restoreGoal(v: unknown): Goal | null {
   return { text: r.text, limit: Math.max(1, Math.min(100, Number(r.limit) || GOAL_LIMIT)), turns: Math.max(0, Number(r.turns) || 0), state: st, ...(typeof r.left === "string" ? { left: r.left } : {}) };
 }
 
+/** Steer messages the agent never read, as queued follow-ups: text ones join into one, one with images stands alone. */
+function unreadAsQueue(left: Queued[]): Queued[] {
+  const out: Queued[] = [];
+  let text: Queued | null = null;
+  for (const s of left) {
+    if (s.carry) {
+      out.push(s);
+      text = null;
+    } else if (text) text.text += "\n\n" + s.text;
+    else out.push((text = { id: s.id, text: s.text }));
+  }
+  return out;
+}
+
 export function createChat(d: ChatDeps) {
   const now = d.now ?? (() => performance.now());
   const sid = d.sid;
@@ -252,7 +266,7 @@ export function createChat(d: ChatDeps) {
       const s = steers().find((x) => x.id === e.id);
       if (s) {
         setSteers(steers().filter((x) => x.id !== e.id));
-        setQueue([{ id: s.id, text: s.text }, ...queue()]);
+        setQueue([s, ...queue()]);
       }
     }
     if (e.t === "step_end" && (e.detail?.kind === "diff" || e.detail?.kind === "run")) void refreshFiles();
@@ -268,7 +282,7 @@ export function createChat(d: ChatDeps) {
         setSteers([]);
         // Enter sends now, so steer messages typed during a run go out even when the queue is held.
         if (e.reason === "end") setPaused(false);
-        setQueue(e.reason === "end" ? [{ id: left[0].id, text: left.map((s) => s.text).join("\n\n") }, ...queue()] : [...left, ...queue()]);
+        setQueue(e.reason === "end" ? [...unreadAsQueue(left), ...queue()] : [...left, ...queue()]);
       }
       void save();
       const g = goal();
@@ -464,29 +478,31 @@ export function createChat(d: ChatDeps) {
     const slash = parseSlash(t);
     if (slash) return runSlash(slash.name, slash.arg);
     if (thread().running || sending) {
-      // A steer reaches the running agent as text only, so a message with files or images waits for the next turn.
-      // So does one typed while the turn is still starting: there is no running agent to steer yet.
-      const withAtts = carries(opts.carry ?? inBox());
-      if (opts.later || withAtts || sending) {
+      // Images steer the running agent on the Claude engine; files, and images on the other engines, wait for the next turn.
+      // So does a message typed while the turn is still starting: there is no running agent to steer yet.
+      const box = opts.carry ?? inBox();
+      const steerImages = !opts.later && !sending && current()?.provider.kind === "anthropic" && box.images.length > 0 && !box.files.length && !box.extras.length;
+      if (!steerImages && (opts.later || carries(box) || sending)) {
         const q = enqueue(queue(), t, opts.carry ?? takeBox());
         // On a held queue only Alt+Enter waits behind it; anything else goes first and picks the queue up.
         if (paused() && !opts.behind) {
           setPaused(false);
           setQueue([q[q.length - 1], ...q.slice(0, -1)]);
         } else setQueue(q);
-        d.toast(opts.later || !withAtts ? tr("Queued. NovaCode reads it after the current run") : tr("Queued with its attachments. NovaCode sends it after the current run"));
+        d.toast(opts.later || !carries(box) ? tr("Queued. NovaCode reads it after the current run") : tr("Queued. Images and files do not steer, so it sends after this turn"));
         return true;
       }
       // Steer: the running agent reads it after its current step, without stopping.
-      const s = { id: `steer-${sid}-${Date.now().toString(36)}-${steers().length}`, text: t };
+      const c = steerImages ? (opts.carry ?? takeBox()) : undefined;
+      const s: Queued = { id: `steer-${sid}-${Date.now().toString(36)}-${steers().length}`, text: t, ...(c ? { carry: c } : {}) };
       setSteers([...steers(), s]);
       scheduleSave(300);
       try {
-        await d.api.send({ sid, c: "steer", id: s.id, text: t });
+        await d.api.send({ sid, c: "steer", id: s.id, text: t, ...(c ? { images: c.images } : {}) });
       } catch {
         // Could not reach the engine: the message waits for the end of the run instead.
         setSteers(steers().filter((x) => x.id !== s.id));
-        setQueue(enqueue(queue(), t));
+        setQueue(enqueue(queue(), t, c));
       }
       return true;
     }

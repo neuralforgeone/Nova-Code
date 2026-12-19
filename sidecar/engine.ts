@@ -1,6 +1,6 @@
 // What every agent path implements, and the small helpers they share.
 
-import type { AgentEvent, Approvals, Attachment, Decision, Effort } from "./protocol.ts";
+import type { AgentEvent, Approvals, Attachment, Decision, Effort, ImageRef } from "./protocol.ts";
 import type { BrowserAnswer } from "./browsertools.ts";
 
 export type Emit = (e: AgentEvent) => void;
@@ -21,7 +21,7 @@ export interface Engine {
    * Messages still waiting when the turn ends are dropped here: the UI sends them as the next turn.
    * False when no turn is running, so the message was not taken.
    */
-  steer?(id: string, text: string): boolean;
+  steer?(id: string, text: string, images?: ImageRef[]): boolean;
   /** Takes back a waiting steer message; false when it already reached the agent. */
   unsteer?(id: string): boolean;
   /** The UI's answer to a browser call (engines with browser tools). */

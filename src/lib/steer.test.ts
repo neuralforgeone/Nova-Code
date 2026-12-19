@@ -11,8 +11,9 @@ import { createProviders } from "./providers";
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-async function running() {
+async function running(preset = "lmstudio", options: Record<string, string> = {}) {
   const sent: Envelope<AgentCommand>[] = [];
+  const toasts: string[] = [];
   let cb: (e: Envelope<AgentEvent>) => void = () => {};
   const models: ModelInfo[] = [{ id: "m", name: "m", window: 100_000 }];
   const api: AgentApi = {
@@ -32,16 +33,16 @@ async function running() {
   let agent: AgentSettings = { ...DEFAULT_AGENT, providers: [] };
   const { providers, chat } = createRoot(() => {
     const providers = createProviders({ api, agent: () => agent, setAgent: (a) => (agent = a) });
-    const chat = createChat({ api, sid: "s1", agent: () => agent, setAgent: (a) => (agent = a), root: () => "C:/work/p", fileText: async () => null, toast: () => {}, ui: { openModelPicker: () => {}, openApprovals: () => {}, openHelp: () => {}, openProviders: () => {} }, now: () => 0 });
+    const chat = createChat({ api, sid: "s1", agent: () => agent, setAgent: (a) => (agent = a), root: () => "C:/work/p", fileText: async () => null, toast: (m: string) => toasts.push(m), ui: { openModelPicker: () => {}, openApprovals: () => {}, openHelp: () => {}, openProviders: () => {} }, now: () => 0 });
     return { providers, chat };
   });
   await api.attach((e) => void (providers.onEvent(e) || chat.onEvent(e)));
-  await providers.addProvider("lmstudio", {});
+  await providers.addProvider(preset, options);
   chat.pickModel(agent.providers[0].id, "m");
   expect(await chat.send("add rate limiting")).toBe(true);
   const event = (e: AgentEvent) => cb({ sid: "s1", ...e } as Envelope<AgentEvent>);
   const turns = () => sent.filter((c) => c.c === "send").map((c) => (c as Extract<AgentCommand, { c: "send" }>).text);
-  return { sent, chat, event, turns };
+  return { sent, chat, event, turns, toasts };
 }
 
 describe("steering from the chat", () => {
@@ -127,7 +128,7 @@ describe("attachments on a message sent during a run", () => {
     expect(h.chat.thread().items.filter((i) => i.k === "user").at(-1)).toMatchObject({ imgs: [{ file: "s1/1", name: "s1/1.png" }] });
   });
 
-  it("enter with an image queues instead of steering, since a steer is text only", async () => {
+  it("enter with an image on a provider whose engine cannot steer images queues it, and says so", async () => {
     const h = await running();
     h.chat.addImage(shot("s1/1"));
     await h.chat.send("what about this?");
@@ -135,6 +136,39 @@ describe("attachments on a message sent during a run", () => {
     expect(h.chat.steers()).toEqual([]);
     expect(h.chat.queue()[0]).toMatchObject({ text: "what about this?", carry: { images: [{ file: "s1/1" }] } });
     expect(h.chat.images()).toEqual([]);
+    expect(h.toasts).toEqual(["Queued. Images and files do not steer, so it sends after this turn"]);
+  });
+
+  it("enter with an image on the Claude engine steers with the image, and the image leaves the composer", async () => {
+    const h = await running("anthropic", { key: "sk-ant-test" });
+    h.chat.addImage(shot("s1/1"));
+    await h.chat.send("what about this?");
+    const steer = h.sent.find((c) => c.c === "steer") as Extract<AgentCommand, { c: "steer" }>;
+    expect(steer).toMatchObject({ text: "what about this?", images: [{ file: "s1/1", mime: "image/png", name: "s1/1.png" }] });
+    expect(h.chat.steers()).toMatchObject([{ text: "what about this?", carry: { images: [{ file: "s1/1" }] } }]);
+    expect(h.chat.queue()).toEqual([]);
+    expect(h.chat.images()).toEqual([]);
+    h.event({ t: "steered", id: steer.id, text: steer.text });
+    expect(h.chat.steers()).toEqual([]);
+  });
+
+  it("a steer with an image the engine refused moves to the queue with its image", async () => {
+    const h = await running("anthropic", { key: "sk-ant-test" });
+    h.chat.addImage(shot("s1/1"));
+    await h.chat.send("too late for this");
+    const id = h.chat.steers()[0].id;
+    h.event({ t: "unsteered", id });
+    expect(h.chat.steers()).toEqual([]);
+    expect(h.chat.queue()).toMatchObject([{ text: "too late for this", carry: { images: [{ file: "s1/1" }] } }]);
+  });
+
+  it("a steer with an image the agent never read becomes a queued follow-up with its image after a stop", async () => {
+    const h = await running("anthropic", { key: "sk-ant-test" });
+    h.chat.addImage(shot("s1/1"));
+    await h.chat.send("look at this");
+    h.event({ t: "done", reason: "interrupted" });
+    await wait(450);
+    expect(h.chat.queue()).toMatchObject([{ text: "look at this", carry: { images: [{ file: "s1/1" }] } }]);
   });
 
   it("a queued message without attachments does not pick up what is in the box", async () => {

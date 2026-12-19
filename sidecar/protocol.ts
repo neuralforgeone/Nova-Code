@@ -285,7 +285,7 @@ export type AgentCommand =
   | ({ c: "start" } & StartOptions)
   | { c: "send"; text: string; attachments: Attachment[] }
   /** A message typed while a run is going: the running agent reads it at its next safe point (after a tool step). */
-  | { c: "steer"; id: string; text: string }
+  | { c: "steer"; id: string; text: string; images?: ImageRef[] }
   /** Takes back a steer message that has not reached the agent yet. */
   | { c: "unsteer"; id: string }
   | { c: "interrupt" }

@@ -2,6 +2,7 @@
 // supplies approvals, the project-folder guard (a PreToolUse hook), the key, and an
 // isolated config folder so no other login on this machine is ever used.
 
+import { randomUUID, type UUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import type { CanUseTool, HookCallback, Options, Query, SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
@@ -142,9 +143,15 @@ class Inbox implements AsyncIterable<SDKUserMessage> {
   private items: SDKUserMessage[] = [];
   private wake: (() => void) | null = null;
   private closed = false;
-  push(text: string, images: ImageRef[] = []) {
-    this.items.push(sdkUserMessage(text, images));
+  push(text: string, images: ImageRef[] = [], uuid?: UUID) {
+    this.items.push({ ...sdkUserMessage(text, images), ...(uuid ? { uuid } : {}) });
     this.wake?.();
+  }
+  /** Takes a message out before the CLI reads it; false when it was already read. */
+  withdraw(uuid: string): boolean {
+    const n = this.items.length;
+    this.items = this.items.filter((m) => m.uuid !== uuid);
+    return this.items.length < n;
   }
   close() {
     this.closed = true;
@@ -313,12 +320,32 @@ export class SdkEngine implements Engine {
   private turnOn = false;
   /** Steer messages waiting for the next tool step of the running turn. */
   private steers: { id: string; text: string }[] = [];
-  steer(id: string, text: string) {
-    if (!this.turnOn || !text.trim()) return false;
-    this.steers.push({ id, text: text.trim() });
-    for (const t of this.mapper.foreground()) this.background(t);
-    if (this.held) this.flushSteers();
+  /**
+   * Steer messages with images, pushed into the input stream: the CLI folds a queued user message
+   * into the running turn between tool rounds, and the assistant frames then list its uuid.
+   */
+  private pushed = new Map<string, { id: string; text: string }>();
+  steer(id: string, text: string, images: ImageRef[] = []) {
+    const t = text.trim();
+    if (!this.turnOn || (!t && !images.length)) return false;
+    if (images.length) {
+      if (!this.inbox) return false;
+      const uuid = randomUUID();
+      this.pushed.set(uuid, { id, text: t });
+      this.inbox.push(t, images, uuid);
+    } else this.steers.push({ id, text: t });
+    for (const x of this.mapper.foreground()) this.background(x);
+    if (!images.length && this.held) this.flushSteers();
     return true;
+  }
+  /** The CLI took these messages into the turn: they are delivered now. */
+  private ackFolded(uuids: string[]) {
+    for (const u of uuids) {
+      const s = this.pushed.get(u);
+      if (!s) continue;
+      this.pushed.delete(u);
+      this.emit({ t: "steered", id: s.id, text: s.text });
+    }
   }
   /** Foreground subagent calls already asked to background, by tool_use id (each is asked once). */
   private requested = new Set<string>();
@@ -350,6 +377,12 @@ export class SdkEngine implements Engine {
     this.awaiting++;
   }
   unsteer(id: string): boolean {
+    const pushed = [...this.pushed].find(([, s]) => s.id === id);
+    if (pushed) {
+      if (!this.inbox?.withdraw(pushed[0])) return false;
+      this.pushed.delete(pushed[0]);
+      return true;
+    }
     const n = this.steers.length;
     this.steers = this.steers.filter((s) => s.id !== id);
     return this.steers.length < n;
@@ -365,6 +398,8 @@ export class SdkEngine implements Engine {
   private finish(reason: "end" | "interrupted" | "error") {
     this.turnOn = false;
     this.steers = [];
+    for (const u of this.pushed.keys()) this.inbox?.withdraw(u);
+    this.pushed.clear();
     this.emit({ t: "done", reason });
   }
 
@@ -572,6 +607,7 @@ export class SdkEngine implements Engine {
     try {
       for await (const m of q as AsyncIterable<SDKMessage>) {
         if (this.offlineStop(m, q)) continue;
+        if (m.type === "assistant") this.ackFolded(m.user_message_uuids ?? []);
         const st = m as unknown as { type: string; subtype?: string; state?: string };
         if (st.type === "system" && st.subtype === "session_state_changed" && st.state) this.engineState = st.state;
         if (!this.turnOn && !this.turn && selfStarted(m)) this.wake();
@@ -601,12 +637,13 @@ export class SdkEngine implements Engine {
           // After background work the engine may still owe an answer to a subagent that just finished;
           // when it reports its state, only idle ends the turn.
           const owes = this.hadBackground && this.engineState !== null && this.engineState !== "idle";
-          if ((bg.length || owes) && this.turn && !this.turn.ctl.signal.aborted) {
+          // A steer with images the CLI has not taken yet keeps the turn open for it.
+          if ((bg.length || owes || this.pushed.size) && this.turn && !this.turn.ctl.signal.aborted) {
             this.held = true;
             if (bg.length) this.emit({ t: "status", kind: "agent", target: bg.map((a) => a.name).join(", ") });
             this.flushSteers();
           } else this.endTurn();
-        } else if (this.held && isIdle(m) && this.awaiting === 0) this.endTurn();
+        } else if (this.held && isIdle(m) && this.awaiting === 0 && !this.pushed.size) this.endTurn();
       }
     } catch (e) {
       if (!this.turn?.ctl.signal.aborted) this.emit({ t: "error", kind: errorKind(e), message: (e as Error).message ?? String(e) });

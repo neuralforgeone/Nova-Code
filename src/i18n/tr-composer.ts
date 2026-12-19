@@ -2,6 +2,7 @@
 
 export const TR_COMPOSER: Record<string, string> = {
   // images in the composer
+  "Queued. Images and files do not steer, so it sends after this turn": "Sıraya alındı. Görseller ve dosyalar çalışmaya karışmaz, bu yüzden bu tur bitince gönderilecek",
   "Attach an image…": "Görsel ekle…",
   "or paste one": "ya da yapıştır",
   Images: "Görseller",
