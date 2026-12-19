@@ -8,6 +8,7 @@ export const TR_WORK: Record<string, string> = {
   "Merged into {base}.": "{base} dalına birleştirildi.",
   "Also changed in: {names}": "Şurada da değişti: {names}",
   "merged into {base}": "{base} dalına birleştirildi",
+  "Resolve with agent": "Ajanla çöz",
   Open: "Aç",
   "Test command": "Test komutu",
   "test command": "test komutu",

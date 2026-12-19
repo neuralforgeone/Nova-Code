@@ -139,6 +139,14 @@ function ReviewRow(p: RowProps): JSX.Element {
     await s.open(p.m.id);
     p.app.actions.setSidebarView("sessions");
   };
+  // The agent gets the merge into its base and the conflicts to resolve, then commits.
+  const resolve = async () => {
+    const files = conflicts().join(", ");
+    setConflicts([]);
+    setNote("");
+    await openSession();
+    void s.chatFor(p.m.id).send(`Merge ${p.m.base} into this branch and resolve the conflicts in ${files}, keeping both sides' intent. Run the tests, then commit.`);
+  };
   // The session's changes view holds its commit and pull request flow.
   const openShip = async () => {
     await s.open(p.m.id);
@@ -326,7 +334,13 @@ function ReviewRow(p: RowProps): JSX.Element {
       <Show when={conflicts().length}>
         <div class="rvfiles">
           <For each={conflicts()}>{(f) => <span class="sh">{f}</span>}</For>
-        </div>      </Show>
+        </div>
+        <div class="rvact">
+          <button class="btn" disabled={!!busy()} onClick={() => void resolve()}>
+            {t("Resolve with agent")}
+          </button>
+        </div>
+      </Show>
     </div>
   );
 }
