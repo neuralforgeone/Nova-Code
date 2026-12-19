@@ -169,11 +169,16 @@ pub fn run_tests(runs: &TestRuns, folder: &Path, command: &str, limit: Duration)
     if cmd.is_empty() {
         return Err("No test command is set.".into());
     }
-    let mut c = if cfg!(windows) {
+    // cmd reads its command line as given: the quotes in the user's command must not be escaped.
+    #[cfg(windows)]
+    let mut c = {
+        use std::os::windows::process::CommandExt;
         let mut c = quiet_command("cmd");
-        c.args(["/d", "/s", "/c", cmd]);
+        c.raw_arg(format!("/d /s /c \"{cmd}\""));
         c
-    } else {
+    };
+    #[cfg(not(windows))]
+    let mut c = {
         let mut c = quiet_command("sh");
         c.args(["-c", cmd]);
         c
@@ -419,6 +424,14 @@ mod tests {
         assert!(pass.ok);
         assert!(pass.tail.contains("novahi"));
         assert!(run_tests(&runs, dir.path(), "   ", TEST_LIMIT).is_err());
+    }
+
+    #[test]
+    fn test_command_keeps_its_quotes() {
+        let dir = tempfile::tempdir().unwrap();
+        let r = run_tests(&TestRuns::default(), dir.path(), "echo \"a b\"", TEST_LIMIT).unwrap();
+        assert!(r.ok);
+        assert_eq!(r.tail.trim(), if cfg!(windows) { "\"a b\"" } else { "a b" });
     }
 
     #[test]
