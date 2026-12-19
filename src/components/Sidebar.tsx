@@ -8,20 +8,24 @@ import type { AppState } from "../state";
 import { Grip } from "./Grip";
 import { Changes } from "./Changes";
 import { Explorer } from "./Explorer";
+import { Review } from "./Review";
 import { Icon, type IconName } from "./Icon";
 import { SessionList } from "./SessionList";
 import { displayCombo } from "../lib/keybindings";
+import { reviewable } from "../lib/review";
 
 const VIEWS: [SidebarView, IconName, string][] = [
   ["sessions", "sessions", "Sessions"],
   ["explorer", "files", "Explorer"],
   ["changes", "branch", "Changes"],
+  ["review", "review", "Review"],
 ];
 
 export function Sidebar(props: { app: AppState }): JSX.Element {
   const app = props.app;
   const view = () => app.settings().sidebarView;
-  const tabName = (v: string, label: string) => (v === "changes" && (app.ws.status()?.files.length ?? 0) > 0 ? `${t(label)} · ${app.ws.status()!.files.length}` : t(label));
+  const reviewCount = () => reviewable(app.sessions.list(), app.projectRoot(), new Set(app.sessions.running().map((m) => m.id))).length;
+  const tabName = (v: string, label: string) => (v === "changes" && (app.ws.status()?.files.length ?? 0) > 0 ? `${t(label)} · ${app.ws.status()!.files.length}` : v === "review" && reviewCount() > 0 ? `${t(label)} · ${reviewCount()}` : t(label));
   const missed = () => app.scheduler.tasks().some((x) => x.missed);
 
   const onTabKey = (e: KeyboardEvent) => {
@@ -56,6 +60,9 @@ export function Sidebar(props: { app: AppState }): JSX.Element {
               <Show when={v === "changes" && (app.ws.status()?.files.length ?? 0) > 0}>
                 <span class="n">{app.ws.status()!.files.length}</span>
               </Show>
+              <Show when={v === "review" && reviewCount() > 0}>
+                <span class="n">{reviewCount()}</span>
+              </Show>
             </button>
           ))}
         </div>
@@ -71,6 +78,9 @@ export function Sidebar(props: { app: AppState }): JSX.Element {
           </Match>
           <Match when={view() === "changes"}>
             <Changes app={app} />
+          </Match>
+          <Match when={view() === "review"}>
+            <Review app={app} />
           </Match>
         </Switch>
       </div>

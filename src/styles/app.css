@@ -67,7 +67,7 @@ kbd{font:inherit}
 .newbtn:not(:disabled):hover{background:var(--s2);border-color:var(--dim)}
 .newbtn:disabled{color:var(--dim)}
 .newbtn{justify-content:center;width:32px;height:30px;padding:0;flex:none}
-.vsw{flex:1;min-width:0;display:grid;grid-template-columns:repeat(3,1fr);gap:2px;background:var(--bg);border:1px solid var(--line);border-radius:calc(var(--r2) + 2px);padding:2px}
+.vsw{flex:1;min-width:0;display:grid;grid-template-columns:repeat(4,1fr);gap:2px;background:var(--bg);border:1px solid var(--line);border-radius:calc(var(--r2) + 2px);padding:2px}
 .vsw button{display:flex;align-items:center;justify-content:center;gap:5px;padding:5px 4px;border-radius:var(--r2);color:var(--dim);font-family:var(--prose);font-size:12px;transition:background .25s var(--ease),color .2s}
 .vsw button:hover{color:var(--fg)}
 .vsw button[aria-selected="true"]{background:var(--s3);color:var(--fg)}

@@ -1,5 +1,25 @@
 // Turkish for the work area (see tr.ts).
 export const TR_WORK: Record<string, string> = {
+  // Review: sessions that wait for a look (components/Review.tsx)
+  "No session waits for review.": "İncelemeyi bekleyen oturum yok.",
+  "This session has uncommitted work. Commit it first.": "Bu oturumda commit'lenmemiş iş var. Önce commit'le.",
+  "The merge would conflict, so nothing was changed. Resolve it on the session branch.": "Birleştirme çakışırdı, bu yüzden hiçbir şey değişmedi. Çakışmayı oturum dalında çöz.",
+  "Squashed into {base}.": "{base} dalına squash edildi.",
+  "Merged into {base}.": "{base} dalına birleştirildi.",
+  "Also changed in: {names}": "Şurada da değişti: {names}",
+  Open: "Aç",
+  "Test command": "Test komutu",
+  "test command": "test komutu",
+  "Running…": "Çalışıyor…",
+  "Run tests": "Testleri çalıştır",
+  Merge: "Birleştir",
+  Squash: "Squash",
+  "Open PR": "PR aç",
+  "Commit first": "Önce commit'le",
+  Discard: "Sil",
+  "Tests passed": "Testler geçti",
+  "Tests failed (exit {code})": "Testler başarısız (çıkış {code})",
+  "Remove worktree and branch": "Worktree'yi ve dalı kaldır",
   // Changes: files and hunks (components/Changes.tsx)
   new: "yeni",
   conflict: "çakışma",

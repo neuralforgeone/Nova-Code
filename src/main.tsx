@@ -11,6 +11,7 @@ import "./styles/workspace.css";
 import "./styles/chat.css";
 import "./styles/sessions.css";
 import "./styles/ship.css";
+import "./styles/review.css";
 import "./styles/browser.css";
 import "./styles/power.css";
 import "./styles/controls.css";

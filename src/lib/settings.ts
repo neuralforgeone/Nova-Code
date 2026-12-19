@@ -11,7 +11,7 @@ import { DEFAULT_LAYOUT, sanitizeLayout, type LayoutState } from "./layout";
 import { sanitizeSessions, type Sessions } from "./restore";
 import { DEFAULT_ACCENT, DEFAULT_LOOK, sanitizeAccent, sanitizeLook, type Accent, type Look } from "./theme";
 
-export const SIDEBAR_VIEWS = ["sessions", "explorer", "changes"] as const;
+export const SIDEBAR_VIEWS = ["sessions", "explorer", "changes", "review"] as const;
 export const BOTTOM_TABS = ["terminal", "devserver", "agents", "status"] as const;
 export type SidebarView = (typeof SIDEBAR_VIEWS)[number];
 export type BottomTab = (typeof BOTTOM_TABS)[number];

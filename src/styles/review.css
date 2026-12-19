@@ -1,0 +1,20 @@
+/* Review: the sessions that wait for a look, their files, test run and merge. */
+
+.rv{display:flex;flex-direction:column;padding:4px 0}
+.rvrow{display:flex;flex-direction:column;gap:6px;padding:8px 10px;border-bottom:1px solid var(--line);font-size:12.5px}
+.rvtop{display:flex;align-items:center;gap:8px;min-width:0}
+.rvtog{width:18px;color:var(--dim);font-size:11px;text-align:center}
+.rvtog:hover{color:var(--fg)}
+.rvtitle{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:var(--prose);font-size:13.5px;color:var(--fg)}
+.rvunc{flex:none;padding:1px 6px;border-radius:var(--r2);background:var(--accbg);color:var(--acc);font-size:11px}
+.rvmeta{color:var(--dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rvov{color:var(--warn);font-size:12px}
+.rvfiles{display:flex;flex-direction:column;gap:2px;padding-left:26px;font-family:var(--mono);font-size:11.5px;color:var(--dim);overflow-wrap:anywhere}
+.rvfiles .sh{color:var(--warn)}
+.rvact{display:flex;flex-wrap:wrap;gap:6px;padding-left:26px}
+.rvcmd{flex:1 1 140px;min-width:120px;padding:4px 8px;border-radius:var(--r2);border:1px solid var(--line2);background:var(--s1);color:var(--fg);font-family:var(--mono);font-size:12px}
+.rvres{padding-left:26px;font-weight:600}
+.rvres.ok{color:var(--add)}
+.rvres.bad{color:var(--del)}
+.rvtest{margin:0 0 0 26px;max-height:200px;overflow:auto;padding:6px 8px;border:1px solid var(--line);border-radius:var(--r2);background:var(--s1);color:var(--mid);font-family:var(--mono);font-size:11px;white-space:pre-wrap}
+.rvnote{padding-left:26px;color:var(--mid)}
