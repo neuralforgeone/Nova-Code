@@ -237,6 +237,17 @@ export const contextPct = (u: Usage | null) => (u && u.window ? Math.min(100, Ma
 /** The share of the context that came from the prompt cache, or null when the provider does not say. */
 export const cacheHitPct = (u: Usage | null): number | null => (u && u.cached !== undefined && u.context ? Math.min(100, Math.round((u.cached / u.context) * 100)) : null);
 
+/**
+ * A model call that rebuilt the prompt cache: the reading before it read over half
+ * from the cache, this one under a tenth of a prompt over 20k tokens. At most one
+ * note an hour: `shownAt` is when the last one showed, null when none did.
+ */
+export function cacheRebuilt(prevPct: number | null, u: Usage, shownAt: number | null, now: number): boolean {
+  const pct = cacheHitPct(u);
+  if (prevPct === null || pct === null || prevPct <= 50 || pct >= 10 || u.context <= 20_000) return false;
+  return shownAt === null || now - shownAt >= 60 * 60 * 1000;
+}
+
 /** The context meter's color for how full the context is. */
 export const contextTone = (pct: number) => (pct > 85 ? "var(--del)" : pct >= 60 ? "var(--warn)" : "var(--add)");
 

@@ -233,6 +233,7 @@ export const TR_CHAT: Record<string, string> = {
   "global": "genel",
   "project": "proje",
   "Stopped. Finished steps are kept; nothing after the last finished step was changed.": "Durduruldu. Biten adımlar duruyor; son biten adımdan sonra hiçbir şey değişmedi.",
+  "The prompt cache was rebuilt this turn, so it cost more. Editing AGENTS.md, memory or skills mid-session does this.": "İstem önbelleği bu turda yeniden kuruldu, bu yüzden daha pahalıya geldi. Oturum ortasında AGENTS.md, bellek ya da becerileri düzenlemek bunu yaptırır.",
   "NovaCode closed while this run was going. Everything up to the last saved step is kept; nothing after it ran.": "Bu çalışma sürerken NovaCode kapandı. Son kaydedilen adıma kadar her şey duruyor; sonrası çalışmadı.",
   // step kinds (trace column)
   "read": "oku",

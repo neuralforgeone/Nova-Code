@@ -5,14 +5,14 @@
 import { batch, createSignal } from "solid-js";
 import { t as tr } from "./i18n";
 import { errText } from "./errtext";
-import { en, MUSE_INSTRUCTIONS, GOAL_LIMIT_NOTE, GOAL_MET_MANY, GOAL_MET_ONE, GOAL_TURN, NO_LEFT } from "./notes";
+import { CACHE_REBUILT, en, MUSE_INSTRUCTIONS, GOAL_LIMIT_NOTE, GOAL_MET_MANY, GOAL_MET_ONE, GOAL_TURN, NO_LEFT } from "./notes";
 import { isWaiting, type AgentCommand, type AgentEvent, type Answer, type Approvals, type Attachment, type Decision, type Effort, type Envelope, type StartOptions, type StepDetail } from "../../sidecar/protocol.ts";
 import { providerRef, resolveModel, windowOf, type AgentSettings, type ModelEntry, type ProviderConfig, type SubagentModel } from "./agentcfg";
 import type { AgentApi } from "./agentapi";
 import { NOTHING, carries, enqueue, editQueued, removeQueued, restoreQueued, takeNext, type Carried, type Queued } from "./queue";
 import { mentionedFiles, parseSlash } from "./slash";
 import { imageApi, imageAttachment, rememberImage, shotRef, type PendingImage } from "./images";
-import { addNote, canResume, carryOver, emptyThread, persistable, quietSends, reduce, restore, userSends, type ThreadState } from "./thread";
+import { addNote, cacheHitPct, cacheRebuilt, canResume, carryOver, emptyThread, persistable, quietSends, reduce, restore, userSends, type ThreadState } from "./thread";
 
 export interface ChatHooks {
   /** Before the first message of a session: creates its worktree and shows the steps. False stops the send. */
@@ -134,6 +134,8 @@ export function createChat(d: ChatDeps) {
   let started = ""; // what the sidecar session was started with
   let startedWith = ""; // its root and power part, kept when the model changes in place
   let sentWindow = 0; // the context window the engine was last given
+  let cachePct: number | null = null; // the prompt-cache hit of the last model call that reported one
+  let cacheNoteAt: number | null = null; // when the cache-rebuilt note last showed in this session
   let saveTimer: ReturnType<typeof setTimeout> | undefined;
   let writing: Promise<void> = Promise.resolve();
   let sizeWarned = false;
@@ -261,7 +263,15 @@ export function createChat(d: ChatDeps) {
     if (e.t === "status" && holdStatus(e)) return;
     if (e.t !== "status" && e.t !== "text" && e.t !== "usage") flushHeld(e.t === "done");
     const sent = e.t === "steered" ? steers().find((x) => x.id === e.id) : undefined;
+    let rebuilt = false;
+    if (e.t === "usage" && e.usage.context) {
+      const at = Date.now();
+      rebuilt = cacheRebuilt(cachePct, e.usage, cacheNoteAt, at);
+      if (rebuilt) cacheNoteAt = at;
+      cachePct = cacheHitPct(e.usage) ?? cachePct;
+    }
     setThread(reduce(thread(), e, now(), sent?.carry?.images.map((im) => ({ file: im.file, name: im.name })) ?? []));
+    if (rebuilt) setThread(addNote(thread(), CACHE_REBUILT));
     if (e.t === "steered") setSteers(steers().filter((s) => s.id !== e.id));
     if (e.t === "unsteered") {
       const s = steers().find((x) => x.id === e.id);
@@ -650,6 +660,7 @@ export function createChat(d: ChatDeps) {
     if (thread().running) await interrupt();
     if (started) await d.api.send({ sid, c: "clear" }).catch(() => {});
     started = "";
+    cachePct = null;
     setThread(emptyThread());
     setQueueRaw([]);
     setSteers([]);
@@ -773,6 +784,7 @@ export function createChat(d: ChatDeps) {
     if (i < 0 || thread().running) return;
     if (started) await d.api.send({ sid, c: "clear" }).catch(() => {});
     started = "";
+    cachePct = null;
     setThread({ ...thread(), items: thread().items.slice(0, i), resume: undefined, usage: null, interrupted: false });
     await save();
   }
@@ -831,12 +843,14 @@ export function createChat(d: ChatDeps) {
   function adopt(t: ThreadState) {
     setThread({ ...t, running: false, status: null, interrupted: false });
     started = "";
+    cachePct = null;
     void save();
   }
 
   /** The engine must start again (provider key changed, environment edited). */
   function restart() {
     started = "";
+    cachePct = null;
   }
 
   const api = {

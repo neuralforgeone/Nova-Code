@@ -16,6 +16,7 @@ export const GOAL_LIMIT_NOTE = "**Stopped at the turn limit** ({limit}) before t
 export const GOAL_TURN = "goal · turn {turn} of {limit} · continuing";
 export const MUSE_INSTRUCTIONS = "Muse takes no system prompt, so NovaCode sends the instructions with the first message of a new Muse session. Muse may drop them when it shortens a long session.";
 export const NO_LEFT ="The agent did not say what is left.";
+export const CACHE_REBUILT = "The prompt cache was rebuilt this turn, so it cost more. Editing AGENTS.md, memory or skills mid-session does this.";
 const KEPT_ONE = "**Kept r{run} · {model}** on `{branch}`. {n} other run was discarded with its branch.";
 const KEPT_MANY = "**Kept r{run} · {model}** on `{branch}`. {n} other runs were discarded with their branches.";
 const CLEANUP = "Some cleanup failed:";
