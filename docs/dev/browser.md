@@ -24,6 +24,10 @@ permissions, and how pages are kept away from NovaCode itself.
 
 The system prompt says the same, and forbids credentials on sites that are not on this computer.
 
+**Typing:** `browser_type` with a ref clicks that field and types into it. Without a ref it types into the focused field, and refuses when no editable field has focus.
+
+**Clicks:** `browser_click` reports a dialog or menu the click opened, by kind and name, in the page part of the answer; the agent is told to close or use it before it clicks elsewhere.
+
 ## Security
 
 - **No IPC for pages:** the app has an ACL manifest (`build.rs` → `tauri_build::AppManifest`) generated from `generate_handler!`, so every command needs a permission. The permission set `app-ui` is granted only to the webviews `main` and `mini` (`capabilities/default.json` uses `webviews`, not `windows`). Without the manifest, Tauri would skip the ACL for app commands whenever the page URL counts as local.
@@ -39,13 +43,14 @@ The system prompt says the same, and forbids credentials on sites that are not o
 ## The Browser tab
 
 - **Toolbar:** back, forward, reload, address bar, viewport menu (Responsive, Mobile 375, Tablet 768, Desktop 1280), pick element, screenshot to chat, console error count, settings menu and stop dev server.
-- **Native layer:** the page is a native webview over the tab. It hides while settings, the palette, a dialog, a chat menu, a toolbar menu or the lightbox would sit over it.
+- **Native layer:** the page is a native webview over the tab. It is never hidden, because a hidden page does not paint and its DevTools calls never answer. When the page is not on screen (another project's session has it, the Browser tab is not shown, or settings, the palette, a dialog, a chat menu, a toolbar menu or the lightbox covers it) the core parks it off screen at its size (`PARK_X` in `browser.ts`, `browser_place` with `shown: false` in `browser.rs`). A parked page stays painted at its size, and it cannot take clicks or show over NovaCode because it is outside the window. A DevTools call that gets no answer says the page is off screen.
 - **While the agent drives:** an amber banner says what it is doing, with "take over" and "stop"; a cursor drawn in the page shows clicks and typing. Take over makes the agent's next browser call wait until "hand back". Stop fails every remaining browser call in the run with a clear message.
 - **One owner at a time:** the browser belongs to the session driving it. Another session's call waits ("Browser busy with <session>") until the first run ends or the user stops it.
 
 ## Screenshots and the picker
 
 - Screenshots go to app data `shots/<session>/<time>.png`, never into the repo. The agent's screenshot lands in the thread as a card; "Screenshot to chat" attaches one to the composer.
+- A session's screenshot is taken whether or not its page is on screen, because the page is parked, not hidden (see Native layer). It is a `Page.captureScreenshot` over the DevTools bridge; a page that does not answer reports "The browser page was not drawing … Try again." when it is off screen, instead of a bare timeout.
 - The picker highlights on hover and picks on click (the page does not get the click; Escape cancels). The pick becomes a composer chip with the selector, the element's text, trimmed outer HTML and a cropped screenshot.
 
 ## Dev servers
