@@ -39,9 +39,9 @@ const { SdkEngine } = await import("./sdk.ts");
 const say = (t: string) => ({ type: "assistant", parent_tool_use_id: null, message: { content: [{ type: "text", text: t }] } });
 const result = (total_cost_usd?: number) => ({ type: "result", subtype: "success", is_error: false, result: "", modelUsage: {}, ...(total_cost_usd === undefined ? {} : { total_cost_usd }) });
 
-function engine() {
+function engine(o: { spendCap?: number } = {}) {
   const events: AgentEvent[] = [];
-  const eng = new SdkEngine({ provider: { id: "a", kind: "anthropic", key: "k" }, model: "m", window: 200_000, effort: "high", approvals: "full auto", root: ".", compactAt: 0.7 } as never, (e) => events.push(e));
+  const eng = new SdkEngine({ provider: { id: "a", kind: "anthropic", key: "k" }, model: "m", window: 200_000, effort: "high", approvals: "full auto", root: ".", compactAt: 0.7, ...o } as never, (e) => events.push(e));
   return { eng, events };
 }
 
@@ -73,5 +73,44 @@ describe("turn cost", () => {
     const { eng, events } = engine();
     await eng.send("hello", []);
     expect(costs(events)).toEqual([]);
+  });
+});
+
+const call = (id: string, usage: Record<string, number>, model = "claude-opus-4-7") => ({ type: "assistant", parent_tool_use_id: null, message: { id, model, content: [{ type: "text", text: "working" }], usage } });
+const bash = { hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: { command: "ls" }, tool_use_id: "t1" };
+const signal = () => ({ signal: new AbortController().signal }) as never;
+const total = (events: AgentEvent[]) => costs(events).reduce((a, b) => a + b, 0);
+
+describe("estimated turn cost", () => {
+  it("counts each call's estimate during the turn, then the SDK's total replaces it", async () => {
+    state.reply = () => [call("m1", { input_tokens: 100_000 }), result(0.3)];
+    const { eng, events } = engine();
+    await eng.send("hello", []);
+    expect(costs(events)).toHaveLength(2);
+    expect(costs(events)[0]).toBeCloseTo(0.5);
+    expect(costs(events)[1]).toBeCloseTo(-0.2);
+    expect(total(events)).toBeCloseTo(0.3);
+  });
+
+  it("counts a call once when it arrives as several assistant messages", async () => {
+    state.reply = () => [call("m1", { input_tokens: 100_000 }), call("m1", { input_tokens: 100_000 }), result(0.5)];
+    const { eng, events } = engine();
+    await eng.send("hello", []);
+    expect(total(events)).toBeCloseTo(0.5);
+  });
+
+  it("pauses the next tool step once the turn's estimate passes the cap", async () => {
+    state.reply = () => [call("m1", { input_tokens: 200_000, output_tokens: 20_000 })];
+    const { eng, events } = engine({ spendCap: 1 });
+    const sent = eng.send("hello", []);
+    await vi.waitFor(() => expect(costs(events)).toHaveLength(1));
+    const step = eng.preToolUse(bash as never, "t1", signal());
+    await vi.waitFor(() => expect(events.some((e) => e.t === "question")).toBe(true));
+    const q = events.filter((e): e is Extract<AgentEvent, { t: "question" }> => e.t === "question").at(-1)!;
+    expect(q.question).toBe("This session has spent $1.50 of its $1.00 cap. Keep going?");
+    eng.answer(q.id, "Stop");
+    expect(await step).toMatchObject({ hookSpecificOutput: { permissionDecision: "deny" } });
+    await sent;
+    expect(events.flatMap((e) => (e.t === "done" ? [e.reason] : [])).at(-1)).toBe("interrupted");
   });
 });

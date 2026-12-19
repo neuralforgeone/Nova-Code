@@ -8,6 +8,7 @@ import path from "node:path";
 import type { CanUseTool, HookCallback, Options, Query, SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { CONTINUE_OVERFLOW, Interrupted, Waiters, carryIntro, compactPct, errorKind, fitCarry, isContextError, newId, secretsOf, withAttachments, type Emit, type Engine } from "./engine.ts";
 import { redactSecrets } from "./redact.ts";
+import { estimateCost, type CallUsage } from "./price.ts";
 import { Policy, type ToolClass } from "./policy.ts";
 import { answerText, asAnswer, type Answer, type Approvals, type Attachment, type ContextPart, type Decision, type Effort, type ImageRef, type StartOptions, type StepDetail } from "./protocol.ts";
 import { anthropicContent, imageNote, imagesOf, readImage, type ImageLoader } from "./images.ts";
@@ -591,6 +592,8 @@ export class SdkEngine implements Engine {
       ...(this.session ? { resume: this.session } : {}),
     };
     this.costSeen = 0;
+    this.estimated = 0;
+    this.priced.clear();
     this.q = query({ prompt: this.inbox, options });
     void this.pump(this.q);
   }
@@ -619,6 +622,7 @@ export class SdkEngine implements Engine {
       for await (const m of q as AsyncIterable<SDKMessage>) {
         if (this.offlineStop(m, q)) continue;
         if (m.type === "assistant") this.ackFolded(m.user_message_uuids ?? []);
+        if (m.type === "assistant") this.noteEstimate(m);
         const st = m as unknown as { type: string; subtype?: string; state?: string };
         if (st.type === "system" && st.subtype === "session_state_changed" && st.state) this.engineState = st.state;
         if (!this.turnOn && !this.turn && selfStarted(m)) this.wake();
@@ -674,19 +678,40 @@ export class SdkEngine implements Engine {
   private spent: number;
   /** The cap amount as last set; each "Keep going" adds one more. */
   private capStep: number;
+  /** The running turn's estimated cost so far, counted into spent until the turn's result replaces it. */
+  private estimated = 0;
+  /** API calls already priced in this query: one call can arrive as several assistant messages. */
+  private priced = new Set<string>();
 
   /** The session's spend so far and its cap (0 or absent: none), for the usage tool and the turn note. */
   spend(): Limits["cost"] {
     return { usd: this.spent, capUsd: this.o.spendCap };
   }
 
+  /** Counts a call's estimated cost as it arrives, so the cap can pause the next tool step mid-turn. */
+  private noteEstimate(m: SDKMessage) {
+    const msg = (m as unknown as { message?: { id?: string; model?: string; usage?: CallUsage } }).message;
+    if (!msg?.usage || (msg.id && this.priced.has(msg.id))) return;
+    if (msg.id) this.priced.add(msg.id);
+    const usd = estimateCost(msg.model ?? this.o.model, msg.usage);
+    if (usd <= 0) return;
+    this.estimated += usd;
+    this.spent += usd;
+    this.emit({ t: "cost", usd });
+  }
+
+  /** The turn's result: the SDK's total replaces the turn's estimate. */
   private noteCost(total: number | undefined) {
     if (typeof total !== "number") return;
     const usd = total - this.costSeen;
     this.costSeen = total;
-    if (usd > 0) {
-      this.spent += usd;
-      this.emit({ t: "cost", usd });
+    const est = this.estimated;
+    this.estimated = 0;
+    // The turn's cost is the SDK's figure; what was counted as estimate is corrected by the difference.
+    const fix = usd - est;
+    if (fix !== 0 && (usd > 0 || est > 0)) {
+      this.spent += fix;
+      this.emit({ t: "cost", usd: fix });
     }
   }
 
