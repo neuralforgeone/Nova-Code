@@ -232,6 +232,11 @@ function ReviewRow(p: RowProps): JSX.Element {
         <span class="rvtitle" data-tip={titleText(p.m.title)}>
           {titleText(p.m.title)}
         </span>
+        <Show when={p.overlap && !p.m.merged}>
+          <span class="rvchip" data-tip={p.overlap?.shared.join(", ")}>
+            {t("overlaps")}
+          </span>
+        </Show>
         <Show when={hasUncommitted(p.m)}>
           <span class="rvunc">{t("{n} uncommitted", { n: c().uncommitted })}</span>
         </Show>
@@ -256,7 +261,7 @@ function ReviewRow(p: RowProps): JSX.Element {
           </Show>
         </Show>
       </div>
-      <Show when={p.overlap}>{(o) => <div class="rvov">{t("Also changed in: {names}", { names: o().others.join(", ") })}</div>}</Show>
+      <Show when={open() && p.overlap}>{(o) => <div class="rvov">{t("Also changed in another session: {files}", { files: o().shared.join(", ") })}</div>}</Show>
       <Show when={open() && p.changes}>
         {(f) => (
           <div class="rvfiles">
