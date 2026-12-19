@@ -132,4 +132,16 @@ describe("steering with images", () => {
     expect(events.at(-1)).toEqual({ t: "done", reason: "interrupted" });
   });
 
+  it("reports an image steer the agent read as steered when the engine goes idle unacknowledged", async () => {
+    const { eng, events } = engine();
+    const prompted = new Promise<void>((r) => (state.prompted = r));
+    const turn = eng.send("do the tasks", []);
+    await prompted;
+    expect(eng.steer("s3", "read this?", [REF])).toBe(true);
+    await tick();
+    state.put!({ type: "system", subtype: "session_state_changed", state: "idle" }, ok);
+    await turn;
+    expect(events.filter((e) => e.t === "steered")).toEqual([{ t: "steered", id: "s3", text: "read this?" }]);
+    expect(events.at(-1)).toEqual({ t: "done", reason: "end" });
+  });
 });

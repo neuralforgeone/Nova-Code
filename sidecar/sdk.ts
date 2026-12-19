@@ -640,13 +640,14 @@ export class SdkEngine implements Engine {
           // After background work the engine may still owe an answer to a subagent that just finished;
           // when it reports its state, only idle ends the turn.
           const owes = this.hadBackground && this.engineState !== null && this.engineState !== "idle";
-          // A steer with images the CLI has not taken yet keeps the turn open for it.
-          if ((bg.length || owes || this.pushed.size) && this.turn && !this.turn.ctl.signal.aborted) {
+          // A steer with images the CLI has not taken yet keeps the turn open, while the engine still works.
+          const busy = this.engineState !== null && this.engineState !== "idle";
+          if ((bg.length || owes || (this.pushed.size && busy)) && this.turn && !this.turn.ctl.signal.aborted) {
             this.held = true;
             if (bg.length) this.emit({ t: "status", kind: "agent", target: bg.map((a) => a.name).join(", ") });
             this.flushSteers();
           } else this.endTurn();
-        } else if (this.held && isIdle(m) && this.awaiting === 0 && !this.pushed.size) this.endTurn();
+        } else if (this.held && isIdle(m) && this.awaiting === 0) this.endTurn();
       }
     } catch (e) {
       if (!this.turn?.ctl.signal.aborted) this.emit({ t: "error", kind: errorKind(e), message: (e as Error).message ?? String(e) });
