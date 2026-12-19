@@ -10,7 +10,7 @@ const SNAP = { url: "http://127.0.0.1:4317/login", title: "Sign in", lines: ['te
 const NOVA = "C:/w/nova";
 const OTHER = "C:/w/other";
 
-function harness(o: { sessions?: Record<string, string>; url?: string; testExternal?: string | null; dev?: boolean; devFails?: string; failPick?: boolean; field?: { label?: string; id?: string; autocomplete?: string; labelText?: string }; covered?: () => boolean; approvals?: Approvals } = {}) {
+function harness(o: { sessions?: Record<string, string>; folders?: Record<string, { cwd: string; project: string }>; url?: string; testExternal?: string | null; dev?: boolean; devFails?: string; failPick?: boolean; field?: { label?: string; id?: string; autocomplete?: string; labelText?: string }; covered?: () => boolean; approvals?: Approvals } = {}) {
   const places: boolean[] = [];
   const spots: Bounds[] = [];
   const opens: Bounds[] = [];
@@ -23,6 +23,8 @@ function harness(o: { sessions?: Record<string, string>; url?: string; testExter
   let passwordField = true;
   let devCb: ((e: Record<string, unknown>) => void) | null = null;
   const devStops: string[] = [];
+  /** The folder each dev server start was given; each start gets its own port, like Vite after a taken one. */
+  const starts: string[] = [];
   const [project, setProject] = createSignal<string | null>(NOVA);
   let tabs = 0;
   const api: BrowserApi = {
@@ -54,10 +56,12 @@ function harness(o: { sessions?: Record<string, string>; url?: string; testExter
     clearData: async () => {},
     testExternal: async () => o.testExternal ?? null,
     events: async () => {},
-    devStart: async (_sid, _cwd, _cmd, _vars, cb) => {
+    devStart: async (_sid, cwd, _cmd, _vars, cb) => {
       if (o.devFails) throw new Error(o.devFails);
       devCb = cb;
-      if (o.dev !== false) queueMicrotask(() => cb({ sid: "s1", stream: "out", line: "nova-api web: listening on http://127.0.0.1:4317", url: "http://127.0.0.1:4317" }));
+      starts.push(cwd);
+      const url = `http://127.0.0.1:${4316 + starts.length}`;
+      if (o.dev !== false) queueMicrotask(() => cb({ sid: "s1", stream: "out", line: `nova-api web: listening on ${url}`, url }));
     },
     devStop: async (sid) => void devStops.push(sid),
     devRunning: async () => [{ sid: "s9", cwd: "C:/w/s9", url: "http://127.0.0.1:4330" }],
@@ -75,7 +79,7 @@ function harness(o: { sessions?: Record<string, string>; url?: string; testExter
       projectOf: (sid) => o.sessions?.[sid] ?? NOVA,
       approvals: () => o.approvals ?? "ask",
       titleOf: (sid) => (sid === "s1" ? "the first session" : "another"),
-      devFor: async () => ({ cwd: "C:/w/wt", command: "npm run dev", vars: {} }),
+      devFor: async (sid) => ({ cwd: o.folders?.[sid]?.cwd ?? "C:/w/wt", command: "npm run dev", vars: {}, project: o.folders?.[sid]?.project }),
       showTab: () => void tabs++,
       showDevLogs: () => {},
       toast: () => {},
@@ -90,7 +94,7 @@ function harness(o: { sessions?: Record<string, string>; url?: string; testExter
     await b.handle({ sid, t: "browser_call", id, op, args } as Envelope<Extract<AgentEvent, { t: "browser_call" }>>);
     return answers.find((x) => x.id === id)!.a;
   };
-  return { b, places, spots, opens, call, tabs: () => tabs, setProject,  cdp, answers, injected, extras, settings: () => settings, setPassword: (v: boolean) => (passwordField = v), devCb: () => devCb, devStops, setPage: (u: string) => (page = u) };
+  return { b, places, spots, opens, call, tabs: () => tabs, setProject,  cdp, answers, injected, extras, settings: () => settings, setPassword: (v: boolean) => (passwordField = v), devCb: () => devCb, devStops, starts, setPage: (u: string) => (page = u) };
 }
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
@@ -428,6 +432,40 @@ describe("the agent's browser calls", () => {
     const s = h.settings();
     s.enabled = false;
     expect((await h.call("browser_snapshot")).text).toContain("turned off");
+  });
+
+  it("a server another folder of the project runs is not reused: the session starts its own", async () => {
+    const h = harness({ folders: { s1: { cwd: "C:/w/wt", project: NOVA }, s2: { cwd: "C:/w/other", project: NOVA } } });
+    expect((await h.call("dev_server_start", {}, "s2")).text).toBe("The dev server is running at http://127.0.0.1:4317");
+    h.b.runEnded("s2");
+    // The check mode says none is running, so the approval card runs.
+    expect(await h.call("dev_server_start", { check: true })).toEqual({ ok: false, text: "No dev server is running." });
+    expect(await h.call("dev_server_start")).toMatchObject({ ok: true, text: "The dev server is running at http://127.0.0.1:4318" });
+    expect(h.starts).toEqual(["C:/w/other", "C:/w/wt"]);
+  });
+
+  it("a server another session started in the same folder is reused", async () => {
+    const h = harness({ folders: { s1: { cwd: "C:/w/wt", project: NOVA }, s2: { cwd: "C:/w/wt", project: NOVA } } });
+    await h.call("dev_server_start", {}, "s2");
+    h.b.runEnded("s2");
+    expect(await h.call("dev_server_start", { check: true })).toMatchObject({ ok: true, text: "The dev server is already running at http://127.0.0.1:4317 (use it; do not start another one)" });
+    expect(await h.call("dev_server_start")).toMatchObject({ ok: true, text: "The dev server is running at http://127.0.0.1:4317" });
+    expect(h.starts).toEqual(["C:/w/wt"]);
+  });
+
+  it("a session's own start that fails names the other folder's server for the project", async () => {
+    const h = harness({ dev: false, folders: { s1: { cwd: "C:/w/wt", project: NOVA }, s2: { cwd: "C:/w/other", project: NOVA } } });
+    const first = h.call("dev_server_start", {}, "s2");
+    await tick();
+    h.devCb()!({ sid: "s2", stream: "out", line: "listening on http://127.0.0.1:4317", url: "http://127.0.0.1:4317" });
+    expect((await first).ok).toBe(true);
+    h.b.runEnded("s2");
+    const p = h.call("dev_server_start");
+    await tick();
+    h.devCb()!({ sid: "s1", exit: true });
+    const r = await p;
+    expect(r.ok).toBe(false);
+    expect(r.text).toContain("The project's dev server from other is running at http://127.0.0.1:4317, but it serves that folder's files, not this session's.");
   });
 
   it("a dev server that never prints an address reports its output", async () => {

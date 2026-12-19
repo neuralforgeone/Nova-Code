@@ -83,16 +83,17 @@ describe("dev server reuse", () => {
     expect((await h.call("s1", { check: true })).ok).toBe(false);
     expect(h.starts).toEqual([]);
     expect((await h.call("s1", {})).text).toContain("http://127.0.0.1:4317");
-    // Another session in the same folder (path spelled differently) reuses it; so does another
-    // folder of the project (told whose files it serves); another project does not.
+    // Another session in the same folder (path spelled differently) reuses it; another folder of
+    // the project gets its own server, since this one serves the other folder's files; another project does not.
     expect(await h.call("s2", { check: true })).toMatchObject({ ok: true });
     h.b.runEnded("s1");
     expect((await h.call("s2", {})).text).toContain("http://127.0.0.1:4317");
-    const s3 = await h.call("s3", { check: true });
-    expect(s3.ok).toBe(true);
-    expect(s3.text).toContain("started from another folder of this project (wt)");
+    h.b.runEnded("s2");
+    expect(await h.call("s3", { check: true })).toEqual({ ok: false, text: "No dev server is running." });
+    expect((await h.call("s3", {})).text).toContain("http://127.0.0.1:4317");
+    h.b.runEnded("s3");
     expect((await h.call("s4", { check: true })).ok).toBe(false);
-    expect(h.starts).toEqual(["s1"]);
+    expect(h.starts).toEqual(["s1", "s3"]);
   });
 
   it("the palette command toasts the address with an open action", async () => {

@@ -33,7 +33,7 @@ The system prompt says the same, and forbids credentials on sites that are not o
 - **Own profile:** "until quit" (the default) uses app data `browser-session/`, emptied when the browser opens and at quit; "always" uses `browser-profile/`; "never" runs incognito. "Clear browsing data" asks twice, then deletes both folders.
 - **Site permissions:** local origins are always allowed. Anywhere else the agent asks first, with a card in the thread (allow once, always allow, block). The rule is checked before every page call, so a click or redirect onto another site asks before the agent reads or types there.
 - **Page text stays fenced:** titles and clicked element labels come back inside the untrusted part.
-- **The dev server is approved:** dev_server_start runs a command from the repo, so it asks like run_command, unless a dev server for the project is already running, which the agent is told to reuse.
+- **The dev server is approved:** dev_server_start runs a command from the repo, so it asks like run_command, unless a dev server for this session's folder is already running, which the agent is told to reuse. A server another folder of the project runs is not reused: each session gets its own.
 - **Test override:** `NOVA_TEST_EXTERNAL_ORIGIN` treats one local origin as external, in debug builds only.
 
 ## The Browser tab
@@ -53,7 +53,8 @@ The system prompt says the same, and forbids credentials on sites that are not o
 - **Command:** the environment's dev-server command (Settings › Environments; "Detect from repo" fills it from package.json), else detected from the session's folder.
 - **Variables:** the environment's variables and keychain secrets, resolved in the core. Secret values are redacted in the Dev server log.
 - **Address:** the first local address the server prints is offered as "open in the Browser tab". dev_server_start waits up to 20 s for it.
-- **Reuse:** a dev server already running for the project (same folder, or another folder of the same project) is reused by the palette command and by the agent; the agent is told which folder it serves.
+- **Reuse:** a dev server already running for the session's folder (or the session's own, if it moved folders) is reused by the palette command and by the agent. A server another folder of the same project runs serves those files, so each session starts its own; if that start fails, the agent is told which folder the other server serves.
+- **Resize:** browser_resize sets the page's viewport with a device-metrics override (CSS px, clamped to 240–3840 × 240–2160); width 0 clears it. The override is cleared when the agent's run ends, so the panel is not left at a phone width.
 
 ## macOS and Linux
 

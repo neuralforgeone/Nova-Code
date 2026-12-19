@@ -127,7 +127,7 @@ export interface DevState {
   url: string | null;
   /** The folder it serves; another session in the same folder reuses it. */
   cwd?: string;
-  /** The project it belongs to; a session in another folder of the project reuses it too (one port). */
+  /** The project it belongs to; a session in another folder of the project gets its own server, and a failed start names this one. */
   project?: string;
 }
 
@@ -639,27 +639,28 @@ export function createBrowser(d: BrowserDeps) {
     setDev((m) => ({ ...m, [sid]: f(m[sid] ?? { running: false, lines: [], url: null }) }));
   }
 
-  /** A dev server already running for this session's project: its own, one another session
-   * started in the same folder, or else one started from another folder of the project
-   * (`other` names that folder: it serves those files). Starting a second one would only
-   * clash on the port. */
+  /**
+   * A dev server this session reuses: its own (`other` names its folder when that is not the
+   * session's folder any more, a draft before its first message moved it into a worktree), or
+   * one another session started in the same folder. A server another folder of the project
+   * runs serves that folder's files, so it is not reused: the session starts its own.
+   */
   async function runningFor(sid: string, cfg?: { cwd: string; project?: string } | null): Promise<{ url: string; other?: string } | null> {
-    const key = (x: string) => x.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
-    const same = (a: string, b: string) => key(a) === key(b);
-    const name = (s: DevState) => (s.cwd ?? "").replace(/[\\/]+$/, "").split(/[\\/]/).pop() ?? "";
     const c = cfg === undefined ? await d.devFor(sid) : cfg;
     const dir = c?.cwd;
-    // Its own server: started for this session, maybe while it was still a draft in the
-    // project folder, before its first message moved it into a worktree.
     const own = dev()[sid];
-    if (own?.running && own.url) return own.cwd && dir && !same(own.cwd, dir) ? { url: own.url, other: name(own) } : { url: own.url };
+    if (own?.running && own.url) return own.cwd && dir && folderKey(own.cwd) !== folderKey(dir) ? { url: own.url, other: folderName(own.cwd) } : { url: own.url };
     if (!dir) return null;
-    const up = Object.values(dev()).filter((s) => s.running && s.url);
-    const here = up.find((s) => s.cwd && same(s.cwd, dir));
-    if (here?.url) return { url: here.url };
-    const proj = c?.project;
-    const there = proj ? up.find((s) => s.project && same(s.project, proj)) : undefined;
-    return there?.url ? { url: there.url, other: name(there) } : null;
+    const here = Object.values(dev()).find((s) => s.running && s.url && s.cwd && folderKey(s.cwd) === folderKey(dir));
+    return here?.url ? { url: here.url } : null;
+  }
+
+  /** Another folder's dev server for the project, named when this session's own server fails: it serves those files. */
+  function elsewhere(sid: string, cfg: { project?: string } | null | undefined): string {
+    const proj = cfg?.project;
+    const there = proj ? Object.entries(dev()).find(([id, s]) => id !== sid && s.running && s.url && s.project && folderKey(s.project) === folderKey(proj)) : undefined;
+    const s = there?.[1];
+    return s ? ` The project's dev server from ${folderName(s.cwd ?? null)} is running at ${s.url}, but it serves that folder's files, not this session's.` : "";
   }
 
   /** What the agent is told about a dev server it should reuse (English: the model reads it). */
@@ -710,7 +711,7 @@ export function createBrowser(d: BrowserDeps) {
       await sleep(200);
     }
     const tail = (dev()[sid]?.lines ?? []).slice(-8).map((l) => l.line).join("\n");
-    return { ok: false, text: `The dev server did not print an address within 20 s.`, page: { origin: "dev server output", text: tail || "(no output)" } };
+    return { ok: false, text: `The dev server did not print an address within 20 s.${elsewhere(sid, cfg)}`, page: { origin: "dev server output", text: tail || "(no output)" } };
   }
 
   /** The palette's "Start the dev server": says where it runs, with "open". */
