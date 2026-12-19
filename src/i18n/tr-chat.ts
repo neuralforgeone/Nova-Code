@@ -395,6 +395,7 @@ export const TR_CHAT: Record<string, string> = {
   "making the worktree…": "worktree oluşturuluyor…",
   "changes": "değişiklikler",
   "tests": "testler",
+  "ran tests": "testleri çalıştırdı",
   "not yet": "henüz değil",
   "not run": "çalıştırılmadı",
   "pass": "geçti",

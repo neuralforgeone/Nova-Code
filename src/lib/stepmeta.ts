@@ -3,6 +3,7 @@
 // goes through t() as is: a known word is translated, model or tool text is not.
 
 import { t, tn } from "./i18n";
+import { runLabel } from "./runlabel";
 
 type Rule = [RegExp, (m: RegExpExecArray) => string];
 
@@ -59,4 +60,9 @@ export function stepTarget(kind: string, target: string): string {
     if (m) return f(m);
   }
   return t(target);
+}
+
+/** The text a tool row shows: a run's short label (programs or test result), otherwise its target. */
+export function stepLabel(kind: string, target: string, output = ""): string {
+  return kind === "run" ? runLabel(target, output) : stepTarget(kind, target);
 }

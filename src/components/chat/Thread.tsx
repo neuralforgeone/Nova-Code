@@ -19,7 +19,7 @@ import { errText } from "../../lib/errtext";
 import { toast } from "../../lib/toast";
 import { goalLabel, threadNote } from "../../lib/notes";
 import { absOf, openPathMenu, pathApi, pathError, relOf, splitLine } from "../../lib/pathmenu";
-import { stepMeta, stepTarget } from "../../lib/stepmeta";
+import { stepLabel, stepMeta } from "../../lib/stepmeta";
 
 /** t under another name, for blocks where a callback names its item t. */
 const tr = t;
@@ -258,7 +258,7 @@ export function Thread(props: {
           <span class="g">{rp.last ? "└" : "├"}</span>
           <span class="v">{t(rp.it.kind)}</span>
           <span class="p" data-tip={rp.it.target}>
-            {stepTarget(rp.it.kind, rp.it.target)}
+            {stepLabel(rp.it.kind, rp.it.target, rp.it.detail?.kind === "run" ? rp.it.detail.output : "")}
           </span>
           <span class="m" data-tip={rp.it.meta ? stepMeta(rp.it.meta) : undefined}>
             <Meta it={rp.it} frame={frame()} />
