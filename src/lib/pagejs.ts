@@ -101,7 +101,8 @@ export const FOCUSED_FIELD_JS = `(() => {
   const el = activeEl();
   if (!el) return JSON.stringify(null);
   if (el.tagName === "IFRAME" && !frameDoc(el)) return JSON.stringify({ unreadable: true });
-  const typing = ["INPUT", "TEXTAREA"].includes(el.tagName) || (el.getAttribute("contenteditable") ?? "false") !== "false";
+  const notText = ["button", "checkbox", "color", "file", "hidden", "image", "radio", "range", "reset", "submit"];
+  const typing = (el.tagName === "TEXTAREA" || (el.tagName === "INPUT" && !notText.includes((el.getAttribute("type") || "text").toLowerCase()))) || (el.getAttribute("contenteditable") ?? "false") !== "false";
   return JSON.stringify(typing ? fieldInfo(el) : null);
 })()`;
 

@@ -3,14 +3,16 @@ import { describe, expect, it } from "vitest";
 import type { AgentEvent, Approvals, BrowserOp, Envelope } from "../../sidecar/protocol.ts";
 import { createBrowser, type BrowserAnswer, type BrowserApi, type Bounds, type Extra } from "./browser";
 import { addressOf, DEFAULT_BROWSER, isLocalOrigin, sanitizeBrowser, siteVerdict, type BrowserSettings } from "./browsercfg";
-import { PICK_START_JS } from "./pagejs";
+import { FOCUSED_FIELD_JS, PICK_START_JS } from "./pagejs";
 
 const SNAP = { url: "http://127.0.0.1:4317/login", title: "Sign in", lines: ['textbox "Email" [ref=e1]', 'textbox "Password" [ref=e2] (password)', 'button "Sign in" [ref=e3]'] };
 
 const NOVA = "C:/w/nova";
 const OTHER = "C:/w/other";
 
-function harness(o: { sessions?: Record<string, string>; folders?: Record<string, { cwd: string; project: string }>; url?: string; testExternal?: string | null; dev?: boolean; devFails?: string; failPick?: boolean; field?: { label?: string; id?: string; autocomplete?: string; labelText?: string }; covered?: () => boolean; approvals?: Approvals } = {}) {
+type Focus = { type?: string; label?: string; id?: string; autocomplete?: string; labelText?: string } | { unreadable: true } | null;
+
+function harness(o: { sessions?: Record<string, string>; folders?: Record<string, { cwd: string; project: string }>; url?: string; testExternal?: string | null; dev?: boolean; devFails?: string; failPick?: boolean; field?: { label?: string; id?: string; autocomplete?: string; labelText?: string }; focused?: Focus; covered?: () => boolean; approvals?: Approvals } = {}) {
   const places: boolean[] = [];
   const spots: Bounds[] = [];
   const opens: Bounds[] = [];
@@ -44,6 +46,7 @@ function harness(o: { sessions?: Record<string, string>; folders?: Record<string
       const ex = String(params.expression);
       if (o.failPick && ex === PICK_START_JS) throw new Error("the page script failed");
       const v = (x: unknown) => ({ result: { value: JSON.stringify(x) } });
+      if (ex === FOCUSED_FIELD_JS) return v(o.focused === undefined ? { type: "text", label: "Search" } : o.focused);
       if (ex.includes("data-nova-ref") && ex.includes("lines")) return v({ ...SNAP, url: page });
       if (ex.includes("location.href, title")) return v({ url: page, title: "Sign in", ready: "complete" });
       if (ex.includes("getBoundingClientRect") && ex.includes("scrollIntoView")) return v({ x: 100, y: 200, tag: "INPUT", type: ex.includes('"e2"') && passwordField ? "password" : "email", label: o.field?.label ?? "Email", id: o.field?.id ?? "", autocomplete: o.field?.autocomplete ?? "", labelText: o.field?.labelText ?? "" });
@@ -248,6 +251,34 @@ describe("the agent's browser calls", () => {
       expect(sent[0]).toMatchObject({ type: "keyDown", modifiers: 8, commands: [key === "Shift+ArrowDown" ? "moveDownAndModifySelection" : "moveUpAndModifySelection"] });
       expect(sent[1]).toEqual({ type: "keyUp", key: key.slice(6), code: key.slice(6), windowsVirtualKeyCode: key === "Shift+ArrowDown" ? 40 : 38, modifiers: 8 });
     }
+  });
+
+  it("browser_type without a ref types into the focused field, with no click", async () => {
+    const h = harness();
+    await h.call("browser_navigate", { url: "http://127.0.0.1:4317/login" });
+    h.cdp.length = 0;
+    const r = await h.call("browser_type", { text: "ada", submit: true });
+    expect(r).toMatchObject({ ok: true, text: expect.stringContaining("into the focused field and pressed Enter") });
+    expect(h.cdp.find((c) => c.method === "Input.insertText")?.params).toEqual({ text: "ada" });
+    expect(h.cdp.some((c) => c.method === "Input.dispatchMouseEvent")).toBe(false);
+    expect(h.cdp.some((c) => c.method === "Input.dispatchKeyEvent" && c.params.key === "Enter")).toBe(true);
+  });
+
+  it("browser_type without a ref fails when no editable field has focus", async () => {
+    const h = harness({ focused: null });
+    await h.call("browser_navigate", { url: "http://127.0.0.1:4317/login" });
+    const r = await h.call("browser_type", { text: "ada" });
+    expect(r).toMatchObject({ ok: false, text: expect.stringContaining("No text field has focus") });
+    expect(h.cdp.some((c) => c.method === "Input.insertText")).toBe(false);
+  });
+
+  it("browser_type without a ref refuses a focused credential field off this computer", async () => {
+    const h = harness({ approvals: "full auto", focused: { type: "password", label: "Password" } });
+    await h.call("browser_navigate", { url: "https://docs.example.com/login" });
+    h.cdp.length = 0;
+    const r = await h.call("browser_type", { text: "hunter2" });
+    expect(r).toMatchObject({ ok: false, text: expect.stringContaining("does not type credentials") });
+    expect(h.cdp.some((c) => c.method === "Input.insertText")).toBe(false);
   });
 
   it("browser_press refuses a key it does not know and lists the ones it does", async () => {

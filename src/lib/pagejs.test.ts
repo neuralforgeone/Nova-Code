@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { AgentEvent, BrowserOp, Envelope } from "../../sidecar/protocol.ts";
 import { createBrowser, type BrowserAnswer, type BrowserApi } from "./browser";
 import { DEFAULT_BROWSER, type BrowserSettings } from "./browsercfg";
-import { centerJs, focusJs, keyEvents, SNAPSHOT_JS } from "./pagejs";
+import { centerJs, FOCUSED_FIELD_JS, focusJs, keyEvents, SNAPSHOT_JS } from "./pagejs";
 
 // A small DOM stand-in (the test environment has no DOM): enough for the page scripts,
 // with open shadow roots, same-origin frames, focus and element rectangles.
@@ -258,6 +258,16 @@ describe("page scripts reach into shadow roots and frames", () => {
       'button "Open" [ref=e2]',
       "text: Hello",
     ]);
+  });
+
+  it("the focused field counts only when it takes text: a text input or a textarea, not a checkbox", () => {
+    const p = samplePage();
+    const box = element("input", p.doc, { type: "checkbox", "aria-label": "Remember me" });
+    p.body.append(box);
+    box.focus();
+    expect(runPageScript(FOCUSED_FIELD_JS, p.doc)).toBeNull();
+    p.textarea.focus();
+    expect(runPageScript(FOCUSED_FIELD_JS, p.doc)).toMatchObject({ label: "Post body" });
   });
 
   it("a ref that is not on the page is reported as missing", () => {

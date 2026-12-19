@@ -12,7 +12,7 @@ export const BROWSER_TOOLS = [
   { name: "browser_navigate", description: "Open an address in NovaCode's browser. localhost is always allowed; other sites need the user's permission unless the session runs in full auto.", parameters: S({ url: { type: "string" } }, ["url"]) },
   { name: "browser_snapshot", description: "Read the page as text: headings, text, links, buttons and form fields, each interactive element with a ref like e7 to use in other browser tools.", parameters: S({}) },
   { name: "browser_click", description: "Click the element with this ref (from browser_snapshot).", parameters: S({ ref: { type: "string" } }, ["ref"]) },
-  { name: "browser_type", description: "Type text into the field with this ref. submit presses Enter afterwards.", parameters: S({ ref: { type: "string" }, text: { type: "string" }, submit: { type: "boolean" } }, ["ref", "text"]) },
+  { name: "browser_type", description: "Type text into the field with this ref, or into the field that has focus when no ref is given (it fails if no field has focus). submit presses Enter afterwards.", parameters: S({ ref: { type: "string" }, text: { type: "string" }, submit: { type: "boolean" } }, ["text"]) },
   { name: "browser_press", description: "Press a key on the page: Enter, Tab, Escape, Backspace, Delete, Space, Home, End, PageUp, PageDown, the arrow keys, F1 to F12, a letter or a digit. Put modifiers in front with +: Shift+Tab, Control+a, Control+Enter, Alt+ArrowLeft, Meta+a. Paste is not allowed: Control+v, Meta+v, Control+Shift+v and Shift+Insert are refused.", parameters: S({ key: { type: "string" } }, ["key"]) },
   { name: "browser_resize", description: "Set the page's viewport size in CSS px to check a layout at another width (e.g. 360 for a phone, 1280 for a laptop). width 0 goes back to the panel's own size.", parameters: S({ width: { type: "number" }, height: { type: "number" } }, ["width"]) },
   { name: "browser_scroll", description: "Scroll the page up or down by about a screen.", parameters: S({ direction: { type: "string", enum: ["up", "down"] } }, ["direction"]) },
@@ -59,7 +59,7 @@ export function stepLabel(op: string, args: Record<string, unknown>): string {
     case "browser_click":
       return `click ${s("ref")}`;
     case "browser_type":
-      return `type into ${s("ref")}`;
+      return `type into ${s("ref") || "the focused field"}`;
     case "browser_press":
       return `press ${s("key")}`;
     case "browser_resize":

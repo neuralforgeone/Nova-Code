@@ -505,22 +505,31 @@ export function createBrowser(d: BrowserDeps) {
       }
       case "browser_type": {
         await need();
-        const c = await evalJs<FieldInfo & { x: number; y: number }>(centerJs(s("ref")));
-        if (!c) return { ok: false, text: `No element ${s("ref")} on the page. Take a new snapshot.` };
-        const secret = isCredentialField(c);
-        // Credentials only ever go to sites on this computer.
-        if (secret && !isLocalOrigin(origin(), testExternal())) return { ok: false, text: CREDENTIAL_REFUSAL };
-        await evalJs(cursorJs(c.x, c.y, secret ? t("typing ••••") : t("typing “{text}”", { text: s("text").slice(0, 24) }), true)).catch(() => {});
-        await sleep(PRESS_BEFORE);
-        await mouseClick(c.x, c.y);
-        await evalJs(focusJs(s("ref")));
+        const ref = s("ref");
+        const local = isLocalOrigin(origin(), testExternal());
+        if (ref) {
+          const c = await evalJs<FieldInfo & { x: number; y: number }>(centerJs(ref));
+          if (!c) return { ok: false, text: `No element ${ref} on the page. Take a new snapshot.` };
+          const secret = isCredentialField(c);
+          // Credentials only ever go to sites on this computer.
+          if (secret && !local) return { ok: false, text: CREDENTIAL_REFUSAL };
+          await evalJs(cursorJs(c.x, c.y, secret ? t("typing ••••") : t("typing “{text}”", { text: s("text").slice(0, 24) }), true)).catch(() => {});
+          await sleep(PRESS_BEFORE);
+          await mouseClick(c.x, c.y);
+          await evalJs(focusJs(ref));
+        } else {
+          // No ref: the text goes to the focused field, which must be an editable one.
+          const f = await evalJs<FieldInfo & { unreadable?: boolean }>(FOCUSED_FIELD_JS);
+          if (!f) return { ok: false, text: "No text field has focus. Click the field with browser_click, or give browser_type the field's ref from browser_snapshot." };
+          if (!local && (f.unreadable || isCredentialField(f))) return { ok: false, text: CREDENTIAL_REFUSAL };
+        }
         await d.api.cdp("Input.insertText", { text: s("text") });
         if (a.submit) {
           await pressKey("Enter");
           await sleep(250);
           await settle(5000);
         }
-        return { ok: true, text: `Typed ${s("text").length} characters into ${s("ref")}${a.submit ? " and pressed Enter" : ""}. The page is now ${url()}.` };
+        return { ok: true, text: `Typed ${s("text").length} characters into ${ref || "the focused field"}${a.submit ? " and pressed Enter" : ""}. The page is now ${url()}.` };
       }
       case "browser_press": {
         await need();
