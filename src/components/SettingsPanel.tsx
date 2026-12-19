@@ -247,6 +247,7 @@ export function SettingsPanel(props: { app: AppState }): JSX.Element {
             <div>
               <div class="l">{t("Spend cap per session")}</div>
               <div class="d">{t("The most US dollars a session may spend. 0 turns the cap off.")}</div>
+              <div class="d">{t("Cost and the spend cap are tracked for Claude models only.")}</div>
             </div>
             <input
               type="number"

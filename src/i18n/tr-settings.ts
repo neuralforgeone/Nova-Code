@@ -627,6 +627,7 @@ export const TR_SETTINGS: Record<string, string> = {
   "Press any key to skip": "Geçmek için bir tuşa bas",
   "Spend cap per session": "oturum başına harcama sınırı",
   "The most US dollars a session may spend. 0 turns the cap off.": "Bir oturumun harcayabileceği en yüksek ABD doları. 0 sınırı kapatır.",
+  "Cost and the spend cap are tracked for Claude models only.": "Maliyet ve harcama sınırı yalnızca Claude modelleri için izlenir.",
   "Subagent model": "alt ajan modeli",
   "The model subagents run on when they do not name one.": "Alt ajanların model belirtmediklerinde çalıştığı model.",
   "Same as the main model": "ana modelle aynı",

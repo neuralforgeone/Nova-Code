@@ -982,6 +982,9 @@ export function Composer(props: { app: AppState; chat: Chat }): JSX.Element {
               <span class="lb">{t("session cost")}</span>
               <span class="v">{fmtUsd(app.sessions.meta(chat.sid)?.spentUsd ?? 0)}</span>
             </div>
+            <Show when={cur()?.provider.kind !== "anthropic"}>
+              <div class="d">{t("Cost and the spend cap are tracked for Claude models only.")}</div>
+            </Show>
           </Show>
           <div class="row">
             <button
