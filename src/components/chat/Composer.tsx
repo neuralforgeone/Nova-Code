@@ -85,6 +85,8 @@ export function Composer(props: { app: AppState; chat: Chat }): JSX.Element {
   const [sel, setSel] = createSignal(0);
   const [err, setErr] = createSignal("");
   const [mq, setMq] = createSignal("");
+  // Each opening of the model menu starts with an empty search.
+  createEffect(on(menu, (m) => m === "model" && setMq(""), { defer: true }));
   const [editing, setEditing] = createSignal<string | null>(null);
   let ta!: HTMLTextAreaElement;
   let form!: HTMLFormElement;
