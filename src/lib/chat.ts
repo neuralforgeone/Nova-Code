@@ -785,6 +785,11 @@ export function createChat(d: ChatDeps) {
   function answer(id: string, a: Answer | null) {
     void d.api.send({ sid, c: "answer", id, answer: a }).catch((e) => d.toast(errText(e)));
   }
+  /** The failed connect step's button: its server connects again, and the button goes. */
+  function reconnect(stepId: string, server: string) {
+    setThread({ ...thread(), items: thread().items.map((x) => (x.k === "step" && x.id === stepId ? { ...x, reconnect: undefined } : x)) });
+    void d.api.send({ sid, c: "mcp_reconnect", server }).catch((e) => d.toast(errText(e)));
+  }
 
   function setGoal(g: Goal | null) {
     setGoalRaw(g);
@@ -864,6 +869,7 @@ export function createChat(d: ChatDeps) {
     clear,
     approve,
     answer,
+    reconnect,
     remember,
     restart,
     setEffort,

@@ -172,6 +172,9 @@ export class Session {
         this.emit({ t: "mcp_status", id: cmd.id, ...r });
         return;
       }
+      case "mcp_reconnect":
+        await this.engine?.mcpReconnect?.(cmd.server);
+        return;
       case "browser_result": {
         this.engine?.browserResult?.(cmd.id, { ok: cmd.ok, text: cmd.text, page: cmd.page, image: cmd.image });
         return;

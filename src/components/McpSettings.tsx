@@ -355,6 +355,11 @@ export function McpSettings(props: { app: AppState }): JSX.Element {
                 </span>
                 <Show when={app.power.status()[m.id]?.state === "error"}>
                   <div class="perr">{(app.power.status()[m.id] as { error: string }).error}</div>
+                  <div class="acts">
+                    <button class="btn" onClick={() => void app.power.probe(m.id, app.power.specOf(m), root())}>
+                      {t("reconnect")}
+                    </button>
+                  </div>
                   <Show when={m.type === "http" && /HTTP 40[13]\b/.test((app.power.status()[m.id] as { error: string }).error) && form() !== m.id}>
                     <div class="acts">
                       <button class="btn pri" onClick={() => (setTokenFor(m.id), setForm(m.id))}>
@@ -394,6 +399,11 @@ export function McpSettings(props: { app: AppState }): JSX.Element {
                 </span>
                 <Show when={app.power.status()[id]?.state === "error"}>
                   <div class="perr">{(app.power.status()[id] as { error: string }).error}</div>
+                  <div class="acts">
+                    <button class="btn" disabled={!trusted()} onClick={() => void app.power.probe(id, app.power.repoSpec(r), root())}>
+                      {t("reconnect")}
+                    </button>
+                  </div>
                 </Show>
                 <Show when={open() === id}>
                   <Tools app={app} id={id} tools={repoState(r).tools} set={(tl) => setRepo(r, { tools: tl })} />

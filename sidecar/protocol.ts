@@ -118,7 +118,8 @@ export type AgentEvent =
   | { t: "thinking"; id: string; ms: number; summary: string }
   /** `prompt`: an agent step's task, as the main agent wrote it for the subagent. */
   | { t: "step"; id: string; kind: StepKind; target: string; parent?: string; prompt?: string }
-  | { t: "step_end"; id: string; ok: boolean; meta: string; detail?: StepDetail }
+  /** `reconnect`: a failed MCP connect step's server id, so the thread can offer to connect it again. */
+  | { t: "step_end"; id: string; ok: boolean; meta: string; detail?: StepDetail; reconnect?: string }
   /** A line of the subagent that the agent step `parent` started. */
   | { t: "sub"; parent: string; line: SubLine }
   | { t: "approval"; id: string; tool: "edit" | "command" | "mcp"; title: string; detail?: StepDetail }
@@ -319,6 +320,7 @@ export type AgentCommand =
   | { c: "browser_result"; id: string; ok: boolean; text: string; page?: { origin: string; text: string }; image?: ImageRef }
   /** Settings › MCP: connect to one server, list its tools, disconnect. */
   | { c: "mcp_probe"; id: string; server: McpServerSpec; root: string }
+  | { c: "mcp_reconnect"; server: string }
   /** A commit message, pull request or walkthrough: one model call, outside the thread. */
   | { c: "draft"; id: string; provider: ProviderRef; model: string; kind: "commit" | "pr" | "walkthrough" | "title"; input: { diff: string; commits?: string[]; thread?: string; branch?: string; base?: string } };
 

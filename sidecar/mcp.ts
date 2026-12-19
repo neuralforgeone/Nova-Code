@@ -325,21 +325,32 @@ export class McpHub {
 
   /** Connects every server; one that fails is reported and left out. */
   async connect(specs: readonly McpServerSpec[], env: NodeJS.ProcessEnv, cwd: string, report: (server: McpServerSpec, r: { ok: boolean; text: string }) => void) {
-    await Promise.all(
-      specs.map(async (s) => {
-        const c = new McpClient(s);
-        try {
-          await c.connect(env, cwd);
-          const list = await c.listTools();
-          this.clients.push(c);
-          for (const t of list) this.tools.set(fullName(s.id, t.name), { client: c, server: s.id, tool: t });
-          report(s, { ok: true, text: `${list.length} tool${list.length === 1 ? "" : "s"}` });
-        } catch (e) {
-          c.close();
-          report(s, { ok: false, text: (e as Error).message });
-        }
-      }),
-    );
+    await Promise.all(specs.map(async (s) => report(s, await this.open(s, env, cwd))));
+  }
+
+  /** Connects one server again: a client it had is closed and its tools dropped first. */
+  async reconnect(s: McpServerSpec, env: NodeJS.ProcessEnv, cwd: string): Promise<{ ok: boolean; text: string }> {
+    this.clients = this.clients.filter((c) => {
+      if (c.spec.id !== s.id) return true;
+      c.close();
+      return false;
+    });
+    for (const [name, t] of this.tools) if (t.server === s.id) this.tools.delete(name);
+    return this.open(s, env, cwd);
+  }
+
+  private async open(s: McpServerSpec, env: NodeJS.ProcessEnv, cwd: string): Promise<{ ok: boolean; text: string }> {
+    const c = new McpClient(s);
+    try {
+      await c.connect(env, cwd);
+      const list = await c.listTools();
+      this.clients.push(c);
+      for (const t of list) this.tools.set(fullName(s.id, t.name), { client: c, server: s.id, tool: t });
+      return { ok: true, text: `${list.length} tool${list.length === 1 ? "" : "s"}` };
+    } catch (e) {
+      c.close();
+      return { ok: false, text: (e as Error).message };
+    }
   }
 
   close() {

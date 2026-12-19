@@ -257,15 +257,30 @@ export class NativeEngine implements Engine {
     this.powerReady = true;
     const servers = (this.o.mcp ?? []).filter((s) => this.policy.roleAllowsServer(s.id));
     if (servers.length) {
-      await this.hub.connect(servers, this.o.env, this.o.root, (s, r) => {
-        const id = newId("mc");
-        this.emit({ t: "step", id, kind: "mcp", target: `connect ${s.name}` });
-        this.emit({ t: "step_end", id, ok: r.ok, meta: r.ok ? r.text : "error", detail: { kind: "text", text: r.text } });
-      });
-      for (const [full, t] of this.hub.tools) {
-        const spec = servers.find((s) => s.id === t.server);
-        this.policy.addMcpTool(full, t.server, spec?.tools[t.tool.name] ?? { on: true, approval: "ask" });
-      }
+      await this.hub.connect(servers, this.o.env, this.o.root, (s, r) => this.connectStep(s, r));
+      this.addMcpPolicy(servers);
+    }
+  }
+
+  /** The user asked to connect a server again: a new connect step shows the result. */
+  async mcpReconnect(server: string) {
+    const s = (this.o.mcp ?? []).find((x) => x.id === server);
+    if (!s || !this.policy.roleAllowsServer(s.id)) return;
+    this.connectStep(s, await this.hub.reconnect(s, this.o.env, this.o.root));
+    this.addMcpPolicy([s]);
+  }
+
+  /** A connect step in the thread; a failed one offers to reconnect the server. */
+  private connectStep(s: McpServerSpec, r: { ok: boolean; text: string }) {
+    const id = newId("mc");
+    this.emit({ t: "step", id, kind: "mcp", target: `connect ${s.name}` });
+    this.emit({ t: "step_end", id, ok: r.ok, meta: r.ok ? r.text : "error", detail: { kind: "text", text: r.text }, ...(r.ok ? {} : { reconnect: s.id }) });
+  }
+
+  private addMcpPolicy(servers: McpServerSpec[]) {
+    for (const [full, t] of this.hub.tools) {
+      const spec = servers.find((s) => s.id === t.server);
+      if (spec) this.policy.addMcpTool(full, t.server, spec.tools[t.tool.name] ?? { on: true, approval: "ask" });
     }
   }
 

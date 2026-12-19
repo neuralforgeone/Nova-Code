@@ -474,6 +474,7 @@ export const TR_SETTINGS: Record<string, string> = {
   "Create one at": "Oluşturmak için:",
   "add access token": "erişim token'ı ekle",
   "check": "kontrol et",
+  "reconnect": "yeniden bağlan",
   "tools": "araçlar",
   "Server removed (its secrets too)": "Sunucu kaldırıldı (gizli değerleri de)",
   "needs trust": "güven gerekiyor",

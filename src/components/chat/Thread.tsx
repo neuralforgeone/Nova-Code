@@ -264,6 +264,13 @@ export function Thread(props: {
             <Meta it={rp.it} frame={frame()} />
           </span>
         </div>
+        <Show when={rp.it.state === "fail" && !!rp.it.reconnect}>
+          <div class="acts">
+            <button class="btn" onClick={() => chat.reconnect(rp.it.id, rp.it.reconnect ?? "")}>
+              {t("reconnect")}
+            </button>
+          </div>
+        </Show>
         <Show when={open() && sub()}>
           <SubLogCard name={rp.it.target} log={rp.it.log ?? []} running={rp.it.state === "run"} prompt={rp.it.prompt} />
         </Show>

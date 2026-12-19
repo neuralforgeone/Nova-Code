@@ -7,7 +7,7 @@ import http from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { McpClient, expandVars, httpProblem, probe, spawnLine } from "./mcp.ts";
+import { McpClient, McpHub, expandVars, fullName, httpProblem, probe, spawnLine } from "./mcp.ts";
 import type { McpServerSpec } from "./protocol.ts";
 
 let dirs: string[] = [];
@@ -137,6 +137,24 @@ process.stderr.write("", () => process.exit(1));
     expect(r.error).not.toContain("s3cr3t-value");
     expect(r.error).toContain("[secret]");
     await expect(new McpClient(s).connect(process.env, d)).rejects.toThrow(/stderr-12/);
+  });
+});
+
+describe("a server that failed to connect", () => {
+  it("connects again once it is up, and its tools come back", async () => {
+    const d = tmp("nova-mcphub-");
+    const up = path.join(d, "up");
+    writeFileSync(path.join(d, "fake.cjs"), `if (!require("node:fs").existsSync(process.env.UP)) process.stderr.write("not ready yet\\n", () => process.exit(2));\n${FAKE}`);
+    const s = spec({ id: "fake", name: "fake", command: "node", args: [path.join(d, "fake.cjs")], env: { UP: up } });
+    const hub = new McpHub();
+    const reports: string[] = [];
+    await hub.connect([s], process.env, d, (_, r) => reports.push(r.ok ? "ok" : r.text));
+    expect(reports[0]).toMatch(/not ready yet/);
+    expect(hub.tools.size).toBe(0);
+    writeFileSync(up, "");
+    await expect(hub.reconnect(s, process.env, d)).resolves.toEqual({ ok: true, text: "1 tool" });
+    expect([...hub.tools.keys()]).toEqual([fullName("fake", "argv")]);
+    hub.close();
   });
 });
 

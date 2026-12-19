@@ -26,6 +26,8 @@ export interface Engine {
   unsteer?(id: string): boolean;
   /** The UI's answer to a browser call (engines with browser tools). */
   browserResult?(id: string, a: BrowserAnswer): void;
+  /** Connects an MCP server again after its connect step failed. */
+  mcpReconnect?(server: string): Promise<void>;
 }
 
 export class Interrupted extends Error {
