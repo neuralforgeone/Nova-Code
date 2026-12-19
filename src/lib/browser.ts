@@ -132,6 +132,10 @@ export interface DevState {
 }
 
 const PRESS_BEFORE = 420;
+/** browser_resize: the viewport in CSS px, and the sizes it is clamped to. */
+const RESIZE_W = [240, 3840] as const;
+const RESIZE_H = [240, 2160] as const;
+const clamp = (n: number, [lo, hi]: readonly [number, number]) => Math.min(hi, Math.max(lo, n));
 
 /** Credential words as whole words: "tokens" in "Search tokens" does not count. */
 const CREDENTIAL = /(?<![a-z])(pass(word|code|phrase)|token|api[-_ ]?key|secret|one[-_ ]?time|otp)(?![a-z])/i;
@@ -191,6 +195,8 @@ export function createBrowser(d: BrowserDeps) {
   const onceAllowed = new Map<string, Set<string>>();
   const siteWaits = new Map<string, (d: "once" | "always" | "block") => void>();
   let resume: (() => void)[] = [];
+  /** The session whose browser_resize is holding the page at a set size; cleared when its run ends. */
+  let sized: string | null = null;
   let agentTimer: ReturnType<typeof setTimeout> | undefined;
   let listening = false;
 
@@ -400,6 +406,10 @@ export function createBrowser(d: BrowserDeps) {
   }
   function release(sid: string) {
     if (owner() !== sid) return;
+    if (sized === sid) {
+      sized = null;
+      void d.api.cdp("Emulation.clearDeviceMetricsOverride", {}).catch(() => {});
+    }
     setOwner(null);
     const f = freed;
     freed = [];
@@ -526,6 +536,22 @@ export function createBrowser(d: BrowserDeps) {
         const dir = s("direction") === "up" ? -1 : 1;
         await evalJs(`JSON.stringify(window.scrollBy(0, ${dir} * Math.round(innerHeight * 0.8)) ?? true)`);
         return { ok: true, text: `Scrolled ${dir < 0 ? "up" : "down"}.` };
+      }
+      case "browser_resize": {
+        await need();
+        const width = Math.round(Number(a.width));
+        if (!Number.isFinite(width)) return { ok: false, text: "Give the width in CSS px, e.g. 360 for a phone, or 0 to go back to the panel's size." };
+        if (width === 0) {
+          sized = null;
+          await d.api.cdp("Emulation.clearDeviceMetricsOverride", {});
+          return { ok: true, text: "The page is back at the panel's size." };
+        }
+        const given = a.height === undefined || a.height === null ? (await metrics())?.cssVisualViewport?.clientHeight ?? 800 : Number(a.height);
+        const w = clamp(width, RESIZE_W);
+        const h = clamp(Math.round(Number.isFinite(given) ? given : 800), RESIZE_H);
+        sized = sid;
+        await d.api.cdp("Emulation.setDeviceMetricsOverride", { width: w, height: h, deviceScaleFactor: 0, mobile: false });
+        return { ok: true, text: `The page is now ${w}×${h} CSS px. browser_resize with width 0 goes back to the panel size.` };
       }
       case "browser_wait_for": {
         await need();

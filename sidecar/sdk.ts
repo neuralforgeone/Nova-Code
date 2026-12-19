@@ -506,6 +506,7 @@ export class SdkEngine implements Engine {
       browser_click: { ref: z.string() },
       browser_type: { ref: z.string(), text: z.string(), submit: z.boolean().optional() },
       browser_press: { key: z.string() },
+      browser_resize: { width: z.number(), height: z.number().optional() },
       browser_scroll: { direction: z.enum(["up", "down"]) },
       browser_wait_for: { text: z.string(), timeout_ms: z.number().optional() },
       browser_screenshot: { caption: z.string() },

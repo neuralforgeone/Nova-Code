@@ -381,6 +381,7 @@ export type BrowserOp =
   | "browser_click"
   | "browser_type"
   | "browser_press"
+  | "browser_resize"
   | "browser_scroll"
   | "browser_wait_for"
   | "browser_screenshot"

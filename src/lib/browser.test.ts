@@ -37,6 +37,7 @@ function harness(o: { sessions?: Record<string, string>; url?: string; testExter
     close: async () => {},
     cdp: async (method, params) => {
       cdp.push({ method, params });
+      if (method === "Page.getLayoutMetrics") return { cssVisualViewport: { pageX: 0, pageY: 0, clientWidth: 900, clientHeight: 600 } };
       if (method !== "Runtime.evaluate") return {};
       const ex = String(params.expression);
       if (o.failPick && ex === PICK_START_JS) throw new Error("the page script failed");
@@ -459,6 +460,50 @@ describe("the agent's browser calls", () => {
     await h.b.screenshotToChat();
     expect(h.extras[0]).toMatchObject({ image: "s1/1.png" });
     expect(h.extras[0].label).toContain("127.0.0.1:4317");
+  });
+});
+
+describe("browser_resize", () => {
+  const NAV = { url: "http://127.0.0.1:4317/login" };
+  const emulation = (h: ReturnType<typeof harness>) => h.cdp.filter((c) => c.method.startsWith("Emulation.")).map((c) => [c.method, c.params]);
+
+  it("sets the viewport in CSS px; the height defaults to the current one", async () => {
+    const h = harness();
+    await h.call("browser_navigate", NAV);
+    expect(await h.call("browser_resize", { width: 360 })).toEqual({ ok: true, text: "The page is now 360×600 CSS px. browser_resize with width 0 goes back to the panel size." });
+    expect(emulation(h)).toEqual([["Emulation.setDeviceMetricsOverride", { width: 360, height: 600, deviceScaleFactor: 0, mobile: false }]]);
+    h.cdp.length = 0;
+    expect((await h.call("browser_resize", { width: 1280, height: 800 })).text).toBe("The page is now 1280×800 CSS px. browser_resize with width 0 goes back to the panel size.");
+    expect(emulation(h)).toEqual([["Emulation.setDeviceMetricsOverride", { width: 1280, height: 800, deviceScaleFactor: 0, mobile: false }]]);
+  });
+
+  it("clamps the width to 240-3840 and the height to 240-2160", async () => {
+    const h = harness();
+    await h.call("browser_navigate", NAV);
+    await h.call("browser_resize", { width: 100, height: 100 });
+    await h.call("browser_resize", { width: 5000, height: 9999 });
+    expect(emulation(h).map(([, p]) => [(p as { width: number }).width, (p as { height: number }).height])).toEqual([[240, 240], [3840, 2160]]);
+  });
+
+  it("width 0 clears the override; the run's end clears it too", async () => {
+    const h = harness();
+    await h.call("browser_navigate", NAV);
+    await h.call("browser_resize", { width: 360 });
+    h.cdp.length = 0;
+    expect((await h.call("browser_resize", { width: 0 })).ok).toBe(true);
+    expect(emulation(h)).toEqual([["Emulation.clearDeviceMetricsOverride", {}]]);
+    await h.call("browser_resize", { width: 360 });
+    h.cdp.length = 0;
+    h.b.runEnded("s1");
+    expect(emulation(h)).toEqual([["Emulation.clearDeviceMetricsOverride", {}]]);
+  });
+
+  it("refuses a width that is not a number, and needs an open page", async () => {
+    const h = harness();
+    expect((await h.call("browser_resize", { width: 360 })).ok).toBe(false);
+    await h.call("browser_navigate", NAV);
+    expect(await h.call("browser_resize", { width: "wide" })).toMatchObject({ ok: false, text: expect.stringContaining("CSS px") });
+    expect(emulation(h)).toEqual([]);
   });
 });
 

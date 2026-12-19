@@ -11,7 +11,7 @@ permissions, and how pages are kept away from NovaCode itself.
 | Browser webview | `src-tauri/src/browser.rs` | A child webview (`browser`) in the main window, through Tauri's multi-webview (`unstable` feature). It has its own profile folder, follows the Browser tab, and refuses to load the app's own URLs. |
 | DevTools bridge | `browser.rs: cdp`, `listen` | WebView2's `CallDevToolsProtocolMethod` through webview2-com, from Rust. Console messages, page errors and loads stream back on a channel. |
 | Dev servers | `src-tauri/src/devserver.rs` | One per session, from the environment's dev-server command, run in the session's folder. Streams output, finds the printed address, and kills the process tree on stop and at quit. |
-| Agent tools | `sidecar/browsertools.ts` | browser_navigate, browser_snapshot, browser_click, browser_type, browser_press, browser_scroll, browser_wait_for, browser_screenshot, browser_console and dev_server_start. Native tools in NovaCode's loop and in-process MCP tools on the SDK path. |
+| Agent tools | `sidecar/browsertools.ts` | browser_navigate, browser_snapshot, browser_click, browser_type, browser_press, browser_resize, browser_scroll, browser_wait_for, browser_screenshot, browser_console and dev_server_start. Native tools in NovaCode's loop and in-process MCP tools on the SDK path. |
 | Browser store | `src/lib/browser.ts`, `pagejs.ts` | Runs the agent's calls: site permission, take over and stop, the visible cursor, the picker, screenshots and dev-server state. |
 | UI | `BrowserView.tsx`, `DevServerPanel.tsx`, `BrowserSettings.tsx`, thread cards | The Browser tab, the Dev server tab, Settings › Browser, screenshot and site cards, composer chips. |
 
