@@ -2,6 +2,7 @@
 
 import type { AgentEvent, Answer, Approvals, Attachment, Decision, Effort, ImageRef } from "./protocol.ts";
 import type { BrowserAnswer } from "./browsertools.ts";
+import type { Limits } from "./limits.ts";
 
 export type Emit = (e: AgentEvent) => void;
 
@@ -28,6 +29,8 @@ export interface Engine {
   browserResult?(id: string, a: BrowserAnswer): void;
   /** Connects an MCP server again after its connect step failed. */
   mcpReconnect?(server: string): Promise<void>;
+  /** What the session has spent and its cap, for engines that know the cost (the Claude engine). */
+  spend?(): Limits["cost"];
 }
 
 export class Interrupted extends Error {

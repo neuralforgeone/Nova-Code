@@ -29,6 +29,7 @@ export function mcpStep(name: string, input: Record<string, unknown>): { kind: S
   if (name === "mcp__nova__load_skill") return { kind: "skill", status: "skill", target: String(input.name ?? "") + (input.file ? ` · ${String(input.file)}` : "") };
   if (name.startsWith("mcp__nova__browser_") || name === "mcp__nova__dev_server_start") return { kind: "browse", status: "browse", target: name.slice(11) };
   if (name === "mcp__nova__memory_save") return { kind: "skill", status: "think", target: "memory" };
+  if (name === "mcp__nova__usage_limits") return { kind: "skill", status: "think", target: "usage" };
   const m = /^mcp__(.+?)__(.+)$/.exec(name);
   return { kind: "mcp", status: "run", target: m ? `${m[1]} · ${m[2]}` : name };
 }

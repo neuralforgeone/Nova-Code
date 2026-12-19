@@ -9,6 +9,7 @@ import { fromRemember, memoryFor } from "./memory.ts";
 import { listMuseModels, MuseEngine } from "./muse.ts";
 import { NativeEngine } from "./native.ts";
 import { probe } from "./mcp.ts";
+import { setLimitWindows, withUsageNote } from "./limits.ts";
 import type { AgentCommand, AgentEvent, StartOptions } from "./protocol.ts";
 import { SCRIPTED_MODELS, ScriptedModel } from "./scripted.ts";
 
@@ -107,7 +108,7 @@ export class Session {
           return;
         }
         if (this.busy) await this.busy.catch(() => {});
-        this.busy = eng.send(cmd.text, cmd.attachments ?? []).catch((e) => {
+        this.busy = eng.send(withUsageNote(cmd.text, eng.spend?.()), cmd.attachments ?? []).catch((e) => {
           this.emit({ t: "error", kind: errorKind(e), message: (e as Error).message });
           this.emit({ t: "done", reason: "error" });
         });
@@ -175,6 +176,8 @@ export class Session {
       case "mcp_reconnect":
         await this.engine?.mcpReconnect?.(cmd.server);
         return;
+      case "limits":
+        return setLimitWindows(cmd.windows);
       case "browser_result": {
         this.engine?.browserResult?.(cmd.id, { ok: cmd.ok, text: cmd.text, page: cmd.page, image: cmd.image });
         return;

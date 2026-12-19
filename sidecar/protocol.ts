@@ -321,6 +321,8 @@ export type AgentCommand =
   /** Settings › MCP: connect to one server, list its tools, disconnect. */
   | { c: "mcp_probe"; id: string; server: McpServerSpec; root: string }
   | { c: "mcp_reconnect"; server: string }
+  /** The plan's limit windows (see limits.ts); the usage_limits tool and the turn note read them. */
+  | { c: "limits"; windows: { name: string; usedPct: number; resetsAt?: string }[] }
   /** A commit message, pull request or walkthrough: one model call, outside the thread. */
   | { c: "draft"; id: string; provider: ProviderRef; model: string; kind: "commit" | "pr" | "walkthrough" | "title"; input: { diff: string; commits?: string[]; thread?: string; branch?: string; base?: string } };
 

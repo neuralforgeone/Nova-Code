@@ -21,6 +21,7 @@ import { runHooks, withHookContext } from "./hooks.ts";
 import { ANTHROPIC_WINDOW } from "./adapters.ts";
 import { SKILL_TOOL, loadSkill, skillCommand, skillsPrompt } from "./skills.ts";
 import { COMMENT_TOOL, lineOf, powerPrompt } from "./power.ts";
+import { USAGE_PROMPT, USAGE_TOOL, sessionLimits, usageText, type Limits } from "./limits.ts";
 import { instructionsPrompt } from "./instructions.ts";
 import { commandEnv } from "./session.ts";
 import type { McpServerSpec } from "./protocol.ts";
@@ -40,7 +41,7 @@ export function classOf(tool: string): ToolClass {
   if (tool.startsWith("mcp__nova__browser_")) return "browser";
   if (tool === `mcp__nova__${SKILL_TOOL.name}`) return "skill";
   if (tool === `mcp__nova__${COMMENT_TOOL.name}`) return "comment";
-  if (tool === "mcp__nova__memory_save") return "other";
+  if (tool === "mcp__nova__memory_save" || tool === `mcp__nova__${USAGE_TOOL.name}`) return "other";
   if (tool.startsWith("mcp__")) return "mcp";
   // TaskStop ends a subagent, as Agent starts one: same role gate, no prompt (stopping is not a new action).
   if (tool === "Agent" || tool === "TaskStop") return "subagent";
@@ -80,6 +81,7 @@ export function sdkPlan(o: Pick<StartOptions, "role" | "skills" | "mcp" | "brows
     ...(browser ? BROWSER_TOOLS.map((t) => `mcp__nova__${t.name}`) : []),
     ...(o.skills?.length ? [`mcp__nova__${SKILL_TOOL.name}`] : []),
     ...(r?.comments ? [`mcp__nova__${COMMENT_TOOL.name}`] : []),
+    `mcp__nova__${USAGE_TOOL.name}`,
   ];
   return { tools, browser, servers, disallowed, novaAllowed, prompt: [powerPrompt({ role: o.role }), skillsPrompt(o.skills, o.window), instructionsPrompt(o.instructions)].filter(Boolean).join("\n\n") };
 }
@@ -542,7 +544,10 @@ export class SdkEngine implements Engine {
           }),
         ]
       : [];
-    const novaTools = [...memTools, ...(plan.browser ? browserTools : []), ...skillTools, ...commentTools];
+    const usageTools = [
+      tool(USAGE_TOOL.name, USAGE_TOOL.description, {}, async () => ({ content: [{ type: "text" as const, text: usageText(sessionLimits(this.spend())) }] })),
+    ];
+    const novaTools = [...memTools, ...(plan.browser ? browserTools : []), ...skillTools, ...commentTools, ...usageTools];
     const nova = novaTools.length ? createSdkMcpServer({ name: "nova", version: "0.1.0", tools: novaTools }) : null;
     const novaAllowed = plan.novaAllowed;
     const external = Object.fromEntries(plan.servers.map((s) => [s.id, sdkServer(s)]));
@@ -579,6 +584,7 @@ export class SdkEngine implements Engine {
           "You are running inside NovaCode, a desktop coding workspace, and you call yourself NovaCode. Before each group of tool calls, write one short sentence saying what you are about to do. If a message from the user changes the task of a subagent running in the background, stop it with TaskStop and start it again with a corrected brief." +
           (memIndex ? "\n\n" + memIndex : "") +
           (plan.browser ? "\n\n" + BROWSER_PROMPT : "") +
+          "\n\n" + USAGE_PROMPT +
           (plan.prompt ? "\n\n" + plan.prompt : ""),
       },
       stderr: (s) => this.emit({ t: "log", level: "warn", message: s.trim().slice(0, 500) }),
@@ -668,6 +674,11 @@ export class SdkEngine implements Engine {
   private spent: number;
   /** The cap amount as last set; each "Keep going" adds one more. */
   private capStep: number;
+
+  /** The session's spend so far and its cap (0 or absent: none), for the usage tool and the turn note. */
+  spend(): Limits["cost"] {
+    return { usd: this.spent, capUsd: this.o.spendCap };
+  }
 
   private noteCost(total: number | undefined) {
     if (typeof total !== "number") return;

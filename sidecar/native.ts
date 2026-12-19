@@ -16,6 +16,7 @@ import { runHooks, withHookContext } from "./hooks.ts";
 import { McpHub } from "./mcp.ts";
 import { SKILL_TOOL, loadSkill, skillCommand, skillsPrompt } from "./skills.ts";
 import { COMMENT_TOOL, lineOf, powerPrompt } from "./power.ts";
+import { USAGE_PROMPT, USAGE_TOOL, sessionLimits, usageText } from "./limits.ts";
 import {
   TOOL_SPECS,
   ToolError,
@@ -90,7 +91,7 @@ const capWindow = (window: number, cap?: number) => (cap && window > cap ? cap :
 const systemFor = (o: { root: string; model?: string; provider?: { id: string; name?: string }; window?: number; browser?: boolean; role?: RoleSpec; skills?: SkillRef[]; instructions?: Instructions }) => {
   // Skills are sized to the window, so they are built here rather than in powerPrompt.
   const extra = [powerPrompt({ role: o.role }), skillsPrompt(o.skills, o.window), instructionsPrompt(o.instructions)].filter(Boolean).join("\n\n");
-  return SYSTEM_PROMPT(o.root) + runsOn(o) + (o.browser && o.role?.tools.browser !== false ? "\n\n" + BROWSER_PROMPT : "") + (extra ? "\n\n" + extra : "");
+  return SYSTEM_PROMPT(o.root) + runsOn(o) + (o.browser && o.role?.tools.browser !== false ? "\n\n" + BROWSER_PROMPT : "") + "\n\n" + USAGE_PROMPT + (extra ? "\n\n" + extra : "");
 };
 
 /** One provider's chat call. Adapters stream chunks; the loop does the rest. */
@@ -241,6 +242,7 @@ export class NativeEngine implements Engine {
     const ok = (name: string) => !this.policy.limit(nativeClass(name), name);
     const base: ToolSpec[] = [...TOOL_SPECS].filter((t) => ok(t.name));
     if (this.o.memory?.write) base.push(MEMORY_TOOL);
+    base.push(USAGE_TOOL);
     if (this.o.browser && this.o.role?.tools.browser !== false) base.push(...(BROWSER_TOOLS as unknown as ToolSpec[]));
     if (this.o.skills?.length) base.push(SKILL_TOOL as unknown as ToolSpec);
     if (this.o.role?.comments) base.push(COMMENT_TOOL as unknown as ToolSpec);
@@ -873,6 +875,13 @@ export class NativeEngine implements Engine {
     if (call.name === COMMENT_TOOL.name) {
       this.emit({ t: "comment", id: newId("cm"), path: str(a.path), line: lineOf(a.line), body: str(a.body) });
       return "Comment added to the diff.";
+    }
+    if (call.name === USAGE_TOOL.name) {
+      const id = newId("st");
+      this.emit({ t: "step", id, kind: "skill", target: "usage" });
+      const text = usageText(sessionLimits());
+      this.emit({ t: "step_end", id, ok: true, meta: "checked", detail: { kind: "text", text } });
+      return text;
     }
     const meta = STEP[call.name];
     if (!meta) return `Unknown tool ${call.name}. Use one of: ${TOOL_SPECS.map((t) => t.name).join(", ")}.`;
