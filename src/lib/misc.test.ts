@@ -121,7 +121,7 @@ describe("provider catalog", () => {
   it("has a Meta tile with reasoning_effort, the Muse app as the local engine, and only real providers", async () => {
     const { CATALOG, catalogEntry, providerRef } = await import("./agentcfg");
     expect(catalogEntry("meta")).toMatchObject({ name: "Meta", desc: "Muse Spark models · API key", kind: "openai", auth: "key", baseUrl: "https://api.meta.ai/v1", reasoning: true });
-    expect(catalogEntry("muse")).toMatchObject({ name: "Muse app", desc: "Meta's Muse engine on this PC", kind: "muse" });
+    expect(catalogEntry("muse")).toMatchObject({ name: "Muse app", desc: "Meta's Muse engine on this computer", kind: "muse" });
     expect(CATALOG.some((c) => /astra/i.test(c.preset + c.name))).toBe(false);
     const p = { id: "meta-1", preset: "meta", kind: "openai" as const, name: "Meta", baseUrl: "https://api.meta.ai/v1", hasKey: true, models: [] };
     expect(providerRef(p)).toEqual({ id: "meta-1", name: "Meta", kind: "openai", baseUrl: "https://api.meta.ai/v1", reasoning: true });

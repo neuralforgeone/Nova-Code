@@ -178,7 +178,7 @@ export interface CatalogEntry {
 export const CATALOG: readonly CatalogEntry[] = [
   { preset: "anthropic", name: "Anthropic", desc: "Claude models · API key", kind: "anthropic", auth: "key" },
   { preset: "meta", name: "Meta", desc: "Muse Spark models · API key", kind: "openai", auth: "key", baseUrl: "https://api.meta.ai/v1", reasoning: true },
-  { preset: "muse", name: "Muse app", desc: "Meta's Muse engine on this PC", kind: "muse", auth: "local" },
+  { preset: "muse", name: "Muse app", desc: "Meta's Muse engine on this computer", kind: "muse", auth: "local" },
   { preset: "openai", name: "OpenAI", desc: "API key", kind: "openai", auth: "key", baseUrl: "https://api.openai.com/v1" },
   { preset: "openrouter", name: "OpenRouter", desc: "many models, one key", kind: "openai", auth: "key", baseUrl: "https://openrouter.ai/api/v1" },
   { preset: "ollama", name: "Ollama", desc: "local · localhost:11434", kind: "ollama", auth: "local", baseUrl: "http://localhost:11434" },

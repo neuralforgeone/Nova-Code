@@ -88,7 +88,7 @@ function ConnectForm(props: { app: AppState; entry: CatalogEntry; replacing?: Pr
         </Show>
         <Show when={e.auth === "local" && !props.replacing}>
           <span>{t("address")}</span>
-          <span class="mid">{e.kind === "muse" ? t("the Muse engine installed on this PC") : e.kind === "scripted" ? t("built in (no network)") : t("{url} · no key needed", { url: e.baseUrl ?? "" })}</span>
+          <span class="mid">{e.kind === "muse" ? t("the Muse engine installed on this computer") : e.kind === "scripted" ? t("built in (no network)") : t("{url} · no key needed", { url: e.baseUrl ?? "" })}</span>
         </Show>
         <Show when={e.auth !== "local" || props.replacing}>
           <span>{e.auth === "url+key" ? t("API key (if needed)") : t("API key")}</span>

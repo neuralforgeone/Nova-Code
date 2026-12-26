@@ -29,7 +29,7 @@ Connect at least one model. You have four choices on this step:
 
 - **Anthropic.** Paste your Anthropic API key and click **add**. This gives you Claude models.
 - **Meta.** Paste your API key from dev.meta.ai (it starts with `LLM_`) and click **add**. This gives you Meta's Muse Spark models; NovaCode loads the list from Meta when it connects.
-- **A model on this computer.** Click **Ollama** (it expects Ollama running on `localhost:11434`) or **Muse app on this PC** (Meta's Muse engine, installed on this computer). No key is needed.
+- **A model on this computer.** Click **Ollama** (it expects Ollama running on `localhost:11434`) or **Muse app on this computer** (Meta's Muse engine, installed on this computer). No key is needed.
 - **Try the scripted demo.** Click **use the demo**. This needs no model and no key, and every build has it. It runs one real task on the sample project, so you can see how NovaCode works before you connect a real model.
 
 When you add a provider, NovaCode loads its model list. If that fails, for example because the key is wrong or Ollama is not running, the provider is not added and you see the reason. See [Troubleshooting](troubleshooting.md).
