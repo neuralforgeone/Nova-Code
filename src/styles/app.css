@@ -34,6 +34,7 @@ kbd{font:inherit}
 
 /* Three tracks with equal sides, so the search sits at the true center. */
 .bar{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;gap:10px;height:var(--bar-h);padding:0 12px;white-space:nowrap}
+.bar.mac{padding-left:84px}
 .bar .side{display:flex;align-items:center;gap:10px;min-width:0;align-self:stretch}
 .bar .side.end{justify-content:flex-end;gap:0}
 .word{font-family:var(--display);font-variation-settings:"wdth" 112;font-weight:500;letter-spacing:.06em;font-size:13px}
@@ -53,6 +54,7 @@ kbd{font:inherit}
 .win button[aria-pressed="false"]{color:var(--faint)}
 .win button[aria-pressed="true"]{color:var(--fg)}
 .win.view{margin-right:6px;padding-right:6px;border-right:1px solid var(--line)}
+.bar.mac .win.view{margin-right:0;padding-right:0;border-right:0}
 
 .grid{display:grid;grid-template-columns:var(--c1) minmax(0,1fr) var(--c3);gap:var(--gap);padding:0 var(--gap) var(--gap);background:var(--gridbg);min-height:0;transition:grid-template-columns var(--slide) var(--ease)}
 :root[data-look="hard"] .grid{padding:0;border-top:1px solid var(--line)}
