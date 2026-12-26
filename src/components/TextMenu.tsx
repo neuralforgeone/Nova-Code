@@ -3,14 +3,15 @@
 
 import { For, Show, onCleanup, onMount, type JSX } from "solid-js";
 import { t } from "../lib/i18n";
+import { displayCombo } from "../lib/keybindings";
 import { layer } from "../lib/layers";
 import { closeTextMenu, runTextAction, textMenu, type TextAction } from "../lib/textmenu";
 
 const ITEMS: { a: TextAction; label: string; keys: string }[] = [
-  { a: "cut", label: "Cut", keys: "ctrl x" },
-  { a: "copy", label: "Copy", keys: "ctrl c" },
-  { a: "paste", label: "Paste", keys: "ctrl v" },
-  { a: "selectAll", label: "Select all", keys: "ctrl a" },
+  { a: "cut", label: "Cut", keys: "ctrl+x" },
+  { a: "copy", label: "Copy", keys: "ctrl+c" },
+  { a: "paste", label: "Paste", keys: "ctrl+v" },
+  { a: "selectAll", label: "Select all", keys: "ctrl+a" },
 ];
 
 export function TextMenu(): JSX.Element {
@@ -60,7 +61,7 @@ export function TextMenu(): JSX.Element {
               {(i) => (
                 <button class="it2" role="menuitem" disabled={!enabled(i.a)} onMouseDown={(e) => e.preventDefault()} onClick={() => void runTextAction(m(), i.a)}>
                   {t(i.label)}
-                  <span class="k">{i.keys}</span>
+                  <span class="k">{displayCombo(i.keys)}</span>
                 </button>
               )}
             </For>

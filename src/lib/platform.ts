@@ -7,7 +7,7 @@ import { localStorageBackend, type Settings, type SettingsBackend, type Settings
 
 export const inTauri = (): boolean => isTauri();
 
-export const isMac = (): boolean => /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
+export { isMac } from "./os";
 
 /**
  * settings.json through the core (src-tauri/src/settings_guard.rs): saved to a temp

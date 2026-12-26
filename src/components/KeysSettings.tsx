@@ -35,7 +35,7 @@ export function KeysSettings(props: { app: AppState }): JSX.Element {
     if (s.kind === "wait") return;
     if (s.kind === "cancel") return stop();
     if (s.kind === "bad") {
-      setHint(s.why === "reserved" ? t("{keys} stays with copy, paste, undo and find. Try other keys.", { keys: displayCombo(s.combo) }) : t("Use ctrl or alt with a key."));
+      setHint(s.why === "reserved" ? t("{keys} stays with copy, paste, undo and find. Try other keys.", { keys: displayCombo(s.combo) }) : isMac() ? t("Use ⌘ or ⌥ with a key.") : t("Use ctrl or alt with a key."));
       return;
     }
     stop();
@@ -66,7 +66,7 @@ export function KeysSettings(props: { app: AppState }): JSX.Element {
 
   return (
     <>
-      <p class="sub">{t("On macOS, ctrl means ⌘. Pick change, then press the new keys; esc cancels.")}</p>
+      <p class="sub">{t("Pick change, then press the new keys; esc cancels.")}</p>
       <div class="tbl keys">
         <For each={rows()}>
           {(r) => (

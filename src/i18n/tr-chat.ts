@@ -35,7 +35,7 @@ export const TR_CHAT: Record<string, string> = {
   "remove queued message": "sıradaki mesajı kaldır",
   "suggestions": "öneriler",
   "Message NovaCode": "NovaCode'a mesaj yaz",
-  "Enter: the agent reads it after its current step · alt+enter: after this turn · esc stops": "Enter: agent şu adımından sonra okur · alt+enter: bu turdan sonra · esc durdurur",
+  "Enter: the agent reads it after its current step · {keys}: after this turn · esc stops": "Enter: agent şu adımından sonra okur · {keys}: bu turdan sonra · esc durdurur",
   "Ask NovaCode to build, fix, or explain something": "NovaCode'dan bir şey yapmasını, düzeltmesini ya da açıklamasını iste",
   "Connect a model provider first.": "Önce bir model sağlayıcısı bağla.",
   "Open Providers": "Sağlayıcıları aç",

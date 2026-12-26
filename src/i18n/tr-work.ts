@@ -137,7 +137,7 @@ export const TR_WORK: Record<string, string> = {
   "step {i} of {n} · {file} {start}–{end}": "adım {i}/{n} · {file} {start}–{end}",
   back: "geri",
   next: "ileri",
-  "← → or alt [ ]": "← → ya da alt [ ]",
+  "← → or {keys}": "← → ya da {keys}",
 
   // Review and ship (lib/ship.ts, lib/shipapi.ts)
   "{fail} failing, {run} running": "{fail} başarısız, {run} çalışıyor",

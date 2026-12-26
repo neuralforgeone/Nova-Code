@@ -4,6 +4,8 @@
 
 import { For, Show, createMemo, createSignal, onCleanup, onMount, type JSX } from "solid-js";
 import { fmtNumber, t } from "../lib/i18n";
+import { displayCombo, plainKey } from "../lib/keybindings";
+import { isMac } from "../lib/os";
 import { errText } from "../lib/errtext";
 import type { FindHit, FindResults } from "../lib/ipc";
 import { basename, dirname } from "../lib/paths";
@@ -93,9 +95,9 @@ export function FindInFiles(props: { app: AppState }): JSX.Element {
       e.preventDefault();
       e.stopPropagation();
       app.actions.closeFind();
-    } else if (e.altKey && (e.key === "c" || e.key === "r")) {
+    } else if (e.altKey && ["c", "r"].includes(plainKey(e, isMac()))) {
       e.preventDefault();
-      (e.key === "c" ? setCase : setRegex)((v) => !v);
+      (plainKey(e, isMac()) === "c" ? setCase : setRegex)((v) => !v);
       run();
     }
   };
@@ -139,10 +141,10 @@ export function FindInFiles(props: { app: AppState }): JSX.Element {
             aria-expanded="true"
             aria-controls="fifres"
           />
-          <button class="tog" aria-pressed={caseSensitive()} aria-label={t("match case")} aria-keyshortcuts="Alt+C" data-tip={`${t("match case")} (alt c)`} onClick={() => (setCase(!caseSensitive()), run(), input.focus())}>
+          <button class="tog" aria-pressed={caseSensitive()} aria-label={t("match case")} aria-keyshortcuts="Alt+C" data-tip={`${t("match case")} (${displayCombo("alt+c")})`} onClick={() => (setCase(!caseSensitive()), run(), input.focus())}>
             Aa
           </button>
-          <button class="tog" aria-pressed={regex()} aria-label={t("regular expression")} aria-keyshortcuts="Alt+R" data-tip={`${t("regular expression")} (alt r)`} onClick={() => (setRegex(!regex()), run(), input.focus())}>
+          <button class="tog" aria-pressed={regex()} aria-label={t("regular expression")} aria-keyshortcuts="Alt+R" data-tip={`${t("regular expression")} (${displayCombo("alt+r")})`} onClick={() => (setRegex(!regex()), run(), input.focus())}>
             .*
           </button>
         </div>

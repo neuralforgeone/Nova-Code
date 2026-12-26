@@ -6,6 +6,7 @@ import { For, Show, createEffect, createMemo, createResource, createSignal, on, 
 import { hunkPatch, parseDiff, type FileDiff } from "../../sidecar/hunks.ts";
 import { confirmAction } from "../lib/dialog";
 import { t, tn } from "../lib/i18n";
+import { isMac } from "../lib/os";
 import { errText } from "../lib/errtext";
 import type { FileStatus } from "../lib/ipc";
 import { basename, dirname } from "../lib/paths";
@@ -389,7 +390,7 @@ function WalkCard(props: { app: AppState }): JSX.Element {
               <button class="btn" onClick={() => ship.closeWalk()}>
                 {t("close")}
               </button>
-              <span class="wk">{t("← → or alt [ ]")}</span>
+              <span class="wk">{t("← → or {keys}", { keys: isMac() ? "⌥ [ ]" : "alt [ ]" })}</span>
             </div>
           </div>
         );

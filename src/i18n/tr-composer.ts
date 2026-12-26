@@ -15,7 +15,7 @@ export const TR_COMPOSER: Record<string, string> = {
   "The image is larger than 5 MB.": "Görsel 5 MB'tan büyük.",
   "open {name}": "{name} görselini aç",
   // keyboard shortcuts
-  "On macOS, ctrl means ⌘. Pick change, then press the new keys; esc cancels.": "macOS'ta ctrl, ⌘ demektir. Değiştir'e bas, sonra yeni tuşlara bas; esc vazgeçer.",
+  "Pick change, then press the new keys; esc cancels.": "Değiştir'e bas, sonra yeni tuşlara bas; esc vazgeçer.",
   change: "değiştir",
   reset: "sıfırla",
   "press keys…": "tuşlara bas…",
@@ -25,6 +25,7 @@ export const TR_COMPOSER: Record<string, string> = {
   "Shortcut saved": "Kısayol kaydedildi",
   "{keys} was unassigned from {command}": "{keys} artık {command} komutunda değil",
   "{keys} stays with copy, paste, undo and find. Try other keys.": "{keys} kopyala, yapıştır, geri al ve bul için ayrılmış. Başka tuşlar dene.",
+  "Use ⌘ or ⌥ with a key.": "Bir tuşla birlikte ⌘ ya da ⌥ kullan.",
   "Use ctrl or alt with a key.": "Bir tuşla birlikte ctrl ya da alt kullan.",
   "All shortcuts are back to their defaults": "Tüm kısayollar varsayılana döndü",
   // find in this conversation
