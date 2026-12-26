@@ -112,7 +112,7 @@ export const TR_SETTINGS: Record<string, string> = {
   "loading models from {name}…": "{name} modelleri yükleniyor…",
   "base URL": "taban URL",
   "address": "adres",
-  "the Muse engine installed on this PC": "bu bilgisayarda kurulu Muse motoru",
+  "the Muse engine installed on this computer": "bu bilgisayarda kurulu Muse motoru",
   "built in (no network)": "yerleşik (ağ yok)",
   "{url} · no key needed": "{url} · anahtar gerekmez",
   "save key and reload models": "anahtarı kaydet, modelleri yeniden yükle",

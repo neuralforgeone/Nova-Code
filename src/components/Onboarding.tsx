@@ -10,6 +10,7 @@ import { layer } from "../lib/layers";
 import { errText } from "../lib/errtext";
 import { pickPaths } from "../lib/picker";
 import { ACCENTS, LOOKS } from "../lib/theme";
+import { isMac } from "../lib/os";
 import { toast } from "../lib/toast";
 import type { AppState } from "../state";
 
@@ -217,7 +218,7 @@ export function Onboarding(props: { app: AppState; onDone: () => void }): JSX.El
                 Ollama
               </button>
               <button class="btn" disabled={busy()} onClick={() => void addProvider("muse")}>
-                {t("Muse app on this PC")}
+                {t("Muse app on this computer")}
               </button>
             </div>
           </div>
@@ -250,7 +251,7 @@ export function Onboarding(props: { app: AppState; onDone: () => void }): JSX.El
             <b>{t("Clone a repository")}</b>
             <span class="d">{t("Uses your own git setup for private repositories; NovaCode adds no credentials.")}</span>
             <div class="onbin">
-              <input class="sin" aria-label={t("Repository URL")} placeholder="https://… or C:\\repos\\project.git" value={url()} onInput={(e) => setUrl(e.currentTarget.value)} />
+              <input class="sin" aria-label={t("Repository URL")} placeholder={isMac() ? "https://… or /path/to/project.git" : "https://… or C:\\repos\\project.git"} value={url()} onInput={(e) => setUrl(e.currentTarget.value)} />
               <button class="btn" disabled={busy()} onClick={() => void clone()}>
                 {t("clone…")}
               </button>
