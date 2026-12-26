@@ -167,7 +167,8 @@ fn repo_error(stderr: &str, root: &Path) -> Result<bool, String> {
             .unwrap_or_else(|| format!("git config --global --add safe.directory \"{}\"", root.to_string_lossy().replace('\\', "/")));
         return Err(format!("dubious ownership: git does not trust this folder. Run: {cmd}"));
     }
-    if stderr.contains("not a git repository") {
+    // With "(or any of the parent…)" there is no repository. Without it, a worktree points to one that is gone.
+    if stderr.contains("not a git repository (") {
         return Ok(false);
     }
     let first = stderr.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("git failed");
@@ -298,6 +299,8 @@ mod tests {
         assert_eq!(e, "dubious ownership: git does not trust this folder. Run: git config --global --add safe.directory C:/w/proj");
         assert!(repo_error("fatal: detected dubious ownership in repository at 'x'", root).unwrap_err().contains("safe.directory \"C:/w/proj\""));
         assert_eq!(repo_error("fatal: not a git repository (or any of the parent directories): .git", root), Ok(false));
+        assert!(repo_error("fatal: not a git repository: (null)", root).is_err());
+        assert!(repo_error("fatal: not a git repository: C:/w/old/.git/worktrees/x", root).is_err());
         assert_eq!(repo_error("error: bad config line 3 in file .git/config\nfatal: bad config", root), Err("git failed: error: bad config line 3 in file .git/config".into()));
     }
 
