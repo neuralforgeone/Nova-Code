@@ -1,10 +1,10 @@
-// Custom title bar (decorations are off). Empty stretches carry data-tauri-drag-region
+// Custom title bar (decorations are off; macOS keeps its own window buttons). Empty stretches carry data-tauri-drag-region
 // so the window drags from them; Tauri only drags from the element that has the attribute.
 
 import { For, Show, createResource, createSignal, onCleanup, type JSX } from "solid-js";
 import { displayCombo } from "../lib/keybindings";
 import { folderName } from "../lib/paths";
-import { windowControls } from "../lib/platform";
+import { inTauri, isMac, windowControls } from "../lib/platform";
 import { t } from "../lib/i18n";
 import { layer } from "../lib/layers";
 import type { AppState } from "../state";
@@ -78,7 +78,7 @@ export function TitleBar(props: { app: AppState }): JSX.Element {
   };
 
   return (
-    <header class="bar" data-tauri-drag-region ref={(el) => el.addEventListener("mousedown", onBarDown)}>
+    <header class="bar" classList={{ mac: isMac() && inTauri() }} data-tauri-drag-region ref={(el) => el.addEventListener("mousedown", onBarDown)}>
       <div class="side" data-tauri-drag-region>
         <span class="word" data-tauri-drag-region>
           novacode
@@ -198,21 +198,23 @@ export function TitleBar(props: { app: AppState }): JSX.Element {
             <Icon name={side("convo")} />
           </button>
         </div>
-        <div class="win" role="group" aria-label={t("window")}>
-          <button aria-label={t("minimize")} data-tip={t("minimize")} onClick={() => void windowControls.minimize()}>
-            <Icon name="min" size={14} />
-          </button>
-          <button
-            aria-label={app.maximized() ? t("restore") : t("maximize")}
-            data-tip={app.maximized() ? t("restore") : t("maximize")}
-            onClick={() => void windowControls.toggleMaximize()}
-          >
-            <Icon name={app.maximized() ? "restore" : "max"} size={14} />
-          </button>
-          <button class="close" aria-label={t("close")} data-tip={t("close")} onClick={() => void windowControls.close()}>
-            <Icon name="close" size={14} />
-          </button>
-        </div>
+        <Show when={!isMac()}>
+          <div class="win" role="group" aria-label={t("window")}>
+            <button aria-label={t("minimize")} data-tip={t("minimize")} onClick={() => void windowControls.minimize()}>
+              <Icon name="min" size={14} />
+            </button>
+            <button
+              aria-label={app.maximized() ? t("restore") : t("maximize")}
+              data-tip={app.maximized() ? t("restore") : t("maximize")}
+              onClick={() => void windowControls.toggleMaximize()}
+            >
+              <Icon name={app.maximized() ? "restore" : "max"} size={14} />
+            </button>
+            <button class="close" aria-label={t("close")} data-tip={t("close")} onClick={() => void windowControls.close()}>
+              <Icon name="close" size={14} />
+            </button>
+          </div>
+        </Show>
       </div>
     </header>
   );
