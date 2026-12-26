@@ -20,6 +20,8 @@ mod search;
 mod secrets;
 mod sessions;
 mod settings_guard;
+#[cfg(target_os = "macos")]
+mod shellpath;
 mod review;
 mod ship;
 mod snapshot;
@@ -39,6 +41,8 @@ pub const SETTINGS_FILE: &str = "settings.json";
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    #[cfg(target_os = "macos")]
+    shellpath::adopt();
     // Windows: the id toasts and the taskbar use (see toasts.rs).
     toasts::init_process();
     let builder = tauri::Builder::default();
