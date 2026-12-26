@@ -133,6 +133,7 @@ fn shown(app: &AppHandle) -> bool {
 }
 
 /// What a DevTools call says when the page does not answer: a page off screen may not paint.
+#[cfg(any(windows, test))]
 fn no_answer(shown: bool) -> String {
     if shown {
         "The browser did not answer.".into()
