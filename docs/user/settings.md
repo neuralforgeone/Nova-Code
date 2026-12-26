@@ -26,7 +26,7 @@ The look (soft, hard, paper, or system, which follows your operating system: pap
 
 ### Keyboard shortcuts
 
-A list of every keyboard shortcut. On macOS, ctrl means ⌘. To change one, pick **change** on its row and press the new keys; esc cancels. Shortcuts need ctrl or alt, and copy, paste, undo, select all and find (ctrl f) stay with the text box and the editor. If another command had those keys, it loses them and a message says which. **reset** puts one row back to its default, **reset all to default** puts every row back. Changes apply at once.
+A list of every keyboard shortcut. On macOS they show as ⌘, ⌥ and ⇧, and ctrl means ⌘. To change one, pick **change** on its row and press the new keys; esc cancels. Shortcuts need ctrl or alt, and copy, paste, undo, select all and find (ctrl f) stay with the text box and the editor. If another command had those keys, it loses them and a message says which. **reset** puts one row back to its default, **reset all to default** puts every row back. Changes apply at once.
 
 ### Editor
 

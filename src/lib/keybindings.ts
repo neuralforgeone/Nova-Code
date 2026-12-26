@@ -2,10 +2,13 @@
 // Combos are written lowercase, modifiers first in a fixed order: "ctrl+shift+k".
 // On macOS, ⌘ counts as ctrl so one table serves every OS.
 
+import { isMac } from "./os";
+
 const MOD_ORDER = ["ctrl", "alt", "shift"] as const;
 
 export interface KeyLike {
   key: string;
+  code?: string;
   ctrlKey: boolean;
   metaKey: boolean;
   altKey: boolean;
@@ -24,8 +27,17 @@ export function normalizeCombo(combo: string): string {
   return [...mods, ...keys].join("+");
 }
 
+/** The key without modifiers. On macOS, option types a character ("ç" for c), so the physical key counts. */
+export function plainKey(e: KeyLike, mac: boolean): string {
+  if (mac && e.altKey) {
+    const m = /^(?:Key([A-Z])|Digit(\d)|Bracket(Left|Right))$/.exec(e.code ?? "");
+    if (m) return m[1]?.toLowerCase() ?? m[2] ?? (m[3] === "Left" ? "[" : "]");
+  }
+  return e.key.toLowerCase();
+}
+
 export function comboFromEvent(e: KeyLike, mac: boolean): string | null {
-  const key = e.key.toLowerCase();
+  const key = plainKey(e, mac);
   if (key === "control" || key === "meta" || key === "alt" || key === "shift") return null;
   const ctrl = mac ? e.metaKey || e.ctrlKey : e.ctrlKey;
   const mods = [ctrl && "ctrl", e.altKey && "alt", e.shiftKey && "shift"].filter(Boolean) as string[];
@@ -33,9 +45,17 @@ export function comboFromEvent(e: KeyLike, mac: boolean): string | null {
   return [...mods, key === " " ? "space" : key === "+" ? "plus" : key].join("+");
 }
 
-/** How a combo reads in the UI, matching the mockup: "ctrl k". */
-export function displayCombo(combo: string): string {
-  return normalizeCombo(combo).replace(/\+/g, " ");
+/** How a combo reads in the UI: "ctrl k", or "⌘K" on macOS. */
+export function displayCombo(combo: string, mac = isMac()): string {
+  const c = normalizeCombo(combo);
+  if (!mac) return c.replace(/\+/g, " ");
+  const parts = c.split("+");
+  const key = parts.pop() ?? "";
+  const has = (m: string) => parts.includes(m);
+  // macOS keeps ⌘⇥ for switching apps, so tab combos are reached with ⌃.
+  const tab = key === "tab";
+  const mods = [has("ctrl") && tab && "⌃", has("alt") && "⌥", has("shift") && "⇧", has("ctrl") && !tab && "⌘"].filter(Boolean).join("");
+  return mods + (tab ? "⇥" : key === "enter" ? "↩" : key === "plus" ? "+" : key.length === 1 ? key.toUpperCase() : key);
 }
 
 /** Lets the UI redraw shortcut hints when the table changes (a Solid signal in the app). */

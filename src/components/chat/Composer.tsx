@@ -19,6 +19,7 @@ import type { Chat } from "../../lib/chat";
 import { Icon } from "../Icon";
 import { fmtTokens } from "./StatusLine";
 import { t, tn } from "../../lib/i18n";
+import { displayCombo } from "../../lib/keybindings";
 import { errText } from "../../lib/errtext";
 import { pickPaths } from "../../lib/picker";
 import { providerHint, providerModel } from "../../lib/labels";
@@ -570,7 +571,7 @@ export function Composer(props: { app: AppState; chat: Chat }): JSX.Element {
             onCleanup(() => ro.disconnect());
           }}
           rows="1"
-          placeholder={running() ? t("Enter: the agent reads it after its current step · alt+enter: after this turn · esc stops") : t("Ask NovaCode to build, fix, or explain something")}
+          placeholder={running() ? t("Enter: the agent reads it after its current step · {keys}: after this turn · esc stops", { keys: displayCombo("alt+enter") }) : t("Ask NovaCode to build, fix, or explain something")}
           onInput={(e) => {
             setText(e.currentTarget.value);
             setCaret(e.currentTarget.selectionStart ?? 0);
@@ -690,7 +691,7 @@ export function Composer(props: { app: AppState; chat: Chat }): JSX.Element {
             }}
           >
             {t("Queue for after this turn")}
-            <span class="k">alt+enter</span>
+            <span class="k">{displayCombo("alt+enter")}</span>
           </button>
         </div>
       </Show>

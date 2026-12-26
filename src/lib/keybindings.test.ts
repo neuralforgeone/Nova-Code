@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { DEFAULT_BINDINGS, KeybindingRegistry, comboFromEvent, displayCombo, normalizeCombo } from "./keybindings";
 
-const ev = (key: string, m: Partial<{ ctrl: boolean; meta: boolean; alt: boolean; shift: boolean }> = {}) => ({
+const ev = (key: string, m: Partial<{ ctrl: boolean; meta: boolean; alt: boolean; shift: boolean; code: string }> = {}) => ({
   key,
+  code: m.code,
   ctrlKey: !!m.ctrl,
   metaKey: !!m.meta,
   altKey: !!m.alt,
@@ -14,7 +15,21 @@ describe("combos", () => {
     expect(normalizeCombo("Ctrl+K")).toBe("ctrl+k");
     expect(normalizeCombo("shift ctrl p")).toBe("ctrl+shift+p");
     expect(normalizeCombo("cmd+,")).toBe("ctrl+,");
-    expect(displayCombo("ctrl+k")).toBe("ctrl k");
+    expect(displayCombo("ctrl+k", false)).toBe("ctrl k");
+  });
+
+  it("show as symbols on macOS", () => {
+    expect(displayCombo("ctrl+k", true)).toBe("⌘K");
+    expect(displayCombo("ctrl+shift+f", true)).toBe("⇧⌘F");
+    expect(displayCombo("ctrl+shift+tab", true)).toBe("⌃⇧⇥");
+    expect(displayCombo("alt+]", true)).toBe("⌥]");
+    expect(displayCombo("", true)).toBe("");
+  });
+
+  it("read option combos from the physical key on macOS", () => {
+    expect(comboFromEvent(ev("ç", { alt: true, code: "KeyC" }), true)).toBe("alt+c");
+    expect(comboFromEvent(ev("‘", { alt: true, code: "BracketRight" }), true)).toBe("alt+]");
+    expect(comboFromEvent(ev("ç", { alt: true, code: "KeyC" }), false)).toBe("alt+ç");
   });
 
   it("read events, with cmd as ctrl on macOS only", () => {
