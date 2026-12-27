@@ -44,10 +44,11 @@ export function GeneralSettings(props: { app: AppState }): JSX.Element {
   const app = props.app;
   const p = () => app.settings().prefs;
   const set = app.actions.setPrefs;
+  const keepRunning = () => (isMac() ? t("Keep running in the menu bar when closed") : t("Keep running in the tray when closed"));
   return (
     <>
       <h2>{t("General")}</h2>
-      <p class="sub">{t("Language, motion, the tray and the first-run steps. Changes apply at once.")}</p>
+      <p class="sub">{isMac() ? t("Language, motion, the menu bar icon and the first-run steps. Changes apply at once.") : t("Language, motion, the tray and the first-run steps. Changes apply at once.")}</p>
       <Row label={t("Language")} desc={t("The whole interface, dates and numbers. No restart needed.")}>
         <Seg label={t("Language")} value={p().language} options={LANGS.map((l) => ({ id: l.id, name: l.name }))} set={(v) => set({ language: v as Lang })} />
       </Row>
@@ -66,8 +67,8 @@ export function GeneralSettings(props: { app: AppState }): JSX.Element {
       <Row label={t("Boot animation")} desc={t("The blueprint drawing when NovaCode starts. Any key skips it.")}>
         <Toggle on={p().boot} label={t("Boot animation")} set={(v) => set({ boot: v })} />
       </Row>
-      <Row label={t("Keep running in the tray when closed")} desc={t("Closing the window hides it and sessions keep running. Open or quit from the tray icon.")}>
-        <Toggle on={p().closeToTray} label={t("Keep running in the tray when closed")} set={(v) => set({ closeToTray: v })} />
+      <Row label={keepRunning()} desc={isMac() ? t("Closing the window hides it and sessions keep running. Open or quit from the menu bar icon or the Dock.") : t("Closing the window hides it and sessions keep running. Open or quit from the tray icon.")}>
+        <Toggle on={p().closeToTray} label={keepRunning()} set={(v) => set({ closeToTray: v })} />
       </Row>
       <Row label={t("Density")} desc={t("Compact makes the whole interface a little smaller.")}>
         <Seg
@@ -140,6 +141,7 @@ export function NotifySettings(props: { app: AppState }): JSX.Element {
   const n = () => app.settings().prefs.notify;
   const set = (x: Partial<ReturnType<typeof n>>) => app.actions.setPrefs({ notify: { ...n(), ...x } });
   const win = /Windows/.test(navigator.userAgent);
+  const flash = () => (isMac() ? t("Bounce the Dock icon") : t("Flash the taskbar"));
   return (
     <>
       <h2>{t("Notifications")}</h2>
@@ -153,8 +155,8 @@ export function NotifySettings(props: { app: AppState }): JSX.Element {
       <Row label={t("When a session fails")}>
         <Toggle on={n().failed} label={t("When a session fails")} set={(v) => set({ failed: v })} />
       </Row>
-      <Row label={t("Flash the taskbar")} desc={t("The NovaCode taskbar button flashes until you switch to it.")}>
-        <Toggle on={n().attention} label={t("Flash the taskbar")} set={(v) => set({ attention: v })} />
+      <Row label={flash()} desc={isMac() ? t("The NovaCode icon in the Dock bounces once.") : t("The NovaCode taskbar button flashes until you switch to it.")}>
+        <Toggle on={n().attention} label={flash()} set={(v) => set({ attention: v })} />
       </Row>
       <Row label={t("Play a sound")} desc={t("A short tone.")}>
         <div class="racts">

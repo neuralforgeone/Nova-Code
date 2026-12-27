@@ -56,6 +56,7 @@ export const TR_MORE: Record<string, string> = {
   // General
   General: "Genel",
   "Language, motion, the tray and the first-run steps. Changes apply at once.": "Dil, hareket, tepsi ve ilk açılış adımları. Değişiklikler hemen uygulanır.",
+  "Language, motion, the menu bar icon and the first-run steps. Changes apply at once.": "Dil, hareket, menü çubuğu simgesi ve ilk açılış adımları. Değişiklikler hemen uygulanır.",
   Language: "Dil",
   "The whole interface, dates and numbers. No restart needed.": "Arayüzün tamamı, tarihler ve sayılar. Yeniden başlatmak gerekmez.",
   Motion: "Hareket",
@@ -89,6 +90,8 @@ export const TR_MORE: Record<string, string> = {
   "When a session needs you (a question, an approval, a run to pick) while NovaCode is in the background.": "NovaCode arka plandayken bir oturum sana ihtiyaç duyduğunda (bir soru, bir onay, seçilecek bir çalışma).",
   "Flash the taskbar": "Görev çubuğunu yak söndür",
   "The NovaCode taskbar button flashes until you switch to it.": "NovaCode'a geçene kadar görev çubuğundaki düğmesi yanıp söner.",
+  "Bounce the Dock icon": "Dock simgesini zıplat",
+  "The NovaCode icon in the Dock bounces once.": "Dock'taki NovaCode simgesi bir kez zıplar.",
   "Play a sound": "Ses çal",
   "A short tone.": "Kısa bir ses.",
   test: "dene",

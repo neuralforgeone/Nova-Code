@@ -12,6 +12,9 @@ export const TR_STATUS: Record<string, string> = {
   "Keep running in the tray when closed": "Kapatınca tepside çalışmaya devam et",
   "Closing the window hides it and sessions keep running. Open or quit from the tray icon.": "Pencereyi kapatınca gizlenir, oturumlar çalışmaya devam eder. Tepsi simgesinden açabilir ya da çıkabilirsin.",
   "NovaCode is still running in the tray. Right-click the icon to quit.": "NovaCode tepside çalışmaya devam ediyor. Çıkmak için simgeye sağ tıkla.",
+  "Keep running in the menu bar when closed": "Kapatınca menü çubuğunda çalışmaya devam et",
+  "Closing the window hides it and sessions keep running. Open or quit from the menu bar icon or the Dock.": "Pencereyi kapatınca gizlenir, oturumlar çalışmaya devam eder. Menü çubuğundaki simgeden ya da Dock'tan açabilir ya da çıkabilirsin.",
+  "NovaCode is still running in the menu bar. Right-click the icon to quit.": "NovaCode menü çubuğunda çalışmaya devam ediyor. Çıkmak için simgeye sağ tıkla.",
   // Notification text and the tray menu
   "Finished": "Bitti",
   "Failed": "Başarısız oldu",

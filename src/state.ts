@@ -30,6 +30,7 @@ import { createCrash } from "./lib/crash";
 import { createUsage } from "./lib/usage";
 import { createUpdates, tauriUpdateApi } from "./lib/updates";
 import { createNotify, onNotifyOpen, snapState, systemNotify } from "./lib/notify";
+import { isMac } from "./lib/os";
 import { createTray } from "./lib/tray";
 import { createShip } from "./lib/ship";
 import { createBrowser } from "./lib/browser";
@@ -393,7 +394,7 @@ export function createAppState(store: SettingsStore) {
     flush: () => store.flush(),
     hint: () => {
       if (settings().prefs.trayHintShown) return;
-      void systemNotify("", "NovaCode", tx("NovaCode is still running in the tray. Right-click the icon to quit.")).then((shown) => shown && actions.setPrefs({ trayHintShown: true }));
+      void systemNotify("", "NovaCode", isMac() ? tx("NovaCode is still running in the menu bar. Right-click the icon to quit.") : tx("NovaCode is still running in the tray. Right-click the icon to quit.")).then((shown) => shown && actions.setPrefs({ trayHintShown: true }));
     },
   });
   if (typeof window !== "undefined" && !location.hash.includes("mini")) {

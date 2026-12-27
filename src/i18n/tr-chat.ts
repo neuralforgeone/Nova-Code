@@ -521,7 +521,7 @@ export const TR_CHAT: Record<string, string> = {
 
   // Multi-run
   "Pick {min} to {max} models": "{min} ile {max} arası model seç",
-  "Runs start from a new session. Press ctrl n and pick the models there": "Çalışmalar yeni bir oturumdan başlar. ctrl n'ye bas ve modelleri orada seç",
+  "Runs start from a new session. Press {keys} and pick the models there": "Çalışmalar yeni bir oturumdan başlar. {keys} tuşlarına bas ve modelleri orada seç",
   "Multi-run needs a git repository: each run gets its own worktree": "Çoklu çalışma için git deposu gerekir: her çalışma kendi worktree'sini alır",
   "Multi-run cannot start: {why}": "Çoklu çalışma başlayamıyor: {why}",
   "This worktree session cannot start: {why}": "Bu worktree oturumu başlayamıyor: {why}",

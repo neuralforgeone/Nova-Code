@@ -7,6 +7,7 @@ import type { Chat } from "./chat";
 import type { SessionMeta, SessionState, Sessions } from "./sessions";
 import { t as tr } from "./i18n";
 import { errText } from "./errtext";
+import { displayCombo } from "./keybindings";
 import { en } from "./notes";
 import { isWaiting } from "../../sidecar/protocol.ts";
 import type { ModelUsage } from "./usage";
@@ -137,7 +138,7 @@ export function createMultiRun(d: MultiDeps) {
       return false;
     }
     if (p.multi || p.worktree || s.chat(parentId)?.thread().items.length) {
-      d.toast(tr("Runs start from a new session. Press ctrl n and pick the models there"));
+      d.toast(tr("Runs start from a new session. Press {keys} and pick the models there", { keys: displayCombo("ctrl+n") }));
       return false;
     }
     const repo = await s.sapi.isRepo(p.project).catch((e: unknown) => {
