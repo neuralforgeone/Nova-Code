@@ -153,7 +153,15 @@ pub fn delete(root: &Path, rel: &str) -> Result<(), String> {
     if p == root {
         return Err("cannot delete the project folder".into());
     }
-    trash::delete(&p).map_err(|e| format!("could not move {rel} to the trash: {e}"))
+    #[allow(unused_mut)]
+    let mut bin = trash::TrashContext::default();
+    // The default way asks Finder, and macOS then asks the user to let NovaCode control Finder.
+    #[cfg(target_os = "macos")]
+    {
+        use trash::macos::{DeleteMethod, TrashContextExtMacos};
+        bin.set_delete_method(DeleteMethod::NsFileManager);
+    }
+    bin.delete(&p).map_err(|e| format!("could not move {rel} to the trash: {e}"))
 }
 
 #[cfg(test)]
