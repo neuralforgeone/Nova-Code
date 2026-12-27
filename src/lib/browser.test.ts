@@ -12,7 +12,7 @@ const OTHER = "C:/w/other";
 
 type Focus = { type?: string; label?: string; id?: string; autocomplete?: string; labelText?: string } | { unreadable: true } | null;
 
-function harness(o: { sessions?: Record<string, string>; folders?: Record<string, { cwd: string; project: string }>; url?: string; testExternal?: string | null; dev?: boolean; devFails?: string; failPick?: boolean; field?: { label?: string; id?: string; autocomplete?: string; labelText?: string }; focused?: Focus; covered?: () => boolean; approvals?: Approvals } = {}) {
+function harness(o: { sessions?: Record<string, string>; folders?: Record<string, { cwd: string; project: string }>; url?: string; testExternal?: string | null; dev?: boolean; devFails?: string; failPick?: boolean; field?: { label?: string; id?: string; autocomplete?: string; labelText?: string }; focused?: Focus; covered?: () => boolean; approvals?: Approvals; now?: () => number } = {}) {
   const places: boolean[] = [];
   const spots: Bounds[] = [];
   const opens: Bounds[] = [];
@@ -91,6 +91,7 @@ function harness(o: { sessions?: Record<string, string>; folders?: Record<string
       toast: () => {},
       covered: o.covered ?? (() => false),
       sleep: () => new Promise((r) => setTimeout(r, 0)),
+      now: o.now,
     }),
   );
   b.setHost({ x: 300, y: 80, w: 900, h: 600 });
@@ -503,6 +504,37 @@ describe("the agent's browser calls", () => {
     h.b.runEnded("s1");
     await other;
     expect(h.b.owner()).toBe("s2");
+  });
+
+  it("a dev server starts while another session holds the browser", async () => {
+    const h = harness();
+    await h.call("browser_navigate", { url: "http://127.0.0.1:4317/login" }, "s2");
+    expect(await h.call("dev_server_start")).toMatchObject({ ok: true });
+    expect(h.b.owner()).toBe("s2");
+  });
+
+  it("a call for a busy browser gives up after a minute instead of waiting forever", async () => {
+    let at = 0;
+    const h = harness({ now: () => at });
+    await h.call("browser_navigate", { url: "http://127.0.0.1:4317/login" }, "s2");
+    const p = h.call("browser_snapshot");
+    await tick();
+    at = 61_000;
+    const r = await p;
+    expect(r.ok).toBe(false);
+    expect(r.text).toContain("another session");
+    expect(h.b.owner()).toBe("s2");
+  });
+
+  it("a run that ends while it waits for the browser does not take it later", async () => {
+    const h = harness();
+    await h.call("browser_navigate", { url: "http://127.0.0.1:4317/login" }, "s2");
+    const p = h.call("browser_snapshot");
+    await tick();
+    h.b.runEnded("s1");
+    h.b.runEnded("s2");
+    expect((await p).ok).toBe(false);
+    expect(h.b.owner()).toBeNull();
   });
 
   it("the switch off answers every call with why", async () => {

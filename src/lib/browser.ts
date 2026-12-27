@@ -63,6 +63,9 @@ export interface BrowserAnswer {
 /** Widest screenshot the model gets, in pixels: readable, and a few thousand tokens at most. */
 const SHOT_MAX_W = 1280;
 
+/** How long a call waits for the browser while another session has it. A run can last hours, and the agent reads no message while a call waits. */
+const BUSY_WAIT_MS = 60_000;
+
 /** Page.getLayoutMetrics, the parts a capture clip needs. */
 type Metrics = { cssVisualViewport?: { pageX: number; pageY: number; clientWidth: number; clientHeight: number }; visualViewport?: { clientWidth: number } } | null;
 
@@ -200,7 +203,6 @@ export function createBrowser(d: BrowserDeps) {
   const [owner, setOwner] = createSignal<string | null>(null);
   /** The project whose session loaded the page now in the webview. */
   const [pageProject, setPageProject] = createSignal<string | null>(null);
-  let freed: (() => void)[] = [];
   const [testExternal, setTestExternal] = createSignal<string | null>(null);
   const stopped = new Set<string>();
   /** Origins the user allowed once, per session, for the current run. */
@@ -410,11 +412,24 @@ export function createBrowser(d: BrowserDeps) {
     return !stopped.has(sid);
   }
 
-  /** The browser belongs to one session at a time; others wait until it is free. */
-  async function claim(sid: string) {
+  /** How many runs of each session have ended: a call from an ended run must not take the browser. */
+  const ended = new Map<string, number>();
+
+  /**
+   * The browser belongs to one session at a time; others wait up to BUSY_WAIT_MS for it. False
+   * when it stayed busy, or the waiting session's own run ended meanwhile.
+   */
+  async function claim(sid: string): Promise<boolean> {
+    const run = ended.get(sid) ?? 0;
+    const until = now() + BUSY_WAIT_MS;
     if (owner() && owner() !== sid) hold(sid, "hold", t("Browser busy with {session}", { session: d.titleOf?.(owner()!) ?? t("another session") }));
-    while (owner() && owner() !== sid) await new Promise<void>((r) => freed.push(r));
+    while (owner() && owner() !== sid) {
+      if (now() >= until) return false;
+      await sleep(250);
+      if ((ended.get(sid) ?? 0) !== run) return false;
+    }
     setOwner(sid);
+    return true;
   }
   function release(sid: string) {
     if (owner() !== sid) return;
@@ -423,9 +438,6 @@ export function createBrowser(d: BrowserDeps) {
       void d.api.cdp("Emulation.clearDeviceMetricsOverride", {}).catch(() => {});
     }
     setOwner(null);
-    const f = freed;
-    freed = [];
-    f.forEach((x) => x());
   }
 
   /** "in use by <session> · <project>" while a session drives the browser. */
@@ -610,20 +622,26 @@ export function createBrowser(d: BrowserDeps) {
   /** One browser call from the agent: answered whatever happens. */
   async function handle(e: Envelope<Extract<AgentEvent, { t: "browser_call" }>>) {
     const sid = e.sid;
+    const attempt = () => run(sid, e.op, e.args).catch((err): BrowserAnswer => ({ ok: false, text: err instanceof Error ? err.message : String(err) }));
+    const off: BrowserAnswer = { ok: false, text: "The user stopped the browser for this run. Do not use the browser tools again in this run; carry on without them." };
     let res: BrowserAnswer;
     if (!d.settings().enabled) res = { ok: false, text: "The browser is turned off in Settings › Browser." };
-    // The engine's "is a dev server up?" check touches no page: no need to hold the browser.
-    else if (e.op === "dev_server_start" && e.args.check) res = await run(sid, e.op, e.args);
-    else if (stopped.has(sid) || (await claim(sid), !(await waitHandBack(sid)))) res = { ok: false, text: "The user stopped the browser for this run. Do not use the browser tools again in this run; carry on without them." };
+    else if (e.op === "dev_server_start") {
+      // Neither the check nor the start touches a page: another session's run must not hold them up.
+      if (e.args.check) res = await attempt();
+      else if (stopped.has(sid)) res = off;
+      else {
+        hold(sid, "browse", stepLabel(e.op, e.args));
+        res = await attempt();
+      }
+    } else if (stopped.has(sid)) res = off;
+    else if (!(await claim(sid))) res = { ok: false, text: "The browser is in use by another session and did not become free within a minute. Carry on without it and try again later, or tell the user what you could not check." };
+    else if (!(await waitHandBack(sid))) res = off;
     else {
       hold(sid, "browse", stepLabel(e.op, e.args));
       clearTimeout(agentTimer);
       setAgent({ sid, label: stepLabel(e.op, e.args) });
-      try {
-        res = await run(sid, e.op, e.args);
-      } catch (err) {
-        res = { ok: false, text: err instanceof Error ? err.message : String(err) };
-      }
+      res = await attempt();
       agentTimer = setTimeout(() => setAgent(null), 2500);
     }
     await d.answer(sid, e.id, res).catch(() => {});
@@ -631,6 +649,7 @@ export function createBrowser(d: BrowserDeps) {
 
   /** The agent's run ended: its stop and the banner are over. */
   function runEnded(sid: string) {
+    ended.set(sid, (ended.get(sid) ?? 0) + 1);
     release(sid);
     stopped.delete(sid);
     onceAllowed.delete(sid);
