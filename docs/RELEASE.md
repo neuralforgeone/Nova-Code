@@ -167,6 +167,6 @@ UI; Tauri does not expose fewer WebView processes on Windows.
 | Auto-update end to end with a real installer | to do | to do | AppImage updates itself; .deb needs the package manager |
 | WebView | WebView2 (preinstalled on Windows 11) | WKWebView | WebKitGTK 4.1 (a .deb dependency) |
 | Keychain | Windows Credential Manager | macOS Keychain: check the first-use prompt | Secret Service (gnome-keyring or KWallet) must run |
-| Built-in browser automation | WebView2 | not available (see [docs/dev/browser.md](dev/browser.md)) | not available |
+| Built-in browser automation | WebView2 | WKWebView (see [docs/dev/browser.md](dev/browser.md)) | not available |
 | Shell and terminals | PowerShell | zsh: check | bash: check |
 | Turkish UI fits | checked | check font fallback | check font fallback |

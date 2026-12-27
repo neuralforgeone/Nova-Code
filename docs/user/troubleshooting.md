@@ -105,7 +105,7 @@ Plan and Review cannot edit files or run commands. This cannot be switched off. 
 - **"Browser busy with" another session.** Another session is using the browser. Wait for its run to end, or stop it.
 - **A site card in the thread.** The agent wants to open a site that is not on this computer. Choose **allow once**, **always allow** or **block**.
 
-On macOS and Linux, the agent cannot drive the browser in NovaCode 1.0.
+On Linux, the agent cannot drive the browser yet.
 
 ## Dev container or SSH session refused
 

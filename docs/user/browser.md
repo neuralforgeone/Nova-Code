@@ -2,7 +2,7 @@
 
 NovaCode has its own browser in the editor's **Browser** tab. You can use it yourself, and the agent can use the same browser to check your app: open a page, click, type, wait for text and take screenshots.
 
-In NovaCode 1.0, the agent can drive the browser on Windows only. On macOS and Linux the tab may open, but the agent cannot control pages yet.
+The agent can drive the browser on Windows and macOS. On Linux the tab may open, but the agent cannot control pages yet.
 
 ## The Browser tab
 

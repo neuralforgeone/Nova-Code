@@ -1,6 +1,10 @@
-//! The built-in browser: a child webview with its own profile, driven over the DevTools
-//! protocol (WebView2 only; other systems return an error, see docs/dev/browser.md). Pages
-//! here cannot call any command (see `build.rs`), and the app's own URLs are refused.
+//! The built-in browser: a child webview with its own profile, driven with DevTools protocol
+//! calls. WebView2 takes them as they are; on macOS `browser/mac.rs` answers them with WebKit's
+//! API; Linux returns an error (see docs/dev/browser.md). Pages here cannot call any command
+//! (see `build.rs`), and the app's own URLs are refused.
+
+#[cfg(target_os = "macos")]
+mod mac;
 
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -19,6 +23,16 @@ pub struct Browser {
     events: Mutex<Option<Channel<Value>>>,
     /// Whether the page is on screen (false: parked off screen, still rendering).
     shown: AtomicBool,
+    #[cfg(target_os = "macos")]
+    size: Mutex<Size>,
+}
+
+/// Where the page goes, and the CSS size it is held at (`Emulation.setDeviceMetricsOverride`).
+#[cfg(target_os = "macos")]
+#[derive(Default)]
+struct Size {
+    panel: Option<Bounds>,
+    held: Option<(f64, f64)>,
 }
 
 fn data(app: &AppHandle) -> Result<PathBuf, String> {
@@ -104,6 +118,17 @@ pub async fn browser_open(app: AppHandle, url: String, b: Bounds, cookies: Strin
             emit(&app2, json!({ "kind": "newWindow", "url": url.as_str() }));
             tauri::webview::NewWindowResponse::Deny
         });
+    #[cfg(target_os = "macos")]
+    let builder = builder
+        .background_throttling(tauri::utils::config::BackgroundThrottlingPolicy::Disabled)
+        .initialization_script_for_all_frames(mac::CONSOLE_JS)
+        .on_page_load(|w, page| {
+            let (method, params) = match page.event() {
+                tauri::webview::PageLoadEvent::Started => ("Page.frameNavigated", json!({ "frame": { "url": page.url().as_str() } })),
+                tauri::webview::PageLoadEvent::Finished => ("Page.loadEventFired", json!({})),
+            };
+            emit(w.app_handle(), mac::event(method, params));
+        });
     let window = app.get_window("main").ok_or("no main window")?;
     let w = window
         .add_child(builder, tauri::LogicalPosition::new(b.x, b.y), tauri::LogicalSize::new(b.w.max(1.0), b.h.max(1.0)))
@@ -113,6 +138,15 @@ pub async fn browser_open(app: AppHandle, url: String, b: Bounds, cookies: Strin
 }
 
 fn place(w: &tauri::Webview, b: Bounds) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    let b = {
+        let state = w.state::<Browser>();
+        let mut size = state.size.lock().unwrap();
+        size.panel = Some(b);
+        let (b, zoom) = mac::fit(b, size.held);
+        w.set_zoom(zoom).map_err(|e| e.to_string())?;
+        b
+    };
     w.set_position(tauri::LogicalPosition::new(b.x, b.y)).map_err(|e| e.to_string())?;
     w.set_size(tauri::LogicalSize::new(b.w.max(1.0), b.h.max(1.0))).map_err(|e| e.to_string())
 }
@@ -133,7 +167,7 @@ fn shown(app: &AppHandle) -> bool {
 }
 
 /// What a DevTools call says when the page does not answer: a page off screen may not paint.
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "macos", test))]
 fn no_answer(shown: bool) -> String {
     if shown {
         "The browser did not answer.".into()
@@ -317,9 +351,40 @@ async fn cdp(w: &tauri::Webview, method: &str, params: &Value, shown: bool) -> R
     serde_json::from_str(&text).map_err(|e| e.to_string())
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+async fn cdp(w: &tauri::Webview, method: &str, params: &Value, shown: bool) -> Result<Value, String> {
+    if let "Emulation.setDeviceMetricsOverride" | "Emulation.clearDeviceMetricsOverride" = method {
+        hold_size(w, mac::held_size(method, params)?)?;
+        return Ok(json!({}));
+    }
+    let (tx, rx) = std::sync::mpsc::channel();
+    let (method, params) = (method.to_string(), params.clone());
+    w.with_webview(move |pw| {
+        // SAFETY: `inner` is the WKWebView, valid for this call on the main thread.
+        let wv = unsafe { &*pw.inner().cast() };
+        mac::call(wv, &method, &params, Box::new(move |r| drop(tx.send(r))));
+    })
+    .map_err(|e| e.to_string())?;
+    tauri::async_runtime::spawn_blocking(move || rx.recv_timeout(std::time::Duration::from_secs(30)).map_err(|_| no_answer(shown)))
+        .await
+        .map_err(|e| e.to_string())??
+}
+
+/// Holds the page at a size in CSS pixels, or lets it follow the panel again (None).
+#[cfg(target_os = "macos")]
+fn hold_size(w: &tauri::Webview, held: Option<(f64, f64)>) -> Result<(), String> {
+    let panel = {
+        let state = w.state::<Browser>();
+        let mut size = state.size.lock().unwrap();
+        size.held = held;
+        size.panel
+    };
+    panel.map_or(Ok(()), |b| place(w, b))
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 async fn cdp(_w: &tauri::Webview, _method: &str, _params: &Value, _shown: bool) -> Result<Value, String> {
-    Err("Driving the browser is built for Windows first; see docs/dev/browser.md.".into())
+    Err("NovaCode cannot drive the browser on Linux yet; see docs/dev/browser.md.".into())
 }
 
 /// Streams console messages, page errors and loads to the UI.
@@ -356,7 +421,18 @@ fn listen(app: &AppHandle, w: &tauri::Webview) {
     });
 }
 
-#[cfg(not(windows))]
+/// Loads come from `on_page_load` (see `browser_open`), so only WebKit reports them, never the page.
+#[cfg(target_os = "macos")]
+fn listen(app: &AppHandle, w: &tauri::Webview) {
+    let app = app.clone();
+    let _ = w.with_webview(move |pw| {
+        // SAFETY: the WKWebView and its WKUserContentController, valid for this call on the main thread.
+        let (wv, controller) = unsafe { (&*pw.inner().cast(), &*pw.controller().cast()) };
+        mac::attach(wv, controller, move |v| emit(&app, v));
+    });
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 fn listen(_app: &AppHandle, _w: &tauri::Webview) {}
 
 #[cfg(test)]
