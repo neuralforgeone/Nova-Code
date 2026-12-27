@@ -343,6 +343,8 @@ export class SdkMapper {
 
   private describe(s: { name: string; input: Record<string, unknown>; before?: string; path?: string }, text: string, ok: boolean): { meta: string; detail?: StepDetail } {
     const kind = SDK_TOOLS[s.name]?.kind;
+    const refused = ok ? null : /Refused by NovaCode: The (.+?) role cannot /.exec(text);
+    if (refused) return { meta: `not allowed in ${refused[1]}`, detail: { kind: "text", text } };
     if (!ok) return { meta: text.length > 60 ? text.slice(0, 58) + "…" : text || "failed", detail: { kind: "text", text } };
     if (s.name === "mcp__nova__load_skill") {
       const why = String(s.input.reason ?? "");

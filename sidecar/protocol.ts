@@ -309,7 +309,8 @@ export type AgentCommand =
   | { c: "interrupt" }
   | { c: "approve"; id: string; decision: Decision }
   | { c: "answer"; id: string; answer: Answer | null }
-  | { c: "set"; model?: string; window?: number; effort?: Effort; approvals?: Approvals; compactAt?: number; spendCap?: number; subagentModel?: "haiku" | "sonnet" | "opus" | null }
+  /** `role`: its limits apply to the running turn at once; what it adds waits for the next `start`. */
+  | { c: "set"; model?: string; window?: number; effort?: Effort; approvals?: Approvals; compactAt?: number; spendCap?: number; subagentModel?: "haiku" | "sonnet" | "opus" | null; role?: RoleSpec }
   | { c: "compact" }
   | { c: "clear" }
   | { c: "close" }

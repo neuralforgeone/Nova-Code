@@ -22,10 +22,11 @@ import { runHooks, withHookContext } from "./hooks.ts";
 import { ANTHROPIC_WINDOW } from "./adapters.ts";
 import { SKILL_TOOL, loadSkill, skillCommand, skillsPrompt } from "./skills.ts";
 import { COMMENT_TOOL, lineOf, powerPrompt } from "./power.ts";
+import { narrows, readTold, roleNote, setupNote, toldOf, type Setup, type Told } from "./told.ts";
 import { USAGE_PROMPT, USAGE_TOOL, sessionLimits, usageText, type Limits } from "./limits.ts";
 import { DESKTOP_PROMPT, instructionsPrompt } from "./instructions.ts";
 import { commandEnv } from "./session.ts";
-import type { McpServerSpec } from "./protocol.ts";
+import type { McpServerSpec, RoleSpec } from "./protocol.ts";
 
 /** Built-in tools NovaCode allows. No web tools: the agent browses only through NovaCode's browser tools. */
 export const SDK_TOOLSET = ["Read", "Edit", "Write", "Glob", "Grep", "Bash", ...(process.platform === "win32" ? ["PowerShell"] : []), "AskUserQuestion", "Agent", "TaskStop", "TodoWrite"];
@@ -57,6 +58,9 @@ export function sdkServer(s: McpServerSpec): Record<string, unknown> {
 }
 const envVarsBase = (): Record<string, string> => Object.fromEntries(Object.entries(commandEnv()).filter((e): e is [string, string] => typeof e[1] === "string"));
 
+/** Starting the dev server runs a command: a role that may not is not offered it. */
+const browserToolsFor = (r: RoleSpec | undefined) => BROWSER_TOOLS.filter((t) => t.name !== "dev_server_start" || r?.tools.shell !== false);
+
 /**
  * What a session's SDK options hold besides the engine wiring, as plain data
  * (unit-tested: this path cannot run without an API key): the built-in tools
@@ -79,7 +83,7 @@ export function sdkPlan(o: Pick<StartOptions, "role" | "skills" | "mcp" | "brows
   const disallowed = servers.flatMap((s) => Object.entries(s.tools).filter(([, c]) => !c.on).map(([t]) => `mcp__${s.id}__${t}`));
   const novaAllowed = [
     ...(memWrite ? [`mcp__nova__${MEMORY_TOOL.name}`] : []),
-    ...(browser ? BROWSER_TOOLS.map((t) => `mcp__nova__${t.name}`) : []),
+    ...(browser ? browserToolsFor(r).map((t) => `mcp__nova__${t.name}`) : []),
     ...(o.skills?.length ? [`mcp__nova__${SKILL_TOOL.name}`] : []),
     ...(r?.comments ? [`mcp__nova__${COMMENT_TOOL.name}`] : []),
     `mcp__nova__${USAGE_TOOL.name}`,
@@ -187,6 +191,17 @@ export class SdkEngine implements Engine {
   private turnFailed = false;
   private envReady = false;
 
+  /** This start's role, skills, instructions and switches, and what the conversation was told of them (told.ts). */
+  private setup: Setup | null = null;
+  private told: Told | null = null;
+  private noteTold() {
+    if (!this.setup || !this.session) return;
+    const now = toldOf(this.setup);
+    if (JSON.stringify(now) === JSON.stringify(this.told)) return;
+    this.told = now;
+    this.emit({ t: "checkpoint", state: { sdk: this.session, told: now } });
+  }
+
   /** NovaCode's session id, for hooks (session_id): the same as the native engine sends. */
   private sessionId: string;
 
@@ -200,8 +215,9 @@ export class SdkEngine implements Engine {
     const secrets = secretsOf(o.provider);
     this.emit = (e) => emit(e.t === "error" || e.t === "log" ? { ...e, message: redactSecrets(unbrand(e.message), secrets) } : e);
     this.policy = new Policy(o.approvals, o.allow, o.role, o.commands);
-    const r = o.resume as { sdk?: string } | undefined;
+    const r = o.resume as { sdk?: string; told?: unknown } | undefined;
     this.session = r?.sdk ?? null;
+    this.told = this.session ? readTold(r?.told) : null;
     this.startDue = !this.session;
     if (!this.session && o.carry) this.carry = o.carry;
     this.mapper = new SdkMapper({
@@ -297,6 +313,8 @@ export class SdkEngine implements Engine {
       const spec = (this.o.mcp ?? []).find((s) => s.id === m?.[1]);
       if (spec && m) this.policy.addMcpTool(tool, spec.id, spec.tools[m[2]] ?? { on: true, approval: "ask" });
     }
+    // Stopping a subagent starts nothing: after a switch to a role without them it still must work.
+    if (tool === "TaskStop") return null;
     const role = this.policy.limit(cls, tool) ?? (tool === "mcp__nova__dev_server_start" ? this.policy.limit("command") : null);
     if (role) return role;
     const cmd = tool === "mcp__nova__dev_server_start" ? (this.o.env?.dev ?? "") : cls === "command" ? String(input?.command ?? "") : "";
@@ -318,10 +336,13 @@ export class SdkEngine implements Engine {
     // as context that comes with this tool's result. A subagent's steps (`agent_id` set) are
     // skipped: the message is for the main agent, and reaches it when the subagent returns.
     if (input.agent_id) return {};
-    const steer = this.takeSteers();
-    return steer ? { hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: steer } } : {};
+    const note = [this.roleNote, this.takeSteers()].filter(Boolean).join("\n\n");
+    this.roleNote = "";
+    return note ? { hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: note } } : {};
   };
 
+  /** The role switched to during this turn, told to the model with its next tool result. */
+  private roleNote = "";
   /** True from the start of a turn until its done event. */
   private turnOn = false;
   /** Steer messages waiting for the next tool step of the running turn. */
@@ -406,6 +427,7 @@ export class SdkEngine implements Engine {
    */
   private finish(reason: "end" | "interrupted" | "error") {
     this.turnOn = false;
+    this.roleNote = "";
     this.steers = [];
     for (const [u, s] of this.pushed) if (!this.inbox?.withdraw(u)) this.emit({ t: "steered", id: s.id, text: s.text });
     this.pushed.clear();
@@ -519,7 +541,7 @@ export class SdkEngine implements Engine {
       browser_console: {},
     };
     const browserTools = this.o.browser
-      ? BROWSER_TOOLS.map((t) =>
+      ? browserToolsFor(this.o.role).map((t) =>
           tool(t.name, t.description, shape[t.name], async (args) => {
             const r = await this.bridge.call(t.name as never, args as Record<string, unknown>, this.browserSignal.signal);
             // A screenshot goes back as a picture the model sees, not only as text.
@@ -531,6 +553,9 @@ export class SdkEngine implements Engine {
         )
       : [];
     const plan = sdkPlan(this.o, !!mem?.write);
+    this.setup = { role: this.o.role, skills: this.o.skills, instructions: instructionsPrompt(this.o.instructions), browser: plan.browser ? BROWSER_PROMPT : "", memory: memIndex };
+    // A new conversation's first request carries this prompt; a resumed one keeps the prompt it has.
+    if (!this.session) this.told = toldOf(this.setup);
     const skillTools = this.o.skills?.length
       ? [
           tool(SKILL_TOOL.name, SKILL_TOOL.description, { name: z.string(), reason: z.string(), file: z.string().optional() }, async (args) => {
@@ -633,9 +658,14 @@ export class SdkEngine implements Engine {
         const st = m as unknown as { type: string; subtype?: string; state?: string };
         if (st.type === "system" && st.subtype === "session_state_changed" && st.state) this.engineState = st.state;
         if (!this.turnOn && !this.turn && selfStarted(m)) this.wake();
-        for (const e of this.mapper.map(m)) {
+        for (let e of this.mapper.map(m)) {
+          if (e.t === "checkpoint") e = { ...e, state: { ...(e.state as object), told: this.told } };
           if (e.t === "usage") this.context = e.usage.context;
-          if (e.t === "compacted") this.startDue = true;
+          if (e.t === "compacted") {
+            this.startDue = true;
+            // The engine wrote its prompt anew, from this start's options.
+            this.noteTold();
+          }
           if (e.t === "error") {
             // A stopped turn ends in a non-success result; that is not an error.
             if (this.turn?.ctl.signal.aborted || this.offline) continue;
@@ -940,12 +970,14 @@ export class SdkEngine implements Engine {
       // Opened before the carried-over thread and the hooks' context are used up, so a Stop
       // while the CLI starts keeps them for the next message.
       let stopped = await this.openStoppable();
-      const hooked = withHookContext(withAttachments(skillCommand(text, this.o.skills), atts), [
+      const setup = this.setup ? setupNote(this.setup, this.told) : "";
+      const hooked = withHookContext([setup, withAttachments(skillCommand(text, this.o.skills), atts)].filter(Boolean).join("\n\n"), [
         { event: "session_start", text: this.startContext },
         { event: "prompt_submit", text: pre.context },
       ]);
       if (!stopped) {
         this.startContext = "";
+        this.noteTold();
         this.overflowed = null;
         this.catchOverflow = true;
         stopped = await this.runTurn(this.withCarry(hooked), imagesOf(atts)).finally(() => (this.catchOverflow = false));
@@ -1054,9 +1086,13 @@ export class SdkEngine implements Engine {
     return Math.max(this.o.window, ANTHROPIC_WINDOW(this.o.model));
   }
 
-  set(o: { model?: string; window?: number; effort?: Effort; approvals?: Approvals; compactAt?: number; spendCap?: number; subagentModel?: "haiku" | "sonnet" | "opus" | null }) {
+  set(o: { model?: string; window?: number; effort?: Effort; approvals?: Approvals; compactAt?: number; spendCap?: number; subagentModel?: "haiku" | "sonnet" | "opus" | null; role?: RoleSpec }) {
     const window = this.compactWindow();
     if (o.approvals) this.policy.mode = o.approvals;
+    if (o.role) {
+      this.policy.switchRole(o.role);
+      this.roleNote = this.turnOn && narrows(this.o.role, o.role) ? roleNote(o.role) : "";
+    }
     if (o.subagentModel !== undefined) this.o.subagentModel = o.subagentModel;
     if (o.spendCap !== undefined && o.spendCap !== this.o.spendCap) {
       this.o.spendCap = o.spendCap;
@@ -1080,6 +1116,7 @@ export class SdkEngine implements Engine {
   clear() {
     this.close();
     this.session = null;
+    this.told = null;
     this.startDue = true;
     this.policy.reset();
     this.emit({ t: "checkpoint", state: { sdk: null } });

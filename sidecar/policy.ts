@@ -7,6 +7,18 @@ import type { Approvals, Decision, McpToolCfg, ProjectAllow, RoleSpec } from "./
 
 export type ToolClass = "read" | "edit" | "command" | "question" | "browser" | "mcp" | "subagent" | "skill" | "comment" | "other";
 
+/** Why this role refuses a class of call, or null. */
+function roleLimit(r: RoleSpec, cls: ToolClass): string | null {
+  const who = `The ${r.name} role`;
+  if (cls === "edit" && !r.tools.edit) return `${who} cannot edit files. Describe the change instead; the user can switch to Build to make it.`;
+  if (cls === "command" && !r.tools.shell) return `${who} cannot run commands.`;
+  if (cls === "read" && !r.tools.read) return `${who} cannot read files.`;
+  if (cls === "browser" && !r.tools.browser) return `${who} cannot use the browser.`;
+  if (cls === "subagent" && !r.subagents) return `${who} cannot start subagents.`;
+  if (cls === "comment" && !r.comments) return `${who} cannot comment on the diff.`;
+  return null;
+}
+
 export class Policy {
   mode: Approvals;
   private editsAllowed = false;
@@ -34,10 +46,21 @@ export class Policy {
     this.mcpTools.set(full, { server, cfg });
   }
 
+  /** The role the user switched to while the engine runs; its limits come on top of the running one's. */
+  private next: RoleSpec | undefined;
+  switchRole(r: RoleSpec) {
+    this.next = r;
+  }
+  private roles = () => [this.role, this.next].filter((r): r is RoleSpec => !!r);
+
   /** May the role use MCP server `server` at all? */
   roleAllowsServer(server: string): boolean {
-    const m = this.role?.tools.mcp ?? "all";
-    return m === "all" || m.includes(server);
+    return this.roles().every((r) => r.tools.mcp === "all" || r.tools.mcp.includes(server));
+  }
+
+  /** The role that refuses this class of call, if one does. */
+  refusing(cls: ToolClass): RoleSpec | undefined {
+    return this.roles().find((r) => roleLimit(r, cls));
   }
 
   /**
@@ -45,22 +68,17 @@ export class Policy {
    * Checked before approvals; nothing the user picked in a card overrides it.
    */
   limit(cls: ToolClass, tool?: string): string | null {
-    const r = this.role;
-    const who = r ? `The ${r.name} role` : "";
     if (cls === "mcp") {
       const t = tool ? this.mcpTools.get(tool) : undefined;
       if (!t) return "This MCP tool is not enabled in Settings › MCP.";
       if (!t.cfg.on) return "This MCP tool is switched off in Settings › MCP.";
-      if (!this.roleAllowsServer(t.server)) return `${who} cannot use the ${t.server} MCP server.`;
-      return null;
+      const no = this.roles().find((r) => r.tools.mcp !== "all" && !r.tools.mcp.includes(t.server));
+      return no ? `The ${no.name} role cannot use the ${t.server} MCP server.` : null;
     }
-    if (!r) return null;
-    if (cls === "edit" && !r.tools.edit) return `${who} cannot edit files. Describe the change instead; the user can switch to Build to make it.`;
-    if (cls === "command" && !r.tools.shell) return `${who} cannot run commands.`;
-    if (cls === "read" && !r.tools.read) return `${who} cannot read files.`;
-    if (cls === "browser" && !r.tools.browser) return `${who} cannot use the browser.`;
-    if (cls === "subagent" && !r.subagents) return `${who} cannot start subagents.`;
-    if (cls === "comment" && !r.comments) return `${who} cannot comment on the diff.`;
+    for (const r of this.roles()) {
+      const why = roleLimit(r, cls);
+      if (why) return why;
+    }
     return null;
   }
 

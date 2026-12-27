@@ -21,7 +21,7 @@ export const COMMENT_TOOL = {
 
 export function rolePrompt(r: RoleSpec | undefined): string {
   if (!r) return "";
-  const cannot = [!r.tools.edit && "edit files", !r.tools.shell && "run commands", !r.tools.browser && "use the browser"].filter(Boolean);
+  const cannot = [!r.tools.edit && "edit files", !r.tools.shell && "run commands or start the dev server", !r.tools.browser && "use the browser", !r.subagents && "start subagents"].filter(Boolean);
   return [
     `## Role: ${r.name}`,
     r.prompt.trim(),

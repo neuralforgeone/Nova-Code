@@ -32,6 +32,9 @@ Built-in roles are Build, Plan, Review and Explore; custom roles can be added or
 **Enforcement** is in the approval layer, not only the prompt:
 
 - `Policy.limit` runs first for every tool call in both engines, before hooks and approvals. No approval mode or "always" answer gets past it. A refused call shows as a failed step and the model gets the reason.
+- **Switching mid-turn:** `set {role}` goes to the running engine. `Policy.switchRole` checks its limits on top of the running role's, so a switch only takes rights away; the next `start` brings the rest. `chat.ts: setRole` queues messages while a wider role waits.
+- **Telling the model (`sidecar/told.ts`):** the SDK records the system prompt with a conversation's first request and ignores a new one on resume. `setupNote` puts a changed role, instructions, skills, browser or memory switch in front of the next message, and the checkpoint keeps what was told.
+- **Muse** runs its own tools. In a role without edits or commands it always asks, and NovaCode refuses in the approval step.
 - Plan never edits or runs commands (a shell can write files). Review is read-only and gets `comment_on_diff`, with the session's diff (including untracked files) attached. These limits are locked in the settings model.
 - Tools a role may not use are also left out of the model's tool list, as a second line.
 - The subagents switch removes the SDK's `Agent` tool; the native loop has no subagents.

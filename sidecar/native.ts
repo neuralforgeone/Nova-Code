@@ -16,6 +16,7 @@ import { runHooks, withHookContext } from "./hooks.ts";
 import { McpHub } from "./mcp.ts";
 import { SKILL_TOOL, loadSkill, skillCommand, skillsPrompt } from "./skills.ts";
 import { COMMENT_TOOL, lineOf, powerPrompt } from "./power.ts";
+import { narrows, roleNote } from "./told.ts";
 import { USAGE_PROMPT, USAGE_TOOL, sessionLimits, usageText } from "./limits.ts";
 import {
   TOOL_SPECS,
@@ -244,7 +245,8 @@ export class NativeEngine implements Engine {
     const base: ToolSpec[] = [...TOOL_SPECS].filter((t) => ok(t.name));
     if (this.o.memory?.write) base.push(MEMORY_TOOL);
     base.push(USAGE_TOOL);
-    if (this.o.browser && this.o.role?.tools.browser !== false) base.push(...(BROWSER_TOOLS as unknown as ToolSpec[]));
+    // Starting the dev server runs a command: a role that may not is not offered it.
+    if (this.o.browser && ok("browser_navigate")) base.push(...(BROWSER_TOOLS as unknown as ToolSpec[]).filter((t) => t.name !== "dev_server_start" || !this.policy.limit("command")));
     if (this.o.skills?.length) base.push(SKILL_TOOL as unknown as ToolSpec);
     if (this.o.role?.comments) base.push(COMMENT_TOOL as unknown as ToolSpec);
     for (const [full, t] of this.hub.tools) if (ok(full)) base.push({ name: full, description: `[${t.server}] ${t.tool.description}`.slice(0, 1000), parameters: t.tool.inputSchema });
@@ -398,7 +400,7 @@ export class NativeEngine implements Engine {
     return this.history;
   }
 
-  set(o: { model?: string; window?: number; effort?: Effort; approvals?: Approvals; compactAt?: number }) {
+  set(o: { model?: string; window?: number; effort?: Effort; approvals?: Approvals; compactAt?: number; role?: RoleSpec }) {
     // The system message names the model and sizes the skills list to the window: keep
     // both true after a switch, and keep the memory section loaded into it.
     const model = !!o.model && o.model !== this.o.model;
@@ -409,7 +411,13 @@ export class NativeEngine implements Engine {
     if (o.effort) this.o.effort = o.effort;
     if (o.compactAt) this.o.compactAt = o.compactAt;
     if (o.approvals) this.policy.mode = o.approvals;
+    if (o.role) {
+      this.policy.switchRole(o.role);
+      this.roleNote = this.turnOn && narrows(this.o.role, o.role) ? roleNote(o.role) : "";
+    }
   }
+  /** The role switched to during this turn, told to the model before its next call. */
+  private roleNote = "";
 
   interrupt() {
     this.ctl?.abort();
@@ -432,6 +440,8 @@ export class NativeEngine implements Engine {
   }
   /** Before a model call, after the tool results: waiting steer messages join the conversation as user messages. */
   private drainSteers() {
+    if (this.roleNote) this.history.push({ role: "user", content: this.roleNote });
+    this.roleNote = "";
     for (const s of this.steers.splice(0)) {
       this.history.push({ role: "user", content: s.text });
       this.emit({ t: "steered", id: s.id, text: s.text });
@@ -441,6 +451,7 @@ export class NativeEngine implements Engine {
   private finish(reason: "end" | "interrupted" | "error") {
     this.turnOn = false;
     this.steers = [];
+    this.roleNote = "";
     this.emit({ t: "done", reason });
   }
   approve(id: string, d: Decision) {
@@ -798,11 +809,12 @@ export class NativeEngine implements Engine {
     }
     const why = this.policy.limit(cls, call.name) ?? (call.name === "dev_server_start" ? this.policy.limit("command") : null);
     if (why) {
+      const refusing = this.policy.refusing(cls) ?? (call.name === "dev_server_start" ? this.policy.refusing("command") : undefined);
       const id = newId("st");
       const a = call.args ?? {};
       const kind: StepKind = STEP[call.name]?.kind ?? (cls === "browser" ? "browse" : cls === "mcp" ? "mcp" : "skill");
       this.emit({ t: "step", id, kind, target: str(a.command ?? a.path ?? a.pattern ?? a.url ?? call.name) || call.name });
-      this.emit({ t: "step_end", id, ok: false, meta: this.policy.role && cls !== "mcp" ? `not allowed in ${this.policy.role.name}` : "switched off", detail: { kind: "text", text: why } });
+      this.emit({ t: "step_end", id, ok: false, meta: refusing ? `not allowed in ${refusing.name}` : "switched off", detail: { kind: "text", text: why } });
       return `Refused by NovaCode: ${why}`;
     }
     // Never-allowed commands: refused in every approval mode, after any "always" answer.
