@@ -13,16 +13,13 @@ fn checked(path: &str) -> Result<PathBuf, String> {
     if s.is_empty() || s.contains(['"', '\n', '\r', '\0']) {
         return Err("not a valid path".into());
     }
-    #[cfg(windows)]
-    let s = s.replace('/', "\\");
+    let s = if cfg!(windows) { s.replace('/', "\\") } else { s.to_string() };
     // `~` is the shell's word for the home folder; no program resolves it for us.
-    #[cfg(unix)]
-    let p = match (s.strip_prefix("~/"), std::env::var_os("HOME")) {
+    let (tilde, home) = if cfg!(windows) { ("~\\", "USERPROFILE") } else { ("~/", "HOME") };
+    let p = match (s.strip_prefix(tilde), std::env::var_os(home)) {
         (Some(rest), Some(home)) => PathBuf::from(home).join(rest),
-        _ => PathBuf::from(s),
+        _ => PathBuf::from(&s),
     };
-    #[cfg(not(unix))]
-    let p = PathBuf::from(s);
     if !p.is_absolute() {
         return Err("not an absolute path".into());
     }
@@ -138,11 +135,8 @@ mod tests {
         std::fs::create_dir_all(f.parent().unwrap()).unwrap();
         std::fs::write(&f, b"x").unwrap();
         assert_eq!(checked(&f.display().to_string()).unwrap(), f);
-        #[cfg(unix)]
-        {
-            assert!(checked("~/").unwrap().is_absolute());
-            assert!(checked("~/no/such/file/anywhere.txt").unwrap_err().ends_with("does not exist"));
-        }
+        assert!(checked("~/").unwrap().is_absolute());
+        assert!(checked("~/no/such/file/anywhere.txt").unwrap_err().ends_with("does not exist"));
     }
 
     #[test]
