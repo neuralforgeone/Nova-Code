@@ -246,6 +246,12 @@ function ChatView(props: { app: AppState; chat: ChatStore }): JSX.Element {
     const provider = app.settings().agent.providers.find((p) => p.id === eff().model?.provider);
     return startLine({ worktree: m.envType === "worktree" || m.worktree, approvals: eff().approvals, claude: provider?.kind === "anthropic", outsideFolder: eff().outsideFolder, role: r });
   };
+  /** A turn in Plan ended with a reply: it can go straight to Build. */
+  const planReady = () => role()?.id === "plan" && chat.turnRole() === "plan" && !chat.thread().running && !chat.thread().interrupted && !chat.queue().length && chat.thread().items.at(-1)?.k === "text";
+  const buildPlan = () => {
+    app.sessions.setRole(chat.sid, "build");
+    void chat.send(t("Carry out the plan above."));
+  };
   const openAgent = () => host.querySelector<HTMLElement>('[data-chip="agent"]')?.click();
   return (
     <div class="chatcol" ref={host}>
@@ -368,7 +374,19 @@ function ChatView(props: { app: AppState; chat: ChatStore }): JSX.Element {
       <Show when={fresh() && meta()}>{(m) => <EnvBar app={app} meta={m()} />}</Show>
       <Show
         when={isRetired(meta()) || comparing() || !!meta()?.runOf}
-        fallback={<Composer app={app} chat={chat} />}
+        fallback={
+          <>
+            <Show when={planReady()}>
+              <div class="planbar" role="status">
+                <span>{t("Plan is ready. Build edits files and runs commands.")}</span>
+                <button class="btn pri" onClick={buildPlan}>
+                  {t("build this plan")}
+                </button>
+              </div>
+            </Show>
+            <Composer app={app} chat={chat} />
+          </>
+        }
       >
         <Show when={comparing() || meta()?.runOf}>
           <div class="retired" role="status">

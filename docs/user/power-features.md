@@ -4,7 +4,12 @@ This page covers agent roles, skills, MCP servers, hooks, session goals, running
 
 ## Agent roles
 
-A role decides what the agent is for and what it may use. Pick a session's role with the role and approvals button in the message box (it reads, for example, **Build · ask**). The session header shows the role. A new role takes effect with your next message, and the thread carries over.
+A role decides what the agent is for and what it may use. Pick a session's role with the role and approvals button in the message box (it reads, for example, **Build · ask**). The session header shows the role. You can change it at any time and the thread carries over:
+
+- **Switching to a role that may do less** (Build to Plan) applies at once, also to a turn that is running and to its subagents: the next edit or command is refused.
+- **Switching to a role that may do more** (Plan to Build) waits for the running turn to end. Messages you send until then wait too.
+
+When a turn in Plan ends, **build this plan** above the message box switches to Build and starts the work.
 
 ### Built-in roles
 
