@@ -87,11 +87,12 @@ Why it is built this way:
 - **Keyboard focus stays with the user:** a page may not become the window's first responder by itself (`_setShouldSuppressFirstResponderChanges:`), or what the user types in the chat would go to the page. WebKit then leaves out some focus events, and `input.js` sends those.
 - **A select gets no native click:** it would open a system menu that holds the app until somebody closes it. The click focuses it, and arrow keys, letters or browser_type choose an option.
 - **No undo:** the page shares its undo list with NovaCode's window. The agent's edits stay off it, and Control+z and Meta+z only do what the page itself does with them.
+- **Plain http:** macOS refuses http pages to a bundled app, except on localhost and IP addresses. `src-tauri/Info.plist` allows them for web content, so `*.localhost` and http sites open as they do on Windows.
 - **Private WebKit methods:** three, each checked before use, with a fallback or a smaller loss without it: the one above, `_doAfterProcessingAllPendingMouseEvents:` (when a click has been handled) and `_setWindowOcclusionDetectionEnabled:` (a page behind other windows keeps painting).
 
 Differences from Windows:
 
-- Key events are not trusted (`isTrusted` is false). Keys do not reach frames from another site; clicks and browser_type do.
+- Key events are not trusted (`isTrusted` is false). Keys do not reach frames from another site; clicks and browser_type do, though macOS may curl typed quotes and join dashes there (`input.js` prevents that everywhere else).
 - `:hover` and `:focus` styles do not show while the user is not in the page, and a click does not focus a button or checkbox, as in Safari.
 - `alert`, `confirm` and `prompt` do not show: the page goes on as if they were cancelled.
 - Copy and cut keys do nothing by themselves, so the user's clipboard stays as it is.
