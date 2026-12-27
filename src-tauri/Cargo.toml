@@ -34,8 +34,10 @@ webview2-com = "0.39.1"
 windows = { version = "0.62", features = ["Win32_Foundation", "Win32_UI_Shell", "Win32_System_Registry", "Win32_Security_Credentials", "UI_Notifications", "Data_Xml_Dom", "Foundation"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6.2"
 objc2 = "0.6.5"
-objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "bitflags", "NSAppleEventDescriptor", "NSAppleEventManager", "NSDate", "NSError", "NSObject"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "bitflags", "NSAppleEventDescriptor", "NSAppleEventManager", "NSBundle", "NSDate", "NSError", "NSObject", "NSString", "NSUUID"] }
+objc2-user-notifications = { version = "0.3.2", default-features = false, features = ["std", "bitflags", "block2", "UNNotification", "UNNotificationContent", "UNNotificationRequest", "UNNotificationResponse", "UNNotificationTrigger", "UNUserNotificationCenter"] }
 
 [profile.release]
 codegen-units = 1

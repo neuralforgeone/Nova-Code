@@ -17,7 +17,7 @@ ready, what it remembers, and how it survives a crash.
 | Memory | `sidecar/memory.ts`, `memfmt.ts`, `src/components/MemorySettings.tsx` | Markdown memories with frontmatter, global and per project, in app data. |
 | State files | `sessions.rs: state_load/state_save` | Atomic JSON files under app data `state/`. |
 | Mini chat | `src/components/MiniApp.tsx`, `src/lib/mini.ts`, `sessions.rs: mini_open` | An always-on-top window that mirrors the main window over Tauri events. |
-| Notifications | `src/lib/notify.ts`, `src-tauri/src/toasts.rs`, `tray.rs` | Windows toasts for "needs you", "finished" and "failed", and the optional tray icon. |
+| Notifications | `src/lib/notify.ts`, `src-tauri/src/toasts.rs`, `tray.rs` | Windows toasts and macOS notifications for "needs you", "finished" and "failed", and the optional tray icon. |
 
 ## Sessions
 

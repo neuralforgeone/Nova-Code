@@ -1,6 +1,7 @@
-// System notifications: WinRT toasts on Windows. Elsewhere `notify_show` returns false
-// and the UI flashes the taskbar or dock. A clicked toast emits `nova-open-session`; one
-// clicked after the app quit does nothing (no COM activator is registered).
+// System notifications: WinRT toasts on Windows, the notification center on macOS. Where
+// there is none, `notify_show` returns false and the UI flashes the taskbar or dock. A
+// clicked one emits `nova-open-session`; one clicked after the app quit opens no session
+// (Windows: no COM activator is registered; macOS only starts the app).
 
 use tauri::AppHandle;
 
@@ -8,7 +9,7 @@ use tauri::AppHandle;
 #[cfg(windows)]
 pub const AUMID: &str = "dev.novacode.app";
 /// Emitted to the main window when a toast is clicked; the payload is the session id.
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 pub const OPEN_EVENT: &str = "nova-open-session";
 
 /// Escapes text for the toast XML.
@@ -57,6 +58,14 @@ pub fn init_process() {
     win::set_process_id();
 }
 
+/// Off the main thread: the first one waits for the user to answer macOS's permission question.
+#[cfg(target_os = "macos")]
+#[tauri::command]
+pub async fn notify_show(app: AppHandle, session: String, title: String, body: String) -> Result<bool, String> {
+    crate::util::blocking(move || Ok(mac::show(&app, &session, &title, &body))).await
+}
+
+#[cfg(not(target_os = "macos"))]
 #[tauri::command]
 pub fn notify_show(app: AppHandle, session: String, title: String, body: String) -> Result<bool, String> {
     #[cfg(windows)]
@@ -67,6 +76,94 @@ pub fn notify_show(app: AppHandle, session: String, title: String, body: String)
     {
         let _ = (app, session, title, body);
         Ok(false)
+    }
+}
+
+#[cfg(target_os = "macos")]
+mod mac {
+    use super::{show_main, OPEN_EVENT};
+    use block2::{DynBlock, RcBlock};
+    use objc2::rc::Retained;
+    use objc2::runtime::{Bool, NSObject, NSObjectProtocol, ProtocolObject};
+    use objc2::{define_class, msg_send, AnyThread, DefinedClass};
+    use objc2_foundation::{NSBundle, NSError, NSString, NSUUID};
+    use objc2_user_notifications::{
+        UNAuthorizationOptions, UNMutableNotificationContent, UNNotification, UNNotificationPresentationOptions, UNNotificationRequest, UNNotificationResponse, UNUserNotificationCenter,
+        UNUserNotificationCenterDelegate,
+    };
+    use std::sync::{mpsc, Once};
+    use std::time::Duration;
+    use tauri::{AppHandle, Emitter};
+
+    define_class!(
+        #[unsafe(super(NSObject))]
+        #[name = "NovaNotificationDelegate"]
+        #[ivars = AppHandle]
+        pub struct Delegate;
+
+        unsafe impl NSObjectProtocol for Delegate {}
+
+        unsafe impl UNUserNotificationCenterDelegate for Delegate {
+            // Right after its window hides, NovaCode is still the active app, and macOS shows an
+            // active app's notifications only when told to. The UI asks for none while it has focus.
+            #[unsafe(method(userNotificationCenter:willPresentNotification:withCompletionHandler:))]
+            fn will_present(&self, _center: &UNUserNotificationCenter, _n: &UNNotification, done: &DynBlock<dyn Fn(UNNotificationPresentationOptions)>) {
+                done.call((UNNotificationPresentationOptions::Banner | UNNotificationPresentationOptions::List,));
+            }
+
+            #[unsafe(method(userNotificationCenter:didReceiveNotificationResponse:withCompletionHandler:))]
+            fn did_receive(&self, _center: &UNUserNotificationCenter, response: &UNNotificationResponse, done: &DynBlock<dyn Fn()>) {
+                let session = response.notification().request().content().threadIdentifier().to_string();
+                show_main(self.ivars());
+                let _ = self.ivars().emit_to("main", OPEN_EVENT, session);
+                done.call(());
+            }
+        }
+    );
+
+    /// The notification center ends a process that does not run from an app bundle (`tauri dev`, tests).
+    pub fn bundled() -> bool {
+        let b = NSBundle::mainBundle();
+        b.bundleIdentifier().is_some() && b.bundlePath().to_string().ends_with(".app")
+    }
+
+    /// True once macOS took the notification; false outside a bundle or when the user said no.
+    pub fn show(app: &AppHandle, session: &str, title: &str, body: &str) -> bool {
+        static DELEGATE: Once = Once::new();
+        if !bundled() {
+            return false;
+        }
+        let center = UNUserNotificationCenter::currentNotificationCenter();
+        DELEGATE.call_once(|| {
+            let d = Delegate::alloc().set_ivars(app.clone());
+            let d: Retained<Delegate> = unsafe { msg_send![super(d), init] };
+            center.setDelegate(Some(ProtocolObject::from_ref(&*d)));
+            // The center does not keep its delegate alive.
+            std::mem::forget(d);
+        });
+
+        let (tx, rx) = mpsc::channel();
+        let answer = RcBlock::new(move |ok: Bool, _: *mut NSError| {
+            let _ = tx.send(ok.as_bool());
+        });
+        // Asks the user the first time only; later calls get the stored answer.
+        center.requestAuthorizationWithOptions_completionHandler(UNAuthorizationOptions::Alert, &answer);
+        if !rx.recv_timeout(Duration::from_secs(60)).unwrap_or(false) {
+            return false;
+        }
+
+        let content = UNMutableNotificationContent::new();
+        content.setTitle(&NSString::from_str(title));
+        content.setBody(&NSString::from_str(body));
+        // Groups a session's notifications, and tells a click which session to open.
+        content.setThreadIdentifier(&NSString::from_str(session));
+        let request = UNNotificationRequest::requestWithIdentifier_content_trigger(&NSUUID::new().UUIDString(), &content, None);
+        let (tx, rx) = mpsc::channel();
+        let added = RcBlock::new(move |e: *mut NSError| {
+            let _ = tx.send(e.is_null());
+        });
+        center.addNotificationRequest_withCompletionHandler(&request, Some(&added));
+        rx.recv_timeout(Duration::from_secs(10)).unwrap_or(false)
     }
 }
 
@@ -149,6 +246,16 @@ mod win {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// This test runs outside an app bundle, where the notification center would end the process.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_notifications_need_a_bundle() {
+        use objc2::ClassType;
+        assert!(!mac::bundled());
+        // Registering the class checks its methods against the protocol.
+        assert_eq!(mac::Delegate::class().name().to_str(), Ok("NovaNotificationDelegate"));
+    }
 
     #[test]
     fn escapes_toast_text() {

@@ -1,6 +1,6 @@
 // Settings › Notifications: while NovaCode is in the background, a session that needs you,
-// finishes or fails shows a system notification (Windows; a click opens it) and can flash
-// the taskbar and play a tone. Elsewhere the taskbar or dock flash is the signal.
+// finishes or fails shows a system notification (Windows and macOS; a click opens it) and can
+// flash the taskbar or bounce the Dock icon and play a tone. On Linux the flash is the signal.
 
 export type NotifyKind = "needs" | "finished" | "failed";
 

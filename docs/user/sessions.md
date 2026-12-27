@@ -60,7 +60,7 @@ Each row shows a status mark, the number of added and removed lines, and a line 
 | Hollow ring | Finished |
 | Dash | Stopped or interrupted |
 
-When a session starts waiting for you, finishes or fails while NovaCode is in the background, a Windows notification tells you (click it to open the session) and the NovaCode taskbar button flashes. You can also have it play a short sound. All of this is in **Settings › Notifications**.
+When a session starts waiting for you, finishes or fails while NovaCode is in the background, a Windows or macOS notification tells you (click it to open the session) and the NovaCode taskbar button flashes or its Dock icon bounces. You can also have it play a short sound. All of this is in **Settings › Notifications**.
 
 The added and removed counts cover uncommitted changes only. After you commit, they go back to 0.
 

@@ -3,6 +3,7 @@
 
 import { For, Show, createSignal, onMount, type JSX } from "solid-js";
 import { LANGS, fmtDate, fmtNumber, t, tn, type Lang } from "../lib/i18n";
+import { isMac } from "../lib/os";
 import { cleanUrl, type Motion } from "../lib/prefs";
 import { toast } from "../lib/toast";
 import { feedUrl } from "../lib/updates";
@@ -142,7 +143,7 @@ export function NotifySettings(props: { app: AppState }): JSX.Element {
   return (
     <>
       <h2>{t("Notifications")}</h2>
-      <p class="sub">{win ? t("While NovaCode is in the background, a Windows notification tells you. Click it to open the session.") : t("While NovaCode is in the background, its taskbar button flashes.")}</p>
+      <p class="sub">{win ? t("While NovaCode is in the background, a Windows notification tells you. Click it to open the session.") : isMac() ? t("While NovaCode is in the background, a macOS notification tells you. Click it to open the session.") : t("While NovaCode is in the background, its taskbar button flashes.")}</p>
       <Row label={t("When a session needs you")} desc={t("A question, an approval or a run to pick.")}>
         <Toggle on={n().needsYou} label={t("When a session needs you")} set={(v) => set({ needsYou: v })} />
       </Row>

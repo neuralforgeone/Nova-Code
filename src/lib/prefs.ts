@@ -25,7 +25,7 @@ export interface Prefs {
   onboarded: boolean;
   editor: EditorPrefs;
   notify: {
-    /** Which events notify while NovaCode is in the background (a Windows notification, or the taskbar elsewhere). */
+    /** Which events notify while NovaCode is in the background (a system notification, or the taskbar on Linux). */
     needsYou: boolean;
     finished: boolean;
     failed: boolean;

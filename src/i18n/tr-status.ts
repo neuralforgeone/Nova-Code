@@ -3,6 +3,7 @@
 export const TR_STATUS: Record<string, string> = {
   // Settings › Notifications
   "While NovaCode is in the background, a Windows notification tells you. Click it to open the session.": "NovaCode arka plandayken bir Windows bildirimi gelir. Tıklarsan oturum açılır.",
+  "While NovaCode is in the background, a macOS notification tells you. Click it to open the session.": "NovaCode arka plandayken bir macOS bildirimi gelir. Tıklarsan oturum açılır.",
   "While NovaCode is in the background, its taskbar button flashes.": "NovaCode arka plandayken görev çubuğundaki düğmesi yanıp söner.",
   "When a session needs you": "Bir oturum seni beklediğinde",
   "A question, an approval or a run to pick.": "Bir soru, bir onay ya da seçilecek bir çalışma.",
