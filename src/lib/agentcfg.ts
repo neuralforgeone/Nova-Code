@@ -157,7 +157,7 @@ export const DEFAULT_AGENT: Readonly<AgentSettings> = Object.freeze({
   instructions: { ...DEFAULT_INSTRUCTIONS, trust: {} },
   commands: { allow: [], deny: [...DEFAULT_COMMANDS.deny], denyVersion: DENY_VERSION },
   goalLimit: GOAL_TURNS.default,
-  outsideFolder: false,
+  outsideFolder: true,
 });
 
 export interface CatalogEntry {
@@ -260,7 +260,8 @@ export function sanitizeAgent(raw: unknown): AgentSettings {
     instructions: sanitizeInstructions(r.instructions),
     commands: sanitizeCommands(r.commands),
     goalLimit: typeof r.goalLimit === "number" && Number.isFinite(r.goalLimit) ? Math.min(GOAL_TURNS.max, Math.max(GOAL_TURNS.min, Math.round(r.goalLimit))) : GOAL_TURNS.default,
-    outsideFolder: r.outsideFolder === true,
+    // Never set: the default. Anything but a real true (a broken file) is off.
+    outsideFolder: r.outsideFolder === undefined ? DEFAULT_AGENT.outsideFolder : r.outsideFolder === true,
   };
 }
 

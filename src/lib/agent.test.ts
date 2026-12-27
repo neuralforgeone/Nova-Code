@@ -162,8 +162,9 @@ describe("agent settings", () => {
       compactAt: 2,
     });
     expect(JSON.stringify(a)).not.toContain("secret");
-    // Files outside the project stay off unless the setting is exactly true.
-    expect(a.outsideFolder).toBe(false);
+    // Full auto reaches files outside the project unless the user switched it off; a broken value is off.
+    expect(a.outsideFolder).toBe(true);
+    expect(sanitizeAgent({ outsideFolder: false }).outsideFolder).toBe(false);
     expect(sanitizeAgent({ outsideFolder: "yes" }).outsideFolder).toBe(false);
     expect(sanitizeAgent({ outsideFolder: true }).outsideFolder).toBe(true);
     expect(a.providers).toHaveLength(1);

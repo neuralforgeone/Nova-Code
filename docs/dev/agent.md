@@ -54,7 +54,7 @@ NovaCode never uses credentials from other tools on the machine.
 - **Defaults:** `model: "claude-opus-5-5"` and `effort: "high"`, set explicitly because Opus 5.5 defaults to medium.
 - **Permissions:** `permissionMode: "default"`. NovaCode decides every edit and shell command in the PreToolUse hook, which the SDK calls for every tool call, including calls its own rules would approve. The hook shows the approval card, waits and returns `allow` or `deny`. `canUseTool` handles AskUserQuestion and anything the hook left open. The SDK's bypass mode is never used.
 - **Tools:** Read, Edit, Write, Glob, Grep, Bash (PowerShell on Windows), AskUserQuestion, Agent, TodoWrite, plus NovaCode's in-process MCP tools (browser, memory).
-- **Folder guard:** the hook denies a file tool whose path leaves the project folder, including reads that need no approval.
+- **Folder guard:** the hook denies a file tool whose path leaves the project folder, including reads that need no approval. In full auto it lets them through while `outsideFolder` (Settings › Agent, on by default) is on.
 - **Questions:** AskUserQuestion becomes question cards; answers go back as `updatedInput.answers`, keyed by question text.
 - **Compaction:** the SDK's auto-compaction is off. After each turn NovaCode reads `getContextUsage()` and sends `/compact` past the threshold; `compact_boundary` becomes the divider.
 - **Changes mid-session:** a model change uses `setModel`. An effort change restarts the SDK process with `resume`, because effort is fixed per process.

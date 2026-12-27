@@ -223,8 +223,10 @@ export class SdkEngine implements Engine {
    * outside the project; role limits and the never-allowed commands still apply.
    */
   private folderGuard(tool: string, input: Record<string, unknown>): string | null {
-    if (this.o.outside && this.policy.mode === "full auto") return null;
-    return guardPath(this.o.root, tool, input);
+    const full = this.policy.mode === "full auto";
+    if (this.o.outside && full) return null;
+    const bad = guardPath(this.o.root, tool, input);
+    return bad && full ? `${bad}. The user can allow this with Settings › Agent › "Files outside the project in full auto"; tell them if you need it.` : bad;
   }
 
   /** Tool calls NovaCode already approved in the PreToolUse hook. */

@@ -58,7 +58,7 @@ Choose how much the agent may do without asking. This is the default approvals m
 | **auto edits** | applied | asks first |
 | **full auto** | applied | run without asking |
 
-Start with **ask** until you know how the agent behaves. Use **full auto** only in a worktree you can throw away.
+Start with **ask** until you know how the agent behaves. In **full auto**, Claude models can also read and change files outside the project, anywhere on this computer; rewind does not bring those back. To keep them in the project, turn off **Settings › Agent › Files outside the project in full auto**.
 
 This step also explains that a project's own MCP servers and hooks never run until you trust them, and lets you set **Crash reports** to **off** (the default) or **send, after I see each one**. A report is never sent until you have seen it on **Settings › Privacy** and chosen to send it. See [Privacy](privacy.md#crash-reports).
 

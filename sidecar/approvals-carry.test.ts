@@ -69,7 +69,10 @@ describe("SDK approvals go through NovaCode, never the SDK alone", () => {
     const { events, call } = make("full auto");
     expect(decision(await call(pre("Bash", { command: "cargo test" })))).toBe("allow");
     expect(await call(pre("Read", { file_path: "README.md" }))).toEqual({});
-    expect(decision(await call(pre("Write", { file_path: "../escape.txt", content: "x" })))).toBe("deny");
+    const no = await call(pre("Write", { file_path: "../escape.txt", content: "x" }));
+    expect(decision(no)).toBe("deny");
+    // The refusal names the switch: otherwise nobody learns that it exists.
+    expect(no.hookSpecificOutput?.permissionDecisionReason).toContain("Files outside the project in full auto");
     expect(events.some((x) => x.t === "approval")).toBe(false);
   });
 
