@@ -266,6 +266,13 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building NovaCode")
         .run(|app, event| {
+            // A click on the Dock icon while the window is hidden or minimized. Off this thread: a
+            // window drawn from inside this callback would wait for the callback to end.
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen { .. } = event {
+                let app = app.clone();
+                std::thread::spawn(move || toasts::show_main(&app));
+            }
             // Shells and the agent die with the app, on every exit path.
             if let tauri::RunEvent::Exit = event {
                 winstate::flush();
