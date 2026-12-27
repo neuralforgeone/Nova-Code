@@ -54,14 +54,15 @@ pub fn run() {
     // Registered first, as the plugin requires.
     #[cfg(desktop)]
     let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-        if let Some(w) = app.get_webview_window("main") {
+        // Not get_webview_window: that finds nothing while the Browser tab's webview is in the window.
+        if let Some(w) = app.get_window("main") {
             // Hidden in the tray: to the user this is a launch, so the boot animation plays.
             let hidden = !w.is_visible().unwrap_or(true);
             let _ = w.unminimize();
             let _ = w.show();
             let _ = w.set_focus();
             if hidden {
-                let _ = tauri::Emitter::emit(&w, "nova-launch", ());
+                let _ = tauri::Emitter::emit(app, "nova-launch", ());
             }
         }
     }));
@@ -106,9 +107,7 @@ pub fn run() {
             if window.label() == "main" {
                 match event {
                     tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_) => {
-                        if let Some(w) = window.app_handle().get_webview_window("main") {
-                            winstate::note(&w);
-                        }
+                        winstate::note(window);
                     }
                     tauri::WindowEvent::CloseRequested { .. } => winstate::flush(),
                     _ => {}

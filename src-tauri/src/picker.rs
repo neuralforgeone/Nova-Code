@@ -22,7 +22,7 @@ pub async fn pick_paths(
     default_path: Option<String>,
     filters: Option<Vec<Filter>>,
 ) -> Result<Vec<String>, String> {
-    let main = app.get_webview_window("main");
+    let main = app.get_window("main");
     if let Some(w) = &main {
         // A dialog opened while another app has focus can stay behind; take focus first.
         let _ = w.set_focus();

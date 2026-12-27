@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
-use tauri::{AppHandle, Manager, PhysicalPosition, PhysicalSize, WebviewWindow};
+use tauri::{AppHandle, Manager, PhysicalPosition, PhysicalSize, Window};
 
 const NAME: &str = "window-state.json";
 
@@ -87,7 +87,7 @@ static FILE: OnceLock<PathBuf> = OnceLock::new();
 static LAST: Mutex<Option<WinState>> = Mutex::new(None);
 static DIRTY: AtomicBool = AtomicBool::new(false);
 
-fn monitors(w: &WebviewWindow) -> Vec<Rect> {
+fn monitors(w: &Window) -> Vec<Rect> {
     w.available_monitors()
         .unwrap_or_default()
         .iter()
@@ -110,7 +110,7 @@ fn write(path: &Path, s: &WinState) -> Result<(), String> {
 
 /// Applies the saved state (when there is one) and shows the window. Called from setup.
 pub fn restore(app: &AppHandle) {
-    let Some(w) = app.get_webview_window("main") else { return };
+    let Some(w) = app.get_window("main") else { return };
     let mut maximize = false;
     if let Ok(dir) = app.path().app_data_dir() {
         let path = dir.join(NAME);
@@ -147,7 +147,7 @@ pub fn restore(app: &AppHandle) {
 }
 
 /// Records the window's current bounds after a move or resize (debounced write).
-pub fn note(w: &WebviewWindow) {
+pub fn note(w: &Window) {
     if w.is_minimized().unwrap_or(false) {
         return;
     }
