@@ -6,7 +6,7 @@ import { spawn } from "node:child_process";
 import path from "node:path";
 import { newId, type Emit } from "./engine.ts";
 import type { HookEvent, HookSpec } from "./protocol.ts";
-import { killTree, shellFor } from "./tools.ts";
+import { killTree, shellFor, trackGroup } from "./tools.ts";
 
 /** Claude Code's name for each hook point. */
 const CLAUDE_EVENT: Record<HookEvent, string> = {
@@ -254,6 +254,7 @@ if ($LASTEXITCODE) { exit $LASTEXITCODE }` : h.command;
       resolve({ code: null, out: "", err: (e as Error).message, timedOut: false });
       return;
     }
+    trackGroup(child);
     // A background process the hook started can hold its output open after the shell
     // exits: finish shortly after the exit, and soon after a kill, never on "close" alone.
     let done = false;

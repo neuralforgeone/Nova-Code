@@ -7,6 +7,8 @@ use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
 use std::process::{Child, ChildStdin, Stdio};
 use std::sync::{Arc, Mutex};
+#[cfg(unix)]
+use std::time::{Duration, Instant};
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, State};
 
@@ -280,8 +282,56 @@ pub(crate) fn kill_tree(child: &mut Child) {
     {
         let _ = quiet_command("taskkill").args(["/PID", &child.id().to_string(), "/T", "/F"]).output();
     }
+    #[cfg(unix)]
+    let below = ask_to_end(child);
     let _ = child.kill();
     let _ = child.wait();
+    #[cfg(unix)]
+    if !below.is_empty() {
+        let _ = quiet_command("kill").args(["-KILL", "--"]).args(below).output();
+    }
+}
+
+/// Asks Node to end by itself, so it also stops what finished commands left in the background
+/// (sidecar/main.ts). Returns what `kill` needs for the processes below it: commands run in
+/// process groups of their own, which nothing ends when Node does.
+#[cfg(unix)]
+fn ask_to_end(child: &mut Child) -> Vec<String> {
+    let table = quiet_command("ps").args(["-axo", "pid=,ppid=,pgid="]).output().map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();
+    let below = kill_targets(&table, child.id());
+    let _ = quiet_command("kill").args(["-TERM", &child.id().to_string()]).output();
+    let end = Instant::now() + Duration::from_millis(1500);
+    while matches!(child.try_wait(), Ok(None)) && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    below
+}
+
+/// Everything below `root` in a `ps` table of pid, parent and process group: "-<group>" for a
+/// command's own group, the pid for a process in the group `root` shares with NovaCode.
+#[cfg(unix)]
+fn kill_targets(table: &str, root: u32) -> Vec<String> {
+    let rows: Vec<Vec<u32>> = table.lines().map(|l| l.split_whitespace().filter_map(|n| n.parse().ok()).collect()).filter(|r: &Vec<u32>| r.len() == 3).collect();
+    let Some(ours) = rows.iter().find(|r| r[0] == root).map(|r| r[2]) else { return Vec::new() };
+    let mut below = vec![root];
+    let mut out: Vec<String> = Vec::new();
+    let mut next = 0;
+    while let Some(&parent) = below.get(next) {
+        next += 1;
+        for r in rows.iter().filter(|r| r[1] == parent) {
+            let (pid, group) = (r[0], r[2]);
+            if below.contains(&pid) {
+                continue;
+            }
+            below.push(pid);
+            // "-1" would mean every process of the user.
+            let target = if group == ours || group <= 1 { pid.to_string() } else { format!("-{group}") };
+            if !out.contains(&target) {
+                out.push(target);
+            }
+        }
+    }
+    out
 }
 
 #[tauri::command]
@@ -414,13 +464,19 @@ mod tests {
     }
 
     /// A sidecar replaced or dropped takes its own children (shell commands) with it.
-    #[cfg(windows)]
     #[test]
     fn a_dropped_sidecar_takes_its_children_along() {
         use std::io::Read;
-        let mut child = quiet_command("cmd").args(["/C", "ping -n 100 127.0.0.1"]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().unwrap();
+        #[cfg(windows)]
+        let (shell, args) = ("cmd", ["/C", "ping -n 100 127.0.0.1"]);
+        // set -m gives the child a process group of its own, as the sidecar does with commands.
+        #[cfg(unix)]
+        let (shell, args) = ("bash", ["-c", "set -m; sleep 100 & echo; wait"]);
+        let mut child = quiet_command(shell).args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().unwrap();
         let stdin = child.stdin.take().unwrap();
         let mut stdout = child.stdout.take().unwrap();
+        // The first byte: the child is running.
+        stdout.read_exact(&mut [0]).unwrap();
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             let mut sink = Vec::new();
@@ -428,8 +484,19 @@ mod tests {
             let _ = tx.send(());
         });
         drop(Proc { child, stdin });
-        // The pipe only closes once ping, which inherited it, is gone too.
+        // The pipe only closes once ping (or sleep), which inherited it, is gone too.
         assert!(rx.recv_timeout(std::time::Duration::from_secs(10)).is_ok(), "the sidecar's child kept running");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_kill_reaches_every_group_below_the_sidecar_and_no_other() {
+        // NovaCode 100, its sidecar 200, an MCP server 210 in the same group with a child, a
+        // command 300 in its own group with two children, and programs that are not ours.
+        let table = "  1 0 1\n100 1 100\n200 100 100\n210 200 100\n211 210 100\n300 200 300\n301 300 300\n302 301 302\n400 1 400\n401 100 401\nnoise\n";
+        assert_eq!(kill_targets(table, 200), ["210", "-300", "211", "-302"]);
+        assert!(kill_targets(table, 999).is_empty());
+        assert_eq!(kill_targets("5 1 5\n6 5 1\n", 5), ["6"], "group 1 is never killed as a group");
     }
 
     #[test]

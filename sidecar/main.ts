@@ -4,6 +4,7 @@
 
 import { createInterface } from "node:readline";
 import { Session, type Out } from "./session.ts";
+import { endGroups } from "./tools.ts";
 
 const out: Out = (sid, e) => process.stdout.write(JSON.stringify({ sid, ...e }) + "\n");
 const sessions = new Map<string, Session>();
@@ -32,6 +33,10 @@ rl.on("close", () => {
   for (const s of sessions.values()) s.close();
   process.exit(0);
 });
+// macOS and Linux: the core asks with SIGTERM before it kills. Commands run in process groups
+// of their own there, which nothing ends when Node does.
+process.on("SIGTERM", () => rl.close());
+process.on("exit", endGroups);
 process.on("uncaughtException", (e) => out("*", { t: "log", level: "warn", message: `sidecar: ${e?.message ?? e}` }));
 process.on("unhandledRejection", (e) => out("*", { t: "log", level: "warn", message: `sidecar: ${(e as Error)?.message ?? e}` }));
 

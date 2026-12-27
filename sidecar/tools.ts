@@ -2,7 +2,7 @@
 // shell command and the ask-user question. Every path is checked against the
 // project folder; nothing can read or write outside it.
 
-import { spawn, execFile } from "node:child_process";
+import { spawn, execFile, type ChildProcess } from "node:child_process";
 import { existsSync, lstatSync, realpathSync } from "node:fs";
 import { lstat, mkdir, readFile, readdir, realpath, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -517,6 +517,41 @@ export function killTree(pid: number) {
   }
 }
 
+/** Process groups of commands (macOS and Linux) that may still run, some after their shell ended. */
+const groups = new Set<number>();
+let sweep: NodeJS.Timeout | undefined;
+
+/** Forgets the groups nothing runs in any more, before the system can give their number to another program. */
+function dropEmptyGroups() {
+  for (const g of groups) {
+    try {
+      process.kill(-g, 0);
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === "ESRCH") groups.delete(g);
+    }
+  }
+}
+
+/** Remembers a command started in its own process group, so `endGroups` reaches what it left running. */
+export function trackGroup(child: ChildProcess) {
+  if (process.platform === "win32" || !child.pid) return;
+  groups.add(child.pid);
+  child.once("exit", dropEmptyGroups);
+  sweep ??= setInterval(dropEmptyGroups, 60_000).unref();
+}
+
+/** Ends every command and what it left in the background: the sidecar is going away. */
+export function endGroups() {
+  for (const g of groups) {
+    try {
+      process.kill(-g, "SIGKILL");
+    } catch {
+      /* nothing left in it */
+    }
+  }
+  groups.clear();
+}
+
 /**
  * Keeps the first `head` and last `tail` characters of a long output, cut on
  * line breaks, with a note of how much was left out in between. Build errors
@@ -579,6 +614,7 @@ export function runTool(
       detached: process.platform !== "win32",
       stdio: [how.input !== undefined ? "pipe" : "ignore", "pipe", "pipe"],
     });
+    trackGroup(child);
     if (how.input !== undefined) child.stdin?.end(how.input);
     const add = (s: string) => {
       if (!s) return;
