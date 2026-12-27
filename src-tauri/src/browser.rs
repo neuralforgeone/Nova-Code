@@ -71,6 +71,13 @@ pub fn navigation_allowed(url: &Url, app_origin: Option<&str>) -> bool {
     }
 }
 
+/// What a page may fill its own frames with. WebKit asks about frames too, and Tauri passes on only
+/// the address, so these are let through everywhere on macOS: none of them can hold the app.
+#[cfg(any(target_os = "macos", test))]
+fn frame_content(url: &Url) -> bool {
+    url.as_str() == "about:srcdoc" || matches!(url.scheme(), "blob" | "data")
+}
+
 fn app_origin(app: &AppHandle) -> Option<String> {
     app.config().build.dev_url.as_ref().map(|u| u.origin().ascii_serialization())
 }
@@ -112,7 +119,13 @@ pub async fn browser_open(app: AppHandle, url: String, b: Bounds, cookies: Strin
     let builder = tauri::webview::WebviewBuilder::new(LABEL, tauri::WebviewUrl::External(u))
         .data_directory(dir)
         .incognito(cookies == "never")
-        .on_navigation(move |url| navigation_allowed(url, origin.as_deref()))
+        .on_navigation(move |url| {
+            #[cfg(target_os = "macos")]
+            if frame_content(url) {
+                return true;
+            }
+            navigation_allowed(url, origin.as_deref())
+        })
         .on_new_window(move |url, _| {
             // Links that open a window go to the UI, which follows "open links in".
             emit(&app2, json!({ "kind": "newWindow", "url": url.as_str() }));
@@ -456,6 +469,17 @@ mod tests {
         assert!(!ok("javascript:alert(1)"));
         assert!(!ok("data:text/html,<script>1</script>"));
         assert!(!ok("about:srcdoc"));
+    }
+
+    #[test]
+    fn a_page_may_fill_its_own_frames_but_not_with_the_app() {
+        let ok = |s: &str| frame_content(&Url::parse(s).unwrap());
+        assert!(ok("about:srcdoc"));
+        assert!(ok("blob:http://localhost:4317/0b7c"));
+        assert!(ok("data:text/html,hello"));
+        assert!(!ok("tauri://localhost/"));
+        assert!(!ok("http://tauri.localhost/"));
+        assert!(!ok("javascript:alert(1)"));
     }
 
     #[test]
