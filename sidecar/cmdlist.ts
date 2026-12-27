@@ -235,7 +235,8 @@ function opensIn(words: string[]): string | null {
  * an editor, open, xdg-open), or null. Each chained part is checked.
  */
 export function opensDesktopApp(command: string): string | null {
-  const c = command.replace(/\\(?=[()])/g, "");
+  // `open(` is a function call in an inline script (python3 -c "json.load(open(f))"): no shell runs the program that way.
+  const c = command.replace(/\\(?=[()])/g, "").replace(/\bopen(?=\()/g, "open_call");
   for (const text of new Set([c, dropEscapes(c)])) {
     for (const seg of segments(tokens(text))) {
       if (!seg.words.length) continue;

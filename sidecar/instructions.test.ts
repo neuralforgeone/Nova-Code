@@ -234,6 +234,9 @@ describe("never allowed commands", () => {
     "xdg-open report.pdf",
     "cd app && Invoke-Item a",
     "echo ok; start a.txt",
+    "(open a.pdf)",
+    "echo $(open a.pdf)",
+    "python3 -c 'print(open(1))'; open a.pdf",
   ])("stops an app or file opening on the desktop: %j", (cmd) => {
     expect(opensDesktopApp(cmd)).not.toBeNull();
   });
@@ -255,6 +258,8 @@ describe("never allowed commands", () => {
     "Start-Sleep 1",
     "vite build",
     "pnpm test",
+    "python3 -c 'import json; print(json.load(open(\"a.json\")))'",
+    "python3 - <<'EOF'\nd=json.load(open(f\"chats/{f}.json\"))\nEOF",
   ])("lets a headless command through: %j", (cmd) => {
     expect(opensDesktopApp(cmd)).toBeNull();
   });
