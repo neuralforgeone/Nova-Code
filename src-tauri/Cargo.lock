@@ -2690,6 +2690,8 @@ dependencies = [
  "keyring",
  "notify",
  "notify-debouncer-mini",
+ "objc2",
+ "objc2-foundation",
  "portable-pty",
  "regex",
  "reqwest",

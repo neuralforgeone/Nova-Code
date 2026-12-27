@@ -3,6 +3,14 @@
 // it, and runs the tray's Quit through the same unsaved-files question as closing.
 
 import { t } from "./i18n";
+import { isMac } from "./os";
+
+/** Every label of the macOS menu bar (src-tauri/src/macmenu.rs builds it). */
+export const MACOS_MENU = [
+  "About NovaCode", "Services", "Hide NovaCode", "Hide Others", "Show All", "Quit NovaCode",
+  "Edit", "Undo", "Redo", "Cut", "Copy", "Paste", "Select All",
+  "View", "Toggle Full Screen", "Window", "Minimize", "Zoom", "Close Window", "Help",
+];
 
 async function core() {
   const m = await import("@tauri-apps/api/core");
@@ -18,9 +26,10 @@ export function createTray(d: {
   /** After the window first hides to the tray: says once that NovaCode is still running. */
   hint: () => void;
 }) {
-  /** Shows or removes the icon (menu text in the UI language). */
+  /** Shows or removes the icon (menu text in the UI language), and gives the macOS menu bar its text. */
   async function sync(on: boolean) {
     const invoke = await core();
+    if (isMac()) await invoke?.("menu_text", { text: Object.fromEntries(MACOS_MENU.map((s) => [s, t(s)])) }).catch((e) => console.error("novacode: menu", e));
     await invoke?.("tray_set", { on, open: t("Open NovaCode"), quit: t("Quit"), tip: "NovaCode" }).catch((e) => console.error("novacode: tray", e));
   }
 

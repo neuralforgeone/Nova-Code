@@ -10,6 +10,8 @@ mod devserver;
 mod envdetect;
 mod git;
 mod images;
+#[cfg(target_os = "macos")]
+mod macmenu;
 mod power;
 mod github;
 mod picker;
@@ -64,6 +66,9 @@ pub fn run() {
         }
     }));
 
+    #[cfg(target_os = "macos")]
+    let builder = builder.menu(|app| macmenu::build(app, &Default::default())).on_menu_event(macmenu::on_event);
+
     builder
         .manage(commands::Workspace::default())
         .manage(pty::Ptys::default())
@@ -85,6 +90,11 @@ pub fn run() {
             }
             if let Some(main) = app.get_webview_window("main") {
                 chrome::harden(&main);
+            }
+            #[cfg(target_os = "macos")]
+            {
+                let app = app.handle().clone();
+                macmenu::catch_quit(move || tray::quit_asked(&app));
             }
             // The window starts hidden (tauri.conf.json): last size and place first, then shown.
             winstate::restore(app.handle());
@@ -125,6 +135,7 @@ pub fn run() {
             tray::window_hide,
             tray::window_show,
             tray::app_quit,
+            tray::menu_text,
             tray::agent_health,
             power::skills_list,
             power::skills_read,

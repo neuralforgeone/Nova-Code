@@ -16,6 +16,7 @@ permissions = [
   "allow-window-hide",
   "allow-window-show",
   "allow-app-quit",
+  "allow-menu-text",
   "allow-agent-health",
   "allow-skills-list",
   "allow-skills-read",
