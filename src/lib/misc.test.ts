@@ -141,6 +141,8 @@ describe("delete all data", () => {
     expect(text).toContain("chats/ (2 files, 2.0 KB)");
     expect(text).toContain("provider:anthropic-1");
     expect(text).toContain("not touched");
+    expect(text).not.toContain("cookies");
+    expect(inventoryText({ folder: "/data", entries: [], accounts: [], browser: true })).toContain("• The kept cookies and site data of NovaCode's browser");
   });
 });
 

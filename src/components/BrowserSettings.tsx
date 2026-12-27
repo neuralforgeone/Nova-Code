@@ -4,6 +4,7 @@
 import { For, Show, type JSX } from "solid-js";
 import { COOKIE_LABEL, COOKIE_MODES, type BrowserSettings as B } from "../lib/browsercfg";
 import { confirmAction } from "../lib/dialog";
+import { errText } from "../lib/errtext";
 import { toast } from "../lib/toast";
 import { t } from "../lib/i18n";
 import type { AppState } from "../state";
@@ -17,8 +18,7 @@ export function BrowserSettings(props: { app: AppState }): JSX.Element {
   const clear = async () => {
     if (!(await confirmAction(t("Clear browsing data?"), t("Cookies, storage and the cache of NovaCode's browser are deleted."), t("continue"), true))) return;
     if (!(await confirmAction(t("Delete it now?"), t("This cannot be undone."), t("clear browsing data"), true))) return;
-    await app.browser.clearData().catch(() => {});
-    toast(t("Browsing data cleared"));
+    await app.browser.clearData().then(() => toast(t("Browsing data cleared")), (e) => toast(errText(e)));
   };
 
   return (

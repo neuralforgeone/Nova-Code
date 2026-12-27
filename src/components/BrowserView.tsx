@@ -81,8 +81,7 @@ export function BrowserView(props: { app: AppState }): JSX.Element {
   const clear = async () => {
     if (!(await confirmAction(t("Clear browsing data?"), t("Cookies, storage and the cache of NovaCode's browser are deleted. Sites you are signed in to will ask again."), t("continue"), true))) return;
     if (!(await confirmAction(t("Delete it now?"), t("This cannot be undone."), t("clear browsing data"), true))) return;
-    await b.clearData();
-    toast(t("Browsing data cleared"));
+    await b.clearData().then(() => toast(t("Browsing data cleared")), (e) => toast(errText(e)));
   };
 
   return (

@@ -175,6 +175,7 @@ export const TR_WORK: Record<string, string> = {
   "Screenshot attached to your message": "Ekran görüntüsü mesajına eklendi",
   "Screenshot saved in NovaCode's data folder: {path}": "Ekran görüntüsü NovaCode'un veri klasörüne kaydedildi: {path}",
   "The browser needs the desktop app.": "Tarayıcı için masaüstü uygulaması gerekir.",
+  "The browser's data was not deleted: WebKit did not answer. Try again.": "Tarayıcının verileri silinemedi: WebKit yanıt vermedi. Tekrar dene.",
   "This session's environment has no dev-server command. Set one in Settings › Environments.": "Bu oturumun ortamında dev server komutu yok. Ayarlar › Ortamlar'dan bir tane ayarla.",
 
   // Repo file trust (lib/power.ts)

@@ -91,7 +91,7 @@ The element becomes a chip in the message box. It is sent with your next message
 The browser has its own profile, separate from your normal browser. Choose how long it keeps cookies:
 
 - **until quit** (default): cleared when the browser opens and when NovaCode quits;
-- **always**: kept between runs;
+- **always**: kept between runs (on macOS 13 and earlier it works like **until quit**);
 - **never**: private mode.
 
 **Clear browsing data** asks twice, then deletes the browser's stored data.

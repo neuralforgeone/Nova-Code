@@ -98,6 +98,27 @@ pub struct Bounds {
     pub h: f64,
 }
 
+type Builder = tauri::webview::WebviewBuilder<tauri::Wry>;
+
+/// The page's own cookies and storage, apart from NovaCode's window.
+#[cfg(not(target_os = "macos"))]
+fn with_profile(app: &AppHandle, builder: Builder, cookies: &str) -> Result<Builder, String> {
+    let dir = profile_dir(&data(app)?, cookies);
+    if cookies != "always" {
+        // A session profile starts empty every time.
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    Ok(builder.data_directory(dir).incognito(cookies == "never"))
+}
+
+/// WebKit takes no folder, and without a store of its own the page would share the one NovaCode's
+/// window has. What is not kept lives in memory, until the page closes.
+#[cfg(target_os = "macos")]
+fn with_profile(_app: &AppHandle, builder: Builder, cookies: &str) -> Result<Builder, String> {
+    Ok(if cookies == "always" && mac::can_keep() { builder.data_store_identifier(mac::KEPT_STORE) } else { builder.incognito(true) })
+}
+
 /// Opens (or reuses) the browser webview at `url`, placed at `b` in logical
 /// pixels of the main window.
 #[tauri::command]
@@ -108,17 +129,9 @@ pub async fn browser_open(app: AppHandle, url: String, b: Bounds, cookies: Strin
         place(&w, b)?;
         return w.show().map_err(|e| e.to_string());
     }
-    let dir = profile_dir(&data(&app)?, &cookies);
-    if cookies != "always" {
-        // A session profile starts empty every time.
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let origin = app_origin(&app);
     let app2 = app.clone();
-    let builder = tauri::webview::WebviewBuilder::new(LABEL, tauri::WebviewUrl::External(u))
-        .data_directory(dir)
-        .incognito(cookies == "never")
+    let builder = with_profile(&app, tauri::webview::WebviewBuilder::new(LABEL, tauri::WebviewUrl::External(u)), &cookies)?
         .on_navigation(move |url| {
             #[cfg(target_os = "macos")]
             if frame_content(url) {
@@ -296,6 +309,8 @@ pub async fn browser_clear_data(app: AppHandle) -> Result<(), String> {
         let _ = w.clear_all_browsing_data();
         w.close().map_err(|e| e.to_string())?;
     }
+    #[cfg(target_os = "macos")]
+    delete_kept(&app).await?;
     let d = data(&app)?;
     // The browser process lets go of its files a moment after it closes.
     for dir in [profile_dir(&d, "always"), profile_dir(&d, "session")] {
@@ -306,6 +321,38 @@ pub async fn browser_clear_data(app: AppHandle) -> Result<(), String> {
             tokio_sleep(200).await;
         }
     }
+    Ok(())
+}
+
+/// Whether the browser kept data outside the app data folder, where WebKit has it on macOS.
+#[cfg(target_os = "macos")]
+pub async fn has_kept(app: &AppHandle) -> bool {
+    mac::can_keep() && app.fetch_data_store_identifiers().await.is_ok_and(|all| all.contains(&mac::KEPT_STORE))
+}
+#[cfg(not(target_os = "macos"))]
+pub async fn has_kept(_app: &AppHandle) -> bool {
+    false
+}
+
+/// Deletes the browser's own data store, open or not. No other one: WebKit's default store is the window's.
+#[cfg(target_os = "macos")]
+async fn delete_kept(app: &AppHandle) -> Result<(), String> {
+    if !has_kept(app).await {
+        return Ok(());
+    }
+    // Emptied first: a store cannot be removed until WebKit has let go of it, a while after its page closed.
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.run_on_main_thread(move || {
+        mac::empty_kept(move || {
+            let _ = tx.send(());
+        })
+    })
+    .map_err(|e| e.to_string())?;
+    tauri::async_runtime::spawn_blocking(move || rx.recv_timeout(std::time::Duration::from_secs(30)))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|_| "The browser's data was not deleted: WebKit did not answer. Try again.")?;
+    let _ = app.remove_data_store(mac::KEPT_STORE).await;
     Ok(())
 }
 

@@ -22,6 +22,8 @@ pub struct Inventory {
     pub folder: String,
     pub entries: Vec<Entry>,
     pub accounts: Vec<String>,
+    /// macOS: the browser kept data, which WebKit has outside the folder.
+    pub browser: bool,
 }
 
 /// Files and bytes under `p`, without following links (a worktree's .git file is counted, its repo is not).
@@ -129,15 +131,19 @@ fn data_dir(app: &AppHandle) -> Result<PathBuf, String> {
 }
 
 #[tauri::command]
-pub fn data_inventory(app: AppHandle, known: Vec<String>, github_bases: Vec<String>) -> Result<Inventory, String> {
+pub async fn data_inventory(app: AppHandle, known: Vec<String>, github_bases: Vec<String>) -> Result<Inventory, String> {
     let dir = data_dir(&app)?;
-    Ok(Inventory { folder: dir.display().to_string(), entries: entries(&dir), accounts: accounts(&Keychain, listed_accounts(), &known, &github_bases) })
+    let browser = crate::browser::has_kept(&app).await;
+    Ok(Inventory { folder: dir.display().to_string(), entries: entries(&dir), accounts: accounts(&Keychain, listed_accounts(), &known, &github_bases), browser })
 }
 
 /// Removes the keychain entries now, marks the files for removal and restarts.
 #[tauri::command]
-pub fn data_wipe(app: AppHandle, known: Vec<String>, github_bases: Vec<String>) -> Result<Vec<String>, String> {
+pub async fn data_wipe(app: AppHandle, known: Vec<String>, github_bases: Vec<String>) -> Result<Vec<String>, String> {
     let dir = data_dir(&app)?;
+    // Not in the folder the next start empties: WebKit deletes it, while it runs.
+    #[cfg(target_os = "macos")]
+    crate::browser::browser_clear_data(app.clone()).await?;
     let removed = sweep(&Keychain, &accounts(&Keychain, listed_accounts(), &known, &github_bases));
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     std::fs::write(dir.join(MARKER), b"").map_err(|e| format!("could not mark the data for removal: {e}"))?;

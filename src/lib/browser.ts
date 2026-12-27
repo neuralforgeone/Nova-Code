@@ -830,13 +830,17 @@ export function createBrowser(d: BrowserDeps) {
   }
 
   async function clearData() {
-    await d.api.clearData();
-    setOpened(false);
-    setUrl("");
-    setTitle("");
-    setAddress("");
-    setConsole([]);
-    setErrors(0);
+    try {
+      await d.api.clearData();
+    } finally {
+      // The core closes the page first, so it is gone even when the data could not be deleted.
+      setOpened(false);
+      setUrl("");
+      setTitle("");
+      setAddress("");
+      setConsole([]);
+      setErrors(0);
+    }
   }
 
   return {

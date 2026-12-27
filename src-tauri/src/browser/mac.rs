@@ -9,10 +9,10 @@ use super::{b64, Bounds};
 use block2::RcBlock;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol, ProtocolObject};
-use objc2::{define_class, msg_send, sel, AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, Message};
+use objc2::{available, define_class, msg_send, sel, AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, Message};
 use objc2_app_kit::{NSBitmapImageFileType, NSBitmapImageRep, NSEvent, NSEventModifierFlags, NSEventType, NSImage, NSResponder};
-use objc2_foundation::{ns_string, NSArray, NSDictionary, NSError, NSJSONSerialization, NSJSONWritingOptions, NSNotFound, NSNumber, NSPoint, NSProcessInfo, NSRange, NSRect, NSSize, NSString, NSUndoManager};
-use objc2_web_kit::{WKContentWorld, WKScriptMessage, WKScriptMessageHandler, WKSnapshotConfiguration, WKUserContentController, WKWebView};
+use objc2_foundation::{ns_string, NSArray, NSDate, NSDictionary, NSError, NSJSONSerialization, NSJSONWritingOptions, NSNotFound, NSNumber, NSPoint, NSProcessInfo, NSRange, NSRect, NSSize, NSString, NSUndoManager, NSUUID};
+use objc2_web_kit::{WKContentWorld, WKScriptMessage, WKScriptMessageHandler, WKSnapshotConfiguration, WKUserContentController, WKWebView, WKWebsiteDataStore};
 use serde_json::{json, Value};
 use std::cell::Cell;
 use std::ptr::null_mut;
@@ -23,7 +23,25 @@ const INPUT_JS: &str = include_str!("input.js");
 pub const CONSOLE_JS: &str = include_str!("console.js");
 const HANDLER: &str = "novaConsole";
 
-pub type Answer = Result<Value, String>;
+/// The data store of a browser that keeps cookies.
+pub const KEPT_STORE: [u8; 16] = 0xd8584ea0_7a05_40a7_9e15_dde9f7d0c2b8_u128.to_be_bytes();
+
+/// Stores of an app's own came with macOS 14.
+pub fn can_keep() -> bool {
+    available!(macos = 14.0)
+}
+
+/// Deletes everything in the kept store. Main thread only; `done` runs when WebKit has finished.
+pub fn empty_kept(done: impl Fn() + 'static) {
+    let Some(mtm) = MainThreadMarker::new() else { return };
+    // SAFETY: called on macOS 14 and later only (see `can_keep`), with WebKit's own list of types.
+    unsafe {
+        let store = WKWebsiteDataStore::dataStoreForIdentifier(&NSUUID::from_bytes(KEPT_STORE), mtm);
+        store.removeDataOfTypes_modifiedSince_completionHandler(&WKWebsiteDataStore::allWebsiteDataTypes(mtm), &NSDate::dateWithTimeIntervalSince1970(0.0), &RcBlock::new(done));
+    }
+}
+
+pub type Answer =Result<Value, String>;
 pub type Done = Box<dyn FnOnce(Answer) + Send>;
 
 /// Answers one DevTools call on the page; `done` runs once, now or when WebKit is ready.

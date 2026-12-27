@@ -64,12 +64,13 @@ To see this list for your own setup, open **Settings › Network**. It shows eve
 | A provider key | **Settings › Providers**: click **disconnect** on the provider, then click again to confirm. Its key is deleted from the keychain. |
 | Your GitHub token | **Settings › Git & GitHub**: **disconnect**. The token is deleted from the keychain. |
 | Usage counts | **Settings › Usage**: **reset**. |
-| Everything | **Settings › Privacy › Delete all NovaCode data**. It lists exactly what goes: every file in NovaCode's app data folder (chats, state, memory, screenshots, browser data, worktrees, skills, settings) and every keychain entry NovaCode made under `dev.novacode.app` (provider keys, the GitHub token, environment and MCP secrets). It asks a second time, then restarts into the first-run steps. Your project folders and your own branches are not touched; branches of deleted worktrees stay in your repositories. |
+| Everything | **Settings › Privacy › Delete all NovaCode data**. It lists exactly what goes: every file in NovaCode's app data folder (chats, state, memory, screenshots, browser data, worktrees, skills, settings), what the browser kept (on macOS outside that folder), and every keychain entry NovaCode made under `dev.novacode.app` (provider keys, the GitHub token, environment and MCP secrets). It asks a second time, then restarts into the first-run steps. Your project folders and your own branches are not touched; branches of deleted worktrees stay in your repositories. |
 
 Before you delete the app data folder:
 
 - **Save your work.** Session worktrees are inside that folder. Commit and push what you want to keep, or delete the sessions from NovaCode first. Deleting the folder loses any uncommitted changes.
 - **Clean up afterwards.** Your repositories still list the deleted worktrees. Run `git worktree prune` in each project to remove those entries.
+- **Clear the browser on macOS.** With **Keep cookies** on **always**, its data is not in that folder. Use **clear browsing data** first.
 - **Remove keys.** Deleting the folder does not remove keys from your system keychain. Disconnect each provider and GitHub in Settings first, or delete the entries named `dev.novacode.app` in your system keychain yourself. The name may differ in the build you received.
 
 NovaCode 1.0 has no single "delete everything" button.

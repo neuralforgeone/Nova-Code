@@ -17,6 +17,8 @@ export interface Inventory {
   folder: string;
   entries: { name: string; dir: boolean; files: number; bytes: number }[];
   accounts: string[];
+  /** macOS: the browser kept cookies and site data, which WebKit has outside the folder. */
+  browser?: boolean;
 }
 
 const size = (b: number) => (b < 1024 ? `${b} B` : b < 1024 * 1024 ? `${(b / 1024).toFixed(1)} KB` : `${(b / 1024 / 1024).toFixed(1)} MB`);
@@ -30,6 +32,7 @@ export function inventoryText(inv: Inventory): string {
   return [
     t("Everything in {folder}:", { folder: inv.folder }),
     files,
+    ...(inv.browser ? [`• ${t("The kept cookies and site data of NovaCode's browser")}`] : []),
     "",
     t("Keychain entries (service dev.novacode.app):"),
     keys,

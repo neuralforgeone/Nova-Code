@@ -32,6 +32,7 @@ export const TR_MISC: Record<string, string> = {
   "delete everything": "her şeyi sil",
   "• nothing yet": "• henüz bir şey yok",
   "• none": "• yok",
+  "The kept cookies and site data of NovaCode's browser": "NovaCode tarayıcısının saklanan çerezleri ve site verileri",
   "Everything in {folder}:": "{folder} içindeki her şey:",
   "Keychain entries (service dev.novacode.app):": "Anahtar zinciri kayıtları (hizmet dev.novacode.app):",
   "Your project folders and your own branches are not touched. Worktree folders NovaCode made are deleted; their branches stay in your repositories.": "Proje klasörlerine ve kendi dallarına dokunulmaz. NovaCode'un oluşturduğu worktree klasörleri silinir; dalları depolarında kalır.",
