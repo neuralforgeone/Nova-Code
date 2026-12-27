@@ -88,10 +88,16 @@ pub fn update_ready(state: State<'_, Updates>) -> Option<String> {
     state.ready.lock().unwrap().as_ref().map(|(u, _)| u.version.clone())
 }
 
-/// Runs the verified installer now; NovaCode quits and the installer restarts it.
+/// Runs the verified installer now; NovaCode quits and the installer restarts it. On macOS the
+/// update only replaces the app bundle, so NovaCode restarts itself.
 #[tauri::command]
 pub fn update_install(app: AppHandle) -> Result<(), String> {
-    install_pending(&app)
+    install_pending(&app)?;
+    // Not `restart`: called on the main thread, that skips RunEvent::Exit, which ends the
+    // agent and the shells.
+    #[cfg(target_os = "macos")]
+    app.request_restart();
+    Ok(())
 }
 
 /// Installs a waiting update (also called when NovaCode quits).
