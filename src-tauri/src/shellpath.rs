@@ -1,6 +1,7 @@
 //! macOS starts an app from Finder or the Dock with a bare PATH (/usr/bin:/bin:…), so
 //! Homebrew, Cargo or Node would be missing for the agent, dev servers and test runs.
-//! The login shell knows the real one.
+//! The login shell knows the real one. Such an app has no LANG either, and terminals and
+//! commands then take text as ASCII.
 
 use std::io::Read;
 use std::process::{Command, Stdio};
@@ -11,8 +12,12 @@ const MARK: &str = "__NOVA_PATH__";
 /// A slow shell profile must not hold up the start for longer than this.
 const WAIT: Duration = Duration::from_secs(3);
 
-/// Puts the login shell's PATH in front of ours. Call before any thread starts.
+/// Puts the login shell's PATH in front of ours and sets LANG when no language is set, for
+/// everything NovaCode starts. Call before any thread starts.
 pub fn adopt() {
+    if let Some(lang) = missing_lang(|k| std::env::var_os(k).is_some_and(|v| !v.is_empty())) {
+        std::env::set_var("LANG", lang);
+    }
     // Started from a terminal: the PATH is already the user's.
     if std::env::var_os("TERM").is_some() {
         return;
@@ -21,6 +26,12 @@ pub fn adopt() {
     if let Some(login) = ask(&shell, WAIT) {
         std::env::set_var("PATH", merge(&login, &std::env::var("PATH").unwrap_or_default()));
     }
+}
+
+/// The LANG to set, when none of the variables that choose a character set is. English, so
+/// command output reads as it did without one.
+fn missing_lang(is_set: impl Fn(&str) -> bool) -> Option<&'static str> {
+    (!["LC_ALL", "LC_CTYPE", "LANG"].into_iter().any(is_set)).then_some("en_US.UTF-8")
 }
 
 fn ask(shell: &str, wait: Duration) -> Option<String> {
@@ -71,6 +82,17 @@ mod tests {
     fn login_folders_come_first_and_once() {
         assert_eq!(merge("/opt/homebrew/bin:/usr/bin", "/usr/bin:/bin"), "/opt/homebrew/bin:/usr/bin:/bin");
         assert_eq!(merge("", "/usr/bin::/bin"), "/usr/bin:/bin");
+    }
+
+    #[test]
+    fn a_language_is_set_only_when_there_is_none() {
+        let lang = missing_lang(|_| false).unwrap();
+        for k in ["LANG", "LC_ALL", "LC_CTYPE"] {
+            assert_eq!(missing_lang(|x| x == k), None, "{k}");
+        }
+        // The system has it, and it makes programs use UTF-8.
+        let out = Command::new("locale").arg("charmap").env_remove("LC_ALL").env_remove("LC_CTYPE").env("LANG", lang).output().unwrap();
+        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "UTF-8");
     }
 
     #[test]
