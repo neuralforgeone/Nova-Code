@@ -26,6 +26,10 @@ function harness(o: { sessions?: Record<string, string>; folders?: Record<string
   /** A dialog or menu the page shows after a click. */
   let overlay: { kind: string; name: string } | null = null;
   let devCb: ((e: Record<string, unknown>) => void) | null = null;
+  /** What the core sends on its event channel, and what a navigation makes it send. */
+  let send: (e: Record<string, unknown>) => void = () => {};
+  let onOpen: ((url: string) => void) | null = null;
+  const toasts: string[] = [];
   const devStops: string[] = [];
   /** The folder each dev server start was given; each start gets its own port, like Vite after a taken one. */
   const starts: string[] = [];
@@ -33,8 +37,9 @@ function harness(o: { sessions?: Record<string, string>; folders?: Record<string
   let tabs = 0;
   const api: BrowserApi = {
     open: async (url, b) => {
-      page = url;
       opens.push(b);
+      if (onOpen) return onOpen(url);
+      page = url;
     },
     place: async (b, shown) => {
       places.push(shown);
@@ -61,7 +66,7 @@ function harness(o: { sessions?: Record<string, string>; folders?: Record<string
     openExternal: async () => {},
     clearData: async () => {},
     testExternal: async () => o.testExternal ?? null,
-    events: async () => {},
+    events: async (cb) => void (send = cb),
     devStart: async (_sid, cwd, _cmd, _vars, cb) => {
       if (o.devFails) throw new Error(o.devFails);
       devCb = cb;
@@ -88,7 +93,7 @@ function harness(o: { sessions?: Record<string, string>; folders?: Record<string
       devFor: async (sid) => ({ cwd: o.folders?.[sid]?.cwd ?? "C:/w/wt", command: "npm run dev", vars: {}, project: o.folders?.[sid]?.project }),
       showTab: () => void tabs++,
       showDevLogs: () => {},
-      toast: () => {},
+      toast: (s) => void toasts.push(s),
       covered: o.covered ?? (() => false),
       sleep: () => new Promise((r) => setTimeout(r, 0)),
       now: o.now,
@@ -101,7 +106,7 @@ function harness(o: { sessions?: Record<string, string>; folders?: Record<string
     await b.handle({ sid, t: "browser_call", id, op, args } as Envelope<Extract<AgentEvent, { t: "browser_call" }>>);
     return answers.find((x) => x.id === id)!.a;
   };
-  return { b, places, spots, opens, call, tabs: () => tabs, setProject,  cdp, answers, injected, extras, settings: () => settings, setPassword: (v: boolean) => (passwordField = v), setOverlay: (v: { kind: string; name: string } | null) => (overlay = v), devCb: () => devCb, devStops, starts, setPage: (u: string) => (page = u) };
+  return { b, places, spots, opens, call, tabs: () => tabs, setProject,  cdp, answers, injected, extras, settings: () => settings, setPassword: (v: boolean) => (passwordField = v), setOverlay: (v: { kind: string; name: string } | null) => (overlay = v), devCb: () => devCb, devStops, starts, setPage: (u: string) => (page = u), toasts, send: (e: Record<string, unknown>) => send(e), setOnOpen: (f: ((url: string) => void) | null) => (onOpen = f) };
 }
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
@@ -610,6 +615,51 @@ describe("the agent's browser calls", () => {
     await h.b.screenshotToChat();
     expect(h.extras[0]).toMatchObject({ image: "s1/1.png" });
     expect(h.extras[0].label).toContain("127.0.0.1:4317");
+  });
+});
+
+describe("a page that does not load (macOS reports these)", () => {
+  const DEAD = "http://127.0.0.1:9/";
+  const why = "Could not connect to the server";
+
+  it("tells the agent why, and which page is still there", async () => {
+    const h = harness();
+    await h.call("browser_navigate", { url: SNAP.url });
+    h.setOnOpen(() => {
+      h.send({ kind: "load", state: "started" });
+      setTimeout(() => h.send({ kind: "load", state: "failed", url: DEAD, why: `${why}.` }), 5);
+    });
+    const r = await h.call("browser_navigate", { url: DEAD });
+    expect(r).toMatchObject({ ok: false, text: `${DEAD} did not load: ${why}. The browser still shows ${SNAP.url}.` });
+    expect(h.b.errors()).toBe(1);
+    expect(h.toasts).toEqual([]);
+    // The next page that does load is not blamed for it.
+    h.setOnOpen(null);
+    expect((await h.call("browser_navigate", { url: SNAP.url })).ok).toBe(true);
+  });
+
+  it("tells the user in a toast; a load stopped by another one is not a failure", async () => {
+    const h = harness();
+    await h.b.go(SNAP.url);
+    h.send({ kind: "load", state: "started" });
+    h.send({ kind: "load", state: "failed", url: DEAD, why: null });
+    expect(h.toasts).toEqual([]);
+    h.send({ kind: "load", state: "failed", url: DEAD, why });
+    expect(h.toasts).toEqual([`${DEAD} did not load: ${why}`]);
+  });
+
+  it("waits for a slow page instead of reading the one before it", async () => {
+    const h = harness();
+    await h.call("browser_navigate", { url: SNAP.url });
+    const slow = "http://127.0.0.1:4317/slow";
+    h.setOnOpen(() => {
+      h.send({ kind: "load", state: "started" });
+      setTimeout(() => {
+        h.setPage(slow);
+        h.send({ kind: "cdp", method: "Page.frameNavigated", params: { frame: { url: slow } } });
+      }, 60);
+    });
+    expect(await h.call("browser_navigate", { url: slow })).toMatchObject({ ok: true, text: `Opened ${slow}.` });
   });
 });
 

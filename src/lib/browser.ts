@@ -213,6 +213,9 @@ export function createBrowser(d: BrowserDeps) {
   let sized: string | null = null;
   let agentTimer: ReturnType<typeof setTimeout> | undefined;
   let listening = false;
+  /** Whether a new page is on its way, and why the last one did not come (see onLoad). */
+  let loading = false;
+  let loadError: string | null = null;
 
   void d.api.testExternal().then(setTestExternal).catch(() => {});
   // Dev servers keep running in the core when the window reloads: show them, so they can be stopped.
@@ -279,12 +282,29 @@ export function createBrowser(d: BrowserDeps) {
     if (level === "error") setErrors((n) => n + 1);
   }
 
+  /**
+   * A load that started or failed. Only macOS reports these: WebKit keeps the old page until the new
+   * one answers, and has no error page, so without them a dead server looks like the page before it.
+   */
+  function onLoad(e: Record<string, unknown>) {
+    loading = e.state === "started";
+    if (loading) return void (loadError = null);
+    if (typeof e.why !== "string") return;
+    // Some of WebKit's sentences end with a full stop and some do not.
+    loadError = e.why.replace(/\.$/, "");
+    const target = typeof e.url === "string" ? e.url : "";
+    pushConsole("error", `${target} did not load: ${loadError}`);
+    // The agent hears it in its answer.
+    if (!agent()) d.toast(t("{url} did not load: {why}", { url: target, why: loadError }));
+  }
+
   function onEvent(e: Record<string, unknown>) {
     if (e.kind === "newWindow" && typeof e.url === "string") {
       if (d.settings().openLinks === "default") void d.api.openExternal(e.url).catch(() => {});
       else void go(e.url, pageProject());
       return;
     }
+    if (e.kind === "load") return onLoad(e);
     if (e.kind !== "cdp") return;
     const p = (e.params ?? {}) as Record<string, unknown>;
     switch (e.method) {
@@ -302,6 +322,7 @@ export function createBrowser(d: BrowserDeps) {
       }
       case "Page.frameNavigated": {
         const f = (p.frame ?? {}) as { parentId?: string; url?: string };
+        if (!f.parentId) loading = false;
         if (!f.parentId && f.url) {
           setUrl(f.url);
           setAddress(f.url);
@@ -357,7 +378,7 @@ export function createBrowser(d: BrowserDeps) {
     while (now() < end) {
       await sleep(200);
       const r = await info();
-      if (r?.ready === "complete") {
+      if (r?.ready === "complete" && !loading) {
         if (++quiet >= 2) return true;
       } else quiet = 0;
     }
@@ -504,8 +525,11 @@ export function createBrowser(d: BrowserDeps) {
         if (!o) return { ok: false, text: `${target} is not an http(s) address.` };
         const v = await gate(sid, target);
         if (v === "block") return { ok: false, text: `The user blocked ${o}. Do not open it again; tell the user what you wanted to check there.` };
+        loadError = null;
         await go(target, d.projectOf?.(sid) ?? null);
         const i = await info();
+        if (loadError) return { ok: false, text: `${target} did not load: ${loadError}. The browser still shows ${i?.url ?? "the page before it"}.` };
+        if (loading) return { ok: false, text: `${target} has not answered yet. The browser still shows ${i?.url ?? "the page before it"}. Wait with browser_wait_for or open it again.` };
         // The title is the page's own text: it goes inside the untrusted fence.
         return { ok: true, text: `Opened ${i?.url ?? target}.`, page: { origin: originOf(i?.url ?? target) ?? o, text: `title: ${i?.title ?? ""}` } };
       }

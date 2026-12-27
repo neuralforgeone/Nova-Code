@@ -79,6 +79,7 @@ WKWebView gives an app no DevTools protocol. `browser/mac.rs` answers the method
 | `Emulation.*` | The webview is sized to the held size. When that is larger than the panel it is shrunk with `pageZoom`, because a larger webview would cover NovaCode (`fit`). |
 | Console and errors | `console.js`, added to every page, posts to a script message handler. The page can post there too, so only console lines and errors are read from it. |
 | Loads and addresses | Tauri's `on_page_load`, which reports what WebKit did, not what the page says. Site rules depend on the address. |
+| Loads that start or fail | A delegate in front of wry's (`Loads`) sends `load` events, which Windows has no need of: WebKit keeps the old page until the new one answers, and shows no error page. browser_navigate waits for the one and reports the other. |
 
 Why it is built this way:
 

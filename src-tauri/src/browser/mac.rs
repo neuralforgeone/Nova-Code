@@ -7,15 +7,17 @@
 
 use super::{b64, Bounds};
 use block2::RcBlock;
-use objc2::rc::Retained;
-use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol, ProtocolObject};
+use objc2::ffi::{objc_setAssociatedObject, OBJC_ASSOCIATION_RETAIN_NONATOMIC};
+use objc2::rc::{Retained, Weak};
+use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol, ProtocolObject, Sel};
 use objc2::{available, define_class, msg_send, sel, AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, Message};
 use objc2_app_kit::{NSBitmapImageFileType, NSBitmapImageRep, NSEvent, NSEventModifierFlags, NSEventType, NSImage, NSResponder};
-use objc2_foundation::{ns_string, NSArray, NSDate, NSDictionary, NSError, NSJSONSerialization, NSJSONWritingOptions, NSNotFound, NSNumber, NSPoint, NSProcessInfo, NSRange, NSRect, NSSize, NSString, NSUndoManager, NSUUID};
-use objc2_web_kit::{WKContentWorld, WKScriptMessage, WKScriptMessageHandler, WKSnapshotConfiguration, WKUserContentController, WKWebView, WKWebsiteDataStore};
+use objc2_foundation::{ns_string, NSArray, NSDate, NSDictionary, NSError, NSJSONSerialization, NSJSONWritingOptions, NSNotFound, NSNumber, NSPoint, NSProcessInfo, NSRange, NSRect, NSSize, NSString, NSUndoManager, NSURL, NSUUID};
+use objc2_web_kit::{WKContentWorld, WKNavigation, WKNavigationDelegate, WKScriptMessage, WKScriptMessageHandler, WKSnapshotConfiguration, WKUserContentController, WKWebView, WKWebsiteDataStore};
 use serde_json::{json, Value};
 use std::cell::Cell;
 use std::ptr::null_mut;
+use std::rc::Rc;
 
 /// Focus, keys and text, as a function of an operation and its parameters.
 const INPUT_JS: &str = include_str!("input.js");
@@ -43,6 +45,7 @@ pub fn empty_kept(done: impl Fn() + 'static) {
 
 pub type Answer =Result<Value, String>;
 pub type Done = Box<dyn FnOnce(Answer) + Send>;
+type Emit = Rc<dyn Fn(Value)>;
 
 /// Answers one DevTools call on the page; `done` runs once, now or when WebKit is ready.
 pub fn call(wv: &WKWebView, method: &str, params: &Value, done: Done) {
@@ -443,9 +446,26 @@ pub fn attach(wv: &WKWebView, controller: &WKUserContentController, emit: impl F
     if wv.respondsToSelector(sel!(_setWindowOcclusionDetectionEnabled:)) {
         let _: () = unsafe { msg_send![wv, _setWindowOcclusionDetectionEnabled: false] };
     }
-    let console = Console::alloc(mtm).set_ivars(Box::new(emit));
+    let emit: Emit = Rc::new(emit);
+    let console = Console::alloc(mtm).set_ivars(emit.clone());
     let console: Retained<Console> = unsafe { msg_send![super(console), init] };
     unsafe { controller.addScriptMessageHandler_name(ProtocolObject::from_ref(&*console), &NSString::from_str(HANDLER)) };
+    if let Some(wry) = unsafe { wv.navigationDelegate() } {
+        let loads = Loads::alloc(mtm).set_ivars(LoadsIvars { wry: Weak::from_retained(&wry), emit });
+        let loads: Retained<Loads> = unsafe { msg_send![super(loads), init] };
+        // SAFETY: the web view does not keep its delegate alive, so it is tied to the view's life here.
+        unsafe {
+            objc_setAssociatedObject(wv as *const WKWebView as *mut AnyObject, (&raw const LOADS_KEY).cast(), Retained::as_ptr(&loads) as *mut AnyObject, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            wv.setNavigationDelegate(Some(ProtocolObject::from_ref(&*loads)));
+        }
+    }
+}
+
+/// Why a load failed, for the UI. None when it was stopped rather than failed: another address was
+/// opened, or the page may not open that one.
+fn load_error(domain: &str, code: isize, why: String) -> Option<String> {
+    let stopped = matches!((domain, code), ("NSURLErrorDomain", -999) | ("WebKitErrorDomain", 102 | 204));
+    (!stopped).then_some(why)
 }
 
 /// A message from `CONSOLE_JS` as the DevTools event the UI reads. The page can post here too, so
@@ -478,7 +498,7 @@ pub fn event(method: &str, params: Value) -> Value {
 define_class!(
     #[unsafe(super(NSObject))]
     #[thread_kind = MainThreadOnly]
-    #[ivars = Box<dyn Fn(Value)>]
+    #[ivars = Emit]
     struct Console;
 
     unsafe impl NSObjectProtocol for Console {}
@@ -490,6 +510,52 @@ define_class!(
             if let Some(e) = body.downcast_ref::<NSString>().and_then(|s| console_event(&s.to_string())) {
                 (self.ivars())(e);
             }
+        }
+    }
+);
+
+struct LoadsIvars {
+    /// Weak: wry keeps it as long as the view, and it keeps the view, which would then never close.
+    wry: Weak<ProtocolObject<dyn WKNavigationDelegate>>,
+    emit: Emit,
+}
+
+static LOADS_KEY: u8 = 0;
+
+// In front of wry's navigation delegate, which stays in charge of what may load: this one only
+// reports the loads that start and fail, which wry does not pass on, and WebKit has no error page.
+define_class!(
+    #[unsafe(super(NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[ivars = LoadsIvars]
+    struct Loads;
+
+    impl Loads {
+        #[unsafe(method(respondsToSelector:))]
+        fn responds(&self, sel: Sel) -> bool {
+            let own: bool = unsafe { msg_send![super(self), respondsToSelector: sel] };
+            own || self.ivars().wry.load().is_some_and(|w| w.respondsToSelector(sel))
+        }
+
+        #[unsafe(method(forwardingTargetForSelector:))]
+        fn target(&self, _sel: Sel) -> *mut AnyObject {
+            self.ivars().wry.load().map_or(null_mut(), |w| Retained::autorelease_ptr(w).cast())
+        }
+    }
+
+    unsafe impl NSObjectProtocol for Loads {}
+
+    unsafe impl WKNavigationDelegate for Loads {
+        #[unsafe(method(webView:didStartProvisionalNavigation:))]
+        fn started(&self, _wv: &WKWebView, _navigation: Option<&WKNavigation>) {
+            (self.ivars().emit)(json!({ "kind": "load", "state": "started" }));
+        }
+
+        #[unsafe(method(webView:didFailProvisionalNavigation:withError:))]
+        fn failed(&self, _wv: &WKWebView, _navigation: Option<&WKNavigation>, error: &NSError) {
+            let url = error.userInfo().objectForKey(ns_string!("NSErrorFailingURLKey")).and_then(|u| u.downcast::<NSURL>().ok()).and_then(|u| u.absoluteString()).map(|u| u.to_string());
+            let why = load_error(&error.domain().to_string(), error.code(), error.localizedDescription().to_string());
+            (self.ivars().emit)(json!({ "kind": "load", "state": "failed", "url": url, "why": why }));
         }
     }
 );
@@ -573,6 +639,15 @@ mod tests {
             assert_eq!(console_event(body), None, "{body}");
         }
         assert_eq!(console_event(&format!(r#"{{"type":"log","args":["{}"]}}"#, "x".repeat(300_000))), None);
+    }
+
+    #[test]
+    fn a_load_that_was_stopped_is_not_a_failed_one() {
+        let failed = |domain, code| load_error(domain, code, "why".into());
+        assert_eq!(failed("NSURLErrorDomain", -1004), Some("why".into()));
+        assert_eq!(failed("NSURLErrorDomain", -999), None);
+        assert_eq!(failed("WebKitErrorDomain", 102), None);
+        assert_eq!(failed("WebKitErrorDomain", 101), Some("why".into()));
     }
 
     #[test]
