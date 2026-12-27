@@ -5,11 +5,17 @@
 import { createSignal } from "solid-js";
 import { t } from "./i18n";
 
-/** A full path: a Windows drive or share, or a Unix path with at least two parts. */
+/**
+ * A full path: a Windows drive or share, or a Unix path with at least two parts. A Unix path may
+ * have spaces inside its later parts ("/Users/ada/Library/Application Support"; macOS also uses
+ * no-break ones in screenshot names), but not in the first: "/plugin install a/b" is a command.
+ */
 const WIN = /^[A-Za-z]:[\\/][^<>"|?*\n]*$/;
 const UNC = /^\\\\[^\\\s]+\\[^<>"|?*\n]+$/;
-const NIX = /^~?(\/[^\s/]+){2,}\/?$/;
-export const isAbsPath = (s: string) => WIN.test(s) || UNC.test(s) || NIX.test(s);
+const NIX = /^(?:~|\/[^\s/]+)(?:\/[^\s/]+(?:[   ]+[^\s/]+)*)+\/?$/;
+/** A program with flags ("/usr/bin/git push --force"), not a path. */
+const FLAG = /\s--?\w/;
+export const isAbsPath = (s: string) => WIN.test(s) || UNC.test(s) || (NIX.test(s) && !FLAG.test(s));
 
 /** A project path's line suffix (`src/a.ts:12`) apart from the path. */
 export function splitLine(p: string): { path: string; line: number } {

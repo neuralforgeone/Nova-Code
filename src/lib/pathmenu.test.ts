@@ -18,6 +18,20 @@ describe("paths in the chat", () => {
     expect(isAbsPath("C:\\a|b")).toBe(false);
   });
 
+  it("takes spaces in a Unix path, but not a command that starts with one", () => {
+    // Every session's folder on a Mac is under "Application Support".
+    expect(isAbsPath("/Users/ada/Library/Application Support/dev.novacode.app/wt/c9/build/tab-dark.png")).toBe(true);
+    expect(isAbsPath("~/Library/Application Support/x.json")).toBe(true);
+    expect(isAbsPath("~/My Files/a.txt")).toBe(true);
+    expect(isAbsPath("/Users/ada/Foo - Bar/a.txt")).toBe(true);
+    // macOS puts a narrow no-break space before AM/PM in a screenshot's name.
+    expect(isAbsPath("/Users/ada/Desktop/Screenshot 2026-12-27 at 3.32.11\u202fPM.png")).toBe(true);
+    expect(isAbsPath("/plugin install a/b")).toBe(false);
+    expect(isAbsPath("/usr/bin/git push --force")).toBe(false);
+    expect(isAbsPath("/bin/ls -la /tmp")).toBe(false);
+    expect(renderMarkdown("- `/Users/ada/Application Support/a.png`")).toContain('data-abs="/Users/ada/Application Support/a.png"');
+  });
+
   it("marks full paths in replies so they can be clicked", () => {
     const html = renderMarkdown("Installer: `C:\\Users\\ada\\Desktop\\x.exe` and `src/a.ts:12` and `pnpm test`");
     expect(html).toContain('<code class="path" data-abs="C:\\Users\\ada\\Desktop\\x.exe">');

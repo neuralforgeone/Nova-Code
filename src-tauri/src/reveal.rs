@@ -15,6 +15,13 @@ fn checked(path: &str) -> Result<PathBuf, String> {
     }
     #[cfg(windows)]
     let s = s.replace('/', "\\");
+    // `~` is the shell's word for the home folder; no program resolves it for us.
+    #[cfg(unix)]
+    let p = match (s.strip_prefix("~/"), std::env::var_os("HOME")) {
+        (Some(rest), Some(home)) => PathBuf::from(home).join(rest),
+        _ => PathBuf::from(s),
+    };
+    #[cfg(not(unix))]
     let p = PathBuf::from(s);
     if !p.is_absolute() {
         return Err("not an absolute path".into());
@@ -122,6 +129,20 @@ mod tests {
         assert!(checked("/no/such/file/anywhere.txt").is_err());
         let here = std::env::current_dir().unwrap();
         assert!(checked(&here.display().to_string()).is_ok());
+    }
+
+    #[test]
+    fn takes_spaces_and_the_home_folder() {
+        let d = tempfile::tempdir().unwrap();
+        let f = d.path().join("Application Support").join("İğne ş.png");
+        std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+        std::fs::write(&f, b"x").unwrap();
+        assert_eq!(checked(&f.display().to_string()).unwrap(), f);
+        #[cfg(unix)]
+        {
+            assert!(checked("~/").unwrap().is_absolute());
+            assert!(checked("~/no/such/file/anywhere.txt").unwrap_err().ends_with("does not exist"));
+        }
     }
 
     #[test]
