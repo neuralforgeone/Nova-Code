@@ -20,6 +20,7 @@ const META: Rule[] = [
   [/^(\d+) files?$/, (m) => tn(num(m[1]), "{n} file", "{n} files")],
   [/^timed out after (\d+) s$/, (m) => t("timed out after {n} s", { n: num(m[1]) })],
   [/^not allowed in (.+)$/, (m) => t("not allowed in {role}", { role: t(m[1]) })],
+  [/^not signed in: local (.+)$/, (m) => t("not signed in: local {base}", { base: m[1] })],
   [/^offline: local (.+)$/, (m) => t("offline: local {base}", { base: m[1] })],
   [/^(\d+(?:\.\d+)?) s$/, (m) => t("{n} s", { n: num(m[1]) })],
   [/^(\d+) ms$/, (m) => t("{n} ms", { n: num(m[1]) })],

@@ -727,8 +727,10 @@ export function createSessions(d: SessionsDeps) {
       } catch (e) {
         const msg = e instanceof Error ? e.message : String(e);
         const noRemote = /no remote named/i.test(msg);
+        // A private repo without a login: git's own logins are not used here, only NovaCode's.
+        const noLogin = /could not read (username|password)|authentication failed|terminal prompts disabled|repository not found/i.test(msg);
         chat.inject({ t: "step", id: fid, kind: "setup", target: noRemote ? "fetch skipped" : `fetch ${fb.remote}/${base}` });
-        chat.inject({ t: "step_end", id: fid, ok: noRemote, meta: noRemote ? "no remote" : `offline: local ${base}`, detail: { kind: "text", text: msg } });
+        chat.inject({ t: "step_end", id: fid, ok: noRemote, meta: noRemote ? "no remote" : noLogin ? `not signed in: local ${base}` : `offline: local ${base}`, detail: { kind: "text", text: noLogin ? `NovaCode is not signed in to ${fb.remote}, so the session starts from the local ${base}. Connect GitHub in Settings › Git & GitHub to fetch it.\n\n${msg}` : msg } });
       }
     }
     const wanted = m.wantBranch ?? (await d.sapi.branchName(text, d.branchPrefix?.()));

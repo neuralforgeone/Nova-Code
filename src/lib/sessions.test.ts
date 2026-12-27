@@ -10,7 +10,7 @@ import { changesText, createSessions, isRetired, metaLine, restoreList, stateOf,
 
 type Branches = Awaited<ReturnType<SessionApi["branches"]>>;
 
-function harness(o: { dirty?: boolean; repo?: boolean | string; envs?: EnvConfig[]; files?: Record<string, string>; removeFails?: boolean | "unforced"; fetch?: "ok" | "fail" | "noremote"; branches?: Branches; reconnect?: string[]; name?: (id: string, thread: string) => Promise<string>; onRemove?: (id: string) => Promise<void>; snap?: boolean } = {}) {
+function harness(o: { dirty?: boolean; repo?: boolean | string; envs?: EnvConfig[]; files?: Record<string, string>; removeFails?: boolean | "unforced"; fetch?: "ok" | "fail" | "noremote" | "nologin"; branches?: Branches; reconnect?: string[]; name?: (id: string, thread: string) => Promise<string>; onRemove?: (id: string) => Promise<void>; snap?: boolean } = {}) {
   const sent: Envelope<AgentCommand>[] = [];
   const files: Record<string, string> = { ...(o.files ?? {}) };
   let cb: (e: Envelope<AgentEvent>) => void = () => {};
@@ -48,6 +48,7 @@ function harness(o: { dirty?: boolean; repo?: boolean | string; envs?: EnvConfig
     fetchBase: async (_r, remote, base) => {
       calls.push(`fetch ${remote} ${base}`);
       if (o.fetch === "fail") throw new Error("fatal: unable to access 'http://127.0.0.1:5999/': Could not connect");
+      if (o.fetch === "nologin") throw new Error("fatal: could not read Username for 'https://github.com': terminal prompts disabled");
       if (o.fetch === "noremote") throw new Error("This repository has no remote named origin.");
       return `${remote}/${base}`;
     },
@@ -159,6 +160,18 @@ describe("fetch base before a new session", () => {
     expect(h.s.meta(m.id)).toMatchObject({ base: "main", baseRef: null, worktree: true });
     const step = h.s.chat(m.id)!.thread().items.find((i) => i.k === "step" && i.target === "fetch origin/main");
     expect(step).toMatchObject({ state: "fail", meta: "offline: local main" });
+  });
+
+  it("a fetch without a login says so and still starts from the local base", async () => {
+    const h = harness({ fetch: "nologin" });
+    await h.api.attach(h.s.dispatch);
+    await h.s.load();
+    const m = (await h.s.newSession())!;
+    await h.s.chatFor(m.id).send("Add rate limiting to login");
+    expect(h.calls).toContain("create nova/add-rate-limiting from main");
+    expect(h.s.meta(m.id)).toMatchObject({ base: "main", baseRef: null, worktree: true });
+    const step = h.s.chat(m.id)!.thread().items.find((i) => i.k === "step" && i.target === "fetch origin/main");
+    expect(step).toMatchObject({ state: "fail", meta: "not signed in: local main" });
   });
 
   it("no remote: nothing to fetch, no warning", async () => {

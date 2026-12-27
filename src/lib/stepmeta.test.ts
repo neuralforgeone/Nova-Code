@@ -39,6 +39,7 @@ const CASES: [string, string, string][] = [
   ["up to date", "up to date", "güncel"],
   ["no remote", "no remote", "remote yok"],
   ["secrets from keychain", "secrets from keychain", "gizli değerler anahtar zincirinden"],
+  ["not signed in: local main", "not signed in: local main", "giriş yapılmamış: yerel main"],
   ["offline: local main", "offline: local main", "çevrimdışı: yerel main"],
   ["1.4 s", "1.4 s", "1,4 sn"],
   ["320 ms", "320 ms", "320 ms"],

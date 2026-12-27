@@ -13,6 +13,7 @@ export const TR_STORED: Record<string, string> = {
   "{n} file": "{n} dosya",
   "timed out after {n} s": "{n} sn sonra zaman aşımı",
   "not allowed in {role}": "{role} rolünde izin yok",
+  "not signed in: local {base}": "giriş yapılmamış: yerel {base}",
   "offline: local {base}": "çevrimdışı: yerel {base}",
   "{n} ms": "{n} ms",
   "ok": "tamam",
