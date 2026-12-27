@@ -56,8 +56,9 @@ export function App(props: { app: AppState }): JSX.Element {
   const onKeyDown = (e: KeyboardEvent) => {
     const id = app.keys.match(e, isMac());
     if (!id) return;
-    // Editor shortcuts (save, close tab, go to line) leave the terminal its keys.
-    const inTerminal = (e.target as HTMLElement | null)?.closest?.(".xterm");
+    // Editor shortcuts (save, close tab, go to line) leave the terminal its keys. On macOS those
+    // are the ⌃ keys, which match nothing here, so ⌘W and ⌘S work from the terminal too.
+    const inTerminal = !isMac() && (e.target as HTMLElement | null)?.closest?.(".xterm");
     if (inTerminal && app.commands.get(id)?.scope === "editor") return;
     e.preventDefault();
     e.stopPropagation();

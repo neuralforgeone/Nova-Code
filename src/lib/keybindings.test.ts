@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_BINDINGS, KeybindingRegistry, comboFromEvent, displayCombo, normalizeCombo } from "./keybindings";
+import { DEFAULT_BINDINGS, KeybindingRegistry, captureStep, comboFromEvent, displayCombo, normalizeCombo, terminalKey } from "./keybindings";
 
 const ev = (key: string, m: Partial<{ ctrl: boolean; meta: boolean; alt: boolean; shift: boolean; code: string }> = {}) => ({
   key,
@@ -37,6 +37,38 @@ describe("combos", () => {
     expect(comboFromEvent(ev("k", { meta: true }), true)).toBe("ctrl+k");
     expect(comboFromEvent(ev("k", { meta: true }), false)).toBe("k");
     expect(comboFromEvent(ev("Control", { ctrl: true }), false)).toBeNull();
+  });
+});
+
+describe("the ctrl key on macOS", () => {
+  const reg = new KeybindingRegistry();
+  DEFAULT_BINDINGS.forEach(([c, id]) => reg.bind(c, id));
+
+  it("runs nothing but the tab shortcuts, so the shell and text fields get the rest", () => {
+    for (const k of ["k", "b", "n", "o", "j", "w", "s", "g", "a", "e"]) expect(reg.match(ev(k, { ctrl: true }), true)).toBeUndefined();
+    expect(reg.match(ev("]", { ctrl: true, alt: true, code: "BracketRight" }), true)).toBeUndefined();
+    expect(reg.match(ev("k", { ctrl: true, meta: true }), true)).toBeUndefined();
+    expect(reg.match(ev("Tab", { ctrl: true }), true)).toBe("editor.nextTab");
+    expect(reg.match(ev("Tab", { ctrl: true, shift: true }), true)).toBe("editor.prevTab");
+    expect(reg.match(ev("w", { meta: true }), true)).toBe("editor.closeTab");
+  });
+
+  it("cannot be set as a shortcut", () => {
+    expect(captureStep(ev("k", { ctrl: true }), true)).toMatchObject({ kind: "bad", why: "plain" });
+    expect(captureStep(ev("k", { ctrl: true, alt: true }), true)).toMatchObject({ kind: "bad", why: "plain" });
+  });
+
+  it("goes to the shell in a terminal, where cmd copies and pastes", () => {
+    expect(terminalKey(ev("c", { ctrl: true }), true, true)).toBeNull();
+    expect(terminalKey(ev("v", { ctrl: true }), true, false)).toBeNull();
+    expect(terminalKey(ev("c", { meta: true }), true, true)).toBe("copy");
+    expect(terminalKey(ev("v", { meta: true }), true, false)).toBe("paste");
+    // Windows and Linux: ctrl c is ^C only without a selection.
+    expect(terminalKey(ev("c", { ctrl: true }), false, true)).toBe("copy");
+    expect(terminalKey(ev("c", { ctrl: true }), false, false)).toBeNull();
+    expect(terminalKey(ev("C", { ctrl: true, shift: true }), false, false)).toBe("copy");
+    expect(terminalKey(ev("v", { ctrl: true }), false, false)).toBe("paste");
+    expect(terminalKey(ev("c"), false, true)).toBeNull();
   });
 });
 

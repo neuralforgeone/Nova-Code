@@ -6,7 +6,8 @@ import { createSignal } from "solid-js";
 import { FitAddon } from "@xterm/addon-fit";
 import { Terminal, type ITheme } from "@xterm/xterm";
 import { t } from "./i18n";
-import { inTauri } from "./platform";
+import { terminalKey } from "./keybindings";
+import { inTauri, isMac } from "./platform";
 import { terminalFontFamily } from "./termfont";
 import type { ResolvedLook } from "./theme";
 
@@ -233,18 +234,15 @@ export function createTerminals(opts: TerminalOptions) {
 
     term.attachCustomKeyEventHandler((e) => {
       if (e.type !== "keydown") return true;
-      const mod = e.ctrlKey || e.metaKey;
-      const k = e.key.toLowerCase();
-      // ctrl c copies when text is selected (ctrl shift c always); otherwise it is ^C for the shell.
-      if (mod && k === "c" && (e.shiftKey || term.hasSelection())) {
+      const act = terminalKey(e, isMac(), term.hasSelection());
+      if (act === "copy") {
         if (term.hasSelection()) void navigator.clipboard.writeText(term.getSelection());
         term.clearSelection();
         e.preventDefault();
         return false;
       }
       // ctrl v / ctrl shift v: let the browser paste into xterm's textarea (xterm handles the paste event).
-      if (mod && k === "v") return false;
-      return true;
+      return act !== "paste";
     });
     term.onData((data) => {
       if (inst.ptyId === null) {

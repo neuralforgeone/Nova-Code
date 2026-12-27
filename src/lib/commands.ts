@@ -9,7 +9,8 @@ export interface Command {
   checked?: () => boolean;
   /**
    * "editor": the shortcut only fires outside a terminal, so keys like ctrl w
-   * or ctrl s keep their shell meaning while a terminal has focus.
+   * or ctrl s keep their shell meaning while a terminal has focus. Not on
+   * macOS, where they are ⌘ keys and the shell has the ctrl ones.
    */
   scope?: "editor";
   run: () => void;

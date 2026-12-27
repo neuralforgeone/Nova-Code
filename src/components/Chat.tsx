@@ -21,6 +21,7 @@ import { titleText } from "../lib/sessions";
 import { t } from "../lib/i18n";
 import { layer } from "../lib/layers";
 import { displayCombo } from "../lib/keybindings";
+import { isMac } from "../lib/os";
 import { startLine } from "../lib/startline";
 
 export function Chat(props: { app: AppState }): JSX.Element {
@@ -210,7 +211,9 @@ function ChatView(props: { app: AppState; chat: ChatStore }): JSX.Element {
   let lastIn = false;
   const onDownAny = (e: PointerEvent) => void (lastIn = !!host?.contains(e.target as Node));
   const onFindKey = (e: KeyboardEvent) => {
-    if (e.defaultPrevented || !(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || e.key.toLowerCase() !== "f") return;
+    // On macOS, ⌃F moves the caret in a text field.
+    const mod = isMac() ? e.metaKey && !e.ctrlKey : e.ctrlKey || e.metaKey;
+    if (e.defaultPrevented || !mod || e.altKey || e.shiftKey || e.key.toLowerCase() !== "f") return;
     const a = document.activeElement;
     const inChat = a && a !== document.body ? host.contains(a) : lastIn;
     if (!inChat || (e.target as HTMLElement)?.closest?.(".cm-editor, .xterm, [role=dialog]")) return;

@@ -1,6 +1,7 @@
 // Keybinding registry: maps key combos to command ids.
 // Combos are written lowercase, modifiers first in a fixed order: "ctrl+shift+k".
-// On macOS, ⌘ counts as ctrl so one table serves every OS.
+// On macOS, ⌘ counts as ctrl so one table serves every OS. The ⌃ key itself stays with the
+// shell and with text editing (⌃K, ⌃A, ⌃E), except in tab combos: macOS keeps ⌘⇥.
 
 import { isMac } from "./os";
 
@@ -39,10 +40,24 @@ export function plainKey(e: KeyLike, mac: boolean): string {
 export function comboFromEvent(e: KeyLike, mac: boolean): string | null {
   const key = plainKey(e, mac);
   if (key === "control" || key === "meta" || key === "alt" || key === "shift") return null;
-  const ctrl = mac ? e.metaKey || e.ctrlKey : e.ctrlKey;
-  const mods = [ctrl && "ctrl", e.altKey && "alt", e.shiftKey && "shift"].filter(Boolean) as string[];
+  const ctrl = mac ? e.metaKey || (e.ctrlKey && key === "tab") : e.ctrlKey;
+  // Named first, so no binding and no new shortcut (see usable) ever has it.
+  const macCtrl = mac && e.ctrlKey && key !== "tab";
+  const mods = [macCtrl && "⌃", ctrl && "ctrl", e.altKey && "alt", e.shiftKey && "shift"].filter(Boolean) as string[];
   // "+" would read as a separator once normalized.
   return [...mods, key === " " ? "space" : key === "+" ? "plus" : key].join("+");
+}
+
+/**
+ * What a key press in a terminal does besides reaching the shell. ctrl c copies when text is
+ * selected (ctrl shift c always); otherwise it is ^C. On macOS ⌘ copies and pastes, and every
+ * ⌃ key is the shell's.
+ */
+export function terminalKey(e: KeyLike, mac: boolean, selected: boolean): "copy" | "paste" | null {
+  if (!(mac ? e.metaKey : e.ctrlKey || e.metaKey)) return null;
+  const k = e.key.toLowerCase();
+  if (k === "c" && (e.shiftKey || selected)) return "copy";
+  return k === "v" ? "paste" : null;
 }
 
 /** How a combo reads in the UI: "ctrl k", or "⌘K" on macOS. */
