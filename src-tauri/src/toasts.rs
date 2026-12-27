@@ -43,7 +43,8 @@ pub fn toast_xml(title: &str, body: &str) -> String {
 /// Brings the main window back from the tray, the taskbar or behind other windows.
 pub fn show_main(app: &AppHandle) {
     use tauri::Manager;
-    if let Some(w) = app.get_webview_window("main") {
+    // Not get_webview_window: that finds nothing while the Browser tab's webview is in the window.
+    if let Some(w) = app.get_window("main") {
         let _ = w.unminimize();
         let _ = w.show();
         let _ = w.set_focus();

@@ -17,7 +17,7 @@ pub const QUIT_EVENT: &str = "nova-quit";
 static QUITTING: AtomicBool = AtomicBool::new(false);
 
 fn quit_asked(app: &AppHandle) {
-    let Some(w) = app.get_webview_window("main") else {
+    let Some(w) = app.get_window("main") else {
         app.exit(0);
         return;
     };
@@ -27,7 +27,7 @@ fn quit_asked(app: &AppHandle) {
     let h = app.clone();
     std::thread::spawn(move || {
         std::thread::sleep(Duration::from_secs(8));
-        let hidden = h.get_webview_window("main").map(|w| !w.is_visible().unwrap_or(false)).unwrap_or(true);
+        let hidden = h.get_window("main").map(|w| !w.is_visible().unwrap_or(false)).unwrap_or(true);
         if hidden && !QUITTING.load(Ordering::Relaxed) {
             crate::winstate::flush();
             h.exit(0);
@@ -73,7 +73,7 @@ pub fn tray_set(app: AppHandle, on: bool, open: String, quit: String, tip: Strin
 #[tauri::command]
 pub fn window_hide(app: AppHandle) {
     crate::winstate::flush();
-    if let Some(w) = app.get_webview_window("main") {
+    if let Some(w) = app.get_window("main") {
         let _ = w.hide();
     }
 }
