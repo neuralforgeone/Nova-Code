@@ -7,13 +7,14 @@ import { describe, expect, it } from "vitest";
 import type { AgentCommand, AgentEvent, Envelope } from "../../sidecar/protocol.ts";
 import { DEFAULT_AGENT, sanitizeAgent, type AgentSettings } from "./agentcfg";
 import type { AgentApi } from "./agentapi";
+import { effectiveRole, roleSpec } from "./powercfg";
 import { sanitizeEnvs } from "./envcfg";
 import { createMultiRun, fusionPrompt } from "./multirun";
 import { createProviders } from "./providers";
 import { GRACE, createScheduler, cronError, cronNext, cronWords, describe as describeSchedule, nextRun, parseCron, type Task } from "./scheduled";
 import { createSessions, type SessionApi } from "./sessions";
 
-function harness(o: { dirty?: boolean; unborn?: boolean; removeFails?: boolean; files?: Record<string, string> } = {}) {
+function harness(o: { dirty?: boolean; unborn?: boolean; removeFails?: boolean; files?: Record<string, string>; roles?: boolean } = {}) {
   const sent: Envelope<AgentCommand>[] = [];
   const files: Record<string, string> = o.files ?? {};
   let cb: (e: Envelope<AgentEvent>) => void = () => {};
@@ -73,6 +74,7 @@ function harness(o: { dirty?: boolean; unborn?: boolean; removeFails?: boolean; 
       now: () => 0,
       diffOf: async (m) => `+++ b/src/limiter.rs\n@@ -0,0 +1 @@\n+// ${m.model?.id ?? "?"}: ${m.model?.id === "scripted-strict" ? 3 : 10} attempts per minute\n`,
       discardRuns: (m) => mr.discardAll(m),
+      ...(o.roles ? { power: { startPower: async (project: string, id?: string) => ({ role: roleSpec(effectiveRole(agent.power, id, project)) }) } as never } : {}),
     }),
   );
   const mr = createMultiRun({
@@ -313,6 +315,59 @@ describe("roles and pinned settings per session", () => {
     const send = h.sent.find((c) => c.c === "send") as Extract<AgentCommand, { c: "send" }>;
     expect(start).toBeTruthy();
     expect(send.attachments.find((x) => x.path === "changes.diff")?.text).toContain("attempts per minute");
+  });
+});
+
+describe("changing the role while a turn runs", () => {
+  async function running(role: string) {
+    const h = harness({ roles: true });
+    await h.api.attach(h.s.dispatch);
+    await h.s.load();
+    const m = (await h.s.newSession())!;
+    h.s.setRole(m.id, role);
+    const chat = h.s.chatFor(m.id);
+    await chat.send("go");
+    h.sent.length = 0;
+    return { h, id: m.id, chat };
+  }
+
+  it("Plan and a later approvals change reach the running engine", async () => {
+    const { h, id, chat } = await running("build");
+    expect(chat.thread().running).toBe(true);
+    expect(h.s.setRole(id, "plan")).toBe(false);
+    expect(h.sent.at(-1)).toMatchObject({ c: "set", role: { id: "plan", tools: { edit: false, shell: false } } });
+    chat.setApprovals("ask");
+    expect(h.sent.at(-1)).toMatchObject({ c: "set", approvals: "ask" });
+    // The next message starts the engine again, in the new role.
+    h.s.dispatch({ sid: id, t: "done", reason: "end" });
+    await chat.send("next");
+    expect(h.sent.filter((c) => c.c === "start")).toHaveLength(1);
+  });
+
+  it("Build waits for a Plan turn to end, and so do messages typed until then", async () => {
+    const { h, id, chat } = await running("plan");
+    expect(chat.turnRole()).toBe("plan");
+    expect(h.s.setRole(id, "build")).toBe(true);
+    await chat.send("do it");
+    expect(h.sent.some((c) => c.c === "steer")).toBe(false);
+    expect(chat.queue().map((q) => q.text)).toEqual(["do it"]);
+    h.s.dispatch({ sid: id, t: "done", reason: "end" });
+    await new Promise((r) => setTimeout(r, 500));
+    expect(h.sent.find((c) => c.c === "start")).toMatchObject({ role: { id: "build" } });
+    expect(h.sent.at(-1)).toMatchObject({ c: "send", text: "do it" });
+    expect(chat.turnRole()).toBe("build");
+    // Changing back before the turn ends lets messages steer again.
+    h.s.setRole(id, "plan");
+    await chat.send("wait");
+    expect(h.sent.at(-1)).toMatchObject({ c: "steer", text: "wait" });
+  });
+
+  it("a role that brings looser approvals does not loosen the running turn", async () => {
+    const { h, id } = await running("build");
+    const a = h.agent();
+    h.setAgent({ ...a, power: { ...a.power, roles: a.power.roles.map((r) => (r.id === "explore" ? { ...r, approvals: "full auto" as const } : r)) } });
+    h.s.setRole(id, "explore");
+    expect(h.sent.at(-1)).not.toHaveProperty("approvals");
   });
 });
 

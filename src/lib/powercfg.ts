@@ -285,6 +285,9 @@ export const LOCKED: Record<string, string> = { plan: "Plan never edits files or
 
 export const roleSpec = (r: RoleCfg): RoleSpec => ({ id: r.id, name: r.name, prompt: r.prompt, tools: { ...r.tools }, subagents: r.subagents, comments: r.comments });
 
+/** Does the role `b` allow something `a` does not? Then it waits for the running turn to end. */
+export const widens = (a: RoleSpec | null, b: RoleSpec): boolean => !!a && ((["read", "edit", "shell", "browser"] as const).some((k) => b.tools[k] && !a.tools[k]) || (b.subagents && !a.subagents));
+
 /** A short id for a new item that is not taken yet. */
 export function newCfgId(base: string, taken: readonly { id: string }[]): string {
   const b = base.toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40) || "item";

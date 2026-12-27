@@ -3,11 +3,11 @@
 // others. The list is a small state file written atomically; threads live in chat files.
 
 import { batch, createMemo, createSignal } from "solid-js";
-import { isWaiting } from "../../sidecar/protocol.ts";
+import { APPROVALS, isWaiting } from "../../sidecar/protocol.ts";
 import type { AgentEvent, Approvals, Attachment, Effort, Envelope, EnvSpec } from "../../sidecar/protocol.ts";
 import { memoryFor, type AgentSettings, type ModelRef } from "./agentcfg";
 import type { Power } from "./power";
-import { effectiveRole } from "./powercfg";
+import { effectiveRole, roleSpec } from "./powercfg";
 import type { AgentApi } from "./agentapi";
 import { chatKey, createChat, type Chat, type ChatDeps } from "./chat";
 import type { EnvConfig } from "./envcfg";
@@ -1343,13 +1343,15 @@ export function createSessions(d: SessionsDeps) {
     d.toast(m.noMemory ? tr("Memory is on for this session") : tr("No memory in this session: it neither reads nor saves memories"));
   }
 
-  /** Settings › Agents: the session's role (the next message starts the engine in it). */
-  function setRole(id: string, role: string) {
+  /** Settings › Agents: the session's role. True when it waits for the running turn to end. */
+  function setRole(id: string, role: string): boolean {
     const m = meta(id);
-    if (!m) return;
+    if (!m) return false;
+    const before = effectiveAgent(id).approvals;
     const fixed = effectiveRole(d.agent().power, role, m.project).model;
     patch(id, { role, ...(m.modelKept && fixed ? { model: undefined, modelKept: undefined } : {}) }, true);
-    chats.get(id)?.restart();
+    const now = effectiveAgent(id).approvals;
+    return chats.get(id)?.setRole(roleSpec(roleOf(meta(id)!)), APPROVALS.indexOf(now) < APPROVALS.indexOf(before) ? now : undefined) ?? false;
   }
 
   /** Drops a session record and its chat file; its folder is left as it is (the caller owns it). */

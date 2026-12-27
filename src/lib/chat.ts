@@ -6,9 +6,10 @@ import { batch, createSignal } from "solid-js";
 import { t as tr } from "./i18n";
 import { errText } from "./errtext";
 import { CACHE_REBUILT, en, MUSE_INSTRUCTIONS, GOAL_LIMIT_NOTE, GOAL_MET_MANY, GOAL_MET_ONE, GOAL_TURN, NO_LEFT } from "./notes";
-import { isWaiting, type AgentCommand, type AgentEvent, type Answer, type Approvals, type Attachment, type Decision, type Effort, type Envelope, type StartOptions, type StepDetail } from "../../sidecar/protocol.ts";
+import { isWaiting, type AgentCommand, type AgentEvent, type Answer, type Approvals, type Attachment, type Decision, type Effort, type Envelope, type RoleSpec, type StartOptions, type StepDetail } from "../../sidecar/protocol.ts";
 import { providerRef, resolveModel, windowOf, type AgentSettings, type ModelEntry, type ProviderConfig, type SubagentModel } from "./agentcfg";
 import type { AgentApi } from "./agentapi";
+import { widens } from "./powercfg";
 import { NOTHING, carries, enqueue, editQueued, removeQueued, restoreQueued, takeNext, type Carried, type Queued } from "./queue";
 import { mentionedFiles, parseSlash } from "./slash";
 import { imageApi, imageAttachment, rememberImage, shotRef, type PendingImage } from "./images";
@@ -132,6 +133,11 @@ export function createChat(d: ChatDeps) {
   let sending = false;
   let drainTimer: ReturnType<typeof setTimeout> | undefined;
   let started = ""; // what the sidecar session was started with
+  let stale = false; // it must start again with the next message, but still runs and takes settings
+  let runRole: RoleSpec | null = null; // the role it was started with
+  let roleWaits = false; // the role picked during this turn allows more, so messages wait for the next one
+  /** The role the last turn ran in; "" before the first. */
+  const [turnRole, setTurnRole] = createSignal("");
   let startedWith = ""; // its root and power part, kept when the model changes in place
   let sentWindow = 0; // the context window the engine was last given
   let cachePct: number | null = null; // the prompt-cache hit of the last model call that reported one
@@ -166,7 +172,7 @@ export function createChat(d: ChatDeps) {
     saveTimer = undefined;
     if (!loaded) return writing;
     // A steer message the agent has not read yet comes back as a queued follow-up after a restart.
-    const data = JSON.stringify({ v: 2, sid, ...persistable(thread()), draft: draft(), queue: [...steers(), ...queue()], ...(goal() ? { goal: goal() } : {}) });
+    const data = JSON.stringify({ v: 2, sid, ...persistable(thread()), draft: draft(), queue: [...steers(), ...queue()], ...(goal() ? { goal: goal() } : {}), ...(turnRole() ? { turnRole: turnRole() } : {}) });
     writing = writing.then(() => d.api.chatSave(chatKey(sid), data)).then(
       () => {
         sizeWarned = false;
@@ -219,6 +225,7 @@ export function createChat(d: ChatDeps) {
     batch(() => {
       setThreadRaw(restore(raw));
       setDraftRaw(typeof raw?.draft === "string" ? raw.draft : "");
+      setTurnRole(typeof raw?.turnRole === "string" ? raw.turnRole : "");
       const q = Array.isArray(raw?.queue) ? raw.queue.map(restoreQueued).filter((q): q is Queued => q !== null) : [];
       setQueueRaw(q);
       setPaused(q.length > 0);
@@ -374,7 +381,7 @@ export function createChat(d: ChatDeps) {
     const power = JSON.stringify([extras.role ?? null, extras.skills ?? [], extras.mcp ?? [], extras.hooks ?? [], !!extras.browser, extras.instructions ?? null, extras.commands ?? null, !!extras.outside]);
     const rest = `|${root}|${power}`;
     const key = `${startKey(cur.provider, cur.model)}${rest}`;
-    if (started === key) {
+    if (started === key && !stale) {
       // A window detected again on "refresh models" reaches the running engine (the ring and auto-compact use it).
       const w = windowOf(cur.provider, cur.model);
       if (w !== sentWindow) {
@@ -410,7 +417,9 @@ export function createChat(d: ChatDeps) {
     };
     await d.api.send(cmd);
     started = key;
+    stale = false;
     startedWith = rest;
+    runRole = extras.role ?? null;
     showInstructions(extras.instructions, cur.provider.kind);
     return true;
   }
@@ -492,15 +501,16 @@ export function createChat(d: ChatDeps) {
       // Images steer the running agent on the Claude engine; files, and images on the other engines, wait for the next turn.
       // So does a message typed while the turn is still starting: there is no running agent to steer yet.
       const box = opts.carry ?? inBox();
-      const steerImages = !opts.later && !sending && current()?.provider.kind === "anthropic" && box.images.length > 0 && !box.files.length && !box.extras.length;
-      if (!steerImages && (opts.later || carries(box) || sending)) {
+      const later = opts.later || roleWaits;
+      const steerImages = !later && !sending && current()?.provider.kind === "anthropic" && box.images.length > 0 && !box.files.length && !box.extras.length;
+      if (!steerImages && (later || carries(box) || sending)) {
         const q = enqueue(queue(), t, opts.carry ?? takeBox());
         // On a held queue only Alt+Enter waits behind it; anything else goes first and picks the queue up.
         if (paused() && !opts.behind) {
           setPaused(false);
           setQueue([q[q.length - 1], ...q.slice(0, -1)]);
         } else setQueue(q);
-        d.toast(opts.later || !carries(box) ? tr("Queued. NovaCode reads it after the current run") : tr("Queued. Images and files do not steer, so it sends after this turn"));
+        d.toast(later || !carries(box) ? tr("Queued. NovaCode reads it after the current run") : tr("Queued. Images and files do not steer, so it sends after this turn"));
         return true;
       }
       // Steer: the running agent reads it after its current step, without stopping.
@@ -574,6 +584,8 @@ export function createChat(d: ChatDeps) {
       // by a crash) is made now, never silently replaced by the project folder.
       if (d.hooks?.beforeSend && !(await d.hooks.beforeSend(t, api))) return fail();
       if (!(await ensureStarted(added))) return fail();
+      roleWaits = false;
+      setTurnRole(runRole?.id ?? "");
       const gl = goal();
       await d.api.send({ sid, c: "send", text: gl?.state === "active" ? t + goalSuffix(gl) : t, attachments: atts });
       return "sent";
@@ -696,7 +708,7 @@ export function createChat(d: ChatDeps) {
     if (started.startsWith(`${cur.provider.id}|`)) {
       void d.api.send({ sid, c: "set", model: cur.model.id, window: (sentWindow = windowOf(cur.provider, cur.model)) }).catch(() => {});
       started = `${startKey(cur.provider, cur.model)}${startedWith}`;
-    } else started = "";
+    } else stale = true;
   }
 
   async function remember(text: string) {
@@ -847,10 +859,22 @@ export function createChat(d: ChatDeps) {
     void save();
   }
 
-  /** The engine must start again (provider key changed, environment edited). */
+  /** The engine must start again (provider key changed, environment edited): with the next message, so a running turn goes on. */
   function restart() {
-    started = "";
+    stale = true;
     cachePct = null;
+  }
+
+  /**
+   * The session's role changed. What it takes away applies at once, to a running turn too; what it
+   * adds comes with the next turn, and messages typed until then wait for it. True when it waits.
+   * `stricter`: the approvals mode the role brings, when it asks more than the one before.
+   */
+  function setRole(role: RoleSpec, stricter?: Approvals): boolean {
+    restart();
+    if (started) void d.api.send({ sid, c: "set", role, ...(stricter ? { approvals: stricter } : {}) }).catch(() => {});
+    roleWaits = thread().running && widens(runRole, role);
+    return roleWaits;
   }
 
   const api = {
@@ -886,6 +910,8 @@ export function createChat(d: ChatDeps) {
     reconnect,
     remember,
     restart,
+    setRole,
+    turnRole,
     setEffort,
     setApprovals,
     setCompactAt,

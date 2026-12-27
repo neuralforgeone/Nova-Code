@@ -824,9 +824,10 @@ export function Composer(props: { app: AppState; chat: Chat }): JSX.Element {
                 role="menuitemradio"
                 aria-checked={role()?.id === r.id}
                 onClick={() => {
-                  app.sessions.setRole(chat.sid, r.id);
+                  const name = r.builtin ? t(r.name) : r.name;
+                  const waits = app.sessions.setRole(chat.sid, r.id);
                   setMenu(null);
-                  toast(`${r.builtin ? t(r.name) : r.name}: ${r.desc ? t(r.desc) : t("custom role")}`);
+                  toast(waits ? t("{role} starts when this turn ends", { role: name }) : `${name}: ${r.desc ? t(r.desc) : t("custom role")}`);
                 }}
               >
                 {r.builtin ? t(r.name) : r.name}
