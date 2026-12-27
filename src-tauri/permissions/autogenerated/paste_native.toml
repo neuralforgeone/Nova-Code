@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-paste-native"
+description = "Enables the paste_native command without any pre-configured scope."
+commands.allow = ["paste_native"]
+
+[[permission]]
+identifier = "deny-paste-native"
+description = "Denies the paste_native command without any pre-configured scope."
+commands.deny = ["paste_native"]

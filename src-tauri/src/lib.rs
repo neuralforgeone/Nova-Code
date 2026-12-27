@@ -154,6 +154,7 @@ pub fn run() {
             commands::close_project,
             commands::dirs_exist,
             chrome::devtools_open,
+            chrome::paste_native,
             wipe::data_inventory,
             wipe::data_wipe,
             commands::project_branch,

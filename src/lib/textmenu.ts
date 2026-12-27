@@ -3,6 +3,7 @@
 // elsewhere show nothing unless a component has its own menu (session rows, Explorer).
 
 import { createSignal } from "solid-js";
+import { isMac } from "./os";
 
 export type TextAction = "cut" | "copy" | "paste" | "selectAll";
 
@@ -64,9 +65,22 @@ export function installTextMenu(doc: Document = document): () => void {
   return () => doc.removeEventListener("contextmenu", onMenu);
 }
 
+/**
+ * macOS pastes into `el` itself: when the page reads the clipboard, WebKit first shows a "Paste"
+ * bubble of its own (src-tauri/src/chrome.rs). False where the page has to paste.
+ */
+async function pasteNative(el: HTMLElement | null): Promise<boolean> {
+  if (!isMac() || !el) return false;
+  const { invoke, isTauri } = await import("@tauri-apps/api/core");
+  if (!isTauri()) return false;
+  el.focus();
+  return invoke<boolean>("paste_native").catch(() => false);
+}
+
 /** Runs a menu action on what the menu was opened for. */
 export async function runTextAction(m: TextMenuState, a: TextAction): Promise<void> {
   closeTextMenu();
+  if (a === "paste" && (await pasteNative(m.kind === "terminal" ? m.el.querySelector(".xterm-helper-textarea") : m.el))) return;
   if (m.kind === "terminal") {
     const xt = m.el.querySelector(".xt");
     if (!xt) return;

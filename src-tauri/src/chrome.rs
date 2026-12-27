@@ -39,6 +39,28 @@ pub fn harden(w: &tauri::WebviewWindow) {
 #[cfg(not(windows))]
 pub fn harden(_w: &tauri::WebviewWindow) {}
 
+/// macOS: pastes into the focused element as Edit › Paste does. When the page reads the clipboard
+/// itself, WebKit first shows a "Paste" bubble of its own, a second click. False: not pasted.
+#[tauri::command]
+pub fn paste_native() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        use objc2::rc::Retained;
+        use objc2::runtime::{AnyObject, NSObject};
+        use objc2::{class, msg_send, sel, MainThreadMarker};
+        if MainThreadMarker::new().is_none() {
+            return false;
+        }
+        let none: Option<&AnyObject> = None;
+        unsafe {
+            let app: Retained<NSObject> = msg_send![class!(NSApplication), sharedApplication];
+            msg_send![&*app, sendAction: sel!(paste:), to: none, from: none]
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    false
+}
+
 /// Debug builds only: DevTools for the app window (the browser keys that open it are off).
 #[tauri::command]
 pub fn devtools_open(window: tauri::WebviewWindow) -> Result<(), String> {

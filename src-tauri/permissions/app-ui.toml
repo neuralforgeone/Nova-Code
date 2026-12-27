@@ -35,6 +35,7 @@ permissions = [
   "allow-close-project",
   "allow-dirs-exist",
   "allow-devtools-open",
+  "allow-paste-native",
   "allow-data-inventory",
   "allow-data-wipe",
   "allow-project-branch",
