@@ -40,7 +40,7 @@ export function targetOf(t: EventTarget | null): Pick<TextMenuState, "kind" | "e
 function hasSelection(t: Pick<TextMenuState, "kind" | "el">): boolean {
   if (t.kind === "terminal") {
     const d = { v: false };
-    t.el.querySelector(".xt")?.dispatchEvent(new CustomEvent("nova-hassel", { detail: d }));
+    t.el.dispatchEvent(new CustomEvent("nova-hassel", { detail: d }));
     return d.v;
   }
   if (t.kind === "field") {
@@ -82,8 +82,8 @@ export async function runTextAction(m: TextMenuState, a: TextAction): Promise<vo
   closeTextMenu();
   if (a === "paste" && (await pasteNative(m.kind === "terminal" ? m.el.querySelector(".xterm-helper-textarea") : m.el))) return;
   if (m.kind === "terminal") {
-    const xt = m.el.querySelector(".xt");
-    if (!xt) return;
+    // The terminal's host element (lib/terminals.ts) listens for these itself.
+    const xt = m.el;
     if (a === "copy") xt.dispatchEvent(new CustomEvent("nova-copy"));
     else if (a === "selectAll") xt.dispatchEvent(new CustomEvent("nova-selectall"));
     else if (a === "paste") {

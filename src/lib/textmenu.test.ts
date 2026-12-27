@@ -40,6 +40,14 @@ describe("Paste in the right-click menu", () => {
     expect(execCommand).toHaveBeenCalledTimes(2);
   });
 
+  it("copies and selects in a terminal through its host element", async () => {
+    on("Win32");
+    const seen: string[] = [];
+    const el = { dispatchEvent: (e: Event) => void seen.push(e.type), querySelector: () => null };
+    for (const a of ["copy", "selectAll", "paste"] as const) await runTextAction({ ...field, kind: "terminal", el } as unknown as TextMenuState, a);
+    expect(seen).toEqual(["nova-copy", "nova-selectall", "nova-paste"]);
+  });
+
   it("gives a terminal's paste to its text area", async () => {
     on("MacIntel");
     invoke.mockResolvedValue(true);
