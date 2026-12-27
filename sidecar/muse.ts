@@ -8,9 +8,11 @@ import { existsSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { CONTINUE_OVERFLOW, Interrupted, Waiters, carryIntro, fitCarry, isContextError, newId, withAttachments, type Emit, type Engine } from "./engine.ts";
-import { Policy } from "./policy.ts";
+import { Policy, type ToolClass } from "./policy.ts";
 import { DESKTOP_PROMPT, instructionsPrompt } from "./instructions.ts";
-import { answerText, asAnswer, type Answer, type Approvals, type Attachment, type Decision, type Effort, type ImageRef, type ModelInfo, type StartOptions, type StepKind } from "./protocol.ts";
+import { rolePrompt } from "./power.ts";
+import { narrows, readTold, roleNote, setupNote, toldOf, type Setup, type Told } from "./told.ts";
+import { answerText, asAnswer, type Answer, type Approvals, type Attachment, type Decision, type Effort, type ImageRef, type ModelInfo, type RoleSpec, type StartOptions, type StepKind } from "./protocol.ts";
 import { killTree } from "./tools.ts";
 import { knownWindow, takesMax } from "./modelinfo.ts";
 import { imagesOf, museContent } from "./images.ts";
@@ -184,24 +186,34 @@ export class MuseEngine implements Engine {
   constructor(o: StartOptions, emit: Emit) {
     this.o = o;
     this.emit = emit;
-    this.policy = new Policy(o.approvals, undefined, undefined, o.commands);
-    this.sessionId = (o.resume as { muse?: string } | undefined)?.muse ?? null;
+    this.policy = new Policy(o.approvals, undefined, o.role, o.commands);
+    const r = o.resume as { muse?: string; told?: unknown } | undefined;
+    this.sessionId = r?.muse ?? null;
+    this.setup = { role: o.role, instructions: instructionsPrompt(o.instructions), browser: "", memory: "" };
+    this.told = readTold(r?.told);
     if (!this.sessionId) this.primeNewSession();
+    else this.instructions = setupNote(this.setup, this.told) || null;
   }
+
+  /** The role and instructions of this start, and what the Muse session was told of them (told.ts). */
+  private setup: Setup;
+  private told: Told | null = null;
 
   private instructions: string | null = null;
 
   /** Muse takes no system prompt: a new Muse session gets the instructions with its first message, and the carried thread. */
   private primeNewSession() {
-    this.instructions = [DESKTOP_PROMPT, instructionsPrompt(this.o.instructions)].filter(Boolean).join("\n\n");
+    this.instructions = [DESKTOP_PROMPT, rolePrompt(this.o.role), this.setup.instructions].filter(Boolean).join("\n\n");
     if (this.o.carry) this.carry = this.o.carry;
   }
 
   /**
-   * Muse's approval mode. Full auto lets Muse run everything without asking,
-   * so with a never-allowed list it asks NovaCode, which allows the rest.
+   * Muse's approval mode. Full auto lets Muse run everything without asking, so with a
+   * never-allowed list it asks NovaCode, which allows the rest. A role that may not edit or run
+   * commands always asks: Muse runs its own tools, and the answer is where NovaCode refuses.
    */
   museMode(mode: Approvals): string {
+    if (this.policy.limit("edit") || this.policy.limit("command")) return APPROVAL_MODE.ask;
     return mode === "full auto" && this.o.commands?.deny.length ? APPROVAL_MODE.ask : APPROVAL_MODE[mode];
   }
 
@@ -237,7 +249,7 @@ export class MuseEngine implements Engine {
       throw e;
     }
     this.sessionId = r.session.sessionId;
-    this.emit({ t: "checkpoint", state: { muse: this.sessionId } });
+    this.emit({ t: "checkpoint", state: { muse: this.sessionId, told: this.told } });
     this.c = c;
     return c;
   }
@@ -346,7 +358,17 @@ export class MuseEngine implements Engine {
     let d: Decision = "once";
     // Never-allowed commands: denied whatever the mode; checked on the title too, to err wide.
     const no = (command && this.policy.blocked(command)) || this.policy.blocked(title);
-    if (no) {
+    // Muse does not always name the tool it asks for; then a role without either right refuses.
+    const kind = typeof p.tool === "string" ? TOOL_KIND(p.tool).kind : null;
+    const may: ToolClass[] = command ? ["command"] : kind === "edit" || kind === "write" ? ["edit"] : kind === "read" || kind === "grep" ? ["read"] : ["edit", "command"];
+    const cls = may.find((c) => this.policy.limit(c));
+    const refusing = cls && this.policy.refusing(cls);
+    if (cls && refusing) {
+      const id = newId("st");
+      this.emit({ t: "step", id, kind: cls === "edit" ? "edit" : "run", target: command || title });
+      this.emit({ t: "step_end", id, ok: false, meta: `not allowed in ${refusing.name}`, detail: { kind: "text", text: this.policy.limit(cls) ?? "" } });
+      d = "deny";
+    } else if (no) {
       const id = newId("st");
       this.emit({ t: "step", id, kind: "run", target: command || title });
       this.emit({ t: "step_end", id, ok: false, meta: "never allowed", detail: { kind: "text", text: no } });
@@ -399,6 +421,8 @@ export class MuseEngine implements Engine {
     if (!this.instructions) return text;
     const out = `Follow these instructions for the whole session.\n\n${this.instructions}\n\n---\n\n${text}`;
     this.instructions = null;
+    this.told = toldOf(this.setup);
+    if (this.sessionId) this.emit({ t: "checkpoint", state: { muse: this.sessionId, told: this.told } });
     return out;
   }
 
@@ -560,6 +584,11 @@ export class MuseEngine implements Engine {
       c.kill();
     });
   }
+  /** Tells the running turn about a role the user switched to; a turn that no longer takes it has ended. */
+  private steerNote(text: string) {
+    if (!this.c || !this.turnDone || !this.turnId) return;
+    void this.c.request("turn/steer", { commandId: uuidv7(), sessionId: this.sessionId, expectedTurnId: this.turnId, input: museContent(text, [], false) }, 20_000).catch(() => {});
+  }
   /** A message for the running turn: Muse's turn/steer, read at its next step. Refused (unsteered) when Muse does not take it. */
   steer(id: string, text: string, images: ImageRef[] = []): boolean {
     const c = this.c;
@@ -581,13 +610,15 @@ export class MuseEngine implements Engine {
   answer(id: string, a: Answer | string | null) {
     this.answers.resolve(id, asAnswer(a));
   }
-  set(o: { model?: string; effort?: Effort; approvals?: Approvals; compactAt?: number }) {
+  set(o: { model?: string; effort?: Effort; approvals?: Approvals; compactAt?: number; role?: RoleSpec }) {
+    if (o.role) {
+      this.policy.switchRole(o.role);
+      if (narrows(this.o.role, o.role)) this.steerNote(roleNote(o.role));
+    }
     if (o.effort) this.o.effort = o.effort;
     if (o.compactAt) this.o.compactAt = o.compactAt;
-    if (o.approvals) {
-      this.policy.mode = o.approvals;
-      void this.c?.request("session/setApprovalMode", { sessionId: this.sessionId, mode: this.museMode(o.approvals) }).catch(() => {});
-    }
+    if (o.approvals) this.policy.mode = o.approvals;
+    if (o.approvals || o.role) void this.c?.request("session/setApprovalMode", { sessionId: this.sessionId, mode: this.museMode(this.policy.mode) }).catch(() => {});
     if (o.model) {
       this.o.model = o.model;
       // Not switched in place: the next send starts Muse again, resuming the session on this model.
