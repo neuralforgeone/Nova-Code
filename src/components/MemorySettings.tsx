@@ -181,6 +181,17 @@ export function MemorySettings(props: { app: AppState }): JSX.Element {
         <div>
           <div class="l">{t("Send the project map with messages")}</div>
           <div class="d">{t("Each message brings short descriptions of the project files that fit it, and the memories about them, so the agent needs less searching to find its way. The map is made on this computer without a model, and nothing is written into the project.")}</div>
+          <Show when={project()}>
+            <button
+              class="mlk"
+              onClick={() => {
+                app.actions.closeSettings();
+                app.map.open();
+              }}
+            >
+              {t("open the map")}
+            </button>
+          </Show>
         </div>
         <button class="tg" role="switch" aria-checked={app.settings().agent.projectMap} aria-label={t("send the project map with messages")} onClick={() => app.setAgent({ ...app.settings().agent, projectMap: !app.settings().agent.projectMap })} />
       </div>

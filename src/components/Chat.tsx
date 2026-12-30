@@ -371,6 +371,7 @@ function ChatView(props: { app: AppState; chat: ChatStore }): JSX.Element {
         decideSite={(id, d) => app.browser.decideSite(id, d)}
         start={startText()}
         openAgent={openAgent}
+        openMap={(p) => app.map.open(p)}
       />
       <StatusLine status={chat.thread().status} tokens={chat.thread().tokens} mine={chat.thread().running} />
       </Show>

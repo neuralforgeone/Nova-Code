@@ -9,6 +9,7 @@ import { esc, renderMarkdown } from "../../lib/markdown";
 import { copyFrom } from "../../lib/copycode";
 import { t } from "../../lib/i18n";
 import { stepMeta, stepTarget } from "../../lib/stepmeta";
+import { toldIn } from "../../lib/mapsession";
 
 /** Light syntax colors for code in cards: keywords, strings, comments. */
 const KW =
@@ -147,7 +148,7 @@ export function DiffCard(props: { d: Extract<StepDetail, { kind: "diff" }>; verb
   );
 }
 
-export function DetailCard(props: { d: StepDetail; kind: string; jump: Jump }): JSX.Element {
+export function DetailCard(props: { d: StepDetail; kind: string; jump: Jump; /** Opens the map at a file. */ openMap?: (path: string) => void }): JSX.Element {
   return (
     <Switch>
       <Match when={props.d.kind === "diff" && (props.d as Extract<StepDetail, { kind: "diff" }>)}>
@@ -289,7 +290,27 @@ export function DetailCard(props: { d: StepDetail; kind: string; jump: Jump }): 
       </Match>
       <Match when={props.d.kind === "text" && (props.d as Extract<StepDetail, { kind: "text" }>)}>
         {(d) => (
-          <Card lines={1} head={<b>{t(props.kind === "agent" ? "Subagent" : props.kind === "skill" ? "Skill" : props.kind === "map" ? "Project map" : "Result")}</b>}>
+          <Card
+            lines={1}
+            head={
+              <>
+                <b>{t(props.kind === "agent" ? "Subagent" : props.kind === "skill" ? "Skill" : props.kind === "map" ? "Project map" : "Result")}</b>
+                <Show when={props.kind === "map" && props.openMap && toldIn(d().text)[0]}>
+                  {(first) => (
+                    <button
+                      class="ptog st2"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        props.openMap?.(first());
+                      }}
+                    >
+                      {t("show on the map")}
+                    </button>
+                  )}
+                </Show>
+              </>
+            }
+          >
             <div class="txt">
               {d().text || t("Done.")}
               <Show when={d().text}>

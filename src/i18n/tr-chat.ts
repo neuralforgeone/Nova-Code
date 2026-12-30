@@ -312,6 +312,7 @@ export const TR_CHAT: Record<string, string> = {
   "Skill": "Skill",
   "Result": "Sonuç",
   "Project map": "Proje haritası",
+  "show on the map": "haritada göster",
   "Done.": "Bitti.",
   "approval needed": "onay gerekiyor",
   "this exact command runs without asking until the chat is cleared": "bu komutun tam bu hali, sohbet temizlenene kadar sormadan çalışır",

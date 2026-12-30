@@ -188,6 +188,7 @@ export function Thread(props: {
   /** The empty session's line: where the agent works and what it may do without asking. */
   start?: string;
   openAgent?: () => void;
+  openMap?: (path: string) => void;
 }): JSX.Element {
   const chat = props.chat;
   const [finished, setFinished] = createSignal<object | null>(null);
@@ -275,7 +276,7 @@ export function Thread(props: {
           <SubLogCard name={rp.it.target} log={rp.it.log ?? []} running={rp.it.state === "run"} prompt={rp.it.prompt} />
         </Show>
         <Show when={open() && rp.it.state !== "run" && rp.it.detail}>
-          {(d) => <DetailCard d={d()} kind={rp.it.kind} jump={props.jump} />}
+          {(d) => <DetailCard d={d()} kind={rp.it.kind} jump={props.jump} openMap={props.openMap} />}
         </Show>
       </>
     );
