@@ -6,8 +6,11 @@ import { clean } from "./mappick.ts";
 
 /** Most characters of notes sent at once. */
 export const NOTE_CHARS = 3000;
-/** A note's body is cut here. */
+/** Most characters of a note's body and name. */
 const BODY_CHARS = 600;
+const NAME_CHARS = 80;
+/** The id of an empty file. Many files can share it. */
+const EMPTY = "e69de29bb2d1";
 const HEAD = "Notes about these files, saved by the user or in earlier sessions:";
 /** On Windows and macOS names ignore case. */
 const FOLD = process.platform === "win32" || process.platform === "darwin";
@@ -94,23 +97,21 @@ export function brought(m: Memory, view: MapView): Memory | null {
   if (!gone.length) return null;
   const paths = [...view.files.keys()];
   const missing = gone.filter((f) => !paths.some((p) => p.startsWith(`${f}/`)));
-  const seen = new Set(m.seen.map(key));
+  const seen = new Set(m.seen.map(key).filter((id) => id !== EMPTY));
   // If the file is still there, the other one is a copy.
   const moved = [...view.files.values()].filter((f) => seen.has(key(f.id)) && !here.has(key(f.id)) && !files.some((p) => covers(p, f.path)));
   return moved.length && moved.length <= missing.length ? { ...m, files: [...files, ...moved.map((f) => f.path)] } : null;
 }
 
-/** "a", "a and b", "a, b and c". */
-const listOf = (items: string[]) => (items.length > 1 ? `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}` : items[0]);
+const cutAt = (s: string, max: number) => (s.length > max ? `${s.slice(0, max)}…` : s);
 
 /** One note as lines. */
 function noteLines(m: Memory, changed: string[]): string[] {
-  const text = m.body.trim() || m.description.trim();
-  const cut = text.length > BODY_CHARS ? `${text.slice(0, BODY_CHARS)}…` : text;
+  const cut = cutAt(m.body.trim() || m.description.trim(), BODY_CHARS);
   const about = m.files?.length ? `, about ${aboutText(m.files.map(clean))}` : "";
   const body = cut.split(/\r?\n/).map((l) => clean(l.trimEnd())).filter(Boolean);
-  const lines = [`- ${clean(m.name)} (${m.type}${about}): ${body[0] ?? ""}`.trimEnd(), ...body.slice(1).map((l) => `  ${l}`)];
-  if (changed.length) lines.push(`  Written when ${listOf(changed.map(clean))} ${changed.length === 1 ? "was" : "were"} different, so check it.`);
+  const lines = [`- ${clean(cutAt(m.name, NAME_CHARS))} (${m.type}${about}): ${body[0] ?? ""}`.trimEnd(), ...body.slice(1).map((l) => `  ${l}`)];
+  if (changed.length) lines.push(`  Written when ${aboutText(changed.map(clean))} ${changed.length === 1 ? "was" : "were"} different, so check it.`);
   return lines;
 }
 
@@ -121,7 +122,7 @@ export function notesText(notes: readonly Memory[], view: MapView | null): { tex
   for (const m of notes) {
     const block = noteLines(m, view ? changedSince(m, view) : []).join("\n");
     const next = text ? `${text}\n${block}` : `${HEAD}\n${block}`;
-    if (next.length >= NOTE_CHARS) break;
+    if (next.length >= NOTE_CHARS) continue;
     text = next;
     kept.push(m);
   }

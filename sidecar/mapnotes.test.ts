@@ -143,6 +143,13 @@ describe("brought", () => {
     expect(brought(note({ files: ["src/lib/rows.ts"], seen: [idOf("rows")] }), view)).toBeNull();
   });
 
+  it("does not take one empty file for another", () => {
+    const empty = "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391";
+    const view = viewOf({ "src/b/placeholder.txt": "" });
+    view.files.get("src/b/placeholder.txt")!.id = empty;
+    expect(brought(note({ files: ["src/a/__init__.py"], seen: [empty] }), view)).toBeNull();
+  });
+
   it("does not take a copy of a noted file that is still there for the missing one", () => {
     const view = viewOf({ "src/a.ts": "a", "src/copy.ts": "a" });
     const once = brought(note({ files: ["src/a.ts", "src/gone.ts"] }), view)!;
@@ -219,6 +226,23 @@ describe("notesText", () => {
     expect(out.notes.length).toBeGreaterThan(0);
     expect(out.notes.length).toBeLessThan(many.length);
     expect(out.notes).toEqual(many.slice(0, out.notes.length));
+  });
+
+  it("cuts a very long name, and a note that does not fit does not silence the next ones", () => {
+    const long = note({ name: "n".repeat(5000), files: ["a.ts"] });
+    const out = notesText([long, note({ name: "Short", files: ["a.ts"] })], null);
+    expect(out.notes).toHaveLength(2);
+    expect(out.text).toContain("- Short (");
+    const paths = Array.from({ length: 3 }, (_, i) => `src/${"d".repeat(1200)}${i}.ts`);
+    const wide = notesText([note({ files: paths }), note({ name: "Short", files: ["a.ts"] })], null);
+    expect(wide.notes.map((m) => m.name)).toEqual(["Short"]);
+  });
+
+  it("names three changed files and then how many more", () => {
+    const paths = ["a.ts", "b.ts", "c.ts", "d.ts", "e.ts"];
+    const view = viewOf(Object.fromEntries(paths.map((p) => [p, `new ${p}`])));
+    expect(notesText([note({ files: paths, seen: ["0123456789ab"] })], view).text).toContain("  Written when a.ts, b.ts, c.ts and 2 more were different, so check it.");
+    expect(notesText([note({ files: ["a.ts", "b.ts"], seen: ["0123456789ab"] })], view).text).toContain("  Written when a.ts, b.ts were different, so check it.");
   });
 
   it("gives nothing for no notes", () => {
