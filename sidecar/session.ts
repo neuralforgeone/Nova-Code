@@ -3,14 +3,16 @@
 
 import { OLLAMA_NUM_CTX, OllamaModel, OpenAIModel, listModels } from "./adapters.ts";
 import { finishDraft, runDraft } from "./draft.ts";
-import { Interrupted, errorKind, secretsOf, type Engine } from "./engine.ts";
+import { Interrupted, errorKind, estTokens, newId, secretsOf, sleep, type Engine } from "./engine.ts";
 import { commandEnv, makeEnvironment } from "./env.ts";
+import { mapFor } from "./map.ts";
+import { mapText, pickFiles } from "./mappick.ts";
 import { fromRemember, memoryFor } from "./memory.ts";
 import { listMuseModels, MuseEngine } from "./muse.ts";
 import { NativeEngine } from "./native.ts";
 import { probe } from "./mcp.ts";
 import { setLimitWindows, withUsageNote } from "./limits.ts";
-import type { AgentCommand, AgentEvent, StartOptions } from "./protocol.ts";
+import type { AgentCommand, AgentEvent, Attachment, StartOptions } from "./protocol.ts";
 import { SCRIPTED_MODELS, ScriptedModel } from "./scripted.ts";
 
 export type Out = (sid: string, e: AgentEvent) => void;
@@ -57,6 +59,9 @@ export function makeEngine(o: StartOptions, emit: (e: AgentEvent) => void, sessi
 export const REMOTE_ONLY_NATIVE =
   "Dev container and SSH sessions run on NovaCode's own agent loop in this build (OpenAI-compatible, Ollama, LM Studio). Pick one of those models, or run this session in a worktree.";
 
+/** How long a message waits for the map. */
+const MAP_WAIT = 8000;
+
 export class Session {
   private sid: string;
   private out: Out;
@@ -64,19 +69,62 @@ export class Session {
   private busy: Promise<void> | null = null;
   /** Settles when the latest `start` has its engine (commands after it wait). */
   private ready: Promise<void> = Promise.resolve();
-  /** Options of the latest start (memory switches for /remember). */
+  /** Options of the latest start. */
   private opts: StartOptions | null = null;
+  /** Files the model knows from the map or an attachment, with the content id they had. */
+  private mapped = new Map<string, string>();
+  /** Lets Stop end the wait for the map. */
+  private mapWait: AbortController | null = null;
 
   constructor(sid: string, out: Out) {
     this.sid = sid;
     this.out = out;
   }
 
-  private emit = (e: AgentEvent) => this.out(this.sid, e);
+  private emit = (e: AgentEvent) => {
+    // After these the model may not have the files any more.
+    if (e.t === "compacted" || (e.t === "done" && e.reason === "error")) this.mapped.clear();
+    this.out(this.sid, e);
+  };
+
+  /** Map text for a message, or null when the user stopped. */
+  private async projectMap(about: string, attached: Attachment[]): Promise<Attachment[] | null> {
+    const o = this.opts;
+    // The files of an SSH session are on the other computer, and the demo model reads nothing.
+    if (!o?.map || !about.trim() || o.env?.type === "ssh" || o.provider.kind === "scripted") return [];
+    const wait = (this.mapWait = new AbortController());
+    const slow = setTimeout(() => this.emit({ t: "status", kind: "map" }), 300);
+    try {
+      const view = await Promise.race([mapFor(o.map.project).at(o.root), sleep(MAP_WAIT, wait.signal)]);
+      if (wait.signal.aborted) return null;
+      if (!view) throw new Error(`not ready after ${MAP_WAIT / 1000} s`);
+      const idOf = (p: string) => view.files.get(p)?.id;
+      for (const a of attached) if (idOf(a.path)) this.mapped.set(a.path, idOf(a.path)!);
+      const known = new Set([...this.mapped].filter(([p, id]) => idOf(p) === id).map(([p]) => p));
+      // What is attached with @ is there in full: the rest of the message says what else to look for.
+      const rest = attached.reduce((t, a) => t.replaceAll(`@${a.path}`, " "), about);
+      const { text, files } = mapText(view, pickFiles(view, rest, known), rest);
+      if (!files.length) return [];
+      for (const f of files) this.mapped.set(f, idOf(f)!);
+      const id = newId("map");
+      this.emit({ t: "step", id, kind: "map", target: `${files.length} file${files.length === 1 ? "" : "s"}` });
+      this.emit({ t: "step_end", id, ok: true, meta: `about ${estTokens(text)} tokens`, detail: { kind: "text", text } });
+      return [{ path: "NovaCode project map", text }];
+    } catch (e) {
+      this.emit({ t: "log", level: "warn", message: `project map: ${(e as Error).message}; the message went without it` });
+      return [];
+    } finally {
+      clearTimeout(slow);
+      wait.abort();
+      this.mapWait = null;
+    }
+  }
 
   async handle(cmd: AgentCommand) {
     switch (cmd.c) {
       case "start": {
+        this.mapWait?.abort();
+        this.mapped.clear();
         this.engine?.close();
         this.engine = null;
         const { c: _c, ...o } = cmd;
@@ -100,7 +148,12 @@ export class Session {
           return;
         }
         if (this.busy) await this.busy.catch(() => {});
-        this.busy = eng.send(withUsageNote(cmd.text, eng.spend?.()), cmd.attachments ?? []).catch((e) => {
+        const attached = cmd.attachments ?? [];
+        this.busy = (async () => {
+          const map = await this.projectMap(cmd.about ?? cmd.text, attached);
+          if (!map) return this.emit({ t: "done", reason: "interrupted" });
+          await eng.send(withUsageNote(cmd.text, eng.spend?.()), [...map, ...attached]);
+        })().catch((e) => {
           this.emit({ t: "error", kind: errorKind(e), message: (e as Error).message });
           this.emit({ t: "done", reason: "error" });
         });
@@ -114,6 +167,7 @@ export class Session {
       case "unsteer":
         return void this.engine?.unsteer?.(cmd.id);
       case "interrupt":
+        this.mapWait?.abort();
         return this.engine?.interrupt();
       case "approve":
         return this.engine?.approve(cmd.id, cmd.decision);
@@ -142,6 +196,7 @@ export class Session {
         return;
       }
       case "clear":
+        this.mapped.clear();
         return this.engine?.clear();
       case "close":
         return this.close();
@@ -201,6 +256,7 @@ export class Session {
   }
 
   close() {
+    this.mapWait?.abort();
     this.engine?.close();
     this.engine = null;
   }

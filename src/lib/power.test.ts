@@ -103,6 +103,21 @@ describe("session goals", () => {
     expect(note.text).toContain("What is left: the search page is slow");
   });
 
+  it("tells the project map the user's words, not the ones NovaCode adds", async () => {
+    const h = goalChat();
+    await h.setup();
+    await h.chat.send("Make the pages fast");
+    expect(h.sends()[0]).not.toHaveProperty("about");
+    h.reply("Which ones?");
+    h.chat.startGoal("every page loads under 100 ms", 3);
+    await h.chat.send("All of them");
+    expect(h.sends()[1].about).toBe("All of them\nevery page loads under 100 ms");
+    h.reply("Sped up the home page.\nGOAL: not met: two pages are slow");
+    await wait(450);
+    expect(h.sends()[2].text).toMatch(/^Continue toward the goal/);
+    expect(h.sends()[2].about).toBe("");
+  });
+
   it("stops when the goal is met, and pauses when the user stops a run", async () => {
     const h = goalChat();
     await h.setup();

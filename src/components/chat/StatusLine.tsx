@@ -32,6 +32,7 @@ export const VERB: Record<StatusKind, [keyof typeof GLY, string]> = {
   agent: ["agent", "Waiting for subagent"],
   agentread: ["read", "Reading output from"],
   browse: ["browse", "Using the browser on"],
+  map: ["read", "Reading the project map"],
   setup: ["setup", "Setting up"],
   reply: ["write", "Writing the reply"],
   ask: ["wait", "Waiting for your answer"],

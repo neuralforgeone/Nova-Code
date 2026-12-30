@@ -14,6 +14,8 @@ export type StatusKind =
   | "agent"
   | "agentread"
   | "browse"
+  /** A message waits for the project map. */
+  | "map"
   | "setup"
   | "reply"
   | "ask"
@@ -30,8 +32,8 @@ export const APPROVALS: readonly Approvals[] = ["ask", "auto edits", "full auto"
 export type Effort = "low" | "medium" | "high" | "xhigh" | "max";
 export const EFFORTS: readonly Effort[] = ["low", "medium", "high", "xhigh", "max"];
 
-/** Tool step kinds as the chat draws them. */
-export type StepKind = "read" | "grep" | "glob" | "edit" | "write" | "run" | "skill" | "agent" | "browse" | "setup" | "hook" | "mcp";
+/** Step kinds in the chat. `map`: files the project map sent. */
+export type StepKind = "read" | "grep" | "glob" | "edit" | "write" | "run" | "skill" | "agent" | "browse" | "setup" | "hook" | "mcp" | "map";
 
 /** One unified-diff line: sign, old line number, new line number, text. */
 export type DiffLine = ["+" | "-" | " " | "@", number | null, number | null, string];
@@ -275,6 +277,8 @@ export interface StartOptions {
   hooks?: HookSpec[];
   env?: EnvSpec;
   memory?: MemoryOpts | null;
+  /** Settings › Memory: send project map facts with messages. `project` is the repo root. */
+  map?: { project: string } | null;
   allow?: ProjectAllow;
   /**
    * AGENTS.md and NOVA.md from the repo root (only after the user trusted
@@ -301,7 +305,8 @@ export interface Instructions {
 
 export type AgentCommand =
   | ({ c: "start" } & StartOptions)
-  | { c: "send"; text: string; attachments: Attachment[] }
+  /** `about`: words the map looks for when they differ from `text`. "" turns it off. */
+  | { c: "send"; text: string; attachments: Attachment[]; about?: string }
   /** A message typed while a run is going: the running agent reads it at its next safe point (after a tool step). */
   | { c: "steer"; id: string; text: string; images?: ImageRef[] }
   /** Takes back a steer message that has not reached the agent yet. */

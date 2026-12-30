@@ -18,6 +18,7 @@ const META: Rule[] = [
   [/^(\d+)\+ match(?:es)?$/, (m) => t("{n}+ matches", { n: num(m[1]) })],
   [/^(\d+) match(?:es)?$/, (m) => tn(num(m[1]), "{n} match", "{n} matches")],
   [/^(\d+) files?$/, (m) => tn(num(m[1]), "{n} file", "{n} files")],
+  [/^about (\d+) tokens$/, (m) => t("about {n} tokens", { n: num(m[1]) })],
   [/^timed out after (\d+) s$/, (m) => t("timed out after {n} s", { n: num(m[1]) })],
   [/^not allowed in (.+)$/, (m) => t("not allowed in {role}", { role: t(m[1]) })],
   [/^not signed in: local (.+)$/, (m) => t("not signed in: local {base}", { base: m[1] })],
@@ -55,6 +56,8 @@ const TARGET: Rule[] = [
 
 /** A setup step's target ("worktree nova/x from main") in the UI language; other targets are names and paths. */
 export function stepTarget(kind: string, target: string): string {
+  // The target is a file count, like "9 files".
+  if (kind === "map") return stepMeta(target);
   if (kind !== "setup") return target;
   for (const [re, f] of TARGET) {
     const m = re.exec(target);

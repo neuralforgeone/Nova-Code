@@ -376,9 +376,8 @@ export function createChat(d: ChatDeps) {
     const root = d.root();
     if (!cur || !root) return false;
     const extras = (await d.hooks?.startExtras?.()) ?? {};
-    // A changed role, skill, MCP server or hook starts the engine again (the thread carries over).
-    // So do changed instructions, command lists and the outside-folder switch (Settings › Agent).
-    const power = JSON.stringify([extras.role ?? null, extras.skills ?? [], extras.mcp ?? [], extras.hooks ?? [], !!extras.browser, extras.instructions ?? null, extras.commands ?? null, !!extras.outside]);
+    // Changed roles, skills, servers, hooks or settings restart the engine.
+    const power = JSON.stringify([extras.role ?? null, extras.skills ?? [], extras.mcp ?? [], extras.hooks ?? [], !!extras.browser, extras.instructions ?? null, extras.commands ?? null, !!extras.outside, !!extras.map]);
     const rest = `|${root}|${power}`;
     const key = `${startKey(cur.provider, cur.model)}${rest}`;
     if (started === key && !stale) {
@@ -482,12 +481,8 @@ export function createChat(d: ChatDeps) {
     d.hooks?.onActivity?.(e);
   }
 
-  /**
-   * Sends a message, runs a slash command, or queues while a run is going.
-   * `carry`: the files and images that go with it (a queued message's own);
-   * without it, what is in the composer goes, and the composer empties.
-   */
-  async function send(text: string, opts: { quiet?: string; later?: boolean; behind?: boolean; carry?: Carried } = {}): Promise<boolean> {
+  /** Sends, queues or runs a slash command. `carry`: files of a queued message. `about`: words for the map. */
+  async function send(text: string, opts: { quiet?: string; later?: boolean; behind?: boolean; carry?: Carried; about?: string } = {}): Promise<boolean> {
     const t = text.trim();
     if (!t) return false;
     // Never race the chat file: a send before it loaded would be overwritten.
@@ -547,7 +542,7 @@ export function createChat(d: ChatDeps) {
    * Puts a message in the thread and starts its turn. "refused": it never went in (no folder or
    * model). "changed": its queue chip was edited or removed while it was being prepared.
    */
-  async function deliver(t: string, opts: { quiet?: string; carry?: Carried; queued?: Queued }): Promise<"sent" | "refused" | "failed" | "changed"> {
+  async function deliver(t: string, opts: { quiet?: string; carry?: Carried; queued?: Queued; about?: string }): Promise<"sent" | "refused" | "failed" | "changed"> {
     if (!canSend()) return "refused";
     sending = true;
     let added: string | undefined;
@@ -587,7 +582,9 @@ export function createChat(d: ChatDeps) {
       roleWaits = false;
       setTurnRole(runRole?.id ?? "");
       const gl = goal();
-      await d.api.send({ sid, c: "send", text: gl?.state === "active" ? t + goalSuffix(gl) : t, attachments: atts });
+      const toward = gl?.state === "active" ? gl : null;
+      const about = opts.about ?? (opts.quiet ? "" : toward ? `${t}\n${toward.text}` : undefined);
+      await d.api.send({ sid, c: "send", text: toward ? t + goalSuffix(toward) : t, attachments: atts, ...(about === undefined ? {} : { about }) });
       return "sent";
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
@@ -640,7 +637,7 @@ export function createChat(d: ChatDeps) {
   /** After a restart: picks an interrupted run up again. */
   async function continueRun() {
     setThread({ ...thread(), interrupted: false });
-    return send("Continue where you left off. NovaCode closed during the last run; check what was already done before repeating anything.");
+    return send("Continue where you left off. NovaCode closed during the last run; check what was already done before repeating anything.", { about: "" });
   }
 
   async function interrupt() {

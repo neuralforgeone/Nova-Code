@@ -19,6 +19,7 @@ const CASES: [string, string, string][] = [
   ["200+ matches", "200+ matches", "200+ eşleşme"],
   ["1 file", "1 file", "1 dosya"],
   ["14 files", "14 files", "14 dosya"],
+  ["about 370 tokens", "about 370 tokens", "yaklaşık 370 token"],
   ["1200 lines", "1,200 lines", "1.200 satır"],
   ["timed out after 30 s", "timed out after 30 s", "30 sn sonra zaman aşımı"],
   ["timed out", "timed out", "zaman aşımı"],
@@ -65,6 +66,16 @@ describe("step results", () => {
     expect(stepMeta("")).toBe("");
     expect(stepMeta("Found 3 callers in the route table")).toBe("Found 3 callers in the route table");
     expect(stepMeta("8 geçti")).toBe("8 geçti");
+  });
+});
+
+describe("project map rows", () => {
+  it("show the file count in both languages", () => {
+    expect(stepTarget("map", "9 files")).toBe("9 files");
+    expect(stepTarget("map", "1 file")).toBe("1 file");
+    setLang("tr");
+    expect(stepTarget("map", "9 files")).toBe("9 dosya");
+    expect(stepTarget("map", "1 file")).toBe("1 dosya");
   });
 });
 

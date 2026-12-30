@@ -165,6 +165,13 @@ export function MemorySettings(props: { app: AppState }): JSX.Element {
           </div>
         </div>
       </Show>
+      <div class="sr2">
+        <div>
+          <div class="l">{t("Send the project map with messages")}</div>
+          <div class="d">{t("Each message brings short descriptions of the project files that fit it, so the agent opens fewer files to find its way. The map is made on this computer without a model, and nothing is written into the project.")}</div>
+        </div>
+        <button class="tg" role="switch" aria-checked={app.settings().agent.projectMap} aria-label={t("send the project map with messages")} onClick={() => app.setAgent({ ...app.settings().agent, projectMap: !app.settings().agent.projectMap })} />
+      </div>
       <Show when={project()}>
         <h3 class="memgh">{t("Project memories · {project}", { project: basename(project()!) })}</h3>
         <For each={list()?.project ?? []} fallback={<div class="noresult">{t("No memories for this project yet. The agent saves them when you tell it something worth keeping, or use /remember.")}</div>}>

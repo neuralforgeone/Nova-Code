@@ -63,6 +63,8 @@ export interface AgentSettings {
   goalLimit: number;
   /** Settings › Agent: in full auto, file tools may reach files outside the project folder (Claude models). */
   outsideFolder: boolean;
+  /** Settings › Memory: send project map facts with messages. */
+  projectMap: boolean;
 }
 
 /** load NOVA.md, AGENTS.md and CLAUDE.md · ask once per project · ignore */
@@ -158,6 +160,7 @@ export const DEFAULT_AGENT: Readonly<AgentSettings> = Object.freeze({
   commands: { allow: [], deny: [...DEFAULT_COMMANDS.deny], denyVersion: DENY_VERSION },
   goalLimit: GOAL_TURNS.default,
   outsideFolder: true,
+  projectMap: true,
 });
 
 export interface CatalogEntry {
@@ -262,6 +265,7 @@ export function sanitizeAgent(raw: unknown): AgentSettings {
     goalLimit: typeof r.goalLimit === "number" && Number.isFinite(r.goalLimit) ? Math.min(GOAL_TURNS.max, Math.max(GOAL_TURNS.min, Math.round(r.goalLimit))) : GOAL_TURNS.default,
     // Never set: the default. Anything but a real true (a broken file) is off.
     outsideFolder: r.outsideFolder === undefined ? DEFAULT_AGENT.outsideFolder : r.outsideFolder === true,
+    projectMap: r.projectMap === undefined ? DEFAULT_AGENT.projectMap : r.projectMap === true,
   };
 }
 

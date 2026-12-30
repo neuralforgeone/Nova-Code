@@ -167,6 +167,11 @@ describe("agent settings", () => {
     expect(sanitizeAgent({ outsideFolder: false }).outsideFolder).toBe(false);
     expect(sanitizeAgent({ outsideFolder: "yes" }).outsideFolder).toBe(false);
     expect(sanitizeAgent({ outsideFolder: true }).outsideFolder).toBe(true);
+    // On by default. Broken values count as off.
+    expect(a.projectMap).toBe(true);
+    expect(sanitizeAgent({ projectMap: false }).projectMap).toBe(false);
+    expect(sanitizeAgent({ projectMap: "yes" }).projectMap).toBe(false);
+    expect(sanitizeAgent({ projectMap: true }).projectMap).toBe(true);
     expect(a.providers).toHaveLength(1);
     expect(a.providers[0].models[0]).toEqual({ id: "claude-opus-5-5", name: "Opus 5.5", window: undefined, on: true });
     expect(a.effort).toBe("max");

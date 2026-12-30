@@ -758,7 +758,7 @@ export function Composer(props: { app: AppState; chat: Chat }): JSX.Element {
                 if (!Number.isFinite(n) || n < 1 || n > 100) return toast(t("Turn limit: 1 to 100"));
                 chat.startGoal(goalText(), n);
                 setMenu(null);
-                if (!chat.thread().running && !text().trim() && chat.thread().items.length) void chat.send("Work toward the session goal.");
+                if (!chat.thread().running && !text().trim() && chat.thread().items.length) void chat.send("Work toward the session goal.", { about: goalText() });
                 else toast(t("Goal set. It starts with your next message"));
                 ta.focus();
               }}

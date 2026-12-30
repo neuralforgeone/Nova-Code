@@ -183,7 +183,7 @@ export function createMultiRun(d: MultiDeps) {
     const n = p.multi.runs.length + 1;
     const r = s.create(p.project, p.envId, { ...s.pinnedSettings(p), title: `r${n} · fusion · ${d.modelName(model)}`, envType: "worktree", tag: "run", runOf: parentId, runNo: n, fusion: true, model, base: p.base, wantBranch: `${p.multi.slug}-r${n}` });
     s.patch(parentId, { multi: { ...p.multi, runs: [...p.multi.runs, r.id] } });
-    await s.chatFor(r.id).send(fusionPrompt(p.multi.text, diffs));
+    await s.chatFor(r.id).send(fusionPrompt(p.multi.text, diffs), { about: p.multi.text });
     return true;
   }
 

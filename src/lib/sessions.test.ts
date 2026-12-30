@@ -551,6 +551,20 @@ describe("sessions", () => {
     expect(memoryFor(mem, "/p", true)).toBeNull();
     expect(sanitizeAgent({ memory: { enabled: false, write: "x", projects: { "/p": "off", "/q": "maybe" } } }).memory).toEqual({ enabled: false, write: true, projects: { "/p": "off" } });
   });
+
+  it("the project map goes with the start for the project root; the switch reaches an open session with its next message", async () => {
+    const h = harness();
+    await h.api.attach(h.s.dispatch);
+    await h.s.load();
+    const starts = () => h.sent.filter((c) => c.c === "start") as Extract<AgentCommand, { c: "start" }>[];
+    const a = (await h.s.newSession())!;
+    await h.s.chatFor(a.id).send("go");
+    expect(starts().map((c) => c.map)).toEqual([{ project: "C:/w/nova" }]);
+    h.s.dispatch({ sid: a.id, t: "done", reason: "end" });
+    h.setAgent({ ...h.agent(), projectMap: false });
+    await h.s.chatFor(a.id).send("go on");
+    expect(starts().map((c) => c.map)).toEqual([{ project: "C:/w/nova" }, null]);
+  });
 });
 
 describe("crash and restart recovery", () => {
@@ -588,8 +602,10 @@ describe("crash and restart recovery", () => {
     expect(JSON.parse(h2.files["state:sessions"]).sessions[0].last).toBe("interrupted");
 
     await c2.continueRun();
-    const send = h2.sent.filter((x) => x.c === "send").at(-1) as { text: string };
+    const send = h2.sent.filter((x) => x.c === "send").at(-1) as { text: string; about?: string };
     expect(send.text).toMatch(/^Continue where you left off/);
+    // Says nothing about the work, so no map.
+    expect(send.about).toBe("");
     expect(c2.thread().interrupted).toBe(false);
   });
 

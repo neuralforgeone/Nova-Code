@@ -289,7 +289,7 @@ export function DetailCard(props: { d: StepDetail; kind: string; jump: Jump }): 
       </Match>
       <Match when={props.d.kind === "text" && (props.d as Extract<StepDetail, { kind: "text" }>)}>
         {(d) => (
-          <Card lines={1} head={<b>{t(props.kind === "agent" ? "Subagent" : props.kind === "skill" ? "Skill" : "Result")}</b>}>
+          <Card lines={1} head={<b>{t(props.kind === "agent" ? "Subagent" : props.kind === "skill" ? "Skill" : props.kind === "map" ? "Project map" : "Result")}</b>}>
             <div class="txt">
               {d().text || t("Done.")}
               <Show when={d().text}>

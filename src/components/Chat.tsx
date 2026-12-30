@@ -253,7 +253,7 @@ function ChatView(props: { app: AppState; chat: ChatStore }): JSX.Element {
   const planReady = () => role()?.id === "plan" && chat.turnRole() === "plan" && !chat.thread().running && !chat.thread().interrupted && !chat.queue().length && chat.thread().items.at(-1)?.k === "text";
   const buildPlan = () => {
     app.sessions.setRole(chat.sid, "build");
-    void chat.send(t("Carry out the plan above."));
+    void chat.send(t("Carry out the plan above."), { about: "" });
   };
   const openAgent = () => host.querySelector<HTMLElement>('[data-chip="agent"]')?.click();
   return (

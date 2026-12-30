@@ -301,7 +301,7 @@ export function metaLine(meta: SessionMeta, chat: Chat | undefined, now = Date.n
     if (s.kind === "approve") return tr("needs approval");
     // The hold target is English (the key): shortened first, then shown translated.
     if (s.kind === "hold") return tr(s.target.replace(/^Waiting for you to /, "").replace(/^Browser /, "browser "));
-    const verb = tr({ think: "thinking", read: "reading", search: "searching", write: "writing", edit: "editing", run: "running", skill: "loading a skill", agent: "subagent", agentread: "reading subagent output", browse: "browser", setup: "setting up", reply: "writing the reply", pick: "pick a run", multi: "running in parallel" }[s.kind]);
+    const verb = tr({ think: "thinking", read: "reading", search: "searching", write: "writing", edit: "editing", run: "running", skill: "loading a skill", agent: "subagent", agentread: "reading subagent output", browse: "browser", map: "reading the project map", setup: "setting up", reply: "writing the reply", pick: "pick a run", multi: "running in parallel" }[s.kind]);
     if (s.kind === "run" && s.target) return tr("{verb} {target}", { verb, target: shortCommand(s.target) });
     return s.target ? tr("{verb} {target}", { verb, target: s.target.split("/").pop() ?? "" }) : verb;
   }
@@ -594,6 +594,7 @@ export function createSessions(d: SessionsDeps) {
           allow: d.agent().projectAllow[m.project] ?? { edits: false, commands: [] },
           browser: d.browserEnabled?.() ?? false,
           outside: d.agent().outsideFolder,
+          map: d.agent().projectMap ? { project: m.project } : null,
           spentUsd: m.spentUsd ?? 0,
           ...(pw ?? {}),
         };
