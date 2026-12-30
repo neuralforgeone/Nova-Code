@@ -6,7 +6,7 @@ import { lstat, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises"
 import path from "node:path";
 import { fnv64, projectKey } from "./memfmt.ts";
 import { dataDir } from "./memory.ts";
-import { factsOf, resolveLink, type Facts } from "./mapfacts.ts";
+import { factsOf, resolveLink, wordsOf, type Facts } from "./mapfacts.ts";
 import { LIST_CAP, inSkipDir, listFiles } from "./tools.ts";
 
 export interface MapFile extends Facts {
@@ -19,8 +19,16 @@ export interface MapFile extends Facts {
   usedBy: string[];
 }
 
+/** An earlier commit. Its words help to find files. */
+export interface Commit {
+  words: string[];
+  files: string[];
+}
+
 export interface MapView {
   files: Map<string, MapFile>;
+  /** Latest commits, newest first, with today's file names. */
+  commits: Commit[];
   /** How many files were read this time. */
   read: number;
   /** The project has more files than the map holds. */
@@ -32,6 +40,9 @@ const VERSION = 1;
 const MAX_FILE = 2 * 1024 * 1024;
 const KEEP_DAYS = 30;
 const BATCH = 32;
+const COMMITS = 1000;
+/** Bigger commits say little about one file. */
+const BULK = 25;
 const DAY_MS = 86_400_000;
 
 /** [day last used, facts], null for a file the map leaves out. */
@@ -89,6 +100,26 @@ async function gitIds(root: string): Promise<{ tracked: Set<string>; links: Set<
   return { tracked, links, ids };
 }
 
+/** Latest commits of the folder. Empty when git fails. */
+async function commitsOf(root: string): Promise<Commit[]> {
+  const log = await git(root, ["-c", "log.showSignature=false", "log", "-n", String(COMMITS), "--no-merges", "--no-color", "--relative", "-M", "--name-status", "--format=%x01%s"]);
+  /** Where a file from an older commit is today. */
+  const today = new Map<string, string>();
+  const out: Commit[] = [];
+  for (const c of (log ?? "").split("\x01").slice(1)) {
+    const [title, ...rows] = c.trimEnd().split("\n");
+    const files = rows.filter(Boolean).map((row) => {
+      const [, from, to] = row.split("\t");
+      const p = today.get(to ?? from) ?? to ?? from;
+      if (to) today.set(from, p);
+      return p;
+    });
+    // Cuts "fix(login): " down to "login".
+    if (files.length && files.length <= BULK) out.push({ words: [...new Set(wordsOf(title.replace(/^\w+(?:\(([^)]*)\))?!?: /, "$1 ")))], files });
+  }
+  return out;
+}
+
 /** The id git gives these bytes. */
 const blobId = (bytes: Buffer) => createHash("sha1").update(`blob ${bytes.length}\0`).update(bytes).digest("hex");
 
@@ -142,6 +173,8 @@ export class ProjectMap {
   /** Size and times of a changed file, with its id. */
   private stamps = new Map<string, { stamp: string; id: string }>();
   private prev = new Map<string, Prev>();
+  /** Commits per folder, and the commit they were read at. */
+  private logs = new Map<string, { head: string; commits: Commit[] }>();
   /** `file` is where the facts are saved. */
   constructor(file: string) {
     this.file = file;
@@ -154,11 +187,21 @@ export class ProjectMap {
     return run;
   }
 
+  private async commits(root: string): Promise<Commit[]> {
+    const head = await git(root, ["rev-parse", "HEAD"]);
+    if (!head) return [];
+    const known = this.logs.get(root);
+    if (known?.head === head) return known.commits;
+    const commits = await commitsOf(root);
+    this.logs.set(root, { head, commits });
+    return commits;
+  }
+
   private async build(root: string): Promise<MapView> {
     const store = (this.store ??= await load(this.file));
     const today = dayNow();
     const began = Date.now();
-    const [list, { tracked, links, ids }] = await Promise.all([listFiles(root), gitIds(root)]);
+    const [list, { tracked, links, ids }, commits] = await Promise.all([listFiles(root), gitIds(root), this.commits(root)]);
     const paths = list.filter((p) => !skipped(p) && !links.has(p) && (!inSkipDir(p) || tracked.has(p)));
     let read = 0;
     let dirty = false;
@@ -219,7 +262,7 @@ export class ProjectMap {
     this.prev.set(root, { paths: new Set(files.keys()), uses });
 
     if (dirty) await save(this.file, store);
-    return { files, read, cut: list.length >= LIST_CAP };
+    return { files, commits, read, cut: list.length >= LIST_CAP };
   }
 }
 

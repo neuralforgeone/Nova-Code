@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ProjectMap, mapFor } from "./map.ts";
+import { wordsOf } from "./mapfacts.ts";
 import { fnv64, projectKey } from "./memfmt.ts";
 
 /** Runs after git listed the files and before any file is read. */
@@ -168,6 +169,75 @@ describe("links", () => {
     v = await m.at(d);
     expect(v.files.get("a.ts")?.uses).toEqual(["b.ts"]);
     expect(v.files.get("b.ts")?.usedBy).toEqual(["a.ts"]);
+  });
+});
+
+describe("what earlier commits say", () => {
+  const commit = (d: string, title: string, files: Record<string, string> = {}) => {
+    write(d, files);
+    git(d, "add", "-A");
+    git(d, "commit", "-q", "-m", title);
+  };
+
+  it("is the words of each title with the files it changed, newest first", async () => {
+    const d = repo({ "a.ts": "1\n", "b.ts": "1\n" });
+    commit(d, "fix(login): keep the user signed in", { "a.ts": "2\n" });
+    commit(d, "Sepet eklendi: ödeme sayfası", { "a.ts": "3\n", "b.ts": "2\n" });
+    expect((await new ProjectMap(mapFile()).at(d)).commits).toEqual([
+      { words: wordsOf("Sepet eklendi ödeme sayfası"), files: ["a.ts", "b.ts"] },
+      { words: wordsOf("login keep user signed"), files: ["a.ts"] },
+      { words: ["init"], files: ["a.ts", "b.ts"] },
+    ]);
+  });
+
+  it("goes with a file when it is renamed, twice too", async () => {
+    const d = repo({ "a.ts": "export const basket = 1;\nexport const more = 2;\n" });
+    mkdirSync(path.join(d, "shop"));
+    git(d, "mv", "a.ts", "shop/b.ts");
+    commit(d, "move the shop");
+    git(d, "mv", "shop/b.ts", "shop/basket.ts");
+    commit(d, "name it");
+    const { commits } = await new ProjectMap(mapFile()).at(d);
+    expect(commits.map((c) => c.files)).toEqual([["shop/basket.ts"], ["shop/basket.ts"], ["shop/basket.ts"]]);
+  });
+
+  it("leaves out a commit that changes more than 25 files, but follows its renames", async () => {
+    const many = (dir: string) => Object.fromEntries(Array.from({ length: 27 }, (_, i) => [`${dir}/f${i}.ts`, `export const only${i} = ${i};\n`]));
+    const d = repo({ "x.ts": "1\n" });
+    commit(d, "start with one", { "old/f3.ts": "export const only3 = 3;\n" });
+    commit(d, "add the rest", many("old"));
+    git(d, "mv", "old", "new");
+    commit(d, "move all of it");
+    const { commits } = await new ProjectMap(mapFile()).at(d);
+    expect(commits.map((c) => c.files)).toEqual([["new/f3.ts"], ["x.ts"]]);
+  });
+
+  it("is read again only after a new commit", async () => {
+    const d = three();
+    const m = new ProjectMap(mapFile());
+    const first = (await m.at(d)).commits;
+    expect((await m.at(d)).commits).toBe(first);
+    commit(d, "more notes", { "c.md": "# More\n" });
+    expect((await m.at(d)).commits.map((c) => c.files)).toEqual([["c.md"], ["a.ts", "b.ts", "c.md"]]);
+  });
+
+  it("has paths from the session's folder when that is inside a repo", async () => {
+    const d = repo({ "app/a.ts": "1\n", "site/b.ts": "1\n" });
+    commit(d, "only the site", { "site/b.ts": "2\n" });
+    commit(d, "only the app", { "app/a.ts": "2\n" });
+    expect((await new ProjectMap(mapFile()).at(path.join(d, "app"))).commits.filter((c) => c.files.length)).toEqual([
+      { words: ["app"], files: ["a.ts"] },
+      { words: ["init"], files: ["a.ts"] },
+    ]);
+  });
+
+  it("is empty without git and without a commit", async () => {
+    const d = tmp();
+    write(d, { "a.ts": "1\n" });
+    expect((await new ProjectMap(mapFile()).at(d)).commits).toEqual([]);
+    const r = repo();
+    write(r, { "a.ts": "1\n" });
+    expect((await new ProjectMap(mapFile()).at(r)).commits).toEqual([]);
   });
 });
 
