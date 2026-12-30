@@ -3,7 +3,7 @@
 // data folder, never in the repo, and never hold secrets.
 
 import { For, Show, createResource, createSignal, type JSX } from "solid-js";
-import { MEMORY_TYPES, findSecret, format, parse, shortTitle, slugName, type Memory, type MemoryType } from "../../sidecar/memfmt.ts";
+import { MEMORY_TYPES, fileList, findSecret, format, parse, shortTitle, slugName, type Memory, type MemoryType } from "../../sidecar/memfmt.ts";
 import { envApi } from "../lib/agentapi";
 import { folderName as basename } from "../lib/paths";
 import { inTauri } from "../lib/platform";
@@ -19,16 +19,19 @@ function MemoryCard(props: { m: Memory; project: string | null; onChange: () => 
   const [desc, setDesc] = createSignal(props.m.description);
   const [type, setType] = createSignal<MemoryType>(props.m.type);
   const [body, setBody] = createSignal(props.m.body);
+  const [files, setFiles] = createSignal((props.m.files ?? []).join(", "));
   const [msg, setMsg] = createSignal("");
   const proj = () => (props.m.scope === "project" ? props.project : null);
 
   const save = async () => {
-    const secret = findSecret(`${name()}\n${desc()}\n${body()}`);
+    const secret = findSecret(`${name()}\n${desc()}\n${body()}\n${files()}`);
     if (secret) return setMsg(t("Not saved: it looks like it contains {what}. Memories never hold secrets.", { what: t(secret) }));
     if (!name().trim()) return setMsg(t("A memory needs a name"));
     const file = `${slugName(name())}.md`;
+    // Global memories keep their files. For project memories an empty field removes them.
+    const keep = props.m.scope === "project" ? fileList(files()) : (props.m.files ?? []);
     try {
-      await envApi.memoryWrite(proj(), file, format({ name: name(), description: desc(), type: type(), body: body() }));
+      await envApi.memoryWrite(proj(), file, format({ name: name(), description: desc(), type: type(), body: body(), files: keep }));
       if (file !== props.m.file) await envApi.memoryDelete(proj(), props.m.file);
       setEdit(false);
       props.onChange();
@@ -67,6 +70,11 @@ function MemoryCard(props: { m: Memory; project: string | null; onChange: () => 
                 {armed() ? t("click again to delete") : t("delete")}
               </button>
             </div>
+            <Show when={props.m.files?.length}>
+              <div class="memfiles">
+                {t("files")} <span class="memfp">{props.m.files!.join(", ")}</span>
+              </div>
+            </Show>
             <div class="memb">{props.m.body || props.m.description}</div>
           </>
         }
@@ -86,6 +94,10 @@ function MemoryCard(props: { m: Memory; project: string | null; onChange: () => 
           </div>
           <span>{t("description")}</span>
           <input class="sin" value={desc()} onInput={(e) => setDesc(e.currentTarget.value)} />
+          <Show when={props.m.scope === "project"}>
+            <span>{t("files")}</span>
+            <input class="sin" value={files()} placeholder="src/lib/a.ts, src/styles/*" onInput={(e) => setFiles(e.currentTarget.value)} />
+          </Show>
           <span>{t("memory")}</span>
           <textarea value={body()} onInput={(e) => setBody(e.currentTarget.value)} />
           <div class="row3">
@@ -168,7 +180,7 @@ export function MemorySettings(props: { app: AppState }): JSX.Element {
       <div class="sr2">
         <div>
           <div class="l">{t("Send the project map with messages")}</div>
-          <div class="d">{t("Each message brings short descriptions of the project files that fit it, so the agent needs less searching to find its way. The map is made on this computer without a model, and nothing is written into the project.")}</div>
+          <div class="d">{t("Each message brings short descriptions of the project files that fit it, and the memories about them, so the agent needs less searching to find its way. The map is made on this computer without a model, and nothing is written into the project.")}</div>
         </div>
         <button class="tg" role="switch" aria-checked={app.settings().agent.projectMap} aria-label={t("send the project map with messages")} onClick={() => app.setAgent({ ...app.settings().agent, projectMap: !app.settings().agent.projectMap })} />
       </div>

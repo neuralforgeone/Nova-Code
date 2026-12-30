@@ -234,7 +234,7 @@ export const TR_SETTINGS: Record<string, string> = {
   "Overrides the master switch for {project}. A session can also turn memory off for itself from the + menu.": "{project} için ana anahtarı geçersiz kılar. Bir oturum + menüsünden kendi belleğini de kapatabilir.",
   "memory in this project": "bu projede bellek",
   "Send the project map with messages": "Proje haritasını mesajlarla gönder",
-  "Each message brings short descriptions of the project files that fit it, so the agent needs less searching to find its way. The map is made on this computer without a model, and nothing is written into the project.": "Her mesajla birlikte, projenin o mesaja uyan dosyalarının kısa açıklamaları gider; agent yolunu bulmak için daha az arama yapar. Harita bu bilgisayarda, model kullanmadan hazırlanır ve projeye hiçbir şey yazılmaz.",
+  "Each message brings short descriptions of the project files that fit it, and the memories about them, so the agent needs less searching to find its way. The map is made on this computer without a model, and nothing is written into the project.": "Her mesajla birlikte, mesaja uyan proje dosyalarının kısa açıklamaları ve bunlarla ilgili bellekler gider; agent yolunu bulmak için daha az arama yapar. Harita bu bilgisayarda, model kullanmadan hazırlanır ve projeye hiçbir şey yazılmaz.",
   "send the project map with messages": "proje haritasını mesajlarla gönder",
   "inherit": "devral",
   "on": "açık",
