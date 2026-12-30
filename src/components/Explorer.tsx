@@ -218,6 +218,9 @@ export function Explorer(props: { app: AppState }): JSX.Element {
           {ws.project()!.name}
         </span>
         <span class="sp" />
+        <button class="ibtn2" aria-label={t("project map")} data-tip={t("project map")} onClick={() => app.map.open()}>
+          <Icon name="map" size={14} />
+        </button>
         <button class="ibtn2" aria-label={t("new file")} data-tip={t("new file")} onClick={() => void startNew(false)}>
           <Icon name="newfile" size={14} />
         </button>

@@ -24,6 +24,14 @@ describe("editor tabs", () => {
     expect(s.active).toBe("review:review");
   });
 
+  it("keeps one map tab: opening it again focuses it", () => {
+    let s = openTab(EMPTY_TABS, "file", "a.rs");
+    s = openTab(s, "map", "map");
+    s = openTab({ ...s, active: "file:a.rs" }, "map", "map");
+    expect(ids(s)).toEqual(["file:a.rs", "map:map"]);
+    expect(s.active).toBe("map:map");
+  });
+
   it("keeps a file and its diff as separate tabs", () => {
     let s = openTab(EMPTY_TABS, "file", "src/main.rs");
     s = openTab(s, "diff", "src/main.rs");

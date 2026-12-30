@@ -50,6 +50,7 @@ import { sameSession, snapshot, withSession } from "./lib/restore";
 import { activeTab } from "./lib/tabs";
 import { createTerminals } from "./lib/terminals";
 import { createWorkspace } from "./lib/workspace";
+import { createMapApi } from "./lib/mapapi";
 import { KeybindingRegistry, effectiveBindings } from "./lib/keybindings";
 import {
   effectiveBottom,
@@ -161,6 +162,14 @@ export function createAppState(store: SettingsStore) {
   const aapi = agentApi();
   const setAgent = (a: AgentSettings) => update({ agent: a });
   const providers = createProviders({ api: aapi, agent: () => settings().agent, setAgent, onChanged: () => sessions.restartAll(), toast });
+  // The map's data, and the file to show next.
+  const mapApi = createMapApi((c) => aapi.send(c));
+  const [mapFile, setMapFile] = createSignal<string | null>(null);
+  /** Opens the Map tab, at `path` when given. */
+  const openMap = (path?: string) => {
+    setMapFile(path ?? null);
+    ws.openMap();
+  };
 
   /** Shows a session's folder in the Explorer, editor and Changes. */
   async function showFolder(folder: string) {
@@ -169,10 +178,16 @@ export function createAppState(store: SettingsStore) {
     if (ws.project() && !(await settleDirty(ws.dirtyPaths(), "Switching sessions"))) return;
     saveSession();
     saveTabs = false;
+    // Keep the Map tab open.
+    const map = ws.tabs().tabs.some((x) => x.kind === "map");
+    const inFront = activeTab(ws.tabs())?.kind === "map";
     try {
       await ws.openProject(folder);
       const saved = settings().sessions[folder];
       if (saved) await ws.restoreSession(saved).catch(() => {});
+      const front = ws.tabs().active;
+      if (map) ws.openMap();
+      if (map && !inFront && front) ws.activate(front);
     } finally {
       saveTabs = true;
     }
@@ -839,6 +854,7 @@ export function createAppState(store: SettingsStore) {
         ]
       : []),
     { id: "browser.open", title: "Open the Browser tab", keywords: "preview web page dev server", run: () => ws.openBrowser() },
+    { id: "map.open", title: "Open the project map", keywords: "graph files links notes", run: () => (ws.project() ? openMap() : toast(tx("Open a folder first"))) },
     { id: "browser.devserver", title: "Start the dev server", keywords: "browser run serve", run: () => { const id = sessions.currentId(); if (id) void browser.startDevFromUser(id); else toast(tx("Open a session first")); } },
     { id: "walkthrough.start", title: "Walk me through the changes", keywords: "review explain diff", run: () => void ship.startWalk() },
     { id: "walkthrough.next", title: "Walkthrough: next step", keywords: "review", run: () => void (ship.walk() ? ship.next() : undefined) },
@@ -919,6 +935,8 @@ export function createAppState(store: SettingsStore) {
     setAgent,
     sessions,
     power,
+    /** The project map: its data, and the Map tab's file (open, focus, seen). */
+    map: { load: mapApi.load, open: openMap, focus: mapFile, seen: () => setMapFile(null) },
     multi,
     scheduler,
     usage,
@@ -935,6 +953,7 @@ export function createAppState(store: SettingsStore) {
       aapi.attach((e) => {
         if (drafts.onEvent(e)) return;
         if (power.onEvent(e)) return;
+        if (mapApi.onEvent(e)) return;
         if (e.t === "browser_call") return void browser.handle(e);
         if (e.t === "done") browser.runEnded(e.sid);
         if (e.t === "cost") {

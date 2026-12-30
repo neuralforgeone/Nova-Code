@@ -515,6 +515,8 @@ export function createWorkspace(deps: WorkspaceDeps) {
     openBrowser: () => setTabs((s) => T.openTab(s, "browser", "browser")),
     /** The Review tab (one per window). */
     openReview: () => setTabs((s) => T.openTab(s, "review", "review")),
+    /** The project map tab (one per window). */
+    openMap: () => setTabs((s) => T.openTab(s, "map", "map")),
     activate: (id: string) => setTabs((s) => T.activate(s, id)),
     cycleTab: (dir: 1 | -1) => setTabs((s) => T.cycle(s, dir)),
     closeTab,

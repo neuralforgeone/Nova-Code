@@ -16,6 +16,7 @@ import { Grip } from "./Grip";
 import { DiffView } from "./DiffView";
 import { BrowserView } from "./BrowserView";
 import { Review, reviewCount } from "./Review";
+import { MapView } from "./map/MapView";
 import { Icon } from "./Icon";
 
 export function EditorArea(props: { app: AppState }): JSX.Element {
@@ -100,6 +101,7 @@ export function EditorArea(props: { app: AppState }): JSX.Element {
   const label = (tab: Tab) => {
     const name = basename(tab.path);
     if (tab.kind === "browser") return { name: t("Browser"), hint: "" };
+    if (tab.kind === "map") return { name: t("Map"), hint: "" };
     if (tab.kind === "review") return { name: t("Review"), hint: reviews() ? String(reviews()) : "" };
     const twins = ws.tabs().tabs.filter((x) => x.kind === tab.kind && x.path !== tab.path && basename(x.path) === name);
     return { name, hint: tab.kind === "diff" ? t("changes") : twins.length ? dirname(tab.path) || "./" : "" };
@@ -148,7 +150,7 @@ export function EditorArea(props: { app: AppState }): JSX.Element {
       </div>
       <Grip app={app} col="bench" />
       </div>
-      <div class="editor" role="tabpanel" aria-label={active()?.kind === "review" ? t("Review") : active()?.path ?? t("welcome")}>
+      <div class="editor" role="tabpanel" aria-label={active()?.kind === "review" ? t("Review") : active()?.kind === "map" ? t("Map") : active()?.path ?? t("welcome")}>
         <div class="cmhost" ref={host} hidden={active()?.kind !== "file"} />
         <Switch>
           <Match when={active()?.kind === "diff" && active()}>{(d) => <DiffView app={app} path={d().path} />}</Match>
@@ -157,6 +159,9 @@ export function EditorArea(props: { app: AppState }): JSX.Element {
           </Match>
           <Match when={active()?.kind === "review"}>
             <Review app={app} />
+          </Match>
+          <Match when={active()?.kind === "map"}>
+            <MapView app={app} />
           </Match>
           <Match when={!active() && ws.project()}>
             <div class="welcome">

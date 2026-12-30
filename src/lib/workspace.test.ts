@@ -97,6 +97,17 @@ describe("workspace openAt", () => {
   });
 });
 
+describe("workspace map tab", () => {
+  it("opens one map tab and focuses it when it is opened again", async () => {
+    const { ws } = await setup();
+    await ws.openFile("notes.md");
+    ws.openMap();
+    ws.openMap();
+    expect(ws.tabs().tabs.map((t) => t.id)).toEqual(["file:notes.md", "map:map"]);
+    expect(ws.tabs().active).toBe("map:map");
+  });
+});
+
 describe("workspace tab restore", () => {
   it("reopens saved tabs in order, skips missing files, restores cursor and active tab", async () => {
     const { ws } = await setup();

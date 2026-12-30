@@ -101,6 +101,7 @@ export const TR_APP: Record<string, string> = {
   "New terminal": "Yeni terminal",
   "Developer: replay status states (subagent, browser, setup)": "Geliştirici: durum animasyonlarını oynat (alt agent, tarayıcı, kurulum)",
   "Open the Browser tab": "Tarayıcı sekmesini aç",
+  "Open the project map": "Proje haritasını aç",
   "Start the dev server": "Dev sunucusunu başlat",
   "Walk me through the changes": "Değişiklikleri bana anlat",
   "Walkthrough: next step": "Anlatım: sonraki adım",
@@ -174,6 +175,7 @@ export const TR_APP: Record<string, string> = {
   "Open a project folder to browse and edit its files.": "Dosyalarına göz atmak ve düzenlemek için bir proje klasörü aç.",
   "open folder": "klasör aç",
   "new file": "yeni dosya",
+  "project map": "proje haritası",
   "new folder": "yeni klasör",
   "refresh": "yenile",
   "collapse folders": "klasörleri daralt",
@@ -203,6 +205,7 @@ export const TR_APP: Record<string, string> = {
 
   // Editor area
   "Browser": "Tarayıcı",
+  "Map": "Harita",
   "changes": "değişiklikler",
   "open editors": "açık düzenleyiciler",
   "close {name}": "{name} sekmesini kapat",

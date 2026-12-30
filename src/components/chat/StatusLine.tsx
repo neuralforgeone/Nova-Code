@@ -8,7 +8,7 @@ import { createTicker, decode, reducedMotion } from "../../lib/motion";
 import type { Status } from "../../lib/thread";
 import { fmtNumber, lang, t } from "../../lib/i18n";
 
-const GLY = {
+export const GLY = {
   think: "⠁⠂⠄⡀⢀⠠⠐⠈",
   read: "▏▎▍▌▋▊▉▊▋▌▍▎",
   search: "◜◝◞◟",
