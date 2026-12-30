@@ -1,0 +1,115 @@
+// Tests what the map draws, with a fake canvas.
+
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createMapPainter, crowded, letterOf, rgb, STILL, type Motion, type Scene } from "./mapdraw";
+import { fileNames, folderNames, HOME, layout, linksOf, screen, type GeoFile } from "./mapgeo";
+
+interface Sign { text: string; x: number; y: number; colour: string; alpha: number }
+/** What the visible canvas got, in order; the field has a canvas of its own. */
+let signs: Sign[] = [];
+let field: Sign[] = [];
+let boxes: { x: number; y: number; colour: string }[] = [];
+
+const TOKENS: Record<string, string> = { "--s1": "#000", "--faint": "#3b3a37", "--dim": "#8a8880", "--mid": "#aeaca4", "--fg": "#eceae4", "--acc": "#f2b45c", "--add": "#8ccb9b", "--del": "#ef8f83", "--ui": "mono" };
+const css = (hex: string) => `rgb(${rgb(hex).join(",")})`;
+
+function canvas(out: () => Sign[]): HTMLCanvasElement {
+  const ctx = {
+    fillStyle: "", strokeStyle: "", font: "", textAlign: "", textBaseline: "", lineJoin: "", lineWidth: 1, globalAlpha: 1,
+    setTransform() {}, clearRect() {}, beginPath() {}, arc() {}, fill() {}, drawImage() {}, strokeText() {},
+    measureText: () => ({ width: 4.8 }),
+    fillRect(x: number, y: number) { boxes.push({ x, y, colour: this.fillStyle }); },
+    fillText(text: string, x: number, y: number) { out().push({ text, x, y, colour: this.fillStyle, alpha: this.globalAlpha }); },
+  };
+  return { width: 0, height: 0, getContext: () => ctx } as unknown as HTMLCanvasElement;
+}
+
+beforeEach(() => {
+  signs = [];
+  field = [];
+  boxes = [];
+  vi.stubGlobal("document", { createElement: () => canvas(() => field) });
+  vi.stubGlobal("getComputedStyle", () => ({ getPropertyValue: (n: string) => TOKENS[n] ?? "" }));
+});
+afterEach(() => vi.unstubAllGlobals());
+
+const NAMES = ["src/a.ts", "src/b.ts", "src/c.ts", "src/d.ts", "lib/e.ts", "lib/f.ts", "lib/g.ts"];
+const FILES: GeoFile[] = NAMES.map((path, i) => ({ path, uses: i === 0 ? [1, 4] : i === 5 ? [0] : [] }));
+const at = (l: Scene["l"], i: number) => (s: Sign) => { const [x, y] = screen(l, HOME, i); return Math.abs(s.x - x) < 0.01 && Math.abs(s.y - y) < 0.01; };
+
+function scene(over: Partial<Scene> = {}, files = FILES): Scene {
+  const l = layout(files, 600, 400);
+  const { usedBy, degree } = linksOf(files);
+  const texts = files.map((f) => f.path.slice(4));
+  return {
+    l, v: HOME, uses: files.map((f) => f.uses), usedBy, degree,
+    told: new Set(), opened: new Set(), changed: new Set(), noted: new Set(), notedFolders: new Set(), picked: new Set(),
+    aim: -1, at: -1, here: -1, lit: null, over: -1, folders: folderNames(l, HOME, -1), names: fileNames(l, HOME, texts, new Map(), [], []), ...over,
+  };
+}
+function paint(s: Scene, m: Partial<Motion> = {}) {
+  signs = [];
+  boxes = [];
+  const p = createMapPainter(canvas(() => signs));
+  p.resize(600, 400, 1);
+  p.paint(s, { ...STILL, ...m });
+  return s;
+}
+
+describe("the drawing of the map", () => {
+  it("reads short and long colours, and falls back to grey", () => {
+    expect(rgb("#000")).toEqual([0, 0, 0]);
+    expect(rgb(" #1c1c1a")).toEqual([28, 28, 26]);
+    expect(rgb("transparent")).toEqual([136, 136, 136]);
+  });
+
+  it("puts one letter on every file's place, by its links, and nothing nowhere", () => {
+    const s = paint(scene());
+    FILES.forEach((_, i) => expect(signs.filter(at(s.l, i)).map((x) => x.text)).toEqual([letterOf(s.degree[i])[0]]));
+    expect([...signs, ...field].every((x) => Number.isFinite(x.x) && Number.isFinite(x.y))).toBe(true);
+    expect(field.length).toBeGreaterThan(0);
+    expect(signs.map((x) => x.text)).toEqual(expect.arrayContaining(["src/", "lib/"]));
+  });
+
+  it("marks what the session did: told in brackets, opened in the accent, changed in reverse, a note with a diamond", () => {
+    const s = paint(scene({ told: new Set([1]), opened: new Set([2, 3]), changed: new Set([3]), noted: new Set([4]) }));
+    const beside = (i: number) => signs.filter((x) => { const [, y] = screen(s.l, HOME, i); return Math.abs(x.y - y) < 0.01 && Math.abs(x.x - screen(s.l, HOME, i)[0]) < 8; }).map((x) => x.text);
+    expect(beside(1).sort()).toEqual(["(", ")", "•"]);
+    expect(signs.find(at(s.l, 2))?.colour).toBe(css("#f2b45c"));
+    expect(signs.find(at(s.l, 3))?.colour).toBe(css("#000"));
+    expect(boxes.filter((b) => b.colour === css("#f2b45c"))).toHaveLength(1);
+    expect(signs.filter((x) => x.text === "◆")).toHaveLength(1);
+  });
+
+  it("puts the file in hand in brackets, and dims what has nothing to do with it", () => {
+    const s = paint(scene({ at: 0, lit: new Set([0, 1, 4, 5]) }));
+    const [x, y] = screen(s.l, HOME, 0);
+    const row = signs.filter((z) => Math.abs(z.y - y) < 0.01 && "[]".includes(z.text));
+    expect(row.map((z) => z.text)).toEqual(["[", "]"]);
+    expect(row[0].x).toBeLessThan(x);
+    expect(row[1].x).toBeGreaterThan(x);
+    expect(signs.find(at(s.l, 1))?.colour).toBe(css("#eceae4"));
+    expect(signs.find(at(s.l, 2))?.colour).not.toBe(css("#eceae4"));
+  });
+
+  it("shows the agent's sign on the file it works on", () => {
+    const s = paint(scene({ here: 2 }), { sign: "▌" });
+    expect(signs.filter(at(s.l, 2)).map((x) => x.text)).toEqual(["▌"]);
+  });
+
+  it("types itself in: nothing at first, noise on the way", () => {
+    const s = paint(scene(), { type: 0 });
+    expect(signs).toEqual([]);
+    paint(s, { type: 0.5 });
+    const on = FILES.map((_, i) => signs.find(at(s.l, i))?.text);
+    expect(on.some((t) => t !== undefined && t !== "•" && t !== "o")).toBe(true);
+  });
+
+  it("draws a folder with too many files as a disc with their number, but still shows the marked ones", () => {
+    const many: GeoFile[] = Array.from({ length: 9000 }, (_, i) => ({ path: `big/${i}.ts`, uses: [(i + 1) % 9000] }));
+    const s = paint(scene({ opened: new Set([7]) }, many));
+    expect(crowded(s.l.folders[0], HOME)).toBe(true);
+    expect(signs.map((x) => x.text)).toContain("9,000");
+    expect(signs.filter((x) => x.text === "•")).toHaveLength(1);
+  });
+});
