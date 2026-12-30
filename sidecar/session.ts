@@ -71,7 +71,7 @@ export class Session {
   private ready: Promise<void> = Promise.resolve();
   /** Options of the latest start. */
   private opts: StartOptions | null = null;
-  /** Files the model knows from the map or an attachment, with the content id they had. */
+  /** Files the model knows, by content id. "" for a path only. */
   private mapped = new Map<string, string>();
   /** Lets Stop end the wait for the map. */
   private mapWait: AbortController | null = null;
@@ -103,8 +103,11 @@ export class Session {
       const known = new Set([...this.mapped].filter(([p, id]) => idOf(p) === id).map(([p]) => p));
       // What is attached with @ is there in full: the rest of the message says what else to look for.
       const rest = attached.reduce((t, a) => t.replaceAll(`@${a.path}`, " "), about);
-      const { text, files } = mapText(view, pickFiles(view, rest, known), rest);
+      const picked = pickFiles(view, rest, known);
+      const more = picked.more.filter((p) => !this.mapped.has(p));
+      const { text, files } = mapText(view, picked.files, rest, more);
       if (!files.length) return [];
+      for (const p of more) this.mapped.set(p, "");
       for (const f of files) this.mapped.set(f, idOf(f)!);
       const id = newId("map");
       this.emit({ t: "step", id, kind: "map", target: `${files.length} file${files.length === 1 ? "" : "s"}` });

@@ -103,6 +103,20 @@ describe("the project map with a message", () => {
     expect(last()).not.toContain("src/price.ts (");
   });
 
+  it("names a file by path once, and can still show it in full later", async () => {
+    for (const n of ["one", "two", "three", "four", "five"]) write(`src/basket-${n}.ts`, "// The basket, the basket: basket.\nexport function basket() {}\n");
+    write("src/total.ts", "// Adds up.\nexport const total = basket;\n");
+    write("src/coupon.ts", "// Coupons.\nexport const coupon = basket;\n");
+    for (let i = 0; i < 100; i++) write(`src/misc/m${i}.ts`, "export const q = 1;\n");
+    await start();
+    await send("the basket");
+    expect(last()).toMatch(/\n\nMore files that may fit, best first: .*src\/coupon\.ts/);
+    expect(last()).toContain("src/total.ts");
+    await send("what is the coupon in coupon.ts and the basket");
+    expect(last()).toContain("src/coupon.ts (2 lines): Coupons");
+    expect(last()).not.toContain("More files");
+  });
+
   it.each([
     ["a new start", () => start()],
     ["/clear", () => s.handle({ c: "clear" })],
