@@ -164,6 +164,31 @@ describe("refresh", () => {
   });
 });
 
+describe("two writers on one memory", () => {
+  const text = (body: string) => ({ name: "Rows", description: "d", type: "project", body, files: ["src/a.ts"] });
+
+  it("a refresh never brings back the text from before a save", async () => {
+    const s = new MemoryStore(tmp(), "/p");
+    for (let i = 0; i < 60; i++) {
+      await s.save("project", text("old"));
+      const [was] = await s.list();
+      await Promise.all([s.refresh(was, { ...was, seen: ["3f2a"] }), s.save("project", text(`new ${i}`))]);
+      expect((await s.list())[0].body).toBe(`new ${i}`);
+    }
+  });
+  it("saves at the same moment all succeed, and the last one stands", async () => {
+    const data = tmp();
+    const all = Array.from({ length: 30 }, (_, i) => new MemoryStore(data, "/p").save("project", text(`save ${i}`)));
+    expect((await Promise.allSettled(all)).filter((r) => r.status === "rejected")).toEqual([]);
+    expect((await new MemoryStore(data, "/p").list()).map((m) => m.body)).toEqual(["save 29"]);
+  });
+  it("a save that is refused does not hold up the next one", async () => {
+    const s = new MemoryStore(tmp(), "/p");
+    await expect(s.save("project", { ...text("x"), type: "diary" })).rejects.toThrow(/type/);
+    expect((await s.save("project", text("y"))).updated).toBe(false);
+  });
+});
+
 describe("the memory tool", () => {
   it("takes files as an optional list and says when to name them", () => {
     expect(MEMORY_TOOL.parameters.properties.files).toMatchObject({ type: "array", items: { type: "string" } });

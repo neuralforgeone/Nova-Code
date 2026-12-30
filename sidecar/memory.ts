@@ -45,6 +45,17 @@ const readText = (p: string): Promise<string | null> => readFile(p, "utf8").catc
 const sameNote = (a: Memory, b: Memory) =>
   a.name === b.name && a.description === b.description && a.type === b.type && a.body === b.body && (a.files ?? []).join("\n") === (b.files ?? []).join("\n");
 
+/** One write at a time per file. All sessions run in this process. */
+const turns = new Map<string, Promise<unknown>>();
+const inTurn = <T>(file: string, write: () => Promise<T>): Promise<T> => {
+  const mine = (turns.get(file) ?? Promise.resolve()).then(write);
+  turns.set(
+    file,
+    mine.catch(() => {}),
+  );
+  return mine;
+};
+
 let tmpSeq = 0;
 
 export class MemoryStore {
@@ -86,37 +97,41 @@ export class MemoryStore {
     if (!name) throw new Error("a memory needs a name");
     const type = (MEMORY_TYPES as readonly string[]).includes(m.type) ? (m.type as MemoryType) : null;
     if (!type) throw new Error(`type must be one of ${MEMORY_TYPES.join(", ")}`);
-    const file = `${slugName(name)}.md`;
-    const p = path.join(dir, file);
-    const old = await readText(p);
     // Some models send null for missing values.
     const given = m.files == null ? null : fileList(String(m.files));
     if (given?.length && scope === "global") throw new Error("a memory about certain files needs the project scope");
-    const files = given ?? (old === null ? undefined : parse(file, old, scope)?.files);
     const body = String(m.body ?? "");
     const description = String(m.description ?? "");
-    const secret = findSecret(`${name}\n${description}\n${body}\n${(files ?? []).join("\n")}`);
+    const secret = findSecret(`${name}\n${description}\n${body}\n${(given ?? []).join("\n")}`);
     if (secret) throw new Error(`not saved: it looks like it contains ${secret}. Memories never hold secrets.`);
-    await this.write(dir, file, format({ name, description, type, body, files }));
-    return { file, updated: old !== null, scope };
+    const file = `${slugName(name)}.md`;
+    const p = path.join(dir, file);
+    return inTurn(p, async () => {
+      const old = await readText(p);
+      const files = given ?? (old === null ? undefined : parse(file, old, scope)?.files);
+      await this.write(p, format({ name, description, type, body, files }));
+      return { file, updated: old !== null, scope };
+    });
   }
 
   /** Updates a note's files and ids, unless it changed meanwhile. */
   async refresh(was: Memory, now: Memory): Promise<boolean> {
     const dir = was.scope === "project" ? this.dirs.project : this.dirs.global;
     if (!dir) return false;
-    // Compare with the file on disk.
-    const text = await readText(path.join(dir, was.file));
-    const disk = text === null ? null : parse(was.file, text, was.scope);
-    if (!disk || !sameNote(disk, was)) return false;
-    await this.write(dir, was.file, format({ ...disk, files: now.files, seen: now.seen }));
-    return true;
+    const p = path.join(dir, was.file);
+    return inTurn(p, async () => {
+      // Compare with the file on disk.
+      const text = await readText(p);
+      const disk = text === null ? null : parse(was.file, text, was.scope);
+      if (!disk || !sameNote(disk, was)) return false;
+      await this.write(p, format({ ...disk, files: now.files, seen: now.seen }));
+      return true;
+    });
   }
 
   /** Each save uses its own temp file. */
-  private async write(dir: string, file: string, text: string): Promise<void> {
-    await mkdir(dir, { recursive: true });
-    const p = path.join(dir, file);
+  private async write(p: string, text: string): Promise<void> {
+    await mkdir(path.dirname(p), { recursive: true });
     const tmp = `${p}.${process.pid}-${++tmpSeq}.tmp`;
     await writeFile(tmp, text, "utf8");
     await rename(tmp, p);
