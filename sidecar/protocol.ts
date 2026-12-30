@@ -151,6 +151,8 @@ export type AgentEvent =
   | { t: "comment"; id: string; path: string; line: number; body: string }
   /** The answer to `mcp_probe`: connected with its tools, or the error. */
   | { t: "mcp_status"; id: string; ok: boolean; error?: string; tools: { name: string; description: string }[] }
+  /** Answer to `map`. */
+  | { t: "map"; id: string; data?: MapData; error?: string }
   /** The environment's first-start steps finished; they do not run again. */
   | { t: "env_ready" }
   /** The agent (or /remember) saved a memory. */
@@ -298,6 +300,30 @@ export interface StartOptions {
   subagentModel?: "haiku" | "sonnet" | "opus" | null;
 }
 
+/** Data for the Map tab. Links and notes use indexes into `files`. */
+export interface MapData {
+  files: { path: string; lines: number; /** One line about the file, or "". */ say: string; uses: number[] }[];
+  notes: MapNote[];
+  /** The project has more files than the map holds. */
+  cut: boolean;
+}
+
+/** A project memory. No `files`: the whole project. */
+export interface MapNote {
+  /** The memory's file name. */
+  file: string;
+  name: string;
+  description: string;
+  type: "user" | "feedback" | "project" | "reference";
+  body: string;
+  /** Paths and patterns as written. */
+  files: string[];
+  /** Files they match. */
+  on: number[];
+  /** Matched files that changed since. */
+  changed: number[];
+}
+
 /** Whether a session has the map. SSH sessions and the demo model do not. */
 export const mapOn = (o: StartOptions): boolean => !!o.map && o.env?.type !== "ssh" && o.provider.kind !== "scripted";
 
@@ -329,6 +355,8 @@ export type AgentCommand =
   | { c: "browser_result"; id: string; ok: boolean; text: string; page?: { origin: string; text: string }; image?: ImageRef }
   /** Settings › MCP: connect to one server, list its tools, disconnect. */
   | { c: "mcp_probe"; id: string; server: McpServerSpec; root: string }
+  /** Asks for the map of a folder. `project` is the repo root. */
+  | { c: "map"; id: string; project: string; root: string }
   | { c: "mcp_reconnect"; server: string }
   /** The plan's limit windows (see limits.ts); the usage_limits tool and the turn note read them. */
   | { c: "limits"; windows: { name: string; usedPct: number; resetsAt?: string }[] }
