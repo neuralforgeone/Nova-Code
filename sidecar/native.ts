@@ -9,6 +9,8 @@ import type { CommandLists } from "./cmdlist.ts";
 import { DESKTOP_PROMPT, instructionsPrompt } from "./instructions.ts";
 import { makeEnvironment, type Environment } from "./env.ts";
 import { MEMORY_TOOL, memoryPrompt, type MemoryStore } from "./memory.ts";
+import { noteFiles, notesRow, type Guide } from "./guide.ts";
+import { MAP_TOOL } from "./maptool.ts";
 import { BROWSER_PROMPT, BROWSER_TOOLS, BROWSER_TOOL_NAMES, BrowserBridge, stepLabel, toolText, type BrowserAnswer } from "./browsertools.ts";
 import { imagesOf } from "./images.ts";
 import { answerText, asAnswer, type Answer, type Approvals, type Attachment, type Decision, type Effort, type HookSpec, type ImageRef, type Instructions, type McpServerSpec, type ProjectAllow, type RoleSpec, type SkillRef, type StatusKind, type StepDetail, type StepKind } from "./protocol.ts";
@@ -127,6 +129,8 @@ export interface NativeOptions {
   environment?: Environment;
   /** Memory store and switches; absent when memory is off for this session. */
   memory?: { store: MemoryStore; read: boolean; write: boolean };
+  /** The project map tool and file notes. Missing when off. */
+  guide?: Guide;
   /** "Always in this project" answers. */
   allow?: ProjectAllow;
   /** Run the environment's setup steps before the first turn. */
@@ -198,6 +202,9 @@ export const isTransient = (e: unknown) =>
   (errorKind(e) === "offline" ||
     /\bHTTP (429|500|502|503|504|529)\b|overloaded|failed to generate|internal (server )?error|server_error|temporarily unavailable|try again later/i.test(String((e as Error)?.message ?? e)));
 
+/** Time limit of the project_map tool. */
+const MAP_LIMIT = 30_000;
+
 /** Waits before each new try of a model call that failed in a transient way. */
 export const RETRY_DELAYS_MS = [2_000, 6_000];
 
@@ -244,6 +251,7 @@ export class NativeEngine implements Engine {
     const ok = (name: string) => !this.policy.limit(nativeClass(name), name);
     const base: ToolSpec[] = [...TOOL_SPECS].filter((t) => ok(t.name));
     if (this.o.memory?.write) base.push(MEMORY_TOOL);
+    if (this.o.guide) base.push(MAP_TOOL);
     base.push(USAGE_TOOL);
     // Starting the dev server runs a command: a role that may not is not offered it.
     if (this.o.browser && ok("browser_navigate")) base.push(...(BROWSER_TOOLS as unknown as ToolSpec[]).filter((t) => t.name !== "dev_server_start" || !this.policy.limit("command")));
@@ -370,7 +378,7 @@ export class NativeEngine implements Engine {
     const sys = this.history[0];
     // The section memoryPrompt writes, not any "## Memory" heading (an AGENTS.md may have one).
     if (sys?.role !== "system" || /\n\n## Memory\n(What you remembered from earlier sessions:|No memories saved yet\.)/.test(sys.content)) return;
-    const idx = m.read ? await m.store.index().catch(() => "") : "";
+    const idx = m.read ? await m.store.index(undefined, { files: !this.o.guide }).catch(() => "") : "";
     sys.content += "\n\n" + memoryPrompt(idx, m.write);
   }
   private memoryLoaded = false;
@@ -388,7 +396,7 @@ export class NativeEngine implements Engine {
     const a = call.args ?? {};
     try {
       const scope = a.scope === "global" ? "global" : "project";
-      const r = await m.store.save(scope, { name: str(a.name), description: str(a.description), type: str(a.type), body: str(a.body) });
+      const r = await m.store.save(scope, { name: str(a.name), description: str(a.description), type: str(a.type), body: str(a.body), files: noteFiles(this.o.root, a.files) });
       this.emit({ t: "memory", name: str(a.name), scope: r.scope, updated: r.updated });
       return `${r.updated ? "Updated" : "Saved"} memory "${str(a.name)}" (${r.scope}).`;
     } catch (e) {
@@ -418,6 +426,8 @@ export class NativeEngine implements Engine {
   }
   /** The role switched to during this turn, told to the model before its next call. */
   private roleNote = "";
+  /** File notes for the next model call. */
+  private fileNotes: string[] = [];
 
   interrupt() {
     this.ctl?.abort();
@@ -442,6 +452,7 @@ export class NativeEngine implements Engine {
   private drainSteers() {
     if (this.roleNote) this.history.push({ role: "user", content: this.roleNote });
     this.roleNote = "";
+    for (const content of this.fileNotes.splice(0)) this.history.push({ role: "user", content });
     for (const s of this.steers.splice(0)) {
       this.history.push({ role: "user", content: s.text });
       this.emit({ t: "steered", id: s.id, text: s.text });
@@ -464,6 +475,7 @@ export class NativeEngine implements Engine {
     this.history = [{ role: "system", content: systemFor(this.o) }];
     // A fresh conversation reads the memories again (they may have changed since).
     this.memoryLoaded = false;
+    this.fileNotes = [];
     this.startDue = true;
     this.policy.reset();
     this.lastContext = 0;
@@ -832,6 +844,13 @@ export class NativeEngine implements Engine {
       if (h.blocked) return `A before-tool hook blocked this call: ${h.blocked}`;
     }
     const out = await this.runTool(call, signal);
+    if (this.o.guide && (call.name === "read_file" || cls === "edit")) {
+      const notes = await this.o.guide.opened(str(call.args?.path));
+      if (notes.count) {
+        this.fileNotes.push(notes.text);
+        for (const e of notesRow(notes)) this.emit(e);
+      }
+    }
     if (cls !== "question" && this.o.hooks?.length) await runHooks(this.o.hooks, "after_tool", { tool: call.name, input: call.args, result: out.slice(0, 20_000) }, this.hookCtx(signal));
     return out;
   }
@@ -888,6 +907,21 @@ export class NativeEngine implements Engine {
     if (call.name === COMMENT_TOOL.name) {
       this.emit({ t: "comment", id: newId("cm"), path: str(a.path), line: lineOf(a.line), body: str(a.body) });
       return "Comment added to the diff.";
+    }
+    if (call.name === MAP_TOOL.name) {
+      if (!this.o.guide) return "The project map is off for this session.";
+      const about = str(a.about).trim();
+      const id = newId("st");
+      this.emit({ t: "status", kind: "map" });
+      this.emit({ t: "step", id, kind: "map", target: about || "." });
+      // The first read can be slow, so Stop must work meanwhile.
+      const r = (await Promise.race([this.o.guide.answer(about), sleep(MAP_LIMIT, signal)])) ?? { text: "Error: the project map is not ready yet. Search the project instead.", ok: false };
+      if (signal.aborted) {
+        this.emit({ t: "step_end", id, ok: false, meta: "stopped" });
+        throw new Interrupted();
+      }
+      this.emit({ t: "step_end", id, ok: r.ok, meta: r.ok ? `about ${estTokens(r.text)} tokens` : "failed", detail: { kind: "text", text: r.text } });
+      return r.text;
     }
     if (call.name === USAGE_TOOL.name) {
       const id = newId("st");

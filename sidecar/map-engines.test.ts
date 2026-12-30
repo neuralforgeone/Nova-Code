@@ -7,10 +7,12 @@ import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import type { AgentEvent, ProviderRef, StartOptions } from "./protocol.ts";
 
 const toClaude: string[] = [];
+let claudeMay: string[] = [];
 vi.mock("@anthropic-ai/claude-agent-sdk", () => ({
   tool: (...a: unknown[]) => a,
   createSdkMcpServer: (o: unknown) => o,
-  query: ({ prompt }: { prompt: AsyncIterable<{ message: { content: unknown } }> }) => {
+  query: ({ prompt, options }: { prompt: AsyncIterable<{ message: { content: unknown } }>; options: { allowedTools?: string[] } }) => {
+    claudeMay = options.allowedTools ?? [];
     const gen = (async function* () {
       for await (const m of prompt) {
         toClaude.push(String(m.message.content));
@@ -70,6 +72,7 @@ async function native(): Promise<string> {
 
 async function claude(): Promise<string> {
   await session({ id: "claude", kind: "anthropic", key: "k" });
+  expect(claudeMay).toContain("mcp__nova__project_map");
   return toClaude.at(-1) ?? "";
 }
 

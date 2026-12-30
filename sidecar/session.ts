@@ -5,19 +5,19 @@ import { OLLAMA_NUM_CTX, OllamaModel, OpenAIModel, listModels } from "./adapters
 import { finishDraft, runDraft } from "./draft.ts";
 import { Interrupted, errorKind, estTokens, newId, secretsOf, sleep, type Engine } from "./engine.ts";
 import { commandEnv, makeEnvironment } from "./env.ts";
-import { mapFor } from "./map.ts";
+import { Guide } from "./guide.ts";
 import { mapText, pickFiles } from "./mappick.ts";
 import { fromRemember, memoryFor } from "./memory.ts";
 import { listMuseModels, MuseEngine } from "./muse.ts";
 import { NativeEngine } from "./native.ts";
 import { probe } from "./mcp.ts";
 import { setLimitWindows, withUsageNote } from "./limits.ts";
-import type { AgentCommand, AgentEvent, Attachment, StartOptions } from "./protocol.ts";
+import { mapOn, type AgentCommand, type AgentEvent, type Attachment, type StartOptions } from "./protocol.ts";
 import { SCRIPTED_MODELS, ScriptedModel } from "./scripted.ts";
 
 export type Out = (sid: string, e: AgentEvent) => void;
 
-export function makeEngine(o: StartOptions, emit: (e: AgentEvent) => void, sessionId?: string): Promise<Engine> | Engine {
+export function makeEngine(o: StartOptions, emit: (e: AgentEvent) => void, sessionId?: string, guide?: Guide): Promise<Engine> | Engine {
   const remote = o.env?.type === "container" || o.env?.type === "ssh";
   const native = (model: ConstructorParameters<typeof NativeEngine>[0]) =>
     new NativeEngine(
@@ -31,6 +31,7 @@ export function makeEngine(o: StartOptions, emit: (e: AgentEvent) => void, sessi
         environment: makeEnvironment(o.env?.type === "ssh" ? (o.env.ssh?.folder ?? o.root) : o.root, o.env, commandEnv()),
         envFirstRun: o.env?.firstRun ?? false,
         memory: memoryFor(o),
+        guide,
         allow: o.allow,
         browser: o.browser === true,
         devCommand: o.env?.dev,
@@ -52,7 +53,7 @@ export function makeEngine(o: StartOptions, emit: (e: AgentEvent) => void, sessi
     case "anthropic":
       if (remote) throw new Error(REMOTE_ONLY_NATIVE);
       // Loaded only when used: the SDK is large.
-      return import("./sdk.ts").then((m) => new m.SdkEngine(o, emit, sessionId));
+      return import("./sdk.ts").then((m) => new m.SdkEngine(o, emit, sessionId, guide));
   }
 }
 
@@ -73,6 +74,8 @@ export class Session {
   private opts: StartOptions | null = null;
   /** Files the model knows, by content id. "" for a path only. */
   private mapped = new Map<string, string>();
+  /** The session's project map, or null when off. */
+  private guide: Guide | null = null;
   /** Lets Stop end the wait for the map. */
   private mapWait: AbortController | null = null;
 
@@ -82,20 +85,24 @@ export class Session {
   }
 
   private emit = (e: AgentEvent) => {
-    // After these the model may not have the files any more.
-    if (e.t === "compacted" || (e.t === "done" && e.reason === "error")) this.mapped.clear();
+    if (e.t === "compacted" || (e.t === "done" && e.reason === "error")) this.forget();
     this.out(this.sid, e);
   };
 
+  /** The model may have lost the files and notes. */
+  private forget() {
+    this.mapped.clear();
+    this.guide?.clear();
+  }
+
   /** Map text for a message, or null when the user stopped. */
   private async projectMap(about: string, attached: Attachment[]): Promise<Attachment[] | null> {
-    const o = this.opts;
-    // The files of an SSH session are on the other computer, and the demo model reads nothing.
-    if (!o?.map || !about.trim() || o.env?.type === "ssh" || o.provider.kind === "scripted") return [];
+    const guide = this.guide;
+    if (!guide || !(about.trim() || attached.length)) return [];
     const wait = (this.mapWait = new AbortController());
     const slow = setTimeout(() => this.emit({ t: "status", kind: "map" }), 300);
     try {
-      const view = await Promise.race([mapFor(o.map.project).at(o.root), sleep(MAP_WAIT, wait.signal)]);
+      const view = await Promise.race([guide.view(), sleep(MAP_WAIT, wait.signal)]);
       if (wait.signal.aborted) return null;
       if (!view) throw new Error(`not ready after ${MAP_WAIT / 1000} s`);
       const idOf = (p: string) => view.files.get(p)?.id;
@@ -105,12 +112,19 @@ export class Session {
       const rest = attached.reduce((t, a) => t.replaceAll(`@${a.path}`, " "), about);
       const picked = pickFiles(view, rest, known);
       const more = picked.more.filter((p) => !this.mapped.has(p));
-      const { text, files } = mapText(view, picked.files, rest, more);
-      if (!files.length) return [];
-      for (const p of more) this.mapped.set(p, "");
-      for (const f of files) this.mapped.set(f, idOf(f)!);
+      const list = mapText(view, picked.files, rest, more);
+      const notes = await guide.notes([...list.files, ...attached.map((a) => a.path)], view);
+      if (wait.signal.aborted) {
+        this.forget();
+        return null;
+      }
+      if (!list.files.length && !notes.count) return [];
+      if (list.files.length) for (const p of more) this.mapped.set(p, "");
+      for (const f of list.files) this.mapped.set(f, idOf(f)!);
+      const text = [list.text, notes.text].filter(Boolean).join("\n\n");
+      const count = (n: number, what: string) => (n ? [`${n} ${what}${n === 1 ? "" : "s"}`] : []);
       const id = newId("map");
-      this.emit({ t: "step", id, kind: "map", target: `${files.length} file${files.length === 1 ? "" : "s"}` });
+      this.emit({ t: "step", id, kind: "map", target: [...count(list.files.length, "file"), ...count(notes.count, "note")].join(", ") });
       this.emit({ t: "step_end", id, ok: true, meta: `about ${estTokens(text)} tokens`, detail: { kind: "text", text } });
       return [{ path: "NovaCode project map", text }];
     } catch (e) {
@@ -133,9 +147,10 @@ export class Session {
         const { c: _c, ...o } = cmd;
         void _c;
         this.opts = o;
+        this.guide = mapOn(o) ? new Guide(o) : null;
         this.ready = (async () => {
           try {
-            this.engine = await makeEngine(o, this.emit, this.sid);
+            this.engine = await makeEngine(o, this.emit, this.sid, this.guide ?? undefined);
           } catch (e) {
             this.emit({ t: "error", kind: "provider", message: (e as Error).message });
           }
@@ -199,7 +214,7 @@ export class Session {
         return;
       }
       case "clear":
-        this.mapped.clear();
+        this.forget();
         return this.engine?.clear();
       case "close":
         return this.close();

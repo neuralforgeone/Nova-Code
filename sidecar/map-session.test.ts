@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { ProjectMap } from "./map.ts";
+import { MemoryStore } from "./memory.ts";
 import type { AgentCommand, AgentEvent, Attachment, StartOptions } from "./protocol.ts";
 import { Session } from "./session.ts";
 
@@ -14,6 +15,8 @@ let server: Server;
 let baseUrl = "";
 /** The messages of each request. */
 const seen: { role: string; content: string }[][] = [];
+/** The tools of the latest request. */
+let tools: string[] = [];
 let fail = false;
 
 beforeAll(async () => {
@@ -21,7 +24,9 @@ beforeAll(async () => {
     let raw = "";
     req.on("data", (c) => (raw += c));
     req.on("end", () => {
-      seen.push((JSON.parse(raw) as { messages: { role: string; content: string }[] }).messages);
+      const body = JSON.parse(raw) as { messages: { role: string; content: string }[]; tools?: { function: { name: string } }[] };
+      seen.push(body.messages);
+      tools = (body.tools ?? []).map((t) => t.function.name);
       if (fail) return void res.writeHead(401).end("invalid api key");
       res.setHeader("content-type", "text/event-stream");
       res.end(`data: ${JSON.stringify({ choices: [{ delta: { content: "ok" } }] })}\n\ndata: [DONE]\n\n`);
@@ -89,6 +94,15 @@ describe("the project map with a message", () => {
     const text = (end as Extract<AgentEvent, { t: "step_end" }>).detail as { text: string };
     expect(last()).toBe(`${MAP}\n${text.text}\n</file>\n\nthe basket shows the wrong price and tax`);
     expect(ends()).toEqual(["end"]);
+  });
+
+  it("comes with the project_map tool, and both go with the switch", async () => {
+    await start();
+    await send("hello there");
+    expect(tools).toContain("project_map");
+    await start({ map: null });
+    await send("hello there");
+    expect(tools).not.toContain("project_map");
   });
 
   it("brings a file once, and again when it changed", async () => {
@@ -185,6 +199,54 @@ describe("the project map with a message", () => {
     delete process.env.NOVA_SCRIPT_PACE;
     expect(at).not.toHaveBeenCalled();
     expect(rows()).toEqual([]);
+  });
+});
+
+describe("notes about files with a message", () => {
+  const NOTE = "- Basket limit (project, about src/basket.ts): At most 50 items.";
+  const memory = () => ({ memory: { project: root, read: true, write: true } });
+  beforeEach(() => new MemoryStore(path.join(dir, "data"), root).save("project", { name: "Basket limit", description: "limit", type: "project", body: "At most 50 items.", files: ["src/basket.ts"] }));
+
+  it("come after the files, in the same block and the same row", async () => {
+    await start(memory());
+    await send("the basket shows the wrong price and tax");
+    expect(last()).toContain(`\n\nNotes about these files, saved by the user or in earlier sessions:\n${NOTE}\n</file>\n\nthe basket`);
+    expect(rows().map((r) => r.target)).toEqual(["2 files, 1 note"]);
+  });
+
+  it("come once, and again after /clear", async () => {
+    await start(memory());
+    await send("fix the basket");
+    write("src/basket.ts", "// The shopping basket, with a limit.\nexport function addToBasket() {}\n");
+    await send("fix the basket");
+    // The changed file is sent again, its note is not.
+    expect(last()).toContain("with a limit");
+    expect(last()).not.toContain("Notes about");
+    await s.handle({ c: "clear" });
+    await send("fix the basket");
+    expect(last()).toContain(NOTE);
+  });
+
+  it("come with an attached file too, also when no file fits the message", async () => {
+    await start(memory());
+    await send("hello there", { attachments: [{ path: "src/basket.ts", text: "export {}" }] });
+    expect(last().startsWith(`${MAP}\nNotes about these files`)).toBe(true);
+    expect(rows().map((r) => r.target)).toEqual(["1 note"]);
+  });
+
+  it("stay away when memory is off for the session", async () => {
+    await start({ memory: null });
+    await send("fix the basket");
+    expect(last()).toContain("src/basket.ts (");
+    expect(last()).not.toContain("Notes about");
+  });
+
+  it("do not cost the message its map when the memories cannot be read", async () => {
+    vi.spyOn(MemoryStore.prototype, "list").mockRejectedValue(new Error("no access"));
+    await start(memory());
+    await send("fix the basket");
+    expect(last()).toContain("src/basket.ts (");
+    expect(ends()).toEqual(["end"]);
   });
 });
 

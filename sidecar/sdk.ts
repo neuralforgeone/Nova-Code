@@ -15,6 +15,8 @@ import { anthropicContent, imageNote, imagesOf, readImage, type ImageLoader } fr
 import { SdkMapper } from "./sdkmap.ts";
 import { commandEnv, envVars, makeEnvironment } from "./env.ts";
 import { MEMORY_TOOL, MEMORY_TYPES, memoryFor, memoryPrompt } from "./memory.ts";
+import { noteFiles, notesRow, type Guide } from "./guide.ts";
+import { MAP_TOOL } from "./maptool.ts";
 import { BROWSER_PROMPT, BROWSER_TOOLS, BrowserBridge, toolText, type BrowserAnswer } from "./browsertools.ts";
 import { z } from "zod";
 import { diffDetail, projectPath, ToolError } from "./tools.ts";
@@ -42,7 +44,7 @@ export function classOf(tool: string): ToolClass {
   if (tool.startsWith("mcp__nova__browser_")) return "browser";
   if (tool === `mcp__nova__${SKILL_TOOL.name}`) return "skill";
   if (tool === `mcp__nova__${COMMENT_TOOL.name}`) return "comment";
-  if (tool === "mcp__nova__memory_save" || tool === `mcp__nova__${USAGE_TOOL.name}`) return "other";
+  if (tool === "mcp__nova__memory_save" || tool === `mcp__nova__${MAP_TOOL.name}` || tool === `mcp__nova__${USAGE_TOOL.name}`) return "other";
   if (tool.startsWith("mcp__")) return "mcp";
   // TaskStop ends a subagent, as Agent starts one: same role gate, no prompt (stopping is not a new action).
   if (tool === "Agent" || tool === "TaskStop") return "subagent";
@@ -65,7 +67,7 @@ const browserToolsFor = (r: RoleSpec | undefined) => BROWSER_TOOLS.filter((t) =>
  * (unit-tested: this path cannot run without an API key): the built-in tools
  * the role allows, the user's MCP servers, switched-off tools and the prompt.
  */
-export function sdkPlan(o: Pick<StartOptions, "role" | "skills" | "mcp" | "browser" | "memory" | "instructions"> & { window?: number }, memWrite: boolean) {
+export function sdkPlan(o: Pick<StartOptions, "role" | "skills" | "mcp" | "browser" | "memory" | "instructions"> & { window?: number }, memWrite: boolean, map = false) {
   const r = o.role;
   const tools = SDK_TOOLSET.filter((t) => {
     if (!r) return true;
@@ -82,6 +84,7 @@ export function sdkPlan(o: Pick<StartOptions, "role" | "skills" | "mcp" | "brows
   const disallowed = servers.flatMap((s) => Object.entries(s.tools).filter(([, c]) => !c.on).map(([t]) => `mcp__${s.id}__${t}`));
   const novaAllowed = [
     ...(memWrite ? [`mcp__nova__${MEMORY_TOOL.name}`] : []),
+    ...(map ? [`mcp__nova__${MAP_TOOL.name}`] : []),
     ...(browser ? browserToolsFor(r).map((t) => `mcp__nova__${t.name}`) : []),
     ...(o.skills?.length ? [`mcp__nova__${SKILL_TOOL.name}`] : []),
     ...(r?.comments ? [`mcp__nova__${COMMENT_TOOL.name}`] : []),
@@ -203,10 +206,13 @@ export class SdkEngine implements Engine {
 
   /** NovaCode's session id, for hooks (session_id): the same as the native engine sends. */
   private sessionId: string;
+  /** The project map tool and file notes. Missing when off. */
+  private guide?: Guide;
 
-  constructor(o: StartOptions, emit: Emit, sessionId = "") {
+  constructor(o: StartOptions, emit: Emit, sessionId = "", guide?: Guide) {
     this.o = o;
     this.sessionId = sessionId;
+    this.guide = guide;
     this.spent = o.spentUsd ?? 0;
     this.capStep = o.spendCap ?? 0;
     if (this.capStep > 0 && this.spent >= this.capStep) this.o.spendCap = (Math.floor(this.spent / this.capStep) + 1) * this.capStep;
@@ -331,12 +337,13 @@ export class SdkEngine implements Engine {
       const res = (input as { tool_response?: unknown }).tool_response;
       await runHooks(this.o.hooks, "after_tool", { tool: input.tool_name, input: input.tool_input, result: (typeof res === "string" ? res : JSON.stringify(res ?? "")).slice(0, 20_000) }, this.hookCtx(this.turn?.ctl.signal ?? opts.signal));
     }
-    // A tool step just finished: the safe point where waiting steer messages reach the model,
-    // as context that comes with this tool's result. A subagent's steps (`agent_id` set) are
-    // skipped: the message is for the main agent, and reaches it when the subagent returns.
-    if (input.agent_id) return {};
-    const note = [this.roleNote, this.takeSteers()].filter(Boolean).join("\n\n");
-    this.roleNote = "";
+    const cls = classOf(input.tool_name);
+    const file = this.guide && (input.tool_name === "Read" || cls === "edit") ? (input.tool_input as Record<string, unknown> | undefined)?.[FILE_FIELDS[input.tool_name]] : undefined;
+    const notes = file ? await this.guide!.opened(String(file), input.agent_id ?? "") : null;
+    if (notes?.count && !input.agent_id) for (const e of notesRow(notes)) this.emit(e);
+    // After a tool step, waiting steer messages go to the main agent, never to a subagent.
+    const note = [notes?.text, ...(input.agent_id ? [] : [this.roleNote, this.takeSteers()])].filter(Boolean).join("\n\n");
+    if (!input.agent_id) this.roleNote = "";
     return note ? { hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: note } } : {};
   };
 
@@ -506,17 +513,17 @@ export class SdkEngine implements Engine {
     if (!key) throw new Error("No API key is stored for Anthropic. Add one in Settings › Providers.");
     const { query, createSdkMcpServer, tool } = await import("@anthropic-ai/claude-agent-sdk");
     const mem = memoryFor(this.o);
-    const memIndex = mem ? memoryPrompt(mem.read ? await mem.store.index().catch(() => "") : "", mem.write) : "";
+    const memIndex = mem ? memoryPrompt(mem.read ? await mem.store.index(undefined, { files: !this.guide }).catch(() => "") : "", mem.write) : "";
     // Memory and browser tools run in this process; the SDK sees them as MCP tools.
     const memTools = mem?.write
       ? [
             tool(
               MEMORY_TOOL.name,
               MEMORY_TOOL.description,
-              { scope: z.enum(["project", "global"]), type: z.enum(MEMORY_TYPES), name: z.string(), description: z.string(), body: z.string() },
+              { scope: z.enum(["project", "global"]), type: z.enum(MEMORY_TYPES), name: z.string(), description: z.string(), body: z.string(), files: z.array(z.string()).optional() },
               async (args) => {
                 try {
-                  const r = await mem.store.save(args.scope, args);
+                  const r = await mem.store.save(args.scope, { ...args, files: noteFiles(this.o.root, args.files) });
                   this.emit({ t: "memory", name: args.name, scope: r.scope, updated: r.updated });
                   return { content: [{ type: "text", text: `${r.updated ? "Updated" : "Saved"} memory "${args.name}" (${r.scope}).` }] };
                 } catch (e) {
@@ -551,7 +558,16 @@ export class SdkEngine implements Engine {
           }),
         )
       : [];
-    const plan = sdkPlan(this.o, !!mem?.write);
+    const guide = this.guide;
+    const mapTools = guide
+      ? [
+          tool(MAP_TOOL.name, MAP_TOOL.description, { about: z.string() }, async (args) => {
+            const r = await guide.answer(args.about);
+            return { content: [{ type: "text", text: r.text }], ...(r.ok ? {} : { isError: true }) };
+          }),
+        ]
+      : [];
+    const plan = sdkPlan(this.o, !!mem?.write, !!guide);
     this.setup = { role: this.o.role, skills: this.o.skills, instructions: instructionsPrompt(this.o.instructions), browser: plan.browser ? BROWSER_PROMPT : "", memory: memIndex };
     // A new conversation's first request carries this prompt; a resumed one keeps the prompt it has.
     if (!this.session) this.told = toldOf(this.setup);
@@ -574,7 +590,7 @@ export class SdkEngine implements Engine {
     const usageTools = [
       tool(USAGE_TOOL.name, USAGE_TOOL.description, {}, async () => ({ content: [{ type: "text" as const, text: usageText(sessionLimits(this.spend())) }] })),
     ];
-    const novaTools = [...memTools, ...(plan.browser ? browserTools : []), ...skillTools, ...commentTools, ...usageTools];
+    const novaTools = [...memTools, ...mapTools, ...(plan.browser ? browserTools : []), ...skillTools, ...commentTools, ...usageTools];
     const nova = novaTools.length ? createSdkMcpServer({ name: "nova", version: "0.1.0", tools: novaTools }) : null;
     const novaAllowed = plan.novaAllowed;
     const external = Object.fromEntries(plan.servers.map((s) => [s.id, sdkServer(s)]));

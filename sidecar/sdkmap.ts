@@ -28,6 +28,7 @@ export function mcpStep(name: string, input: Record<string, unknown>): { kind: S
   if (name === "mcp__nova__comment_on_diff") return null;
   if (name === "mcp__nova__load_skill") return { kind: "skill", status: "skill", target: String(input.name ?? "") + (input.file ? ` · ${String(input.file)}` : "") };
   if (name.startsWith("mcp__nova__browser_") || name === "mcp__nova__dev_server_start") return { kind: "browse", status: "browse", target: name.slice(11) };
+  if (name === "mcp__nova__project_map") return { kind: "map", status: "map", target: String(input.about ?? "").trim() || "." };
   if (name === "mcp__nova__memory_save") return { kind: "skill", status: "think", target: "memory" };
   if (name === "mcp__nova__usage_limits") return { kind: "skill", status: "think", target: "usage" };
   const m = /^mcp__(.+?)__(.+)$/.exec(name);
@@ -350,6 +351,7 @@ export class SdkMapper {
       const why = String(s.input.reason ?? "");
       return { meta: why.length > 60 ? why.slice(0, 58) + "…" : why || "loaded", detail: { kind: "text", text: `Why: ${why || "(no reason given)"}` } };
     }
+    if (s.name === "mcp__nova__project_map") return { meta: `about ${estTokens(text)} tokens`, detail: { kind: "text", text } };
     if (kind === "read") {
       const lines: string[] = [];
       let start = 0;

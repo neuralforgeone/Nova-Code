@@ -298,6 +298,9 @@ export interface StartOptions {
   subagentModel?: "haiku" | "sonnet" | "opus" | null;
 }
 
+/** Whether a session has the map. SSH sessions and the demo model do not. */
+export const mapOn = (o: StartOptions): boolean => !!o.map && o.env?.type !== "ssh" && o.provider.kind !== "scripted";
+
 export interface Instructions {
   files: { name: string; text: string }[];
   global: string;
