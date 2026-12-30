@@ -123,8 +123,7 @@ export async function listFiles(root: string, limit = LIST_CAP): Promise<string[
     const ranked = viaGit.length > limit ? [...viaGit.filter((f) => !inSkipDir(f)), ...viaGit.filter(inSkipDir)] : viaGit;
     const out: string[] = [];
     for (let i = 0; i < ranked.length && out.length < limit; i += limit) {
-      const part = ranked.slice(i, i + limit).filter((f) => existsSync(path.join(root, f)));
-      out.push(...(await keepInside(root, part)));
+      out.push(...(await keepInside(root, ranked.slice(i, i + limit))));
     }
     return out.slice(0, limit);
   }
