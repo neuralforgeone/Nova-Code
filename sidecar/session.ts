@@ -4,7 +4,7 @@
 import { OLLAMA_NUM_CTX, OllamaModel, OpenAIModel, listModels } from "./adapters.ts";
 import { finishDraft, runDraft } from "./draft.ts";
 import { Interrupted, errorKind, secretsOf, type Engine } from "./engine.ts";
-import { makeEnvironment } from "./env.ts";
+import { commandEnv, makeEnvironment } from "./env.ts";
 import { fromRemember, memoryFor } from "./memory.ts";
 import { listMuseModels, MuseEngine } from "./muse.ts";
 import { NativeEngine } from "./native.ts";
@@ -14,14 +14,6 @@ import type { AgentCommand, AgentEvent, StartOptions } from "./protocol.ts";
 import { SCRIPTED_MODELS, ScriptedModel } from "./scripted.ts";
 
 export type Out = (sid: string, e: AgentEvent) => void;
-
-/** Commands run with the sidecar's own environment, which the core already cleaned. */
-export const commandEnv = (): NodeJS.ProcessEnv => {
-  const env = { ...process.env };
-  delete env.NOVA_DATA_DIR;
-  delete env.NOVA_DEV;
-  return env;
-};
 
 export function makeEngine(o: StartOptions, emit: (e: AgentEvent) => void, sessionId?: string): Promise<Engine> | Engine {
   const remote = o.env?.type === "container" || o.env?.type === "ssh";

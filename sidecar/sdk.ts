@@ -13,7 +13,7 @@ import { Policy, type ToolClass } from "./policy.ts";
 import { answerText, asAnswer, type Answer, type Approvals, type Attachment, type ContextPart, type Decision, type Effort, type ImageRef, type StartOptions, type StepDetail } from "./protocol.ts";
 import { anthropicContent, imageNote, imagesOf, readImage, type ImageLoader } from "./images.ts";
 import { SdkMapper } from "./sdkmap.ts";
-import { envVars, makeEnvironment } from "./env.ts";
+import { commandEnv, envVars, makeEnvironment } from "./env.ts";
 import { MEMORY_TOOL, MEMORY_TYPES, memoryFor, memoryPrompt } from "./memory.ts";
 import { BROWSER_PROMPT, BROWSER_TOOLS, BrowserBridge, toolText, type BrowserAnswer } from "./browsertools.ts";
 import { z } from "zod";
@@ -25,7 +25,6 @@ import { COMMENT_TOOL, lineOf, powerPrompt } from "./power.ts";
 import { narrows, readTold, roleNote, setupNote, toldOf, type Setup, type Told } from "./told.ts";
 import { USAGE_PROMPT, USAGE_TOOL, sessionLimits, usageText, type Limits } from "./limits.ts";
 import { DESKTOP_PROMPT, instructionsPrompt } from "./instructions.ts";
-import { commandEnv } from "./session.ts";
 import type { McpServerSpec, RoleSpec } from "./protocol.ts";
 
 /** Built-in tools NovaCode allows. No web tools: the agent browses only through NovaCode's browser tools. */
@@ -955,7 +954,7 @@ export class SdkEngine implements Engine {
       const ctl = new AbortController();
       this.turn = { done: () => {}, ctl };
       try {
-        await makeEnvironment(this.o.root, this.o.env, process.env).prepare(this.emit, ctl.signal);
+        await makeEnvironment(this.o.root, this.o.env, commandEnv()).prepare(this.emit, ctl.signal);
         this.envReady = true;
         this.emit({ t: "env_ready" });
       } catch (e) {

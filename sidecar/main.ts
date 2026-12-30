@@ -6,6 +6,9 @@ import { createInterface } from "node:readline";
 import { Session, type Out } from "./session.ts";
 import { endGroups } from "./tools.ts";
 
+// Windows searches the working folder first, so a cloned project could run its own git.exe.
+process.env.NoDefaultCurrentDirectoryInExePath = "1";
+
 const out: Out = (sid, e) => process.stdout.write(JSON.stringify({ sid, ...e }) + "\n");
 const sessions = new Map<string, Session>();
 

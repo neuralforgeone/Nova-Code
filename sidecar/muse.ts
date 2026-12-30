@@ -8,6 +8,7 @@ import { existsSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { CONTINUE_OVERFLOW, Interrupted, Waiters, carryIntro, fitCarry, isContextError, newId, withAttachments, type Emit, type Engine } from "./engine.ts";
+import { commandEnv } from "./env.ts";
 import { Policy, type ToolClass } from "./policy.ts";
 import { DESKTOP_PROMPT, instructionsPrompt } from "./instructions.ts";
 import { rolePrompt } from "./power.ts";
@@ -63,7 +64,7 @@ export class MspClient {
   private gone: string | null = null;
 
   constructor(exe: string, args: string[], cwd: string) {
-    this.child = spawn(exe, args, { cwd, stdio: ["pipe", "pipe", "pipe"], windowsHide: true, env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GCM_INTERACTIVE: "never" } });
+    this.child = spawn(exe, args, { cwd, stdio: ["pipe", "pipe", "pipe"], windowsHide: true, env: { ...commandEnv(), GIT_TERMINAL_PROMPT: "0", GCM_INTERACTIVE: "never" } });
     this.child.stdout!.on("data", (d: Buffer) => this.feed(this.out.write(d)));
     // The last of what Muse printed on stderr: the reason when it exits on its own.
     this.child.stderr!.on("data", (d: Buffer) => void (this.stderr = (this.stderr + this.err.write(d)).slice(-4000)));

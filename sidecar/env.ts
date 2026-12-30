@@ -37,6 +37,12 @@ export const realExec: Exec = (exe, args, o) =>
 /** POSIX single-quote quoting for remote shells. */
 export const q = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 
+/** Commands get the sidecar's environment without its own variables. */
+export const commandEnv = (): NodeJS.ProcessEnv => {
+  const own = ["NOVA_DATA_DIR", "NOVA_DEV", "NODEFAULTCURRENTDIRECTORYINEXEPATH"];
+  return Object.fromEntries(Object.entries(process.env).filter(([k]) => !own.includes(k.toUpperCase())));
+};
+
 /** Plain variables and secrets for an environment. */
 export function envVars(e: EnvSpec | undefined): Record<string, string> {
   if (!e) return {};
