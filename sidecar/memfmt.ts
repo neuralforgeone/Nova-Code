@@ -12,6 +12,10 @@ export interface Memory {
   type: MemoryType;
   body: string;
   scope: Scope;
+  /** Paths or patterns it is about. Missing: the whole project. */
+  files?: string[];
+  /** Ids of those files when it was written. */
+  seen?: string[];
 }
 
 /** FNV-1a 64, the same as the Rust core's `chats::fnv`. */

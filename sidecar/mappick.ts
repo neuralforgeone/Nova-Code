@@ -21,9 +21,11 @@ const FEW = 4;
 /** Names in more files than this are ignored, like "index.ts". */
 const SHARED = 3;
 
+const TESTS = /(?:^|\/)(?:tests?|__tests__|specs?|e2e|fixtures|test-fixtures|__fixtures__|__mocks__|testdata)\/|\.(?:test|spec)\.|_test\.|(?:^|\/)test_[^/]*\.py$/;
+export const isTest = (path: string) => TESTS.test(path);
 /** Tests, docs and generated code count half, unless the message asks for them. */
 const REPEATS: [files: RegExp, asked: string][] = [
-  [/(?:^|\/)(?:tests?|__tests__|specs?|e2e|fixtures|test-fixtures|__fixtures__|__mocks__|testdata)\/|\.(?:test|spec)\.|_test\.|(?:^|\/)test_[^/]*\.py$/, "test spec fixture"],
+  [TESTS, "test spec fixture"],
   [/(?:^|\/)docs?\/|\.(?:mdx?|rst|txt)$/i, "doc documentation readme changelog"],
   [/(?:^|\/)(?:i18n|locales?|lang|translations?|l10n)\//, "translation translate language locale"],
   [/(?:^|\/)(?:dist|build|vendor|third_party|generated)\//, ""],
@@ -130,7 +132,7 @@ const CUT = " This project is too large for the map to hold every file.";
 const MORE = "More files that may fit, best first: ";
 
 /** Keeps file text on one line, and out of the <file> tags. */
-const clean = (s: string) => s.replace(/[\r\n]+/g, " ").replaceAll("</", "< /");
+export const clean = (s: string) => s.replace(/[\r\n]+/g, " ").replaceAll("</", "< /");
 
 /** Three links, those in the list first, then how many are left out. */
 function linked(paths: string[], listed: Set<string>): string {
@@ -150,18 +152,18 @@ function entryOf(f: MapFile, want: Set<string>, said: Set<string>, listed: Set<s
   return lines.join("\n");
 }
 
-/** What goes with the message about these files, and the ones that fit in it. `more`: named by path at the end. */
-export function mapText(view: MapView, files: readonly string[], message: string, more: readonly string[] = []): { text: string; files: string[] } {
-  const want = new Set(wordsOf(message));
-  const said = namesIn(message);
+/** What the map says about these files, with what fits the words first, then `more` by path. Stops at `room` characters; `files`: the ones it holds. */
+export function listText(view: MapView, files: readonly string[], words: string, more: readonly string[] = [], room = MAP_CHARS): { text: string; files: string[] } {
+  const want = new Set(wordsOf(words));
+  const said = namesIn(words);
   const listed = new Set(files);
-  let text = `${INTRO}${view.cut ? CUT : ""}\n`;
+  let text = "";
   const included: string[] = [];
   for (const p of files) {
     const f = view.files.get(p);
     if (!f) continue;
-    const entry = `\n${entryOf(f, want, said, listed)}`;
-    if (text.length + entry.length > MAP_CHARS) break;
+    const entry = `${text ? "\n" : ""}${entryOf(f, want, said, listed)}`;
+    if (text.length + entry.length > room) break;
     text += entry;
     included.push(p);
   }
@@ -169,8 +171,15 @@ export function mapText(view: MapView, files: readonly string[], message: string
   let paths = "";
   for (const p of more) {
     const next = paths ? `${paths}, ${clean(p)}` : `\n\n${MORE}${clean(p)}`;
-    if (text.length + next.length > MAP_CHARS) break;
+    if (text.length + next.length > room) break;
     paths = next;
   }
   return { text: text + paths, files: included };
+}
+
+/** Text about the files that fit in the room. */
+export function mapText(view: MapView, files: readonly string[], message: string, more: readonly string[] = []): { text: string; files: string[] } {
+  const intro = `${INTRO}${view.cut ? CUT : ""}\n\n`;
+  const list = listText(view, files, message, more, MAP_CHARS - intro.length);
+  return list.files.length ? { text: intro + list.text, files: list.files } : list;
 }
