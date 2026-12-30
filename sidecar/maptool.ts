@@ -1,6 +1,7 @@
 // Answers of the project_map tool about a file, a folder or words.
 
 import type { MapFile, MapView } from "./map.ts";
+import { ownNames } from "./mapfacts.ts";
 import { clean, isTest, listText, MAP_CHARS, pickFiles } from "./mappick.ts";
 
 export const MAP_TOOL = {
@@ -71,9 +72,10 @@ const capped = (items: string[], cap: number) => (items.length > cap ? `${items.
 
 /** Everything about a file: names, links, users and tests. */
 function fileAnswer(f: MapFile, notes: string): { text: string; found: number } {
+  const names = ownNames(f);
   const rows = [
     headOf(f),
-    f.names.length ? `names: ${capped(f.names.map(([n, l]) => `${clean(n)}:${l}`), NAMES)}` : "",
+    names.length ? `names: ${capped(names.map(([n, l]) => `${clean(n)}:${l}`), NAMES)}` : "",
     f.uses.length ? `uses: ${capped(f.uses.map(clean), LINKS)}` : "",
     f.usedBy.some((p) => !isTest(p)) ? `used by: ${capped(f.usedBy.filter((p) => !isTest(p)).map(clean), LINKS)}` : "",
     f.usedBy.some(isTest) ? `tests: ${capped(f.usedBy.filter(isTest).map(clean), TESTS)}` : "",

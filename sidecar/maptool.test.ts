@@ -68,6 +68,11 @@ describe("mapAnswer: a file of the map", () => {
     expect(a.found).toBe(1);
   });
 
+  it("leaves out the names of a Rust file's own tests", () => {
+    const f = fileOf("src/worktree.rs", { lines: 20, names: [["remove", 3], ["it_removes", 12]], tests: 9 });
+    expect(mapAnswer(viewOf([f]), "src/worktree.rs").text).toBe("src/worktree.rs (20 lines)\nnames: remove:3");
+  });
+
   it("puts the notes about it after an empty line", () => {
     const view = viewOf([layout]);
     const a = mapAnswer(view, "src/lib/layout.ts", (p) => (p === "src/lib/layout.ts" ? "Keep the sizes in pixels." : ""));

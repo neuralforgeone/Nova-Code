@@ -1,7 +1,7 @@
 // Picks the files that fit a message and writes the text for the model.
 
 import type { Commit, MapFile, MapView } from "./map.ts";
-import { pairs, wordsOf } from "./mapfacts.ts";
+import { ownNames, pairs, wordsOf } from "./mapfacts.ts";
 
 /** Files shown with summary, names and links. */
 export const MAP_FILES = 5;
@@ -143,7 +143,7 @@ function linked(paths: string[], listed: Set<string>): string {
 
 function entryOf(f: MapFile, want: Set<string>, said: Set<string>, listed: Set<string>): string {
   const lines = [`${clean(f.path)} (${f.lines} ${f.lines === 1 ? "line" : "lines"})${f.say ? `: ${clean(f.say)}` : ""}`];
-  const names = [...f.names.filter(([n]) => said.has(n)), ...f.names.filter(([n]) => !said.has(n) && wordsOf(n).some((w) => want.has(w)))]
+  const names = [...f.names.filter(([n]) => said.has(n)), ...ownNames(f).filter(([n]) => !said.has(n) && wordsOf(n).some((w) => want.has(w)))]
     .slice(0, 3)
     .map(([n, l]) => `${clean(n)}:${l}`);
   if (names.length) lines.push(`  names: ${names.join(", ")}`);

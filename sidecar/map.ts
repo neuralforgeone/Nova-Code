@@ -36,7 +36,7 @@ export interface MapView {
 }
 
 /** Raise this when mapfacts.ts reads files in a new way. */
-const VERSION = 1;
+const VERSION = 2;
 const MAX_FILE = 2 * 1024 * 1024;
 const KEEP_DAYS = 30;
 const BATCH = 32;

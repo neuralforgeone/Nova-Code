@@ -252,6 +252,15 @@ describe("mapText", () => {
     expect(mapText(view, ["src/a.ts"], "rowFour is slow").text).toContain("\n  names: rowFour:4, rowOne:1, rowTwo:2");
   });
 
+  it("shows a name from a Rust file's own tests only when the message says it", () => {
+    const view = viewOf({ "src/worktree.rs": "pub fn remove_session() {}\n#[cfg(test)]\nmod tests {\n    fn a_moved_session_comes_back() {}\n}\n", ...filler(300) });
+    expect(mapText(view, ["src/worktree.rs"], "the session is gone").text).toContain("\n  names: remove_session:1");
+    expect(mapText(view, ["src/worktree.rs"], "the session is gone").text).not.toContain("a_moved_session");
+    const failing = "a_moved_session_comes_back fails";
+    expect(inFull(view, failing)[0]).toBe("src/worktree.rs");
+    expect(mapText(view, ["src/worktree.rs"], failing).text).toContain("\n  names: a_moved_session_comes_back:4");
+  });
+
   it("says that the map does not hold every file of a very large project", () => {
     const view = viewOf({ "src/a.ts": "export const a = 1;\n" });
     expect(mapText(view, ["src/a.ts"], "a").text).not.toContain("too large");

@@ -380,12 +380,12 @@ describe("calls and the saved file", () => {
 
   it("are rebuilt when broken, another version or another shape", async () => {
     const d = repo({ "a.ts": "export const a = 1;\n" });
-    for (const body of ["{ broken", JSON.stringify({ v: 2, facts: {} }), JSON.stringify({ v: 1, facts: { ["a".repeat(40)]: "x" } })]) {
+    for (const body of ["{ broken", JSON.stringify({ v: 1, facts: {} }), JSON.stringify({ v: 2, facts: { ["a".repeat(40)]: "x" } })]) {
       const file = mapFile();
       mkdirSync(path.dirname(file), { recursive: true });
       writeFileSync(file, body);
       expect((await new ProjectMap(file).at(d)).read).toBe(1);
-      expect(savedFile(file).v).toBe(1);
+      expect(savedFile(file).v).toBe(2);
     }
   });
 
@@ -395,7 +395,7 @@ describe("calls and the saved file", () => {
     mkdirSync(path.dirname(file), { recursive: true });
     const old = `${"0".repeat(40)}.ts`;
     const recent = `${"1".repeat(40)}.ts`;
-    writeFileSync(file, JSON.stringify({ v: 1, facts: { [old]: [today() - 31, null], [recent]: [today() - 29, null] } }));
+    writeFileSync(file, JSON.stringify({ v: 2, facts: { [old]: [today() - 31, null], [recent]: [today() - 29, null] } }));
     await new ProjectMap(file).at(d);
     const keys = Object.keys(savedFile(file).facts);
     expect(keys).not.toContain(old);
@@ -422,6 +422,6 @@ describe("mapFor", () => {
     expect(mapFor(d, dir)).toBe(m);
     expect(mapFor(d, tmp())).not.toBe(m);
     await m.at(d);
-    expect(savedFile(path.join(dir, "map", `${fnv64(projectKey(d))}.json`)).v).toBe(1);
+    expect(savedFile(path.join(dir, "map", `${fnv64(projectKey(d))}.json`)).v).toBe(2);
   });
 });

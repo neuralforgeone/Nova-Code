@@ -1,7 +1,7 @@
 // Tests what the map reads from one file.
 
 import { describe, expect, it } from "vitest";
-import { factsOf, pairs, resolveLink, wordsOf } from "./mapfacts.ts";
+import { factsOf, ownNames, pairs, resolveLink, wordsOf } from "./mapfacts.ts";
 
 const names = (path: string, text: string) => factsOf(path, text).names;
 const links = (path: string, text: string) => factsOf(path, text).links;
@@ -124,6 +124,16 @@ describe("names", () => {
   it("cover Rust and Python", () => {
     expect(names("a.rs", "fn inner() {}\npub(crate) async fn list() {}\npub struct Row;\n")).toEqual([["list", 2], ["Row", 3], ["inner", 1]]);
     expect(names("a.py", "class Shop:\n    def buy(self):\n        pass\ndef _hidden(): pass\n")).toEqual([["Shop", 1], ["buy", 2], ["_hidden", 4]]);
+  });
+  it("know where a Rust file's own tests begin", () => {
+    const f = factsOf("a.rs", "#[cfg(test)]\nuse std::fs;\npub fn list() {}\nfn inner() {}\n\n#[cfg(all(test, windows))]\n#[allow(dead_code)]\nmod tests {\n    #[test]\n    fn it_lists() {}\n}\n");
+    expect(f.tests).toBe(6);
+    expect(f.names).toEqual([["list", 3], ["inner", 4], ["it_lists", 10]]);
+    expect(ownNames(f)).toEqual([["list", 3], ["inner", 4]]);
+    const plain = factsOf("b.rs", "pub fn list() {}\nmod tests;\n");
+    expect(plain).not.toHaveProperty("tests");
+    expect(ownNames(plain)).toEqual([["list", 1]]);
+    expect(factsOf("c.rs", "fn main() {}\n#[cfg(test)]\nmod tests {\n    fn a_case() {}\n}\n").say).toBe("Defines main");
   });
   it("cover other languages by their usual words", () => {
     expect(names("a.go", "func (s *Server) Start() {\n}\n")).toEqual([["Start", 1]]);

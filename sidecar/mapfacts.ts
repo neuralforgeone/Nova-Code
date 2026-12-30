@@ -10,6 +10,8 @@ export interface Facts {
   /** Names with lines. The first `exported` ones are public. */
   names: [name: string, line: number][];
   exported: number;
+  /** Line where a Rust file's own tests begin. */
+  tests?: number;
   /** Links as written in the file: "./x", "@/x", "mod x", "crate x", "py .a.b". */
   links: string[];
   /** Words about the file. A summary word counts two, a name word one. */
@@ -179,6 +181,20 @@ function namesOf(ext: string, lines: string[]): Pick<Facts, "names" | "exported"
   return { names: [...open, ...inner], exported: open.length };
 }
 
+/** Rust tests stand at the end of a file, after #[cfg(test)]. */
+function testsAt(lines: string[]): number {
+  let from = 0;
+  for (const [i, l] of lines.entries()) {
+    if (/^\s*#\[/.test(l)) from ||= /^\s*#\[cfg\((?:all\()?test\b/.test(l) ? i + 1 : 0;
+    else if (from && /^\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+\w+\s*\{/.test(l)) return from;
+    else from = 0;
+  }
+  return 0;
+}
+
+/** Names without those of the file's own tests. */
+export const ownNames = (f: Pick<Facts, "names" | "tests">): Facts["names"] => (f.tests ? f.names.filter(([, l]) => l < f.tests!) : f.names);
+
 /** First names of every `crate::` path, also inside groups. */
 function crateNames(text: string): string[] {
   const out: string[] = [];
@@ -236,14 +252,15 @@ export function factsOf(file: string, text: string): Facts {
   const lines = text.split("\n");
   if (lines.at(-1) === "") lines.pop();
   const { names, exported } = namesOf(ext, lines);
-  const own = names.map((n) => n[0]);
+  const tests = ext === "rs" ? testsAt(lines) : 0;
+  const own = ownNames({ names, tests }).map((n) => n[0]);
   // The summary goes to the model, so it gets the same check as memories.
   const line = aboutOf(ext, text);
   const about = findSecret(line) ? "" : line;
   const head = new Map<string, number>();
   for (const w of wordsOf(about)) add(head, w, 2);
-  for (const n of own) for (const w of new Set(wordsOf(n))) add(head, w, 1);
-  return { lines: lines.length, say: about || definesLine(exported ? own.slice(0, exported) : own), names, exported, links: linksOf(ext, text), head: pack(head), ...countWords(text) };
+  for (const [n] of names) for (const w of new Set(wordsOf(n))) add(head, w, 1);
+  return { lines: lines.length, say: about || definesLine(exported ? own.slice(0, exported) : own), names, exported, ...(tests ? { tests } : {}), links: linksOf(ext, text), head: pack(head), ...countWords(text) };
 }
 
 const ENDINGS = ["", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts", ".d.ts", ".vue", ".svelte", ".css", ".scss", ".json", "/index.ts", "/index.tsx", "/index.js", "/index.jsx", "/index.mjs"];
