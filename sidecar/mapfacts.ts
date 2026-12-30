@@ -1,6 +1,7 @@
 // Facts about one file: summary, names, links and words. Every pattern runs in one pass.
 
 import path from "node:path";
+import { findSecret } from "./memfmt.ts";
 
 export interface Facts {
   lines: number;
@@ -11,10 +12,22 @@ export interface Facts {
   exported: number;
   /** Links as written in the file: "./x", "@/x", "mod x", "crate x", "py .a.b". */
   links: string[];
-  /** Each word with how often it appears, " word 3 other 1 ": a tenth of the memory of a Map (see timesIn). */
+  /** Words about the file. A summary word counts two, a name word one. */
+  head: string;
+  /** Every word of the text with its count. */
   words: string;
-  /** How many words there are in all. */
   total: number;
+}
+
+/** Stored as "word 3 other 1" to save memory. */
+const pack = (n: Map<string, number>) => [...n].map(([w, k]) => `${w} ${k}`).join(" ");
+
+/** Words with their counts from `head` or `words`. */
+export function pairs(packed: string): [word: string, n: number][] {
+  const p = packed.split(" ");
+  const out: [string, number][] = [];
+  for (let i = 0; i + 1 < p.length; i += 2) out.push([p[i], Number(p[i + 1])]);
+  return out;
 }
 
 /** Longer files are on the map, but their words are not read. */
@@ -26,8 +39,15 @@ const SAY_MAX = 120;
 const extOf = (p: string) => path.posix.extname(p).slice(1).toLowerCase();
 const isJs = (ext: string) => /^(?:[cm]?[jt]sx?|vue|svelte)$/.test(ext);
 
+/** Common words that say nothing about a file. */
 const COMMON = new Set(
-  "the an and or of to in on for with from is are was be it its this that as at by not no when so do does did can could should would will make give add fix use used up out into over off after before while only one two all any more less than then them they their there which who what how why new old set get let me my we our you your".split(" "),
+  (
+    "the an and or of to in on for with from is are was be been am has have had it its this that these those as at by not no if but because about when so do does did doing can could should would will may might must " +
+    "up out into over off after before while only one two all any each every both some such more less much many than then them they their there here he she his her who whom which what how why where i me my we us our you your " +
+    "make made give add fix use used new old set get got let want need like know think mean say tell see go going come put try " +
+    "now again also just still already yet ever never always maybe too very really quite same other others another own else thing things something anything everything nothing " +
+    "ok okay yes yeah yep nope please thanks thank hello hi hey sorry sure good great nice fine cool perfect well ahead"
+  ).split(" "),
 );
 
 /** "files", "filed" and "file" become one word. */
@@ -54,25 +74,21 @@ export function wordsOf(text: string): string[] {
   return (words ?? []).filter((w) => !COMMON.has(w)).map(stem);
 }
 
-/** How often a word, written as wordsOf writes it, is in a file's `words`. */
-export function timesIn(words: string, word: string): number {
-  const at = words.indexOf(` ${word} `);
-  return at < 0 ? 0 : parseInt(words.slice(at + word.length + 2), 10);
-}
+const add = (to: Map<string, number>, w: string, n: number) => to.set(w, (to.get(w) ?? 0) + n);
 
 function countWords(text: string): Pick<Facts, "words" | "total"> {
   if (text.length > WORDS_MAX) return { words: "", total: 0 };
   // Cache: the same names come often.
   const seen = new Map<string, number>();
-  for (const w of text.match(/[\p{L}\p{M}\p{N}]+/gu) ?? []) seen.set(w, (seen.get(w) ?? 0) + 1);
+  for (const w of text.match(/[\p{L}\p{M}\p{N}]+/gu) ?? []) add(seen, w, 1);
   const count = new Map<string, number>();
   let total = 0;
   for (const [name, n] of seen)
     for (const w of wordsOf(name)) {
-      count.set(w, (count.get(w) ?? 0) + n);
+      add(count, w, n);
       total += n;
     }
-  return { words: count.size ? ` ${[...count].map(([w, n]) => `${w} ${n}`).join(" ")} ` : "", total };
+  return { words: pack(count), total };
 }
 
 const LEGAL = /copyright|spdx-license|licensed under|all rights reserved/i;
@@ -80,11 +96,12 @@ const TOOLING = /^\s*(?:eslint|prettier|biome|tslint|@ts-|<reference|go:build|\+
 
 /** First comment with real text, without comment signs. */
 function headerOf(ext: string, text: string): string {
-  const line = /^(?:py|rb|sh|bash|zsh|ps1|ya?ml|toml|gd|pl|exs?|r|conf|cfg|)$/.test(ext) ? "#" : /^(?:lua|sql|hs|elm)$/.test(ext) ? "--" : "//";
+  const line = /^(?:py|rb|sh|bash|zsh|ps1|ya?ml|toml|gd|pl|exs?|r|conf|cfg|)$/.test(ext) ? "#" : /^(?:luau?|sql|hs|elm)$/.test(ext) ? "--" : "//";
   const block = line === "//" ? /^\/\*+([\s\S]*?)\*\// : line === "--" ? /^--\[\[([\s\S]*?)\]\]/ : /^[a-zA-Z]{0,2}(?:"""([\s\S]*?)"""|'''([\s\S]*?)''')/;
   // In CSS only block comments count.
   const lines = /^(?:css|less|scss)$/.test(ext) ? null : new RegExp(String.raw`^(?:${line}.*(?:\r?\n[ \t]*|$))+`);
-  let rest = text.trimStart().replace(/^#!(?!\[).*/, "").trimStart();
+  // First lines that are no summary: shebang, PHP tag, Luau flag.
+  let rest = text.trimStart().replace(/^(?:#!(?!\[).*|<\?php\b|(?:--![a-z].*\s+)+)/, "").trimStart();
   for (;;) {
     const b = block.exec(rest);
     const m = b ?? lines?.exec(rest);
@@ -104,7 +121,8 @@ function sentence(text: string): string {
 
 const cut = (s: string) => (s.length <= SAY_MAX ? s : s.slice(0, SAY_MAX - 1).replace(/[\s,;:]+\S*$/, "") + "…");
 
-function sayOf(ext: string, text: string, names: Facts["names"], exported: number): string {
+/** One line about the file, or "". */
+function aboutOf(ext: string, text: string): string {
   if (/^mdx?$/.test(ext)) {
     const title = /^#[ \t]+(.+)$/m.exec(text)?.[1] ?? "";
     const body = /(?:^|\n)\r?\n([^\s#|>`!<*\-\d[][^\n]*(?:\n[^\s#|>`][^\n]*)*)/.exec(text)?.[1] ?? "";
@@ -112,11 +130,12 @@ function sayOf(ext: string, text: string, names: Facts["names"], exported: numbe
   }
   if (/^html?$/.test(ext)) return cut(sentence(/<title[^>]{0,200}>([^<]*)/i.exec(text)?.[1] ?? ""));
   if (/^(?:jsonc?|txt|csv|tsv|xml|svg)$/.test(ext)) return "";
-  const header = sentence(headerOf(ext, text));
-  if (header) return cut(header);
-  const own = (exported ? names.slice(0, exported) : names).map((n) => n[0]);
-  if (!own.length) return "";
-  return cut(`Defines ${own.length > 5 ? `${own.slice(0, 4).join(", ")} and ${own.length - 4} more` : own.join(", ")}`);
+  return cut(sentence(headerOf(ext, text)));
+}
+
+function definesLine(names: string[]): string {
+  if (!names.length) return "";
+  return cut(`Defines ${names.length > 5 ? `${names.slice(0, 4).join(", ")} and ${names.length - 4} more` : names.join(", ")}`);
 }
 
 const NOT_METHODS = /^(?:if|for|while|switch|catch|return|function|constructor|with|do|else|new|await|super)$/;
@@ -139,7 +158,10 @@ function nameOn(ext: string, l: string): { name: string; out: boolean } | null {
     m = /^(\s*)(?:async\s+)?(?:def|class)\s+([\p{L}_][\p{L}\p{N}_]*)/u.exec(l);
     return m && { name: m[2], out: !m[1] && !m[2].startsWith("_") };
   }
-  m = /^(\s*)(?:[a-z]+\s+)*?(?:function|func|fun|def|class|struct|interface|enum|trait|protocol|module|record)\s+(?:\([^)]*\)\s*)?([\p{L}_][\p{L}\p{N}_]*)/u.exec(l);
+  // "function Data.Save" and "func (d *Data) Save" both define Save.
+  m =
+    /^(\s*)(?:[a-z]+\s+)*?(?:function|func|fun|def)\s+(?:\([^)]*\)\s*)?(?:[\p{L}\p{N}_]+[.:])*([\p{L}_][\p{L}\p{N}_]*)/u.exec(l) ??
+    /^(\s*)(?:[a-z]+\s+)*?(?:class|class_name|struct|interface|enum|trait|protocol|module|record|type)\s+([\p{L}_][\p{L}\p{N}_]*)/u.exec(l);
   return m && { name: m[2], out: !m[1] };
 }
 
@@ -167,7 +189,7 @@ function crateNames(text: string): string[] {
     }
     let depth = 1;
     let word = "";
-    const add = () => {
+    const take = () => {
       const w = /^\s*(\w+)/.exec(word)?.[1];
       if (w) out.push(w);
       word = "";
@@ -175,10 +197,10 @@ function crateNames(text: string): string[] {
     for (const c of m[2]) {
       if (c === "{") depth++;
       else if (c === "}" && !--depth) break;
-      if (depth === 1 && c === ",") add();
+      if (depth === 1 && c === ",") take();
       else word += c;
     }
-    add();
+    take();
   }
   return out;
 }
@@ -214,7 +236,14 @@ export function factsOf(file: string, text: string): Facts {
   const lines = text.split("\n");
   if (lines.at(-1) === "") lines.pop();
   const { names, exported } = namesOf(ext, lines);
-  return { lines: lines.length, say: sayOf(ext, text, names, exported), names, exported, links: linksOf(ext, text), ...countWords(text) };
+  const own = names.map((n) => n[0]);
+  // The summary goes to the model, so it gets the same check as memories.
+  const line = aboutOf(ext, text);
+  const about = findSecret(line) ? "" : line;
+  const head = new Map<string, number>();
+  for (const w of wordsOf(about)) add(head, w, 2);
+  for (const n of own) for (const w of new Set(wordsOf(n))) add(head, w, 1);
+  return { lines: lines.length, say: about || definesLine(exported ? own.slice(0, exported) : own), names, exported, links: linksOf(ext, text), head: pack(head), ...countWords(text) };
 }
 
 const ENDINGS = ["", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts", ".d.ts", ".vue", ".svelte", ".css", ".scss", ".json", "/index.ts", "/index.tsx", "/index.js", "/index.jsx", "/index.mjs"];

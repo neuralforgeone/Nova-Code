@@ -104,7 +104,7 @@ async function refuseGit(root: string, rel: string, abs: string): Promise<void> 
 /** At most this many project files are listed; grep and glob say when they hit it. */
 export const LIST_CAP = 20_000;
 
-const inSkipDir = (f: string) => f.split("/").slice(0, -1).some((d) => SKIP_DIRS.has(d));
+export const inSkipDir = (f: string) => f.split("/").slice(0, -1).some((d) => SKIP_DIRS.has(d));
 
 /** Project files, relative and forward-slash. Uses git's view when it can. */
 export async function listFiles(root: string, limit = LIST_CAP): Promise<string[]> {
@@ -112,7 +112,7 @@ export async function listFiles(root: string, limit = LIST_CAP): Promise<string[
     execFile(
       "git",
       ["-c", "core.quotepath=off", "--no-optional-locks", "ls-files", "-co", "--exclude-standard", "-z"],
-      { cwd: root, maxBuffer: 64 * 1024 * 1024, windowsHide: true },
+      { cwd: root, maxBuffer: 64 * 1024 * 1024, windowsHide: true, timeout: 30_000 },
       (err, out) => res(err ? null : out.split("\0").filter(Boolean)),
     );
   });

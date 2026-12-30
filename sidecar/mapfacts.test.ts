@@ -1,7 +1,7 @@
 // Tests what the map reads from one file.
 
 import { describe, expect, it } from "vitest";
-import { factsOf, resolveLink, timesIn, wordsOf } from "./mapfacts.ts";
+import { factsOf, pairs, resolveLink, wordsOf } from "./mapfacts.ts";
 
 const names = (path: string, text: string) => factsOf(path, text).names;
 const links = (path: string, text: string) => factsOf(path, text).links;
@@ -23,19 +23,27 @@ describe("words", () => {
     expect(wordsOf(a)).toEqual(wordsOf(b));
     expect(wordsOf(a)).toHaveLength(1);
   });
+  it("leaves out what people say in any chat", () => {
+    expect(wordsOf("ok thanks, looks good to me, please go ahead and do the same for the other things")).toEqual(["look"]);
+  });
   it("keeps words of other languages whole", () => {
     expect(wordsOf("İptal düğmesi, şifre değiş")).toEqual(["iptal", "düğmesi", "şifre", "değiş"].flatMap(wordsOf));
     expect(wordsOf("değiştir")).toEqual(["değiştir"]);
   });
   it("counts the words of a file, however they are written", () => {
     const f = factsOf("a.ts", "browserTools(browser); // Tools of the BROWSER, not tooling");
-    expect([timesIn(f.words, "browser"), timesIn(f.words, "tool"), f.total]).toEqual([3, 3, 6]);
-    expect(timesIn(f.words, "too")).toBe(0);
+    expect([pairs(f.words), f.total]).toEqual([[["browser", 3], ["tool", 3]], 6]);
   });
   it("counts words that are also names of object methods", () => {
-    const { words } = factsOf("a.ts", "constructor constructor toString");
-    expect(timesIn(words, wordsOf("constructor")[0])).toBe(2);
-    expect(timesIn(words, wordsOf("toString").at(-1)!)).toBe(1);
+    const n = new Map(pairs(factsOf("a.ts", "constructor constructor toString").words));
+    expect([n.get(wordsOf("constructor")[0]), n.get(wordsOf("toString").at(-1)!)]).toEqual([2, 1]);
+  });
+  it("weighs a word of the summary as two, and each name that has it as one", () => {
+    const f = factsOf("a.ts", "// Browser tools.\nexport function openBrowser() {}\nfunction pinBrowser() {}\n");
+    expect(pairs(f.head)).toEqual([["browser", 4], ["tool", 2], ["open", 1], ["pin", 1]]);
+  });
+  it("does not weigh names twice when they are the summary", () => {
+    expect(pairs(factsOf("a.ts", "export function openBrowser() {}\n").head)).toEqual([["open", 1], ["browser", 1]]);
   });
   it("reads no words from a file over 200 KB, but still counts its lines", () => {
     const f = factsOf("data.json", '"abc"\n'.repeat(40_000));
@@ -69,6 +77,8 @@ describe("summary", () => {
     ["Rust module docs", "a.rs", "//! One watch on the project root.\n//! Ignored paths are dropped.\nuse std::fs;", "One watch on the project root"],
     ["a Python docstring", "a.py", '"""Reads the config.\n\nMore."""\nimport os\n', "Reads the config"],
     ["a comment in another language", "a.lua", "-- Moves the player. Jumps too.\nlocal x = 1\n", "Moves the player"],
+    ["a comment after Luau's own lines", "a.luau", "--!strict\n--!native\n-- Saves player data. Loads it too.\nlocal x = 1\n", "Saves player data"],
+    ["a comment after PHP's opening tag", "a.php", "<?php\n/** Loads a user. */\nclass User {}\n", "Loads a user"],
     ["a Markdown title and its first paragraph", "a.md", "# Agent core\n\nHow NovaCode runs agents: where\nthe code lives. More.\n", "Agent core: How NovaCode runs agents: where the code lives"],
     ["an HTML title", "a.html", "<!doctype html><title>Pricing</title>", "Pricing"],
   ])("comes from %s", (_what, path, text, say) => {
@@ -93,6 +103,10 @@ describe("summary", () => {
   it("is empty when there is nothing to say", () => {
     expect(factsOf("a.json", "{}").say).toBe("");
   });
+  it("never repeats what looks like a secret", () => {
+    const f = factsOf("a.yml", "# Test login, password: hunter2-hunter2\nx: 1\n");
+    expect([f.say, f.head]).toEqual(["", ""]);
+  });
   it("is one line, whatever the comment holds", () => {
     expect(factsOf("a.ts", "// One\t two\r\n//   three.\r\n").say).toBe("One two three");
   });
@@ -114,6 +128,12 @@ describe("names", () => {
   it("cover other languages by their usual words", () => {
     expect(names("a.go", "func (s *Server) Start() {\n}\n")).toEqual([["Start", 1]]);
     expect(names("player.gd", "func _ready():\n\tpass\n")).toEqual([["_ready", 1]]);
+    expect(names("api.go", "type Server struct {\n}\n")).toEqual([["Server", 1]]);
+  });
+  it("are the function's own when it belongs to something", () => {
+    expect(names("a.luau", "function Data.Save(p)\nend\nfunction Data:Load(p)\nend\nlocal function clamp() end\nexport type Row = {}\n")).toEqual([["Save", 1], ["Load", 3], ["clamp", 5], ["Row", 6]]);
+    expect(names("a.rb", "class Shop\n  def self.open\n  end\nend\n")).toEqual([["Shop", 1], ["open", 2]]);
+    expect(names("a.kt", "fun String.shout() = this\n")).toEqual([["shout", 1]]);
   });
   it("are left out of prose and data", () => {
     expect(names("a.md", "function foo is great\nclass Bar\n")).toEqual([]);
