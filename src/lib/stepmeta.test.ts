@@ -77,6 +77,18 @@ describe("project map rows", () => {
     expect(stepTarget("map", "9 files")).toBe("9 dosya");
     expect(stepTarget("map", "1 file")).toBe("1 dosya");
   });
+
+  it("show the file and note counts in both languages", () => {
+    const cases: [string, string, string][] = [
+      ["5 files, 2 notes", "5 files, 2 notes", "5 dosya, 2 not"],
+      ["1 file, 1 note", "1 file, 1 note", "1 dosya, 1 not"],
+      ["2 notes", "2 notes", "2 not"],
+      ["1 note", "1 note", "1 not"],
+    ];
+    for (const [target, en] of cases) expect(stepTarget("map", target), target).toBe(en);
+    setLang("tr");
+    for (const [target, , tr] of cases) expect(stepTarget("map", target), target).toBe(tr);
+  });
 });
 
 describe("setup step targets", () => {

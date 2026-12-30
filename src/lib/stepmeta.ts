@@ -18,6 +18,9 @@ const META: Rule[] = [
   [/^(\d+)\+ match(?:es)?$/, (m) => t("{n}+ matches", { n: num(m[1]) })],
   [/^(\d+) match(?:es)?$/, (m) => tn(num(m[1]), "{n} match", "{n} matches")],
   [/^(\d+) files?$/, (m) => tn(num(m[1]), "{n} file", "{n} files")],
+  // "5 files, 2 notes". Turkish nouns stay singular after a number.
+  [/^(\d+) files?, (\d+) notes?$/, (m) => t("{files}, {notes}", { files: tn(num(m[1]), "{n} file", "{n} files"), notes: tn(num(m[2]), "{n} note", "{n} notes") })],
+  [/^(\d+) notes?$/, (m) => tn(num(m[1]), "{n} note", "{n} notes")],
   [/^about (\d+) tokens$/, (m) => t("about {n} tokens", { n: num(m[1]) })],
   [/^timed out after (\d+) s$/, (m) => t("timed out after {n} s", { n: num(m[1]) })],
   [/^not allowed in (.+)$/, (m) => t("not allowed in {role}", { role: t(m[1]) })],
