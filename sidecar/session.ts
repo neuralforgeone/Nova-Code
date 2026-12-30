@@ -6,8 +6,10 @@ import { finishDraft, runDraft } from "./draft.ts";
 import { Interrupted, errorKind, estTokens, newId, secretsOf, sleep, type Engine } from "./engine.ts";
 import { commandEnv, makeEnvironment } from "./env.ts";
 import { Guide } from "./guide.ts";
+import { mapFor, type MapView } from "./map.ts";
+import { mapData } from "./mapdata.ts";
 import { mapText, pickFiles } from "./mappick.ts";
-import { fromRemember, memoryFor } from "./memory.ts";
+import { MemoryStore, dataDir, fromRemember, memoryFor } from "./memory.ts";
 import { listMuseModels, MuseEngine } from "./muse.ts";
 import { NativeEngine } from "./native.ts";
 import { probe } from "./mcp.ts";
@@ -236,6 +238,19 @@ export class Session {
       case "mcp_probe": {
         const r = await probe(cmd.server, commandEnv(), cmd.root);
         this.emit({ t: "mcp_status", id: cmd.id, ...r });
+        return;
+      }
+      case "map": {
+        let view: MapView;
+        try {
+          view = await mapFor(cmd.project).at(cmd.root);
+        } catch (e) {
+          this.emit({ t: "map", id: cmd.id, error: (e as Error).message });
+          return;
+        }
+        // Without memories the map still works, just without notes.
+        const memories = await new MemoryStore(dataDir(), cmd.project).list().catch(() => []);
+        this.emit({ t: "map", id: cmd.id, data: mapData(view, memories) });
         return;
       }
       case "mcp_reconnect":

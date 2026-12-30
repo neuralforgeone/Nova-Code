@@ -16,7 +16,7 @@ use crate::secrets::{account, env_account, Keychain, SecretStore};
 use crate::util::quiet_command;
 
 /// Commands the sidecar understands; anything else is refused here.
-const COMMANDS: &[&str] = &["start", "send", "steer", "unsteer", "interrupt", "approve", "answer", "set", "compact", "clear", "close", "listModels", "remember", "draft", "browser_result", "mcp_probe"];
+const COMMANDS: &[&str] = &["start", "send", "steer", "unsteer", "interrupt", "approve", "answer", "set", "compact", "clear", "close", "listModels", "remember", "draft", "browser_result", "mcp_probe", "map"];
 
 /// Provider kinds that take an API key.
 fn needs_key(kind: &str) -> bool {
@@ -441,7 +441,7 @@ mod tests {
 
     #[test]
     fn every_sidecar_command_is_allowed() {
-        for c in ["start", "send", "steer", "unsteer", "interrupt", "approve", "answer", "set", "compact", "clear", "close", "listModels", "remember", "draft", "browser_result"] {
+        for c in ["start", "send", "steer", "unsteer", "interrupt", "approve", "answer", "set", "compact", "clear", "close", "listModels", "remember", "draft", "browser_result", "map"] {
             let cmd = json!({"sid": "a", "c": c, "provider": {"id": "ollama", "kind": "ollama"}});
             assert!(prepare(cmd, &store()).is_ok(), "{c}");
         }
