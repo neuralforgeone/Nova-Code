@@ -8,7 +8,7 @@ import path from "node:path";
 import type { StartOptions } from "./protocol.ts";
 
 export * from "./memfmt.ts";
-import { MEMORY_TYPES, findSecret, format, parse, slugName, fnv64, oneLine, projectKey, type Memory, type MemoryType, type Scope } from "./memfmt.ts";
+import { MEMORY_TYPES, aboutText, fileList, findSecret, format, parse, slugName, fnv64, oneLine, projectKey, type Memory, type MemoryType, type Scope } from "./memfmt.ts";
 
 export function memoryDirs(dataDir: string, projectRoot: string | null) {
   const base = path.join(dataDir, "memory");
@@ -39,6 +39,12 @@ async function listDir(dir: string | null, scope: Scope): Promise<Memory[]> {
   return out;
 }
 
+const readText = (p: string): Promise<string | null> => readFile(p, "utf8").catch(() => null);
+
+/** Same text and same files. */
+const sameNote = (a: Memory, b: Memory) =>
+  a.name === b.name && a.description === b.description && a.type === b.type && a.body === b.body && (a.files ?? []).join("\n") === (b.files ?? []).join("\n");
+
 let tmpSeq = 0;
 
 export class MemoryStore {
@@ -51,49 +57,69 @@ export class MemoryStore {
     return [...(await listDir(this.dirs.project, "project")), ...(await listDir(this.dirs.global, "global"))];
   }
 
-  /** The index the agent reads at the start of a session (bodies included, within a budget). */
-  async index(budget = 8000): Promise<string> {
+  /** The memory list for the start of a session. `files: false` leaves out notes about files. */
+  async index(budget = 8000, o: { files?: boolean } = {}): Promise<string> {
     const all = await this.list();
     if (!all.length) return "";
+    const shown = o.files === false ? all.filter((m) => !m.files?.length) : all;
+    const hidden = all.length - shown.length;
     const lines: string[] = [];
     let used = 0;
-    for (const m of all) {
-      const head = `- ${m.name} (${m.type}, ${m.scope}): ${m.description}`;
+    for (const m of shown) {
+      const about = m.files?.length ? `; about ${aboutText(m.files)}` : "";
+      const head = `- ${m.name} (${m.type}, ${m.scope}${about}): ${m.description}`;
       const body = m.body ? `\n  ${m.body.slice(0, 600).replace(/\n/g, "\n  ")}` : "";
       const entry = used + head.length + body.length < budget ? head + body : head;
       if (used + entry.length > budget * 1.2) break;
       lines.push(entry);
       used += entry.length;
     }
+    if (hidden) lines.push(hidden === 1 ? "- 1 more is about certain files and comes with those files." : `- ${hidden} more are about certain files and come with those files.`);
     return lines.join("\n");
   }
 
-  /** Saves or updates a memory. Throws when it holds a secret or is malformed. */
-  async save(scope: Scope, m: { name: string; description: string; type: string; body: string }): Promise<{ file: string; updated: boolean; scope: Scope }> {
+  /** Saves a memory. Throws on a secret. Without `files` the old ones stay. */
+  async save(scope: Scope, m: { name: string; description: string; type: string; body: string; files?: string[] }): Promise<{ file: string; updated: boolean; scope: Scope }> {
     const dir = scope === "project" ? this.dirs.project : this.dirs.global;
     if (!dir) throw new Error("there is no project for a project memory; use the global scope");
     const name = oneLine(String(m.name ?? ""));
     if (!name) throw new Error("a memory needs a name");
     const type = (MEMORY_TYPES as readonly string[]).includes(m.type) ? (m.type as MemoryType) : null;
     if (!type) throw new Error(`type must be one of ${MEMORY_TYPES.join(", ")}`);
-    const all = `${name}\n${m.description ?? ""}\n${m.body ?? ""}`;
-    const secret = findSecret(all);
-    if (secret) throw new Error(`not saved: it looks like it contains ${secret}. Memories never hold secrets.`);
     const file = `${slugName(name)}.md`;
+    const p = path.join(dir, file);
+    const old = await readText(p);
+    // Some models send null for missing values.
+    const given = m.files == null ? null : fileList(String(m.files));
+    if (given?.length && scope === "global") throw new Error("a memory about certain files needs the project scope");
+    const files = given ?? (old === null ? undefined : parse(file, old, scope)?.files);
+    const body = String(m.body ?? "");
+    const description = String(m.description ?? "");
+    const secret = findSecret(`${name}\n${description}\n${body}\n${(files ?? []).join("\n")}`);
+    if (secret) throw new Error(`not saved: it looks like it contains ${secret}. Memories never hold secrets.`);
+    await this.write(dir, file, format({ name, description, type, body, files }));
+    return { file, updated: old !== null, scope };
+  }
+
+  /** Updates a note's files and ids, unless it changed meanwhile. */
+  async refresh(was: Memory, now: Memory): Promise<boolean> {
+    const dir = was.scope === "project" ? this.dirs.project : this.dirs.global;
+    if (!dir) return false;
+    // Compare with the file on disk.
+    const text = await readText(path.join(dir, was.file));
+    const disk = text === null ? null : parse(was.file, text, was.scope);
+    if (!disk || !sameNote(disk, was)) return false;
+    await this.write(dir, was.file, format({ ...disk, files: now.files, seen: now.seen }));
+    return true;
+  }
+
+  /** Each save uses its own temp file. */
+  private async write(dir: string, file: string, text: string): Promise<void> {
     await mkdir(dir, { recursive: true });
     const p = path.join(dir, file);
-    let updated = false;
-    try {
-      await readFile(p);
-      updated = true;
-    } catch {
-      /* new */
-    }
-    // A temp file of its own: two sessions saving the same memory at once never share one.
     const tmp = `${p}.${process.pid}-${++tmpSeq}.tmp`;
-    await writeFile(tmp, format({ name, description: String(m.description ?? ""), type, body: String(m.body ?? "") }), "utf8");
+    await writeFile(tmp, text, "utf8");
     await rename(tmp, p);
-    return { file, updated, scope };
   }
 }
 
@@ -107,7 +133,7 @@ export function fromRemember(text: string): { name: string; description: string;
 export const MEMORY_TOOL = {
   name: "memory_save",
   description:
-    "Save or update a memory that should carry over to future sessions: who the user is (user), how they want you to work (feedback), facts about this project not in the code (project), or pointers to outside resources (reference). Use the same name to update an entry. Never include keys, tokens or passwords.",
+    "Save or update a memory that should carry over to future sessions: who the user is (user), how they want you to work (feedback), facts about this project not in the code (project), or pointers to outside resources (reference). Use the same name to update an entry. Never include keys, tokens or passwords. When it is about certain files, name them in files: it then comes back when those files matter.",
   parameters: {
     type: "object",
     properties: {
@@ -116,6 +142,11 @@ export const MEMORY_TOOL = {
       name: { type: "string", description: "short title; the same name updates the entry" },
       description: { type: "string", description: "one line used to decide when it matters" },
       body: { type: "string", description: "the fact itself, with why it matters" },
+      files: {
+        type: "array",
+        items: { type: "string" },
+        description: "project scope only: the files this is about, as paths or patterns like src/styles/*. Leave it out when it is about the whole project",
+      },
     },
     required: ["scope", "type", "name", "description", "body"],
   },

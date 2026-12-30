@@ -79,8 +79,26 @@ export function slugName(name: string): string {
 const clean = (s: string) => s.replace(/\r\n/g, "\n").replace(/^\s+|\s+$/g, "");
 export const oneLine = (s: string) => clean(s).replace(/\s+/g, " ");
 
-export function format(m: Pick<Memory, "name" | "description" | "type" | "body">): string {
-  return `---\nname: ${oneLine(m.name)}\ndescription: ${oneLine(m.description)}\ntype: ${m.type}\n---\n\n${clean(m.body)}\n`;
+/** Paths from a comma-separated text, cleaned, 20 at most. */
+export function fileList(text: string): string[] {
+  const out = new Set<string>();
+  for (const part of text.split(",")) {
+    const p = part.replace(/\\/g, "/").replace(/[\r\n\t]+/g, " ").trim().replace(/^(\.\/)+/, "").replace(/\/+$/, "");
+    if (p) out.add(p);
+  }
+  return [...out].slice(0, 20);
+}
+
+/** "src/a.ts, src/b.ts, src/c.ts and 2 more" */
+export const aboutText = (files: string[]) => files.slice(0, 3).join(", ") + (files.length > 3 ? ` and ${files.length - 3} more` : "");
+
+const commaList = (text: string) => text.split(",").map((s) => s.trim()).filter(Boolean);
+
+export function format(m: Pick<Memory, "name" | "description" | "type" | "body" | "files" | "seen">): string {
+  // oneLine stops a line break in a path from starting a new field.
+  const files = m.files?.length ? `\nfiles: ${m.files.map(oneLine).join(", ")}` : "";
+  const seen = m.seen?.length ? `\nseen: ${m.seen.map(oneLine).join(", ")}` : "";
+  return `---\nname: ${oneLine(m.name)}\ndescription: ${oneLine(m.description)}\ntype: ${m.type}${files}${seen}\n---\n\n${clean(m.body)}\n`;
 }
 
 export function parse(file: string, text: string, scope: Scope): Memory | null {
@@ -92,7 +110,12 @@ export function parse(file: string, text: string, scope: Scope): Memory | null {
     if (i > 0) fm[line.slice(0, i).trim()] = line.slice(i + 1).trim();
   }
   const type = (MEMORY_TYPES as readonly string[]).includes(fm.type) ? (fm.type as MemoryType) : "project";
-  return { file, name: fm.name || file.replace(/\.md$/, ""), description: fm.description ?? "", type, body: clean(m[2]), scope };
+  const memory: Memory = { file, name: fm.name || file.replace(/\.md$/, ""), description: fm.description ?? "", type, body: clean(m[2]), scope };
+  const files = fileList(fm.files ?? "");
+  if (files.length) memory.files = files;
+  const seen = commaList(fm.seen ?? "");
+  if (seen.length) memory.seen = seen;
+  return memory;
 }
 
 /** A short title for lists: the entry's name, cut to six words when it runs longer than eight. */
