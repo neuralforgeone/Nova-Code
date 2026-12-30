@@ -107,14 +107,17 @@ export class Guide {
     }
   }
 
+  /** What the model asks about, as the project has it. Can also be words. */
+  place(about: string): string {
+    return path.isAbsolute(about) ? inProject(this.o.root, about) : about;
+  }
+
   /** Answers the project_map tool. `ok` is false when the map cannot be read. */
   async answer(about: string): Promise<{ text: string; ok: boolean }> {
     try {
       const view = await this.view();
       const notes = await this.list(view);
-      // Claude gives full paths. Anything else can be words.
-      const what = path.isAbsolute(about) ? inProject(this.o.root, about) : about;
-      return { text: mapAnswer(view, what, (p) => notesText(notesOn(notes, p), view).text).text, ok: true };
+      return { text: mapAnswer(view, this.place(about), (p) => notesText(notesOn(notes, p), view).text).text, ok: true };
     } catch (e) {
       return { text: `Error: the project map could not be read: ${(e as Error).message}`, ok: false };
     }

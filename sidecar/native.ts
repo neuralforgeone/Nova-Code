@@ -910,7 +910,7 @@ export class NativeEngine implements Engine {
     }
     if (call.name === MAP_TOOL.name) {
       if (!this.o.guide) return "The project map is off for this session.";
-      const about = str(a.about).trim();
+      const about = this.o.guide.place(str(a.about).trim());
       const id = newId("st");
       this.emit({ t: "status", kind: "map" });
       this.emit({ t: "step", id, kind: "map", target: about || "." });

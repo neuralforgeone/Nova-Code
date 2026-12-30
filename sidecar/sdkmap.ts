@@ -162,6 +162,7 @@ export class SdkMapper {
   /** The step kind, status and target a tool call shows as; null: no row. */
   private callOf(name: string, input: Record<string, unknown>): { kind: StepKind; status: StatusKind; target: string } | null {
     const mc = mcpStep(name, input);
+    if (mc?.kind === "map") return { ...mc, target: rel(this.deps.root, mc.target) };
     if (mc !== undefined) return mc;
     const info = SDK_TOOLS[name];
     let target = info ? String(input[info.field] ?? "") : name;
