@@ -343,8 +343,9 @@ export function DetailCard(props: { d: StepDetail; kind: string; jump: Jump; lin
             }
           >
             <Show when={d().text || !d().pics}>
-              <div class="txt">
-                <div innerHTML={withLinks(d().text || t("Done."))} />
+              {/* Subagents write Markdown. */}
+              <div class="txt" classList={{ md: props.kind === "agent" }}>
+                <div innerHTML={!d().text ? esc(t("Done.")) : props.kind === "agent" ? renderMarkdown(d().text) : withLinks(d().text)} />
                 <Show when={d().text}>
                   <CopyButton text={d().text} label={t("Copy output")} />
                 </Show>
@@ -405,16 +406,16 @@ export function SubLogCard(props: { name: string; log: SubLine[]; running: boole
       }
     >
       <Show when={asked() && props.prompt}>
-        <div class="subpr">
+        <div class="subpr md">
           <b>{t("prompt")}</b>
-          {props.prompt}
+          <div innerHTML={renderMarkdown(props.prompt!)} />
         </div>
       </Show>
       <Show when={props.log.length} fallback={<div class="txt">{t("The subagent has not written anything yet.")}</div>}>
         <For each={props.log}>
           {(l) =>
             l.k === "text" ? (
-              <div class="subtx" innerHTML={renderMarkdown(l.text)} />
+              <div class="subtx md" innerHTML={renderMarkdown(l.text)} />
             ) : (
               <div class="subst">
                 <span class="v">{t(l.kind)}</span>

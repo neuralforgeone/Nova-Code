@@ -344,7 +344,7 @@ export function Thread(props: {
                   </div>
                   <Show when={chat.isOpen(t().id, false)}>
                     <div class="tdet think-plan">
-                      <div class="txt">{t().summary}</div>
+                      <div class="txt md" innerHTML={renderMarkdown(t().summary)} />
                     </div>
                   </Show>
                 </>
