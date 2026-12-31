@@ -38,6 +38,8 @@ const RING_MS = 750;
 /** Time for one step of a change. */
 const WAVE_MS = 380;
 const FLY_MS = 460;
+/** Small motions are drawn this far apart at least. Only the map itself follows every frame of a fast screen. */
+const CALM_MS = 6;
 /** Time for the card to move aside. */
 const ASIDE_MS = 220;
 /** How long the pointer rests before a card opens. */
@@ -316,6 +318,7 @@ export function MapView(props: { app: AppState }): JSX.Element {
   // Drawing
 
   let shown: Scene | null = null;
+  let painted: { s: Scene; at: number } | null = null;
   let raf = 0;
   /** `ahead`: the card waits where its file will be. */
   let flight: { from: View; to: View; at: number; ms: number; ahead: boolean } | null = null;
@@ -336,6 +339,7 @@ export function MapView(props: { app: AppState }): JSX.Element {
   function frame(now: number) {
     raf = 0;
     if (!shown || !painter || list()) return;
+    if (shown === painted?.s && !flight && now - painted.at < CALM_MS) return wake();
     const part = (from: number, ms: number) => clamp((now - from) / ms, 0, 1);
     typeAt ??= now;
     if (flight) {
@@ -350,6 +354,7 @@ export function MapView(props: { app: AppState }): JSX.Element {
     const wave = (now - waveAt) / WAVE_MS;
     const m = { type: part(typeAt, TYPE_MS), lock: part(lockAt, LOCK_MS), trails: part(trailAt, TRAIL_MS), flow: part(trailAt + TRAIL_MS, FLOW_MS), wave: wave < furthest() + 1 ? wave : Infinity };
     painter.paint(shown, { ...m, hop: hop && { ...hop, t: part(hop.at, hop.ms) }, rings: rings.map((r) => ({ i: r.i, t: (now - r.at) / RING_MS })), sign: sign(), moving: !!flight || dragging() });
+    painted = { s: shown, at: now };
     if (flight || hop || rings.length || m.type < 1 || m.lock < 1 || (at() >= 0 && m.flow < 1) || (reach() && m.wave < Infinity)) wake();
   }
   /** Lines between files where sessions meet. */
@@ -440,6 +445,7 @@ export function MapView(props: { app: AppState }): JSX.Element {
     painter.resize(w, h, (box.getBoundingClientRect().width / w) * devicePixelRatio);
     if (size().w !== w || size().h !== h) setSize({ w, h });
     // Draw at once: resizing clears the canvas.
+    painted = null;
     cancelAnimationFrame(raf);
     frame(performance.now());
   }
