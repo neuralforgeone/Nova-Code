@@ -3,6 +3,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
+  atHome,
   bringIn,
   cardSpot,
   carry,
@@ -43,9 +44,11 @@ function namesAt(l: MapLayout, v: View, all = false, taken: Box[] = []): FileNam
   const want = new Map(order.slice(0, 48).map((i, k) => [i, 1000 - k] as [number, number]));
   return fileNames(l, v, texts, want, taken, all ? order : []);
 }
+/** The middle of the pane is on the map. */
 function inside(l: MapLayout, v: View): boolean {
   const eps = 1e-9;
-  return v.k >= 1 - eps && v.k <= l.most + eps && v.x <= eps && v.y <= eps && v.x >= l.w - l.w * v.k - eps && v.y >= l.h - l.h * v.k - eps;
+  const mx = (l.w / 2 - v.x) / v.k, my = (l.h / 2 - v.y) / v.k;
+  return v.k >= 1 - eps && v.k <= l.most + eps && mx >= -eps && my >= -eps && mx <= l.w + eps && my <= l.h + eps;
 }
 function allFinite(l: MapLayout): boolean {
   const nums = [l.w, l.h, l.most, ...l.gap, ...l.folders.flatMap((f) => [f.x, f.y, f.r, f.half]), ...l.spots.flatMap((s) => [s.x, s.y, s.r])];
@@ -170,7 +173,10 @@ describe.each(SIZES)("layout at %i x %i", (w, h) => {
     }
   });
 
-  it("the view never leaves the map", () => {
+  it("can be moved at any zoom, and the middle of the pane never leaves the map", () => {
+    // Half of the map may leave on each side.
+    expect(held(l, { k: 1, x: 120, y: -80 })).toEqual({ k: 1, x: 120, y: -80 });
+    expect(held(l, { k: 1, x: 1e4, y: -1e4 })).toEqual({ k: 1, x: w / 2, y: -h / 2 });
     const views: View[] = [];
     for (let k = 0.5; k < 90; k *= 1.7) for (const f of [-1e4, -300, 0, 300, 1e4]) views.push({ k, x: f, y: -f });
     for (const v of views) expect(inside(l, held(l, v))).toBe(true);
@@ -179,6 +185,20 @@ describe.each(SIZES)("layout at %i x %i", (w, h) => {
       expect(inside(l, z)).toBe(true);
     }
     for (let i = 0; i < files.length; i += 37) expect(inside(l, toFolder(l, l.spots[i].folder))).toBe(true);
+  });
+
+  it("is whole and in its place again when it is zoomed out all the way", () => {
+    expect(zoomAt(l, { k: 1, x: 150, y: 40 }, 10, 10, 0.8)).toEqual(HOME);
+    expect(zoomAt(l, { k: 1.2, x: -30, y: 90 }, w, h, 0.5)).toEqual(HOME);
+    expect(atHome(HOME)).toBe(true);
+    expect(atHome({ k: 1, x: 40, y: 0 })).toBe(false);
+  });
+
+  it("keeps a moved whole map moved when the pane changes", () => {
+    const wide = layout(files, w * 1.3, h);
+    const v = carry(l, { k: 1, x: 90, y: -30 }, wide, (i) => i, -1);
+    expect(v.k).toBe(1);
+    expect(atHome(v)).toBe(false);
   });
 
   it("names never overlap at zoom 1, 2 and 5, and stay in the pane", () => {

@@ -11,15 +11,20 @@
 .mappane canvas{display:block}
 .mapfit{position:absolute;right:10px;top:10px;z-index:2;padding:3px 10px;font-size:11.5px;background:var(--s2)}
 .mapmsg{position:absolute;inset:0;display:flex;flex-wrap:wrap;align-content:center;align-items:center;justify-content:center;gap:10px;padding:20px;color:var(--mid);font-size:12px;text-align:center}
-/* The legend shows each mark as the map draws it. One line: what does not fit wraps out of sight. */
-.maplg{flex:none;height:28px;overflow:hidden;background:var(--s1);display:flex;flex-wrap:wrap;gap:8px 18px;padding:5px 14px;border-top:1px solid var(--line);color:var(--dim);font-size:11px}
+/* Legend on one line. What does not fit is cut, but not the button. */
+.maplg{flex:none;height:28px;background:var(--s1);display:flex;align-items:flex-start;gap:14px;padding:5px 14px;border-top:1px solid var(--line);color:var(--dim);font-size:11px}
+.maplg .lgs{flex:1;min-width:0;height:18px;overflow:hidden;display:flex;flex-wrap:wrap;gap:8px 18px}
+.maplg .mlk{flex:none;white-space:nowrap}
+/* Help for mouse and keys. */
+.mapkeys{position:absolute;right:10px;bottom:10px;margin:0;z-index:4;max-width:calc(100% - 20px);max-height:calc(100% - 20px);overflow:auto;display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 18px;padding:10px 14px;background:var(--s2);border:1px solid var(--dim);border-radius:var(--r2);box-shadow:var(--shadow);font-size:11.5px;color:var(--mid)}
+.mapkeys dt{color:var(--fg);white-space:pre}
+.mapkeys dd{margin:0}
 .maplg b{font-weight:600;color:var(--fg);margin-right:3px;white-space:pre}
 .maplg .a{color:var(--acc)}
 .maplg .m{color:var(--mid)}
 .maplg .t{color:var(--add)}
 .maplg .inv{background:var(--acc);color:var(--s1);padding:0 2px}
 .maplg .ses{max-width:190px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.maplg .sp{flex:1}
 /* Where two sessions meet. */
 .mapv .ovl{flex:none;color:var(--warn);white-space:nowrap}
 @container mapv (max-width:560px){.mapv .edbar .cnt{display:none}}

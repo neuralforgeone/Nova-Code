@@ -6,7 +6,7 @@ import { errText } from "../../lib/errtext";
 import { fmtNumber, t, tn } from "../../lib/i18n";
 import { createMapPainter, letterOf, type Scene } from "../../lib/mapdraw";
 import { findFiles } from "../../lib/mapfind";
-import { HOME, bringIn, cardSpot, carry, closer, fileAt, fileNames, folderNames, grow, held, layout, linksOf, nearby, sameFiles, screen, step, toFolder, zoomAt, type Box, type FolderName, type GeoFile, type MapLayout, type View } from "../../lib/mapgeo";
+import { HOME, atHome, bringIn, cardSpot, carry, closer, fileAt, fileNames, folderNames, grow, held, layout, linksOf, nearby, sameFiles, screen, step, toFolder, zoomAt, type Box, type FolderName, type GeoFile, type MapLayout, type View } from "../../lib/mapgeo";
 import { noteMarks } from "../../lib/mapnote";
 import { meetings, type Meeting } from "../../lib/mapothers";
 import { reachOf, testsOf } from "../../lib/mapreach";
@@ -14,12 +14,14 @@ import { createReplay } from "../../lib/mapreplay";
 import { filesAfter, routeOf, walked } from "../../lib/maproute";
 import { aboutFiles, sameItems, sessionFiles, type SessionFiles } from "../../lib/mapsession";
 import { createTicker, reducedMotion } from "../../lib/motion";
+import { isMac } from "../../lib/os";
 import { basename } from "../../lib/paths";
 import { inTauri } from "../../lib/platform";
 import { toast } from "../../lib/toast";
 import type { AppState } from "../../state";
 import { GLY, VERB, verbOf } from "../chat/StatusLine";
 import { MapCard } from "./MapCard";
+import { MapKeys } from "./MapKeys";
 import { MapNotes } from "./MapNotes";
 import { MeetCard, pathList } from "./MeetCard";
 import { writing } from "./NoteForm";
@@ -84,6 +86,8 @@ export function MapView(props: { app: AppState }): JSX.Element {
   const [reaching, setReaching] = createSignal(false);
   /** The open meeting, kept by session and file. */
   const [meeting, setMeeting] = createSignal<string | null>(null);
+  /** The help is open. */
+  const [help, setHelp] = createSignal(false);
   const at = () => (cur() >= 0 ? cur() : pinned());
   /** The file in brackets. */
   const inHand = () => (aim() >= 0 ? aim() : at());
@@ -460,23 +464,37 @@ export function MapView(props: { app: AppState }): JSX.Element {
       const l = geo();
       if (!l) return;
       e.preventDefault();
+      // Shift scrolls sideways, alt up and down.
+      if (e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return slide(-(e.deltaX || e.deltaY), 0);
+      if (e.altKey) {
+        alted = true;
+        return slide(0, -(e.deltaY || e.deltaX));
+      }
       const [x, y] = spot(e);
-      // A pinch on a touchpad comes as a wheel with ctrl held, in small steps.
-      fly(zoomAt(l, goal(), x, y, Math.exp(-clamp(e.deltaY * (e.ctrlKey ? 5 : 1), -120, 120) * 0.0022)), 140);
+      const ctrl = e.ctrlKey || e.metaKey;
+      // A touchpad pinch is a ctrl wheel with small steps.
+      const by = clamp(e.deltaY * (ctrl ? 5 : 1), -120, 120) * (ctrl && Math.abs(e.deltaY) >= 50 ? 2.5 : 1);
+      fly(zoomAt(l, goal(), x, y, Math.exp(-by * 0.0022)), 140);
     };
     pane.addEventListener("wheel", onWheel, { passive: false });
-    const onShift = (e: KeyboardEvent) => e.key === "Shift" && setShift(e.type === "keydown");
+    const onMod = (e: KeyboardEvent) => {
+      if (e.key === "Shift") setShift(e.type === "keydown");
+      if (e.key !== "Alt" || e.type === "keydown" || !alted) return;
+      // Stops Alt from opening the window's menu after a click or scroll.
+      e.preventDefault();
+      alted = false;
+    };
     const onBlur = () => setShift(false);
-    addEventListener("keydown", onShift);
-    addEventListener("keyup", onShift);
+    addEventListener("keydown", onMod);
+    addEventListener("keyup", onMod);
     addEventListener("blur", onBlur);
     onCleanup(() => {
       sized.disconnect();
       looked.disconnect();
       clearTimeout(sizing);
       removeEventListener("resize", later);
-      removeEventListener("keydown", onShift);
-      removeEventListener("keyup", onShift);
+      removeEventListener("keydown", onMod);
+      removeEventListener("keyup", onMod);
       removeEventListener("blur", onBlur);
     });
   });
@@ -578,6 +596,11 @@ export function MapView(props: { app: AppState }): JSX.Element {
   }
   // The agent went on or the session changed.
   createEffect(on([running, app.sessions.currentId], replay.stop, { defer: true }));
+  /** Adds the file to the message or leaves it out. */
+  function along(i: number) {
+    if (typing()) return chat()!.toggleMapFile(files()[i].path);
+    toast(chat()?.mapPick() ? t("The map is off for this message. Turn it on again above the message box.") : t("Type a message first. Then this sends the file along with it."));
+  }
   /** Adds text to the message box without sending it. */
   function ask(words: string) {
     const c = chat();
@@ -599,11 +622,21 @@ export function MapView(props: { app: AppState }): JSX.Element {
     );
   };
 
+  /** Moves the map by pixels. */
+  function slide(dx: number, dy: number) {
+    const l = geo();
+    const g = goal();
+    if (l) fly(held(l, { k: g.k, x: g.x + dx, y: g.y + dy }), 120);
+  }
+
+  // Drag with the left or middle button. Starts after 4 px, so clicks still work.
   let grip: { x: number; y: number; v: View } | null = null;
   let moved = false;
+  /** Alt was used with the mouse and is still down. */
+  let alted = false;
   const onDown = (e: PointerEvent) => {
     moved = false;
-    if (e.button || view().k <= 1.01) return;
+    if (e.button > 1) return;
     const [x, y] = spot(e);
     grip = { x, y, v: view() };
   };
@@ -611,9 +644,11 @@ export function MapView(props: { app: AppState }): JSX.Element {
     const l = geo();
     if (!l) return;
     const [x, y] = spot(e);
-    if (grip && e.buttons & 1) {
+    if (grip && e.buttons & 5) {
       if (!dragging()) {
         if (Math.hypot(x - grip.x, y - grip.y) < 4) return;
+        // From the current view, also while it flies.
+        grip = { x, y, v: view() };
         moved = true;
         flight = null;
         pane.setPointerCapture(e.pointerId);
@@ -636,14 +671,24 @@ export function MapView(props: { app: AppState }): JSX.Element {
     setOver(-1);
     point(-1);
   };
+  /** Files of the last two clicks. A double click needs the same file twice. */
+  let clicked: [number | null, number | null] = [null, null];
   const onClick = (e: MouseEvent) => {
     const l = geo();
     if (moved || !l) return;
     const [x, y] = spot(e);
     const f = folderAt(x, y);
+    const i = f >= 0 ? -1 : fileAt(l, view(), names(), x, y);
+    clicked = [clicked[1], f >= 0 ? null : i];
     if (f >= 0) return fly(toFolder(l, f));
-    const i = fileAt(l, view(), names(), x, y);
     if (i < 0) return void pin(-1);
+    // On a Mac, ctrl and click is a right click.
+    if (isMac() ? e.metaKey : e.ctrlKey) return along(i);
+    if (e.altKey) {
+      alted = true;
+      if (pin(i)) follow(true);
+      return;
+    }
     if (!e.shiftKey) return go(i);
     const several = new Set(picked());
     if (pinned() >= 0) several.add(pinned());
@@ -652,21 +697,30 @@ export function MapView(props: { app: AppState }): JSX.Element {
     pin(several.has(i) ? i : [...several][0], several);
   };
 
+  const onDouble = () => {
+    const [a, b] = clicked;
+    if (moved || b === null || a !== b) return;
+    if (b >= 0) open(b);
+    else fly(HOME);
+  };
+
   const onKey = (e: KeyboardEvent) => {
     const l = geo();
     if (!l || list() || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return;
     if (e.key === "Escape") {
-      if (replay.at() !== null) replay.stop();
+      if (help()) setHelp(false);
+      else if (replay.at() !== null) replay.stop();
       else if (reaching()) follow(false);
       else if (at() >= 0 || met()) pin(-1);
-      else if (goal().k > 1.01) fly(HOME);
+      else if (!atHome(goal())) fly(HOME);
       else return;
       // Stops the key here, so it does not stop the agent.
       return e.preventDefault();
     }
     if (e.target !== pane) return;
     const way = WAYS[e.key];
-    if (way) {
+    if (way && e.shiftKey) slide(-way[0] * 90, -way[1] * 90);
+    else if (way) {
       const i = at() >= 0 ? step(l, at(), ...way) : l.folders[0].files[0];
       const to = bringIn(l, goal(), i);
       if (pin(-1)) setCur(i);
@@ -799,13 +853,15 @@ export function MapView(props: { app: AppState }): JSX.Element {
           aria-label={t("project files")}
           aria-activedescendant={at() >= 0 ? "mapfile" : undefined}
           tabindex={geo() ? 0 : -1}
-          style={{ cursor: dragging() ? "grabbing" : over() >= 0 ? "zoom-in" : aim() >= 0 ? "pointer" : view().k > 1.01 ? "grab" : "default" }}
+          style={{ cursor: dragging() ? "grabbing" : over() >= 0 ? "zoom-in" : aim() >= 0 ? "pointer" : "grab" }}
           onPointerDown={onDown}
           onPointerMove={onMove}
           onPointerUp={onUp}
           onPointerCancel={onUp}
           onPointerLeave={onLeave}
           onClick={onClick}
+          onDblClick={onDouble}
+          onMouseDown={(e) => e.button === 1 && e.preventDefault()}
         >
           <canvas ref={canvas} aria-hidden="true" />
           <Show when={at() >= 0 && data()}>
@@ -814,8 +870,14 @@ export function MapView(props: { app: AppState }): JSX.Element {
             </div>
           </Show>
         </div>
-        <Show when={view().k > 1.01}>
-          <button class="btn mapfit" onClick={() => fly(HOME)}>
+        <Show when={!atHome(view())}>
+          <button
+            class="btn mapfit"
+            onClick={() => {
+              fly(HOME);
+              focus();
+            }}
+          >
             {t("whole map")}
           </button>
         </Show>
@@ -891,6 +953,9 @@ export function MapView(props: { app: AppState }): JSX.Element {
             </div>
           </Match>
         </Switch>
+        <Show when={help()}>
+          <MapKeys />
+        </Show>
       </div>
       <Show when={list() && data()}>
         <MapNotes data={data()!} project={project()} query={query()} onGo={go} onNotes={() => void load()} />
@@ -908,52 +973,55 @@ export function MapView(props: { app: AppState }): JSX.Element {
           }}
         />
         <div class="maplg">
-          <Show when={reach()}>
-            <span>
-              <b>1</b> {t("uses it")}
-            </span>
-            <span>
-              <b class="m">2 3 …</b> {t("further away")}
-            </span>
-            <span>
-              <b class="t">T</b> {t("a test of it")}
-            </span>
-          </Show>
-          <Show when={draft()}>
-            <span>
-              <b class="a">{"{ }"}</b> {t("goes with your message")}
-            </span>
-          </Show>
-          {/* Letters of the sessions, the first two with names. */}
-          <For each={work().others.slice(0, 2)}>
-            {(o) => (
-              <span class="ses" data-tip={t("“{title}” changed the files with this letter", { title: o.title })}>
-                <b>{o.letter}</b> {o.title}
+          <div class="lgs">
+            <Show when={reach()}>
+              <span>
+                <b>1</b> {t("uses it")}
               </span>
-            )}
-          </For>
-          <Show when={work().others.length > 2}>
+              <span>
+                <b class="m">2 3 …</b> {t("further away")}
+              </span>
+              <span>
+                <b class="t">T</b> {t("a test of it")}
+              </span>
+            </Show>
+            <Show when={draft()}>
+              <span>
+                <b class="a">{"{ }"}</b> {t("goes with your message")}
+              </span>
+            </Show>
+            {/* Letters of the sessions, the first two with names. */}
+            <For each={work().others.slice(0, 2)}>
+              {(o) => (
+                <span class="ses" data-tip={t("“{title}” changed the files with this letter", { title: o.title })}>
+                  <b>{o.letter}</b> {o.title}
+                </span>
+              )}
+            </For>
+            <Show when={work().others.length > 2}>
+              <span>
+                <b>{work().others.slice(2).map((o) => o.letter).join(" ")}</b> {t("other sessions")}
+              </span>
+            </Show>
             <span>
-              <b>{work().others.slice(2).map((o) => o.letter).join(" ")}</b> {t("other sessions")}
+              <b class="a">o</b> {t("opened")}
             </span>
-          </Show>
-          <span>
-            <b class="a">o</b> {t("opened")}
-          </span>
-          <span>
-            <b class="inv">o</b> {t("changed")}
-          </span>
-          <span>
-            <b class="a">( )</b> {t("told to the agent")}
-          </span>
-          <span>
-            <b>◆</b> {t("has a note")}
-          </span>
-          <span class="opt">
-            <b class="m">• o O @</b> {t("by links")}
-          </span>
-          <span class="sp" />
-          <span class="opt">{t("scroll to zoom")}</span>
+            <span>
+              <b class="inv">o</b> {t("changed")}
+            </span>
+            <span>
+              <b class="a">( )</b> {t("told to the agent")}
+            </span>
+            <span>
+              <b>◆</b> {t("has a note")}
+            </span>
+            <span class="opt">
+              <b class="m">• o O @</b> {t("by links")}
+            </span>
+          </div>
+          <button class="mlk" aria-expanded={help()} onClick={() => setHelp(!help())}>
+            ? {t("controls")}
+          </button>
         </div>
       </Show>
     </div>

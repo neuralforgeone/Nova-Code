@@ -13,6 +13,8 @@ export interface FileName { i: number; text: string; x: number; y: number; box: 
 /** Width of a Geist Mono character at 11 px. */
 export const CHAR = 6.6;
 export const HOME: View = { k: 1, x: 0, y: 0 };
+/** The whole map, not moved. */
+export const atHome = (v: View) => v.k <= 1.01 && Math.abs(v.x) < 1 && Math.abs(v.y) < 1;
 const LABEL = 15;
 const ALONE = 0.45;
 /** Most room a file of a small project gets. */
@@ -241,10 +243,10 @@ export function layout(files: readonly GeoFile[], w: number, h: number): MapLayo
   return { w, h, folders: fs, spots, gap, most };
 }
 
-/** The view, changed as little as needed to stay on the map. */
+/** Keeps the middle of the pane on the map. */
 export function held(l: MapLayout, v: View): View {
   const k = clamp(v.k, 1, l.most);
-  return { k, x: clamp(v.x, l.w - l.w * k, 0), y: clamp(v.y, l.h - l.h * k, 0) };
+  return { k, x: clamp(v.x, l.w * (0.5 - k), l.w / 2), y: clamp(v.y, l.h * (0.5 - k), l.h / 2) };
 }
 
 export function screen(l: MapLayout, v: View, i: number): [x: number, y: number] {
@@ -252,9 +254,10 @@ export function screen(l: MapLayout, v: View, i: number): [x: number, y: number]
   return [s.x * v.k + v.x, s.y * v.k + v.y];
 }
 
-/** Zooms by `factor` with the point (x, y) of the pane staying where it is. */
+/** Zooms at a point. All the way out shows the whole map. */
 export function zoomAt(l: MapLayout, v: View, x: number, y: number, factor: number): View {
   const k = clamp(v.k * factor, 1, l.most);
+  if (k <= 1) return HOME;
   return held(l, { k, x: x - ((x - v.x) * k) / v.k, y: y - ((y - v.y) * k) / v.k });
 }
 
@@ -273,16 +276,16 @@ export function closer(l: MapLayout, v: View, i: number): View | null {
   return held(l, { k, x: x - l.spots[i].x * k, y: y - l.spots[i].y * k });
 }
 
-/** A file near the edge of a zoomed pane is brought to the middle. Null when it is inside already. */
+/** Brings a file near the edge to the middle. Null when it is fine. */
 export function bringIn(l: MapLayout, v: View, i: number): View | null {
   const [x, y] = screen(l, v, i);
-  if (!(v.k > 1.01 && (x < 30 || y < 30 || x > l.w - 30 || y > l.h - 30))) return null;
+  if (!(!atHome(v) && (x < 30 || y < 30 || x > l.w - 30 || y > l.h - 30))) return null;
   return held(l, { k: v.k, x: l.w / 2 - l.spots[i].x * v.k, y: l.h / 2 - l.spots[i].y * v.k });
 }
 
 /** Same place in a new layout. `hold` or the middle file stays. `again` gives its new number, or -1. */
 export function carry(from: MapLayout, v: View, to: MapLayout, again: (i: number) => number, hold: number): View {
-  if (v.k <= 1.01) return HOME;
+  if (atHome(v)) return HOME;
   let i = hold >= 0 && again(hold) >= 0 ? hold : -1, d0 = Infinity;
   if (i < 0) from.spots.forEach((_, j) => {
     const [x, y] = screen(from, v, j), d = Math.hypot(x - from.w / 2, y - from.h / 2);
