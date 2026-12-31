@@ -1,7 +1,7 @@
 // Muse's stdout is read as text whatever way it is cut into chunks: a multi-byte character
 // split across two chunks arrives whole.
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { MspClient } from "./muse.ts";
 
 describe("Muse stdout", () => {
@@ -12,7 +12,6 @@ describe("Muse stdout", () => {
     const c = new MspClient(process.execPath, ["-e", script], ".");
     const deltas: unknown[] = [];
     c.onMessage = (_m, p) => deltas.push(p.delta);
-    await new Promise((r) => setTimeout(r, 300));
-    expect(deltas).toEqual(["é😀"]);
+    await vi.waitFor(() => expect(deltas).toEqual(["é😀"]), 10_000);
   });
 });
