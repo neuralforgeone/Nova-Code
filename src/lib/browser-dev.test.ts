@@ -1,5 +1,7 @@
 import { createMemo, createRoot } from "solid-js";
 import { describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { followsEnd } from "./browser";
 import { harness, NOVA, tick } from "./browser-testkit";
 
@@ -36,6 +38,17 @@ describe("the output while it grows", () => {
     expect(followsEnd({ scrollTop: 600, scrollHeight: 1000, clientHeight: 400 })).toBe(true);
     expect(followsEnd({ scrollTop: 575, scrollHeight: 1000, clientHeight: 400 })).toBe(false);
     expect(followsEnd({ scrollTop: 0, scrollHeight: 1000, clientHeight: 400 })).toBe(false);
+  });
+});
+
+describe("the output can be copied", () => {
+  // The body turns text selection off, so output panels turn it on again.
+  const css = readFileSync(path.resolve(__dirname, "../styles/browser.css"), "utf8");
+  const rule = (sel: string) => css.match(new RegExp(`${sel.replace(/\./g, "\\.")}\\{[^}]*\\}`))?.[0] ?? "";
+
+  it.each([".devlog", ".pvconb"])("%s selects its text", (sel) => {
+    expect(rule(sel)).toContain("user-select:text");
+    expect(rule(sel)).toContain("cursor:text");
   });
 });
 
