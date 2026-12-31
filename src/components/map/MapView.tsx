@@ -13,7 +13,7 @@ import { reachOf, testsOf } from "../../lib/mapreach";
 import { createReplay } from "../../lib/mapreplay";
 import { filesAfter, routeOf, walked } from "../../lib/maproute";
 import { aboutFiles, sameItems, sessionFiles, type SessionFiles } from "../../lib/mapsession";
-import { createTicker, reducedMotion } from "../../lib/motion";
+import { CALM_MS, createTicker, reducedMotion } from "../../lib/motion";
 import { isMac } from "../../lib/os";
 import { basename } from "../../lib/paths";
 import { inTauri } from "../../lib/platform";
@@ -38,8 +38,6 @@ const RING_MS = 750;
 /** Time for one step of a change. */
 const WAVE_MS = 380;
 const FLY_MS = 460;
-/** Small motions are drawn this far apart at least. Only the map itself follows every frame of a fast screen. */
-const CALM_MS = 6;
 /** Time for the card to move aside. */
 const ASIDE_MS = 220;
 /** How long the pointer rests before a card opens. */
@@ -339,6 +337,7 @@ export function MapView(props: { app: AppState }): JSX.Element {
   function frame(now: number) {
     raf = 0;
     if (!shown || !painter || list()) return;
+    // Moving the map takes every frame, small motions do not.
     if (shown === painted?.s && !flight && now - painted.at < CALM_MS) return wake();
     const part = (from: number, ms: number) => clamp((now - from) / ms, 0, 1);
     typeAt ??= now;

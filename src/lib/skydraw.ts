@@ -176,6 +176,8 @@ export interface SkyScene {
 export function createSkyPainter(canvas: HTMLCanvasElement) {
   const ctx = canvas.getContext("2d")!;
   let font = "monospace";
+  /** Last font. Setting one is slow. */
+  let set = "";
   let scale = 1;
   let band: Band = { w: 0, h: 0 };
   const C = { bg: [0, 0, 0] as RGB, dim: [0, 0, 0] as RGB, mid: [0, 0, 0] as RGB, fg: [0, 0, 0] as RGB, acc: [0, 0, 0] as RGB };
@@ -192,7 +194,8 @@ export function createSkyPainter(canvas: HTMLCanvasElement) {
     canvas.height = Math.max(1, Math.round(b.h * dots));
   }
   const put = (sign: string, x: number, y: number, px: number, c: RGB, weight = 400) => {
-    ctx.font = `${weight} ${px}px ${font}`;
+    const f = `${weight} ${px}px ${font}`;
+    if (f !== set) ctx.font = set = f;
     ctx.fillStyle = css(c);
     ctx.fillText(sign, x, y);
   };
@@ -201,6 +204,7 @@ export function createSkyPainter(canvas: HTMLCanvasElement) {
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     ctx.setTransform(scale, 0, 0, scale, 0, 0);
+    set = "";
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     for (const star of s.stars) {

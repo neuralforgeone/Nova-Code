@@ -7,7 +7,7 @@ import { t } from "../lib/i18n";
 import { sameFiles } from "../lib/mapgeo";
 import { routeOf, walked } from "../lib/maproute";
 import { aboutFiles, sameItems, sessionFiles } from "../lib/mapsession";
-import { createTicker, reducedMotion } from "../lib/motion";
+import { CALM_MS, createTicker, reducedMotion } from "../lib/motion";
 import { basename } from "../lib/paths";
 import { inTauri } from "../lib/platform";
 import { createSkyPainter, fieldOf, frameOf, starAt, starsIn, type Band, type Field, type Frame, type Star } from "../lib/skydraw";
@@ -95,6 +95,7 @@ export function Sky(props: { app: AppState; chat: Chat }): JSX.Element {
   // Drawing
 
   let raf = 0;
+  let painted = -Infinity;
   const wake = () => void (raf ||= requestAnimationFrame(draw));
   const glow = motion(GLOW_MS);
   const hop = motion(HOP_MS);
@@ -117,6 +118,8 @@ export function Sky(props: { app: AppState; chat: Chat }): JSX.Element {
     raf = 0;
     const s = stars();
     if (!painter || !s) return;
+    if (now - painted < CALM_MS) return wake();
+    painted = now;
     const goal = working() ? 1 : 0;
     light = from + (goal - from) * ease(glow.part(now));
     const p = ease(move.part(now));
@@ -186,7 +189,9 @@ export function Sky(props: { app: AppState; chat: Chat }): JSX.Element {
       drawn = new Map();
       setBand({ w, h });
     }
+    // Draw at once: resizing clears the canvas.
     cancelAnimationFrame(raf);
+    painted = -Infinity;
     draw(performance.now());
   }
   const spot = (e: MouseEvent): Star | null => {

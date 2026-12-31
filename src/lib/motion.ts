@@ -13,6 +13,9 @@ export function applyMotion(m: "system" | "reduce" | "full") {
 const osReduce = () => typeof matchMedia !== "undefined" && matchMedia("(prefers-reduced-motion: reduce)").matches;
 export const reducedMotion = () => (motionPref() === "reduce" ? true : motionPref() === "full" ? false : osReduce());
 
+/** Least time between frames of small motions. Saves work on fast screens. */
+export const CALM_MS = 12;
+
 const [hidden, setHidden] = createSignal(typeof document !== "undefined" ? document.hidden : false);
 if (typeof document !== "undefined") document.addEventListener("visibilitychange", () => setHidden(document.hidden));
 export const pageHidden = hidden;
@@ -49,9 +52,15 @@ export function decode(el: HTMLElement, text: string, ms = 240): void {
     return;
   }
   const t0 = performance.now();
+  let last = -Infinity;
   const step = (now: number) => {
     if (d._decText !== text) return;
     const p = Math.min(1, (now - t0) / ms);
+    if (p < 1 && now - last < CALM_MS) {
+      d._dec = requestAnimationFrame(step);
+      return;
+    }
+    last = now;
     const n = Math.floor(p * text.length);
     let s = text.slice(0, n);
     for (let i = n; i < text.length; i++) s += text[i] === " " ? " " : GLYPHS[(Math.random() * GLYPHS.length) | 0];
