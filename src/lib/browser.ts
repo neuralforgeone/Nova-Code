@@ -912,7 +912,7 @@ export function createBrowser(d: BrowserDeps) {
         await need();
         if (isPasteCombo(s("key"))) return { ok: false, text: PASTE_REFUSAL };
         if (await typesCredential(s("key"))) return { ok: false, text: CREDENTIAL_REFUSAL };
-        if (!(await pressKey(s("key")))) return { ok: false, text: `Unknown key ${s("key")}. Use Enter, Tab, Escape, Backspace, Delete, Home, End, PageUp, PageDown, Space, the arrow keys, F1 to F12, a letter or a digit, with Shift+, Control+, Alt+ or Meta+ in front (e.g. Shift+Tab, Control+a).` };
+        if (!(await pressKey(s("key")))) return { ok: false, text: `Unknown key ${s("key")}. Use Enter, Tab, Escape, Backspace, Delete, Home, End, PageUp, PageDown, Space, the arrow keys, F1 to F12, a letter, a digit or another single character, with Shift+, Control+, Alt+ or Meta+ in front (e.g. Shift+Tab, Control+a).` };
         await sleep(200);
         await settle(3000);
         return { ok: true, text: `Pressed ${s("key")}.` };

@@ -458,6 +458,18 @@ describe("keys for browser_press", () => {
     expect(keyEvents("F13")).toBeNull();
   });
 
+  it("a capital letter types that letter; Shift and a digit types the symbol above it; another single character types itself", () => {
+    expect(keyEvents("A")).toEqual({ key: "A", code: "KeyA", windowsVirtualKeyCode: 65, modifiers: 0, text: "A" });
+    expect(keyEvents("Control+A")).toEqual({ key: "a", code: "KeyA", windowsVirtualKeyCode: 65, modifiers: 2 });
+    expect(keyEvents("Shift+1")).toEqual({ key: "!", code: "Digit1", windowsVirtualKeyCode: 49, modifiers: 8, text: "!" });
+    expect(keyEvents("Shift+0")).toMatchObject({ key: ")", text: ")" });
+    expect(keyEvents("/")).toEqual({ key: "/", code: "Slash", windowsVirtualKeyCode: 191, modifiers: 0, text: "/" });
+    expect(keyEvents(".")).toMatchObject({ key: ".", code: "Period", windowsVirtualKeyCode: 190, text: "." });
+    expect(keyEvents("-")).toMatchObject({ key: "-", code: "Minus", windowsVirtualKeyCode: 189, text: "-" });
+    expect(keyEvents("?")).toMatchObject({ key: "?", text: "?" });
+    expect(keyEvents("é")).toMatchObject({ key: "é", text: "é" });
+  });
+
   it("unknown keys and unknown modifiers are refused", () => {
     expect(keyEvents("Hyper+a")).toBeNull();
     expect(keyEvents("Shift+")).toBeNull();

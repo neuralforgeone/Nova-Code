@@ -151,6 +151,15 @@ describe.skipIf(!CHROMIUM)("the agent's browser acting on a real page", { timeou
     });
   });
 
+  describe("browser_press", () => {
+    it("types a capital letter, a shifted digit and a punctuation mark into the focused field", async () => {
+      await p.show(`<input aria-label="Keys">`);
+      await p.call("browser_click", { ref: await p.refOf("Keys") });
+      for (const key of ["A", "Shift+1", "/"]) expect(await p.call("browser_press", { key })).toMatchObject({ ok: true });
+      expect(await p.page<string>("document.querySelector('input').value")).toBe("A!/");
+    });
+  });
+
   describe("browser_scroll", () => {
     const FLUSH = `<style>html, body { margin: 0 }</style>`;
 

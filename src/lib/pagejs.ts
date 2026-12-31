@@ -486,6 +486,17 @@ export interface KeyEvent {
 }
 
 const MODIFIER_BITS: Record<string, number> = { alt: 1, control: 2, meta: 4, shift: 8 };
+/** US keys for punctuation, with and without Shift. */
+const PUNCT_KEYS: Record<string, [string, number]> = {
+  ";": ["Semicolon", 186], ":": ["Semicolon", 186], "=": ["Equal", 187], "+": ["Equal", 187],
+  ",": ["Comma", 188], "<": ["Comma", 188], "-": ["Minus", 189], "_": ["Minus", 189],
+  ".": ["Period", 190], ">": ["Period", 190], "/": ["Slash", 191], "?": ["Slash", 191],
+  "`": ["Backquote", 192], "~": ["Backquote", 192], "[": ["BracketLeft", 219], "{": ["BracketLeft", 219],
+  "\\": ["Backslash", 220], "|": ["Backslash", 220], "]": ["BracketRight", 221], "}": ["BracketRight", 221],
+  "'": ["Quote", 222], "\"": ["Quote", 222],
+};
+/** Own entries only, not "constructor". */
+const own = <T>(table: Record<string, T>, key: string): boolean => Object.prototype.hasOwnProperty.call(table, key);
 const ARROW_MOVES: Record<string, string> = { ArrowUp: "moveUp", ArrowDown: "moveDown", ArrowLeft: "moveLeft", ArrowRight: "moveRight" };
 
 const NAMED_KEYS: Record<string, { key: string; code: string; vk: number; text?: string }> = {
@@ -528,16 +539,21 @@ export function keyEvents(combo: string): KeyEvent | null {
   const typed = (modifiers & (MODIFIER_BITS.alt | MODIFIER_BITS.control | MODIFIER_BITS.meta)) === 0;
   let spec: { key: string; code: string; vk: number; text?: string };
   if (/^[a-z]$/i.test(main)) {
+    // Capitals type as capitals.
     const up = main.toUpperCase();
-    const key = shift ? up : main.toLowerCase();
+    const key = shift || (typed && main !== main.toLowerCase()) ? up : main.toLowerCase();
     spec = { key, code: `Key${up}`, vk: up.charCodeAt(0), text: key };
   } else if (/^[0-9]$/.test(main)) {
-    spec = { key: main, code: `Digit${main}`, vk: main.charCodeAt(0), text: main };
-  } else {
-    const named = NAMED_KEYS[main.toLowerCase()];
-    if (!named) return null;
-    spec = named;
-  }
+    // Symbols above the digits on a US keyboard.
+    const key = shift ? ")!@#$%^&*(".charAt(Number(main)) : main;
+    spec = { key, code: `Digit${main}`, vk: main.charCodeAt(0), text: key };
+  } else if (own(PUNCT_KEYS, main)) {
+    spec = { key: main, code: PUNCT_KEYS[main][0], vk: PUNCT_KEYS[main][1], text: main };
+  } else if (own(NAMED_KEYS, main.toLowerCase())) {
+    spec = NAMED_KEYS[main.toLowerCase()];
+  } else if (/^\S$/u.test(main)) {
+    spec = { key: main, code: "", vk: 0, text: main };
+  } else return null;
   const move = ARROW_MOVES[spec.key];
   const commands = move && (modifiers & ~MODIFIER_BITS.shift) === 0 ? [shift ? `${move}AndModifySelection` : move] : undefined;
   return { key: spec.key, code: spec.code, windowsVirtualKeyCode: spec.vk, modifiers, ...(typed && spec.text !== undefined ? { text: spec.text } : {}), ...(commands ? { commands } : {}) };
