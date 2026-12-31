@@ -198,17 +198,13 @@ export function layout(files: readonly GeoFile[], w: number, h: number): MapLayo
     for (const f of fs) { f.x *= 1 - 0.006 * k; f.y *= 1 - 0.006 * ax * k; }
     every(apart);
   }
-  /** Moves folders apart until nothing touches. */
-  const settle = () => {
+  // If the map does not fit, make the circles smaller and try again.
+  for (let round = 0; round < 20; round++) {
     stirred = true;
     for (let it = 0; it < 500 && stirred; it++) {
       stirred = false;
       every(apart);
     }
-  };
-  // Names keep their size, so a map that does not fit gets smaller circles and is spread again.
-  for (let round = 0; round < 20; round++) {
-    settle();
     const s = span();
     const fx = (w - 20) / (s.x1 - s.x0), fy = (h - 16) / (s.y1 - s.y0);
     // The margin holds the rest, so do not go for exactly 1.
@@ -218,20 +214,13 @@ export function layout(files: readonly GeoFile[], w: number, h: number): MapLayo
     size(unit);
     for (const f of fs) { f.x *= Math.min(fx, 1.15); f.y *= Math.min(fy, 1.15); }
   }
-  // Room that is left goes between the folders. That moves names against each other, so they settle once more; when that needs too much room, less is given.
-  const first = span(), was = fs.map((f) => [f.x, f.y]);
-  const gx = clamp((w - 20) / (first.x1 - first.x0), 1, 1.3), gy = clamp((h - 16) / (first.y1 - first.y0), 1, 1.3);
-  let s = first;
-  for (const share of [1, 0.6, 0.3, 0]) {
-    fs.forEach((f, k) => { f.x = was[k][0] * (1 + (gx - 1) * share); f.y = was[k][1] * (1 + (gy - 1) * share); });
-    settle();
-    s = span();
-    if (s.x1 - s.x0 <= w - 14 && s.y1 - s.y0 <= h - 10) break;
-  }
+  // Spare room goes between folders.
+  const s = span();
+  const gx = clamp((w - 20) / (s.x1 - s.x0), 1, 1.3), gy = clamp((h - 16) / (s.y1 - s.y0), 1, 1.3);
   const spots: Spot[] = new Array(files.length);
   fs.forEach((f, k) => {
-    f.x += w / 2 - (s.x0 + s.x1) / 2;
-    f.y += h / 2 - (s.y0 + s.y1) / 2;
+    f.x = w / 2 + (f.x - (s.x0 + s.x1) / 2) * gx;
+    f.y = h / 2 + (f.y - (s.y0 + s.y1) / 2) * gy;
     // Most links in the middle, others around it in a spiral.
     f.files.forEach((i, q) => {
       const d = f.files.length > 1 ? (f.r - 6) * Math.sqrt((q + 0.4) / f.files.length) : 0, t = q * 2.39996;

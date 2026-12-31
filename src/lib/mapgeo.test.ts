@@ -367,7 +367,9 @@ describe("stepping and moving to a file", () => {
   });
 
   it("closer does nothing when the file has room", () => {
-    const roomy = l.spots.findIndex((_, i) => l.gap[i] * 1 >= 26);
-    if (roomy >= 0) expect(closer(l, HOME, roomy)).toBeNull();
+    const few = layout([1, 2, 3].map((n) => ({ path: `${n}.ts`, uses: [] })), 694, 694);
+    expect(few.gap.every((g) => g >= 26)).toBe(true);
+    expect(closer(few, HOME, 0)).toBeNull();
+    expect(closer(l, HOME, 0)?.k).toBeGreaterThan(1);
   });
 });
