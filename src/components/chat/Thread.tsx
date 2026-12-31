@@ -341,7 +341,7 @@ export function Thread(props: {
                   <div class="who">
                     <span class="dot">◇</span>novacode
                   </div>
-                  <Markdown class="md" text={t().text} />
+                  <Markdown class="md" text={t().text} root={chat.root()} />
                   <Show when={t().open}>
                     <span class="cur" />
                   </Show>

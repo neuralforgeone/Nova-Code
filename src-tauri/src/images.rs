@@ -124,6 +124,40 @@ pub async fn image_read(app: AppHandle, file: String) -> Result<String, String> 
     .await
 }
 
+/// Largest picture the chat shows.
+const SHOW_MAX: u64 = 20 * 1024 * 1024;
+
+/// SVG is text, so look for the first tag.
+fn is_svg(b: &[u8]) -> bool {
+    let head = String::from_utf8_lossy(&b[..b.len().min(2048)]);
+    let mut s = head.trim_start_matches('\u{feff}').trim_start();
+    while let Some(rest) = s.strip_prefix("<?").or_else(|| s.strip_prefix("<!")) {
+        let Some(end) = (if rest.starts_with("--") { rest.find("-->").map(|i| i + 3) } else { rest.find('>').map(|i| i + 1) }) else { return false };
+        s = rest[end..].trim_start();
+    }
+    s.starts_with("<svg")
+}
+
+/// A local picture as a data URL. Network shares are refused: Windows would sign in to them.
+fn show(path: &str) -> Result<String, String> {
+    if path.trim().starts_with(['\\', '/']) && path.trim()[1..].starts_with(['\\', '/']) {
+        return Err("only pictures on this computer are shown".into());
+    }
+    let p = crate::reveal::checked(path)?;
+    let about = std::fs::metadata(&p).map_err(|e| e.to_string())?;
+    if !about.is_file() || about.len() > SHOW_MAX {
+        return Err("not a picture, or larger than 20 MB".into());
+    }
+    let bytes = std::fs::read(&p).map_err(|e| e.to_string())?;
+    let mime = sniff(&bytes).map(|(m, _)| m).or_else(|| is_svg(&bytes).then_some("image/svg+xml")).ok_or("not a picture")?;
+    Ok(format!("data:{mime};base64,{}", b64(&bytes)))
+}
+
+#[tauri::command]
+pub async fn image_show(path: String) -> Result<String, String> {
+    crate::util::blocking(move || show(&path)).await
+}
+
 /// Removes an image that was attached and then taken off before sending.
 #[tauri::command]
 pub async fn image_delete(app: AppHandle, file: String) -> Result<(), String> {
@@ -149,6 +183,36 @@ mod tests {
         assert_eq!(sniff(b"GIF89a.."), Some(("image/gif", "gif")));
         assert_eq!(sniff(b"RIFF\0\0\0\0WEBPVP8 "), Some(("image/webp", "webp")));
         assert_eq!(sniff(b"<svg>"), None);
+    }
+
+    #[test]
+    fn shows_pictures_of_this_computer_and_nothing_else() {
+        let d = tempfile::tempdir().unwrap();
+        let put = |name: &str, bytes: &[u8]| {
+            let p = d.path().join(name);
+            std::fs::write(&p, bytes).unwrap();
+            p.to_string_lossy().into_owned()
+        };
+        assert!(show(&put("a chart.png", PNG)).unwrap().starts_with("data:image/png;base64,"));
+        // The content decides, not the name.
+        assert!(show(&put("a.png", b"just text")).is_err());
+        let svg = b"<?xml version=\"1.0\"?>\n<!-- made by hand -->\n<svg xmlns=\"http://www.w3.org/2000/svg\"/>";
+        assert!(show(&put("b.svg", svg)).unwrap().starts_with("data:image/svg+xml;base64,"));
+        assert!(show(&put("c.svg", b"\xef\xbb\xbf  <svg/>")).is_ok());
+        assert!(show(&put("d.html", b"<html><svg/></html>")).is_err());
+        assert!(show(&d.path().to_string_lossy()).is_err());
+        assert!(show(&d.path().join("gone.png").to_string_lossy()).is_err());
+        assert!(show("chart.png").is_err());
+    }
+
+    #[test]
+    fn asks_no_other_computer_for_a_picture() {
+        // Windows would sign in with the user's name.
+        for p in [r"\\server\share\a.png", "//server/share/a.png", r"\\?\UNC\server\share\a.png", "  //server/a.png", r"\/server/share/a.png"] {
+            let t = std::time::Instant::now();
+            assert_eq!(show(p).unwrap_err(), "only pictures on this computer are shown", "{p}");
+            assert!(t.elapsed().as_millis() < 50, "{p}");
+        }
     }
 
     #[test]

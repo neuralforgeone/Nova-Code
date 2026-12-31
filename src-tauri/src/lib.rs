@@ -188,6 +188,7 @@ pub fn run() {
             images::image_import,
             images::image_paste,
             images::image_read,
+            images::image_show,
             images::image_delete,
             sessions::git_branches,
             sessions::is_repo,

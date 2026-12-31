@@ -69,6 +69,7 @@ permissions = [
   "allow-image-import",
   "allow-image-paste",
   "allow-image-read",
+  "allow-image-show",
   "allow-image-delete",
   "allow-git-branches",
   "allow-is-repo",

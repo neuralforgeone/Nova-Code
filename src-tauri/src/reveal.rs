@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::process::Command;
 
 /// An existing absolute path in this OS's own form, or why it cannot be used.
-fn checked(path: &str) -> Result<PathBuf, String> {
+pub(crate) fn checked(path: &str) -> Result<PathBuf, String> {
     let s = path.trim();
     // A quote or a line break is never part of a real path, and would break the
     // command line explorer.exe parses by itself.

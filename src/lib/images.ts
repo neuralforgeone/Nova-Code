@@ -29,6 +29,8 @@ export const imageApi = {
   /** Saves pasted bytes (base64). */
   paste: (sid: string, name: string, data64: string) => invoke<PendingImage>("image_paste", { sid, name, data64 }),
   read: (file: string) => invoke<string>("image_read", { file }),
+  /** A local picture as a data URL. */
+  show: (path: string) => invoke<string>("image_show", { path }),
   delete: (file: string) => invoke<void>("image_delete", { file }),
 };
 
