@@ -196,13 +196,24 @@ describe("a reply that streams in", () => {
     expect(grow("new")).toEqual(["<p>new</p>"]);
   });
 
-  it("stays quick when it gets long", () => {
+  it("stays quick when it gets long: only what is new is read", () => {
     const long = (reply + "\n").repeat(110);
     const grow = createRenderer();
     grow(long);
-    const t = performance.now();
-    for (let n = 0; n < 200; n++) grow(long + "word ".repeat(n));
-    expect((performance.now() - t) / 200).toBeLessThan(4);
+    const time = (run: () => void) => {
+      const t = performance.now();
+      run();
+      return performance.now() - t;
+    };
+    // Compared with a full render, so a busy computer does not matter.
+    let more = 0;
+    let all = 0;
+    for (let n = 1; n <= 12; n++) {
+      const now = long + "word ".repeat(n);
+      more += time(() => grow(now));
+      all += time(() => createRenderer()(now));
+    }
+    expect(more).toBeLessThan(all / 3);
   });
 });
 
