@@ -750,14 +750,22 @@ export function createBrowser(d: BrowserDeps) {
 
   /** Waits up to 20 s for the server's address. */
   async function awaitAddress(sid: string, cfg: { cwd: string; project?: string }): Promise<BrowserAnswer> {
+    // Session whose server output is shown.
+    let who = sid;
     for (let i = 0; i < 100; i++) {
-      const s = folderServer(sid, cfg.cwd)?.state;
-      if (s?.url) return { ok: true, text: `The dev server is running at ${s.url}` };
+      const s = folderServer(sid, cfg.cwd);
+      if (s) who = s.sid;
+      if (s?.state.url) return { ok: true, text: `The dev server is running at ${s.state.url}` };
       if (!s) break;
       await sleep(200);
     }
-    const tail = (dev()[sid]?.lines ?? []).slice(-8).map((l) => l.line).join("\n");
-    return { ok: false, text: `The dev server did not print an address within 20 s.${elsewhere(sid, cfg)}`, page: { origin: "dev server output", text: tail || "(no output)" } };
+    const running = folderServer(sid, cfg.cwd) !== null;
+    const tail = (dev()[who]?.lines ?? []).slice(-8).map((l) => l.line).join("\n");
+    // In English, for the model.
+    const why = running
+      ? "The dev server is running, but it has not printed a local address within 20 s. Call dev_server_start again to keep waiting, or open the address with browser_navigate if you know it."
+      : "The dev server stopped before it printed an address. Its last lines are in the page part.";
+    return { ok: false, text: `${why}${elsewhere(sid, cfg)}`, page: { origin: "dev server output", text: tail || "(no output)" } };
   }
 
   async function startDev(sid: string, wait: boolean): Promise<BrowserAnswer> {
