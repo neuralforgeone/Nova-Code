@@ -63,35 +63,58 @@ export const SNAPSHOT_JS = `(() => {
   const name = (el) => clean(labelOf(el) || (el.labels && el.labels[0] && el.labels[0].textContent) || el.getAttribute("placeholder") || el.getAttribute("aria-placeholder") || el.getAttribute("data-placeholder") || el.getAttribute("title") || el.getAttribute("alt") || (el.tagName === "INPUT" ? "" : visibleText(el)) || el.getAttribute("name"));
   const stateOf = (el, r) => { const s = el === focused ? " [focused]" : ""; if (el.type === "password") return s + " (password)"; return r === "textbox" && el.value ? s + ' value="' + clean(el.value).slice(0, 40) + '"' : s; };
   eachNode(document.documentElement, 0, 0, (el) => { if (el.removeAttribute) el.removeAttribute("data-nova-ref"); });
-  // only: inside a thing or a heading, where just the things to use are listed.
-  const walk = (el, depth, only) => {
-    for (const c of kids(el)) {
+  // The text since the last line; inline elements continue it, a block, a thing or a line ends it.
+  let run = "";
+  const flush = () => { const t = run.replace(/\\s+/g, " ").trim(); run = ""; if (!t) return; const line = "text: " + t; out.push(line.length > 300 ? line.slice(0, 299) + "…" : line); };
+  const breakMemo = new WeakMap();
+  /** Whether an element holds something a text line cannot run through: a thing, a line, a shadow root or a frame. */
+  const breaks = (el) => { if (!breakMemo.has(el)) breakMemo.set(el, Boolean(el.shadowRoot || el.tagName === "IFRAME" || roleOf(el) || [...el.children].some(breaks))); return breakMemo.get(el); };
+  const contentOf = (el) => { const d = frameDoc(el); return [...(el.shadowRoot ? el.shadowRoot.childNodes : []), ...(d && d.body ? [d.body] : []), ...el.childNodes]; };
+  // only: inside a thing or a heading, where just the things to use are listed. quiet: the text is the name of a control.
+  const walk = (el, depth, only, quiet) => {
+    const textOk = !only && !quiet && getComputedStyle(el).visibility !== "hidden";
+    for (const c of contentOf(el)) {
       if (cut) return;
-      if (++seen > LIMIT.nodes || depth > LIMIT.depth) { cut = true; return; }
-      if (c.id === "__nova_cursor" || c.id === "__nova_pick") continue;
-      if (NO_TEXT.includes(c.tagName) || c.getAttribute("aria-hidden") === "true") continue;
-      const shown = vis(c);
-      const r = shown ? roleOf(c) : "";
-      if (THINGS.includes(r)) {
-        const ref = "e" + (++n);
-        c.setAttribute("data-nova-ref", ref);
-        out.push(r + ' "' + name(c) + '" [ref=' + ref + "]" + stateOf(c, r));
-        walk(c, depth + 1, true);
-        continue;
-      }
-      if (r && !only) {
+      if (c.nodeType === 3) { if (textOk) run += c.textContent + " "; continue; }
+      if (c.nodeType === 1) showNode(c, depth, only, quiet);
+    }
+  };
+  const showNode = (c, depth, only, quiet) => {
+    if (++seen > LIMIT.nodes || depth > LIMIT.depth) { cut = true; return; }
+    if (c.id === "__nova_cursor" || c.id === "__nova_pick") return;
+    if (NO_TEXT.includes(c.tagName) || c.getAttribute("aria-hidden") === "true") return;
+    const s = getComputedStyle(c);
+    if (c.hasAttribute("hidden") || s.display === "none") return;
+    const shown = vis(c);
+    const r = shown ? roleOf(c) : "";
+    if (THINGS.includes(r)) {
+      flush();
+      const ref = "e" + (++n);
+      c.setAttribute("data-nova-ref", ref);
+      out.push(r + ' "' + name(c) + '" [ref=' + ref + "]" + stateOf(c, r));
+      walk(c, depth + 1, true, quiet);
+      return;
+    }
+    if (r) {
+      flush();
+      if (!only) {
         const t = LINE_ROLES.includes(r) ? name(c) : labelOf(c);
         if (t) out.push(r + ' "' + t + '"');
       }
-      if (!r && shown && !only && [...c.children].every((k) => NO_TEXT.includes(k.tagName))) {
-        const t = visibleText(c).replace(/\\s+/g, " ").trim().slice(0, 200);
-        if (t) out.push("text: " + t);
-      }
-      walk(c, depth + 1, only || LINE_ROLES.includes(r));
-      if (out.length > 400) return;
+      walk(c, depth + 1, only || LINE_ROLES.includes(r), quiet);
+      flush();
+      return;
     }
+    // A label whose visible control is in it: the label's text is the control's name.
+    const q = quiet || (c.tagName === "LABEL" && !!c.control && vis(c.control));
+    const inline = s.display.startsWith("inline") || s.display === "contents";
+    if (inline && !breaks(c)) return walk(c, depth + 1, only, q);
+    flush();
+    walk(c, depth + 1, only, q);
+    flush();
   };
-  walk(document.body || document.documentElement, 0, false);
+  walk(document.body || document.documentElement, 0, false, false);
+  flush();
   return JSON.stringify({ url: location.href, title: document.title, lines: out.slice(0, 400), cut: cut || out.length > 400 });
 })()`;
 

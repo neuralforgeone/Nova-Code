@@ -8,7 +8,7 @@ import { centerJs, FOCUSED_FIELD_JS, focusJs, keyEvents, NEW_OVERLAYS_JS, OVERLA
 // A small DOM stand-in (the test environment has no DOM): enough for the page scripts,
 // with open shadow roots, same-origin frames, focus and element rectangles.
 interface Rect { left: number; top: number; width: number; height: number }
-interface Scope { activeElement: Node_ | null; host: Node_ | null; children: Node_[]; body?: Node_; documentElement?: Node_; title?: string; readyState: string }
+interface Scope { activeElement: Node_ | null; host: Node_ | null; children: Node_[]; childNodes: Node_[]; body?: Node_; documentElement?: Node_; title?: string; readyState: string }
 
 /** Like the DOM's HTMLCollection: indexed and iterable, with no array methods. */
 function collection<T>(a: T[]) {
@@ -65,7 +65,8 @@ class Node_ {
 }
 
 function makeScope(host: Node_ | null = null): Scope {
-  return { activeElement: null, host, children: [], readyState: "complete" };
+  const children: Node_[] = [];
+  return { activeElement: null, host, children, childNodes: children, readyState: "complete" };
 }
 
 function element(tag: string, scope: Scope, attrs: Record<string, string> = {}, text = "") {
