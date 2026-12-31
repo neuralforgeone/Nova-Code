@@ -237,7 +237,7 @@ describe("pictures that tools return", () => {
     try {
       await eng.send("take a picture", []);
       const end = events.find((e) => e.t === "step_end" && e.detail?.kind === "text" && e.detail.pics);
-      expect(end).toMatchObject({ ok: true, meta: "picture", detail: { pics: [expect.stringMatching(/^s4\/\d{17}\.png$/)] } });
+      expect(end).toMatchObject({ ok: true, meta: "picture", detail: { text: "", pics: [expect.stringMatching(/^s4\/\d{17}\.png$/)] } });
     } finally {
       srv.closeAllConnections();
       srv.close();

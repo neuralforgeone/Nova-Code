@@ -51,7 +51,7 @@ export function stepMeta(meta: string): string {
 }
 
 /** A step that read a picture. Old chats say "0 lines". */
-export const isPicture = (d: StepDetail | undefined): boolean => d?.kind === "read" && !d.lines.length && /\.(?:png|jpe?g|gif|webp)$/i.test(d.path);
+export const isPicture = (d: StepDetail | undefined): boolean => d?.kind === "read" && !d.lines.length && (!!d.pics?.length || /\.(?:png|jpe?g|gif|webp)$/i.test(d.path));
 /** Picture files of a step. */
 export const picsOf = (d: StepDetail | undefined): string[] | undefined => (d?.kind === "read" || d?.kind === "text" ? d.pics : undefined);
 

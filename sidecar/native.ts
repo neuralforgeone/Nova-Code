@@ -874,7 +874,7 @@ export class NativeEngine implements Engine {
     try {
       const r = await t.client.callTool(t.tool.name, args, signal);
       const pics = r.isError ? [] : r.pictures.slice(0, PICTURES).flatMap((p) => keepPicture(this.o.sessionId ?? "", p) ?? []);
-      this.emit({ t: "step_end", id, ok: !r.isError, meta: pics.length ? picturesMeta(pics.length) : (r.text.split("\n")[0] ?? "").slice(0, 60) || (r.isError ? "error" : "ok"), detail: { kind: "text", text: r.text.slice(0, 8000), ...(pics.length ? { pics } : {}) } });
+      this.emit({ t: "step_end", id, ok: !r.isError, meta: pics.length ? picturesMeta(pics.length) : (r.text.split("\n")[0] ?? "").slice(0, 60) || (r.isError ? "error" : "ok"), detail: { kind: "text", ...(pics.length ? { text: r.text.replace(/^\[image content\]$/gm, "").trim().slice(0, 8000), pics } : { text: r.text.slice(0, 8000) }) } });
       return r.isError ? `Error from the MCP tool: ${r.text}` : r.text || "(no output)";
     } catch (e) {
       if (signal.aborted) {

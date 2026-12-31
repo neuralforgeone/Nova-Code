@@ -124,6 +124,9 @@ describe("a step that read a picture", () => {
     expect(read("docs/a.png")).toBe(true);
     expect(read("C:/shots/B 1.JPG")).toBe(true);
   });
+  it("is known by what it brought: the pages of a PDF are pictures too", () => {
+    expect(isPicture({ kind: "read", path: "a.pdf", start: 1, lines: [], total: 0, pics: ["s1/1.png", "s1/2.png"] })).toBe(true);
+  });
   it("is not an empty file, nor a picture that is text", () => {
     expect(read("a.txt")).toBe(false);
     expect(read("logo.svg", ["<svg/>"])).toBe(false);

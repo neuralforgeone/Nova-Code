@@ -157,15 +157,15 @@ export function DiffCard(props: { d: Extract<StepDetail, { kind: "diff" }>; verb
 /** Pictures from a tool. */
 const Pictures = (p: { pics?: string[]; name: string; links?: LinkHost }) => <For each={p.pics}>{(f) => <StepPicture name={p.name} load={() => imageUrl(f)} open={p.links?.large} />}</For>;
 
-/** A picture the agent read: as it saw it, or, when that is not kept, the file as it is now. */
+/** Pictures the agent read. Falls back to the file on disk. */
 function PictureCard(props: { d: Extract<StepDetail, { kind: "read" }>; links?: LinkHost }): JSX.Element {
   const path = () => props.d.path;
   const root = () => props.links?.root();
-  const load = async () => (props.d.pics?.[0] && (await imageUrl(props.d.pics[0]))) || (isAbsPath(path()) ? imageApi.show(path()) : root() ? imageApi.show(absOf(root()!, path())) : "");
+  const file = async () => (isAbsPath(path()) ? imageApi.show(path()) : root() ? imageApi.show(absOf(root()!, path())) : "");
   return (
     <Card
       lines={0}
-      pics={<StepPicture name={path().split("/").pop()!} load={load} open={props.links?.large} />}
+      pics={<For each={props.d.pics ?? [""]}>{(kept) => <StepPicture name={path().split("/").pop()!} load={async () => (kept && (await imageUrl(kept))) || file()} open={props.links?.large} />}</For>}
       head={
         <>
           <b>{t("Picture")}</b>
