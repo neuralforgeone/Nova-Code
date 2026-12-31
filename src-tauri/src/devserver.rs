@@ -43,15 +43,25 @@ fn shell(cmd: &str) -> std::process::Command {
     }
 }
 
-/// The first local http address a line mentions, e.g. "Listening on http://localhost:4317".
+/// First local address in a line, like "Listening on http://localhost:4317".
 pub fn local_url(line: &str) -> Option<String> {
-    let i = line.find("http://")?;
-    let rest = &line[i..];
-    let end = rest.find(|c: char| c.is_whitespace() || c == '"' || c == '\'' || c == ')' || c == ',').unwrap_or(rest.len());
-    let url = rest[..end].trim_end_matches(['.', '/']).to_string();
-    let host = url.trim_start_matches("http://").split(['/', ':']).next().unwrap_or("");
-    let local = host == "localhost" || host == "127.0.0.1" || host == "[::1]" || host == "0.0.0.0" || host.ends_with(".localhost");
-    local.then(|| url.replacen("://0.0.0.0", "://localhost", 1))
+    line.match_indices("http").find_map(|(i, _)| local_at(&line[i..]))
+}
+
+/// The local address `s` starts with.
+fn local_at(s: &str) -> Option<String> {
+    let end = s.find(|c: char| c.is_whitespace() || c == '"' || c == '\'' || c == ')' || c == ',').unwrap_or(s.len());
+    let (scheme, rest) = s[..end].trim_end_matches(['.', '/']).split_once("://")?;
+    // IPv6 addresses have colons inside brackets.
+    let host = match rest.find(']') {
+        Some(i) if rest.starts_with('[') => &rest[..=i],
+        _ => rest.split(['/', ':']).next().unwrap_or(""),
+    };
+    let everywhere = host == "0.0.0.0" || host == "[::]";
+    if !matches!(scheme, "http" | "https") || !(everywhere || matches!(host, "localhost" | "127.0.0.1" | "[::1]") || host.ends_with(".localhost")) {
+        return None;
+    }
+    Some(format!("{scheme}://{}{}", if everywhere { "localhost" } else { host }, &rest[host.len()..]))
 }
 
 /// Starts `command` for session `sid` in `cwd`, with `vars` added to the
@@ -214,6 +224,11 @@ mod tests {
         assert_eq!(local_url("ready on http://0.0.0.0:3000.").as_deref(), Some("http://localhost:3000"));
         assert_eq!(local_url("docs at http://example.com/x"), None);
         assert_eq!(local_url("no address here"), None);
+        assert_eq!(local_url("  ➜  Local:   https://localhost:5173/").as_deref(), Some("https://localhost:5173"));
+        assert_eq!(local_url("Listening on http://[::1]:5173/app").as_deref(), Some("http://[::1]:5173/app"));
+        assert_eq!(local_url("Serving HTTP on :: port 8000 (http://[::]:8000/) ...").as_deref(), Some("http://localhost:8000"));
+        assert_eq!(local_url("docs https://vite.dev, app at http://app.localhost:3000").as_deref(), Some("http://app.localhost:3000"));
+        assert_eq!(local_url("see http://localhost.example.com/ and http://[2001:db8::1]:80/"), None);
         // Vite colors the port; the line is cleaned before the address is read.
         let line = clean_line("  \u{1b}[32m➜\u{1b}[39m  Local:   http://localhost:\u{1b}[1m5173\u{1b}[22m/", &[]);
         assert_eq!(local_url(&line).as_deref(), Some("http://localhost:5173"));
