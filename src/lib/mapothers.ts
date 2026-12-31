@@ -93,7 +93,6 @@ export function createOthers(d: OthersDeps): () => Promise<Changed> {
 
     const cur = list.find((m) => m.id === d.currentId());
     if (!cur) return { mine: null, others: [] };
-    const mineP = hasTree(cur) ? askGit(cur, cur.base).then((c) => (c ? norm(c.files) : null)) : Promise.resolve(null);
 
     // Running sessions first, then the newest.
     const running = (m: SessionMeta) => d.running(m.id);
@@ -101,6 +100,8 @@ export function createOthers(d: OthersDeps): () => Promise<Changed> {
       .filter((m) => m.id !== cur.id && isOpen(m, cur.project) && (hasTree(m) ? hasChanges(m) || running(m) : running(m) && m.envType !== "ssh"))
       .sort((a, b) => Number(running(b)) - Number(running(a)) || b.updatedAt - a.updatedAt)
       .slice(0, MAX);
+    if (!chosen.length) return { mine: null, others: [] };
+    const mine = hasTree(cur) ? askGit(cur, cur.base).then((c) => (c ? norm(c.files) : null)) : null;
 
     // By creation time, so letters stay the same.
     const byAge = [...chosen].sort((a, b) => a.createdAt - b.createdAt || (a.id < b.id ? -1 : 1));
@@ -109,7 +110,7 @@ export function createOthers(d: OthersDeps): () => Promise<Changed> {
     byAge.forEach((m, i) => {
       if (files[i].length) others.push({ id: m.id, letter: LETTERS[i], title: titleText(m.title), running: running(m), files: files[i] });
     });
-    return { mine: await mineP, others };
+    return { mine: await mine, others };
   };
 }
 

@@ -1,6 +1,6 @@
 // Watches what other sessions changed while the Map tab is open.
 
-import { createEffect, createMemo, createSignal, on, onCleanup, type Accessor } from "solid-js";
+import { createEffect, createMemo, createSignal, on, onCleanup, untrack, type Accessor } from "solid-js";
 import { createOthers, othersKey, type Changed } from "../../lib/mapothers";
 import { inTauri } from "../../lib/platform";
 import { reviewApi } from "../../lib/reviewapi";
@@ -15,8 +15,9 @@ export function followSessions(app: AppState): Accessor<Changed> {
   const items = (id: string) => s.chat(id)?.thread().items;
   const running = (id: string) => !!s.chat(id)?.thread().running;
   const read = createOthers({ list: s.list, currentId: s.currentId, running, items, changes: reviewApi.changes });
-  /** Another one with each thing a session does, and with each step of one that is at work. */
-  const moves = createMemo(() => [othersKey(s.list(), s.currentId(), running), ...s.list().map((m) => (running(m.id) ? items(m.id)!.length : 0))].join());
+  /** Running sessions and their progress. Streaming text does not count. */
+  const busy = createMemo(() => s.list().flatMap((m) => (running(m.id) ? [`${m.id} ${items(m.id)!.length}`] : [])).join());
+  const moves = createMemo(() => `${busy()} ${othersKey(s.list(), s.currentId(), (id) => untrack(() => running(id)))}`);
   let timer: ReturnType<typeof setTimeout> | undefined;
   let asked = 0;
   async function load() {

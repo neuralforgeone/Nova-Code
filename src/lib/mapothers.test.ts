@@ -178,17 +178,23 @@ describe("the other sessions", () => {
   });
 
   it("names this session's own changed files, or null without a branch or when git fails", async () => {
-    const list = [meta({ id: "me" })];
+    const list = [meta({ id: "me" }), meta({ id: "a" })];
     const ok = setup(list, { git: async () => answer(["src\\b.ts", "src/a.ts"]) });
     expect((await ok.read()).mine).toEqual(["src/a.ts", "src/b.ts"]);
-    expect(ok.calls).toEqual(["/wt/me"]);
+    expect(ok.calls.sort()).toEqual(["/wt/a", "/wt/me"]);
 
-    const plain = setup([meta({ id: "me", worktree: false, branch: null, base: null })]);
+    const plain = setup([meta({ id: "me", worktree: false, branch: null, base: null }), meta({ id: "a" })]);
     expect((await plain.read()).mine).toBeNull();
-    expect(plain.calls).toEqual([]);
+    expect(plain.calls).toEqual(["/wt/a"]);
 
     const broken = setup(list, { git: async () => Promise.reject(new Error("no")) });
     expect((await broken.read()).mine).toBeNull();
+  });
+
+  it("does not ask git at all while there is no other session to meet", async () => {
+    const { read, calls } = setup([meta({ id: "me" }), meta({ id: "old", archived: true })]);
+    expect(await read()).toEqual({ mine: null, others: [] });
+    expect(calls).toEqual([]);
   });
 
   it("answers nothing when the current session is not in the list", async () => {
