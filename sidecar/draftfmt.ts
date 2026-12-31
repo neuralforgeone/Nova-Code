@@ -58,10 +58,10 @@ export function draftPrompt(kind: DraftKind, input: DraftInput): { system: strin
   }
 }
 
-/** A session title from a model's answer: its first line, no quotes, fences or final period, at most 60 characters. */
+/** Cleans a model's session title: first line, no quotes or Markdown, 60 characters at most. */
 export function cleanTitle(text: string): string {
   const line = text.replace(/^```[a-z]*\s*|```\s*$/gim, "").trim().split("\n")[0] ?? "";
-  const t = line.replace(/^(title|name)\s*:\s*/i, "").replace(/^["'“”‘’`*]+|["'“”‘’`*]+$/g, "").replace(/\.$/, "").trim();
+  const t = line.replace(/^(?:#+|[-*])\s+/, "").replace(/(\*\*|`)(.+?)\1/g, "$2").replace(/^(title|name)\s*:\s*/i, "").replace(/^["'“”‘’`*]+|["'“”‘’`*]+$/g, "").replace(/\.$/, "").trim();
   return t.length > 60 ? t.slice(0, 59).trimEnd() + "…" : t;
 }
 
