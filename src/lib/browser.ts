@@ -794,6 +794,12 @@ export function createBrowser(d: BrowserDeps) {
         const ref = s("ref");
         const aim = await aimAt(ref, "a click");
         if ("no" in aim) return aim.no;
+        // Lists and file inputs open native windows, so a press does nothing.
+        if (aim.at.tag === "SELECT") {
+          await evalJs(focusJs(ref)).catch(() => {});
+          return { ok: true, text: `${ref} is a list. Choose an option with browser_type and the option's text.` };
+        }
+        if (aim.at.type === "file") return { ok: false, text: `${ref} opens a file dialog, which only the user can use. Ask them to choose the file.` };
         await evalJs(OVERLAY_MARK_JS).catch(() => {});
         await evalJs(cursorJs(aim.at.x, aim.at.y, "", true)).catch(() => {});
         await sleep(PRESS_BEFORE);

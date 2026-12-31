@@ -54,6 +54,20 @@ describe.skipIf(!CHROMIUM)("the agent's browser acting on a real page", { timeou
       expect(await clicked()).toBe("yes");
     });
 
+    it("focuses a select without opening it: the page gets focus and no mouse press", async () => {
+      await p.show(`<select id="go" onmousedown="document.body.dataset.pressed='yes'"><option>Norway</option><option>Sweden</option></select>`);
+      const r = await p.call("browser_click", { ref: await p.refOf("Norway") });
+      expect(r).toEqual({ ok: true, text: expect.stringContaining("is a list. Choose an option with browser_type") });
+      expect(await p.page<string>("document.activeElement.id")).toBe("go");
+      expect(await p.page<string | undefined>("document.body.dataset.pressed")).toBeUndefined();
+    });
+
+    it("refuses a file input and says the user must choose the file", async () => {
+      await p.show(`<label>Report <input id="go" type="file" onclick="document.body.dataset.clicked='yes'"></label>`);
+      expect(await p.call("browser_click", { ref: await p.refOf("Report") })).toEqual({ ok: false, text: expect.stringContaining("opens a file dialog, which only the user can use. Ask them to choose the file.") });
+      expect(await clicked()).toBeUndefined();
+    });
+
     it("clicks a button that slides away while the cursor glides to it, at its new place", async () => {
       await p.show(`<button id="go" style="position:relative" ${GO}>Go</button><script>const b = document.getElementById("go"); let x = 0; setInterval(() => { x = (x + 20) % 500; b.style.left = x + "px"; }, 16);</script>`);
       expect(await p.call("browser_click", { ref: await p.refOf("Go") })).toMatchObject({ ok: true });
