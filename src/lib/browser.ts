@@ -173,6 +173,9 @@ function isCredentialField(f: FieldInfo): boolean {
   return f.type === "password" || [f.label, f.id, f.labelText].some((s) => CREDENTIAL.test(s ?? "")) || (f.autocomplete ?? "").toLowerCase().split(/\s+/).some((t) => CREDENTIAL_AUTOCOMPLETE.has(t));
 }
 
+/** Follow new lines when this close to the end. */
+export const followsEnd = (b: { scrollTop: number; scrollHeight: number; clientHeight: number }) => b.scrollHeight - b.scrollTop - b.clientHeight <= 24;
+
 const folderKey = (p: string) => p.replace(/[\\/]+$/, "").replace(/\\/g, "/").toLowerCase();
 const folderName = (p: string | null) => (p ?? "").replace(/[\\/]+$/, "").split(/[\\/]/).pop() ?? "";
 

@@ -2,6 +2,7 @@
 // start and stop, and the address it printed.
 
 import { For, Show, createEffect, type JSX } from "solid-js";
+import { followsEnd } from "../lib/browser";
 import { t } from "../lib/i18n";
 import { toast } from "../lib/toast";
 import type { AppState } from "../state";
@@ -23,9 +24,17 @@ export function DevServerPanel(props: { app: AppState }): JSX.Element {
     return s.url ? t("running at {url}", { url: s.url }) : t("starting…");
   };
   let box!: HTMLDivElement;
+  // Keeps the place when scrolled up. A new session starts at the end.
+  let following = true;
+  let shown: string | null = null;
   createEffect(() => {
+    const id = sid();
     st()?.lines.length;
-    queueMicrotask(() => box && (box.scrollTop = box.scrollHeight));
+    if (id !== shown) {
+      shown = id;
+      following = true;
+    }
+    if (following) queueMicrotask(() => box && (box.scrollTop = box.scrollHeight));
   });
   return (
     <div class="devp">
@@ -51,7 +60,7 @@ export function DevServerPanel(props: { app: AppState }): JSX.Element {
           </button>
         </Show>
       </div>
-      <div class="devlog" ref={box} role="log" aria-label={t("dev-server output")}>
+      <div class="devlog" ref={box} onScroll={(e) => (following = followsEnd(e.currentTarget))} role="log" aria-label={t("dev-server output")}>
         <Show when={st()?.lines.length} fallback={<div class="empty sm">{t("The dev server's output shows here. Its command comes from the session's environment (Settings › Environments).")}</div>}>
           <For each={st()!.lines}>{(l) => <div class={`dl ${l.stream}`}>{l.line}</div>}</For>
         </Show>

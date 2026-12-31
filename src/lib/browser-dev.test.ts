@@ -1,5 +1,6 @@
 import { createMemo, createRoot } from "solid-js";
 import { describe, expect, it } from "vitest";
+import { followsEnd } from "./browser";
 import { harness, NOVA, tick } from "./browser-testkit";
 
 const URL_4317 = "http://127.0.0.1:4317";
@@ -26,6 +27,15 @@ describe("a dev server that is still starting", () => {
     expect(h.starts).toEqual(["C:/w/wt"]);
     h.devCb()!({ sid: "s1", stream: "out", line: `listening on ${URL_4317}`, url: URL_4317 });
     expect((await first).ok).toBe(true);
+  });
+});
+
+describe("the output while it grows", () => {
+  it("follows new lines only within 24 px of the end", () => {
+    expect(followsEnd({ scrollTop: 576, scrollHeight: 1000, clientHeight: 400 })).toBe(true);
+    expect(followsEnd({ scrollTop: 600, scrollHeight: 1000, clientHeight: 400 })).toBe(true);
+    expect(followsEnd({ scrollTop: 575, scrollHeight: 1000, clientHeight: 400 })).toBe(false);
+    expect(followsEnd({ scrollTop: 0, scrollHeight: 1000, clientHeight: 400 })).toBe(false);
   });
 });
 
