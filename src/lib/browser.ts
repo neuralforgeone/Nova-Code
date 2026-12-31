@@ -157,7 +157,7 @@ const RESIZE_H = [240, 2160] as const;
 const clamp = (n: number, [lo, hi]: readonly [number, number]) => Math.min(hi, Math.max(lo, n));
 
 /** Credential words as whole words: "tokens" in "Search tokens" does not count. */
-const CREDENTIAL = /(?<![a-z])(pass(word|code|phrase)|token|api[-_ ]?key|secret|one[-_ ]?time|otp)(?![a-z])/i;
+const CREDENTIAL = /(?<![a-z])(pass(word|code|phrase)|passwd|pwd|şifre|parola|token|api[-_ ]?key|secret|one[-_ ]?time|otp)(?![a-z])/i;
 /** Autocomplete values that mark a credential field. */
 const CREDENTIAL_AUTOCOMPLETE = new Set(["current-password", "new-password", "one-time-code"]);
 /** An open alert, confirm or prompt. The page answers nothing until it closes. */
@@ -174,10 +174,13 @@ interface FieldInfo {
   id?: string;
   autocomplete?: string;
   labelText?: string;
+  name?: string;
+  placeholder?: string;
+  title?: string;
 }
 
 function isCredentialField(f: FieldInfo): boolean {
-  return f.type === "password" || [f.label, f.id, f.labelText].some((s) => CREDENTIAL.test(s ?? "")) || (f.autocomplete ?? "").toLowerCase().split(/\s+/).some((t) => CREDENTIAL_AUTOCOMPLETE.has(t));
+  return f.type === "password" || [f.label, f.id, f.labelText, f.name, f.placeholder, f.title].some((s) => CREDENTIAL.test(s ?? "")) || (f.autocomplete ?? "").toLowerCase().split(/\s+/).some((t) => CREDENTIAL_AUTOCOMPLETE.has(t));
 }
 
 /** Opens the dev server's address. Errors show in the page. */

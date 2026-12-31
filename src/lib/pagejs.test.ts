@@ -467,6 +467,34 @@ describe("browser_type and browser_press on a page with a credential field", () 
     expect(r).toMatchObject({ ok: false, text: expect.stringContaining("does not type credentials") });
   });
 
+  it("a field whose name, placeholder or title says password is a credential off this computer", async () => {
+    const cases: [Record<string, string>, boolean][] = [
+      [{ name: "pwd" }, false],
+      [{ name: "login", placeholder: "Password" }, false],
+      [{ name: "x", title: "Parola" }, false],
+      [{ name: "q", placeholder: "Search tokens" }, true],
+    ];
+    for (const [attrs, typed] of cases) {
+      const doc = makeScope();
+      const html = element("html", doc);
+      const body = element("body", doc);
+      doc.documentElement = html;
+      doc.body = body;
+      html.append(body);
+      body.append(element("input", doc, { type: "text", ...attrs }));
+      const br = pageBrowser(doc, SITE);
+      await br.call("browser_navigate", { url: SITE });
+      await br.call("browser_snapshot");
+      const byRef = await br.call("browser_type", { ref: "e1", text: "hunter2" });
+      expect(byRef.ok, `${JSON.stringify(attrs)} by ref`).toBe(typed);
+      br.focus("e1");
+      const byFocus = await br.call("browser_type", { text: "hunter2" });
+      expect(byFocus.ok, `${JSON.stringify(attrs)} focused`).toBe(typed);
+      expect(br.cdp.some((c) => c.method === "Input.insertText")).toBe(typed);
+      expect((await br.call("browser_press", { key: "a" })).ok, `${JSON.stringify(attrs)} press`).toBe(typed);
+    }
+  });
+
   it("paste combos are refused on every site", async () => {
     for (const url of [LOCAL, SITE]) {
       const br = pageBrowser(shadowLoginPage().doc, url);

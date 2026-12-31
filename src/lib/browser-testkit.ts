@@ -13,7 +13,7 @@ export const OTHER = "C:/w/other";
 
 type Focus = { type?: string; label?: string; id?: string; autocomplete?: string; labelText?: string } | { unreadable: true } | null;
 
-export function harness(o: { sessions?: Record<string, string>; folders?: Record<string, { cwd: string; project: string }>; url?: string; testExternal?: string | null; dev?: boolean; devFails?: string; failPick?: boolean; field?: { label?: string; id?: string; autocomplete?: string; labelText?: string }; focused?: Focus; covered?: () => boolean; approvals?: Approvals; now?: () => number; keys?: string[]; answerCdp?: (method: string, params: Record<string, unknown>) => Promise<Record<string, unknown>> | undefined } = {}) {
+export function harness(o: { sessions?: Record<string, string>; folders?: Record<string, { cwd: string; project: string }>; url?: string; testExternal?: string | null; dev?: boolean; devFails?: string; failPick?: boolean; field?: { label?: string; id?: string; autocomplete?: string; labelText?: string; name?: string; placeholder?: string; title?: string }; focused?: Focus; covered?: () => boolean; approvals?: Approvals; now?: () => number; keys?: string[]; answerCdp?: (method: string, params: Record<string, unknown>) => Promise<Record<string, unknown>> | undefined } = {}) {
   const places: boolean[] = [];
   /** Mute state of each move, and calls to the core in order. */
   const quiet: boolean[] = [];
@@ -73,7 +73,7 @@ export function harness(o: { sessions?: Record<string, string>; folders?: Record
       if (ex === NEW_OVERLAYS_JS) return v(overlay ? [overlay] : []);
       if (ex.includes("data-nova-ref") && ex.includes("lines")) return v({ ...SNAP, url: page });
       if (ex.includes("location.href, title")) return v({ url: page, title: "Sign in", ready: "complete" });
-      if (ex.includes("getBoundingClientRect") && ex.includes("scrollIntoView")) return v({ x: 100, y: 200, tag: "INPUT", type: ex.includes('"e2"') && passwordField ? "password" : "email", label: o.field?.label ?? "Email", id: o.field?.id ?? "", autocomplete: o.field?.autocomplete ?? "", labelText: o.field?.labelText ?? "" });
+      if (ex.includes("getBoundingClientRect") && ex.includes("scrollIntoView")) return v({ x: 100, y: 200, tag: "INPUT", type: ex.includes('"e2"') && passwordField ? "password" : "email", label: o.field?.label ?? "Email", id: o.field?.id ?? "", autocomplete: o.field?.autocomplete ?? "", labelText: o.field?.labelText ?? "", name: o.field?.name ?? "", placeholder: o.field?.placeholder ?? "", title: o.field?.title ?? "" });
       if (ex.includes("innerText") && ex.includes("includes")) return v(ex.includes("Signed in"));
       return v(true);
     },

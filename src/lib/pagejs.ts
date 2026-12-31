@@ -22,7 +22,7 @@ const PAGE_TREE_JS = `
   const eachNode = (el, ox, oy, f) => { const st = { n: 0, cut: false }; visit(el, ox, oy, f, 0, st); return st; };
   const locate = (ref) => { let hit = null; eachNode(document.documentElement, 0, 0, (el, ox, oy) => { if (!hit && el.getAttribute && el.getAttribute("data-nova-ref") === ref) hit = { el, ox, oy }; }); return hit; };
   const activeEl = () => { let a = document.activeElement; for (;;) { const d = a && frameDoc(a); if (d && d.activeElement) a = d.activeElement; else if (a && a.shadowRoot && a.shadowRoot.activeElement) a = a.shadowRoot.activeElement; else return a; } };
-  const fieldInfo = (el) => { const text = (s) => String(s || "").replace(/\\s+/g, " ").trim(); return { type: (el.getAttribute("type") || "").toLowerCase(), label: text(el.getAttribute("aria-label") || textOf(el) || el.getAttribute("name")).slice(0, 40), id: el.id || "", autocomplete: text(el.getAttribute("autocomplete")).toLowerCase(), labelText: text([...(el.labels || [])].map((l) => l.textContent).join(" ")).slice(0, 80) }; };
+  const fieldInfo = (el) => { const text = (s) => String(s || "").replace(/\\s+/g, " ").trim(); return { type: (el.getAttribute("type") || "").toLowerCase(), label: text(el.getAttribute("aria-label") || textOf(el) || el.getAttribute("name")).slice(0, 40), id: el.id || "", autocomplete: text(el.getAttribute("autocomplete")).toLowerCase(), labelText: text([...(el.labels || [])].map((l) => l.textContent).join(" ")).slice(0, 80), name: text(el.getAttribute("name")), placeholder: text(el.getAttribute("placeholder")), title: text(el.getAttribute("title")) }; };
 `;
 
 /** Accessibility-style snapshot: roles, names, text; interactive elements get refs (e1, e2…). */
