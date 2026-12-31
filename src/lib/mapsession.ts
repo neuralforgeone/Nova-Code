@@ -32,7 +32,7 @@ export function toldIn(text: string): string[] {
 }
 
 /** Turns any path into a project path, or null. */
-function relative(root: string): (p: string) => string | null {
+export function relative(root: string): (p: string) => string | null {
   const fold = /^[A-Za-z]:/.test(root) || isMac();
   const low = (s: string) => (fold ? s.toLowerCase() : s);
   const r = root.replace(/\\/g, "/").replace(/\/+$/, "");
@@ -54,7 +54,7 @@ function relative(root: string): (p: string) => string | null {
 }
 
 /** Added and removed lines of a step, from its diff or its meta. */
-function linesOf(detail: StepDetail | undefined, meta: string): [number, number] {
+export function linesOf(detail: StepDetail | undefined, meta: string): [number, number] {
   if (detail?.kind === "diff") return [detail.added, detail.removed];
   const added = /\+(\d+)/.exec(meta);
   const removed = /−(\d+)/.exec(meta);

@@ -153,6 +153,8 @@ export type AgentEvent =
   | { t: "mcp_status"; id: string; ok: boolean; error?: string; tools: { name: string; description: string }[] }
   /** Answer to `map`. */
   | { t: "map"; id: string; data?: MapData; error?: string }
+  /** The answer to `map_pick`. */
+  | ({ t: "map_pick"; id: string } & MapPick)
   /** The environment's first-start steps finished; they do not run again. */
   | { t: "env_ready" }
   /** The agent (or /remember) saved a memory. */
@@ -324,6 +326,36 @@ export interface MapNote {
   changed: number[];
 }
 
+/** What the map would send with a message. All empty: nothing. */
+export interface MapPick {
+  files: string[];
+  more: number;
+  notes: number;
+  tokens: number;
+}
+
+/** The user's changes to the map's files for a message. */
+export interface MapEdit {
+  /** Send nothing from the map. */
+  off?: boolean;
+  /** Paths left out. */
+  without: string[];
+  /** Paths added by the user. */
+  with: string[];
+}
+
+/** A message while it is typed. */
+export interface MapAsk {
+  text: string;
+  /** Attached files. */
+  attached: string[];
+  edit?: MapEdit;
+  /** The repo root. */
+  project: string;
+  root: string;
+  memory?: StartOptions["memory"];
+}
+
 /** Whether a session has the map. SSH sessions and the demo model do not. */
 export const mapOn = (o: StartOptions): boolean => !!o.map && o.env?.type !== "ssh" && o.provider.kind !== "scripted";
 
@@ -335,7 +367,7 @@ export interface Instructions {
 export type AgentCommand =
   | ({ c: "start" } & StartOptions)
   /** `about`: words the map looks for when they differ from `text`. "" turns it off. */
-  | { c: "send"; text: string; attachments: Attachment[]; about?: string }
+  | { c: "send"; text: string; attachments: Attachment[]; about?: string; map?: MapEdit }
   /** A message typed while a run is going: the running agent reads it at its next safe point (after a tool step). */
   | { c: "steer"; id: string; text: string; images?: ImageRef[] }
   /** Takes back a steer message that has not reached the agent yet. */
@@ -357,6 +389,8 @@ export type AgentCommand =
   | { c: "mcp_probe"; id: string; server: McpServerSpec; root: string }
   /** Asks for the map of a folder. `project` is the repo root. */
   | { c: "map"; id: string; project: string; root: string }
+  /** Asks what the map would send. Sends nothing. */
+  | ({ c: "map_pick"; id: string } & MapAsk)
   | { c: "mcp_reconnect"; server: string }
   /** The plan's limit windows (see limits.ts); the usage_limits tool and the turn note read them. */
   | { c: "limits"; windows: { name: string; usedPct: number; resetsAt?: string }[] }
