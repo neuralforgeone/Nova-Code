@@ -9,7 +9,7 @@ import { t } from "./i18n";
 import { shotRef } from "./images";
 import type { KeyLike } from "./keybindings";
 import { consoleText, entryLine, levelOf, type ConsoleLine, type RemoteObject } from "./pageconsole";
-import { centerJs, CURSOR_HIDE_JS, cursorJs, FOCUSED_FIELD_JS, focusJs, hasTextJs, isPasteCombo, keyEvents, NEW_OVERLAYS_JS, OVERLAY_MARK_JS, PAGE_INFO_JS, PICK_CANCEL_JS, PICK_POLL_JS, PICK_START_JS, SNAPSHOT_JS } from "./pagejs";
+import { aimedFieldJs, centerJs, chooseOptionJs, CURSOR_HIDE_JS, cursorJs, FIELD_AFTER_JS, FOCUSED_FIELD_JS, focusJs, hasTextJs, isPasteCombo, keyEvents, NEW_OVERLAYS_JS, OVERLAY_MARK_JS, PAGE_INFO_JS, PICK_CANCEL_JS, PICK_POLL_JS, PICK_START_JS, setValueJs, SNAPSHOT_JS } from "./pagejs";
 import { KEY_BINDING, KEY_WORLD, keyPress, keysJs } from "./pagekeys";
 
 export interface Bounds {
@@ -177,7 +177,14 @@ interface FieldInfo {
   name?: string;
   placeholder?: string;
   title?: string;
+  readOnly?: boolean;
+  /** -1 means no limit. */
+  maxLength?: number;
+  takesText?: boolean;
 }
+
+/** Input types that take a whole value. */
+const VALUE_TYPES = ["date", "time", "month", "week", "datetime-local", "color", "range"];
 
 /** Point to click on an element, with its fields (see centerJs). */
 type Aim = FieldInfo & { tag?: string; x: number; y: number; disabled?: boolean };
@@ -626,6 +633,70 @@ export function createBrowser(d: BrowserDeps) {
     return { at: c };
   }
 
+  /** Types into a field. Lists and date fields are set directly. */
+  async function typeAt(ref: string, text: string, submit: boolean, local: boolean): Promise<BrowserAnswer> {
+    const aim = await aimAt(ref, "typing");
+    if ("no" in aim) return aim.no;
+    const c = aim.at;
+    const secret = isCredentialField(c);
+    // Only type credentials on this computer.
+    if (secret && !local) return { ok: false, text: CREDENTIAL_REFUSAL };
+    await evalJs(cursorJs(c.x, c.y, secret ? t("typing ••••") : t("typing “{text}”", { text: text.slice(0, 24) }), true)).catch(() => {});
+    await sleep(PRESS_BEFORE);
+    const choice = await setChoice(ref, c, text);
+    if (choice) {
+      if (choice.ok && submit) await pressEnter();
+      return choice;
+    }
+    // The element may have moved, so ask again.
+    const again = await aimAt(ref, "typing");
+    if ("no" in again) return again.no;
+    await mouseClick(again.at.x, again.at.y);
+    await evalJs(focusJs(ref));
+    return typeChars(ref, text, submit, again.at, secret);
+  }
+
+  /** Result for a list, read-only or date field. Null when the text must be typed. */
+  async function setChoice(ref: string, c: Aim, text: string): Promise<BrowserAnswer | null> {
+    if (c.tag === "SELECT") {
+      const r = await evalJs<{ option?: string; options?: string[] }>(chooseOptionJs(ref, text));
+      if (r?.option !== undefined) return { ok: true, text: `Chose an option in ${ref}.`, page: { origin: origin(), text: `option: ${r.option}` } };
+      return { ok: false, text: `${ref} has no such option. Its options are in the page part.`, page: { origin: origin(), text: (r?.options ?? []).join("\n") } };
+    }
+    if (c.readOnly) return { ok: false, text: `${ref} is read-only.` };
+    if (VALUE_TYPES.includes(c.type ?? "")) {
+      const r = await evalJs<{ held: boolean }>(setValueJs(ref, text));
+      if (!r?.held) return { ok: false, text: `${ref} did not take the text. A date is YYYY-MM-DD, a time HH:MM, a month YYYY-MM, a color #rrggbb.` };
+      return { ok: true, text: `Typed ${text.length} characters into ${ref}. The page is now ${url()}.` };
+    }
+    if (c.takesText === false) return { ok: false, text: `${ref} takes no text. Use browser_click.` };
+    return null;
+  }
+
+  /** Types the text, reads the field back, and presses Enter only when it fits. */
+  async function typeChars(ref: string, text: string, submit: boolean, field: { maxLength?: number }, secret: boolean): Promise<BrowserAnswer> {
+    const target = ref || "the focused field";
+    await evalJs(aimedFieldJs(ref)).catch(() => {});
+    const oneByOne = field.maxLength !== undefined && field.maxLength >= 0 && field.maxLength < text.length;
+    if (oneByOne) for (const ch of text) await d.api.cdp("Input.insertText", { text: ch });
+    else await d.api.cdp("Input.insertText", { text });
+    const after = await evalJs<{ value: string; moved: boolean }>(FIELD_AFTER_JS);
+    const n = text.length;
+    if (!after?.value.includes(text)) {
+      if (oneByOne && after?.moved) return { ok: true, text: `Typed ${n} characters one by one; the focus moved on to other fields.` };
+      if (secret) return { ok: true, text: `Typed ${n} characters into ${target}, but the field does not hold them as typed.` };
+      return { ok: true, text: `Typed ${n} characters into ${target}, but the field holds something else now; it is in the page part.`, page: { origin: origin(), text: `field value: ${(after?.value ?? "").slice(0, 120)}` } };
+    }
+    if (submit) await pressEnter();
+    return { ok: true, text: `Typed ${n} characters into ${target}${submit ? " and pressed Enter" : ""}. The page is now ${url()}.` };
+  }
+
+  async function pressEnter() {
+    await pressKey("Enter");
+    await sleep(250);
+    await settle(5000);
+  }
+
   async function pressKey(key: string): Promise<boolean> {
     const ev = keyEvents(key);
     if (!ev) return false;
@@ -819,31 +890,17 @@ export function createBrowser(d: BrowserDeps) {
       case "browser_type": {
         await need();
         const ref = s("ref");
+        const text = s("text");
+        const submit = a.submit === true;
         const local = isLocalOrigin(origin(), testExternal());
-        if (ref) {
-          const aim = await aimAt(ref, "typing");
-          if ("no" in aim) return aim.no;
-          const c = aim.at;
-          const secret = isCredentialField(c);
-          // Only type credentials on this computer.
-          if (secret && !local) return { ok: false, text: CREDENTIAL_REFUSAL };
-          await evalJs(cursorJs(c.x, c.y, secret ? t("typing ••••") : t("typing “{text}”", { text: s("text").slice(0, 24) }), true)).catch(() => {});
-          await sleep(PRESS_BEFORE);
-          await mouseClick(c.x, c.y);
-          await evalJs(focusJs(ref));
-        } else {
-          // No ref: use the focused field.
-          const f = await evalJs<FieldInfo & { unreadable?: boolean }>(FOCUSED_FIELD_JS);
-          if (!f) return { ok: false, text: "No text field has focus. Click the field with browser_click, or give browser_type the field's ref from browser_snapshot." };
-          if (!local && (f.unreadable || isCredentialField(f))) return { ok: false, text: CREDENTIAL_REFUSAL };
-        }
-        await d.api.cdp("Input.insertText", { text: s("text") });
-        if (a.submit) {
-          await pressKey("Enter");
-          await sleep(250);
-          await settle(5000);
-        }
-        return { ok: true, text: `Typed ${s("text").length} characters into ${ref || "the focused field"}${a.submit ? " and pressed Enter" : ""}. The page is now ${url()}.` };
+        if (ref) return typeAt(ref, text, submit, local);
+        // No ref: use the focused field.
+        const f = await evalJs<FieldInfo & { unreadable?: boolean }>(FOCUSED_FIELD_JS);
+        if (!f) return { ok: false, text: "No text field has focus. Click the field with browser_click, or give browser_type the field's ref from browser_snapshot." };
+        const secret = !!f.unreadable || isCredentialField(f);
+        // Only type credentials on this computer.
+        if (!local && secret) return { ok: false, text: CREDENTIAL_REFUSAL };
+        return typeChars("", text, submit, f, secret);
       }
       case "browser_press": {
         await need();

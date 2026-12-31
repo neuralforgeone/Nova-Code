@@ -22,7 +22,7 @@ const PAGE_TREE_JS = `
   const eachNode = (el, ox, oy, f) => { const st = { n: 0, cut: false }; visit(el, ox, oy, f, 0, st); return st; };
   const locate = (ref) => { let hit = null; eachNode(document.documentElement, 0, 0, (el, ox, oy) => { if (!hit && el.getAttribute && el.getAttribute("data-nova-ref") === ref) hit = { el, ox, oy }; }); return hit; };
   const activeEl = () => { let a = document.activeElement; for (;;) { const d = a && frameDoc(a); if (d && d.activeElement) a = d.activeElement; else if (a && a.shadowRoot && a.shadowRoot.activeElement) a = a.shadowRoot.activeElement; else return a; } };
-  const fieldInfo = (el) => { const text = (s) => String(s || "").replace(/\\s+/g, " ").trim(); return { type: (el.getAttribute("type") || "").toLowerCase(), label: text(el.getAttribute("aria-label") || textOf(el) || el.getAttribute("name")).slice(0, 40), id: el.id || "", autocomplete: text(el.getAttribute("autocomplete")).toLowerCase(), labelText: text([...(el.labels || [])].map((l) => l.textContent).join(" ")).slice(0, 80), name: text(el.getAttribute("name")), placeholder: text(el.getAttribute("placeholder")), title: text(el.getAttribute("title")) }; };
+  const fieldInfo = (el) => { const text = (s) => String(s || "").replace(/\\s+/g, " ").trim(); const kind = (el.getAttribute("type") || "text").toLowerCase(); const takesText = el.tagName === "TEXTAREA" || (el.tagName === "INPUT" && !["button", "checkbox", "color", "date", "datetime-local", "file", "hidden", "image", "month", "radio", "range", "reset", "submit", "time", "week"].includes(kind)) || el.isContentEditable || (el.getAttribute("contenteditable") ?? "false") !== "false" || el.getAttribute("role") === "textbox"; return { type: (el.getAttribute("type") || "").toLowerCase(), label: text(el.getAttribute("aria-label") || textOf(el) || el.getAttribute("name")).slice(0, 40), id: el.id || "", autocomplete: text(el.getAttribute("autocomplete")).toLowerCase(), labelText: text([...(el.labels || [])].map((l) => l.textContent).join(" ")).slice(0, 80), name: text(el.getAttribute("name")), placeholder: text(el.getAttribute("placeholder")), title: text(el.getAttribute("title")), readOnly: !!el.readOnly, maxLength: typeof el.maxLength === "number" ? el.maxLength : -1, takesText }; };
 `;
 
 // Deepest element at a point, through shadow roots and frames.
@@ -293,13 +293,69 @@ export const NEW_OVERLAYS_JS = `(() => {
   return JSON.stringify(out.slice(0, 3));
 })()`;
 
-/** Focuses a field and selects its text, so typing replaces it. */
+/** Focuses a field and selects its text. */
 export const focusJs = (ref: string) => `(() => {
   ${PAGE_TREE_JS}
   const hit = locate(${JSON.stringify(ref.replace(/[^\w-]/g, ""))});
   if (!hit) return JSON.stringify(false);
-  hit.el.focus(); if (typeof hit.el.select === "function") hit.el.select();
+  const el = hit.el;
+  el.focus();
+  if (el.isContentEditable) {
+    // A range inside a shadow root is selected through that root where the browser offers it.
+    const r = document.createRange(); r.selectNodeContents(el);
+    const root = el.getRootNode(); const sel = (root.getSelection ? root : document).getSelection();
+    sel.removeAllRanges(); sel.addRange(r);
+  } else if (typeof el.select === "function") el.select();
   return JSON.stringify(true);
+})()`;
+
+/** Picks the option with this text. Returns the options when none fits. */
+export const chooseOptionJs = (ref: string, text: string) => `(() => {
+  ${PAGE_TREE_JS}
+  const hit = locate(${JSON.stringify(ref.replace(/[^\w-]/g, ""))});
+  if (!hit || hit.el.tagName !== "SELECT") return JSON.stringify(null);
+  const sel = hit.el;
+  const clean = (s) => String(s || "").replace(/\\s+/g, " ").trim();
+  const q = ${JSON.stringify(text.trim().toLowerCase())};
+  const opts = [...sel.options];
+  let pick = opts.find((o) => clean(o.text).toLowerCase() === q) || opts.find((o) => clean(o.value).toLowerCase() === q);
+  if (!pick) { const found = opts.filter((o) => clean(o.text).toLowerCase().includes(q)); if (found.length === 1) pick = found[0]; }
+  if (!pick) return JSON.stringify({ options: opts.slice(0, 50).map((o) => clean(o.text)) });
+  Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value").set.call(sel, pick.value);
+  sel.dispatchEvent(new Event("input", { bubbles: true }));
+  sel.dispatchEvent(new Event("change", { bubbles: true }));
+  return JSON.stringify({ option: clean(pick.text) });
+})()`;
+
+/** Sets a date, time, color or range input. Says whether it worked. */
+export const setValueJs = (ref: string, text: string) => `(() => {
+  ${PAGE_TREE_JS}
+  const hit = locate(${JSON.stringify(ref.replace(/[^\w-]/g, ""))});
+  if (!hit) return JSON.stringify(null);
+  const el = hit.el;
+  el.focus();
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(el, ${JSON.stringify(text)});
+  el.dispatchEvent(new Event("input", { bubbles: true }));
+  el.dispatchEvent(new Event("change", { bubbles: true }));
+  const held = el.type === "color" ? el.value.toLowerCase() === ${JSON.stringify(text.toLowerCase())} : el.value === ${JSON.stringify(text)};
+  return JSON.stringify({ held });
+})()`;
+
+/** Remembers the field before typing. */
+export const aimedFieldJs = (ref: string) => `(() => {
+  ${PAGE_TREE_JS}
+  const hit = ${ref ? `locate(${JSON.stringify(ref.replace(/[^\w-]/g, ""))})` : "null"};
+  window.__novaField = hit ? hit.el : activeEl();
+  return JSON.stringify(true);
+})()`;
+
+/** Text of the remembered field, and whether the focus moved. */
+export const FIELD_AFTER_JS = `(() => {
+  ${PAGE_TREE_JS}
+  const el = window.__novaField;
+  if (!el) return JSON.stringify(null);
+  const value = el.isContentEditable ? el.textContent : (el.value ?? el.textContent ?? "");
+  return JSON.stringify({ value: String(value), moved: activeEl() !== el });
 })()`;
 
 /** The visible agent cursor: glides to (x, y); a badge shows what it types. */

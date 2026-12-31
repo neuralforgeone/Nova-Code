@@ -74,4 +74,82 @@ describe.skipIf(!CHROMIUM)("the agent's browser acting on a real page", { timeou
       expect(await clicked()).toBe("yes");
     });
   });
+
+  describe("browser_type", () => {
+    it("chooses the option whose text matches, ignoring case and outer spaces; else the one that contains it", async () => {
+      await p.show(`<select id="go" onchange="document.body.dataset.change=this.value"><option value="no">Norway</option><option value="se">Sweden</option></select>`);
+      const ref = await p.refOf("Norway");
+      expect(await p.call("browser_type", { ref, text: "  norway " })).toEqual({ ok: true, text: `Chose an option in ${ref}.`, page: { origin: p.origin, text: "option: Norway" } });
+      expect(await p.page<string>("document.getElementById('go').value")).toBe("no");
+      expect(await p.page<string>("document.body.dataset.change")).toBe("no");
+      expect(await p.call("browser_type", { ref, text: "swe" })).toMatchObject({ ok: true, page: { text: "option: Sweden" } });
+    });
+
+    it("says a list has no such option, and lists the options in the page part", async () => {
+      await p.show(`<select id="go"><option>Norway</option><option>Sweden</option></select>`);
+      const ref = await p.refOf("Norway");
+      expect(await p.call("browser_type", { ref, text: "Spain" })).toEqual({ ok: false, text: `${ref} has no such option. Its options are in the page part.`, page: { origin: p.origin, text: "Norway\nSweden" } });
+    });
+
+    it("sets a date and fires input and change; says when a date is not one", async () => {
+      await p.show(`<input id="go" type="date" aria-label="Due" oninput="document.body.dataset.input='yes'" onchange="document.body.dataset.change='yes'">`);
+      const ref = await p.refOf("Due");
+      expect(await p.call("browser_type", { ref, text: "2026-12-31" })).toMatchObject({ ok: true });
+      expect(await p.page<string>("document.getElementById('go').value")).toBe("2026-12-31");
+      expect(await p.page<string>("document.body.dataset.input")).toBe("yes");
+      expect(await p.page<string>("document.body.dataset.change")).toBe("yes");
+      expect(await p.call("browser_type", { ref, text: "31/12/2026" })).toEqual({ ok: false, text: `${ref} did not take the text. A date is YYYY-MM-DD, a time HH:MM, a month YYYY-MM, a color #rrggbb.` });
+    });
+
+    it("sets a color and a range, and says when they do not take the text", async () => {
+      await p.show(`<input id="c" type="color" aria-label="Accent"><input id="r" type="range" min="0" max="10" aria-label="Volume">`);
+      const color = await p.refOf("Accent");
+      const range = await p.refOf("Volume");
+      expect(await p.call("browser_type", { ref: color, text: "#FF0000" })).toMatchObject({ ok: true });
+      expect(await p.page<string>("document.getElementById('c').value")).toBe("#ff0000");
+      expect(await p.call("browser_type", { ref: color, text: "red" })).toMatchObject({ ok: false, text: expect.stringContaining("did not take the text") });
+      expect(await p.call("browser_type", { ref: range, text: "5" })).toMatchObject({ ok: true });
+      expect(await p.call("browser_type", { ref: range, text: "50" })).toMatchObject({ ok: false, text: expect.stringContaining("did not take the text") });
+    });
+
+    it("says a checkbox, a button or a file input takes no text, and a read-only field is read-only", async () => {
+      await p.show(`<input type="checkbox" aria-label="Agree"><button>Send</button><input type="file" aria-label="Upload"><input aria-label="Ref" readonly value="x">`);
+      for (const name of ["Agree", "Send", "Upload"]) {
+        const ref = await p.refOf(name);
+        expect(await p.call("browser_type", { ref, text: "x" })).toEqual({ ok: false, text: `${ref} takes no text. Use browser_click.` });
+      }
+      const ro = await p.refOf("Ref");
+      expect(await p.call("browser_type", { ref: ro, text: "x" })).toEqual({ ok: false, text: `${ro} is read-only.` });
+    });
+
+    it("replaces the old content of an editable box, also inside a shadow root", async () => {
+      await p.show(`<div id="go" contenteditable aria-label="Note">old</div><div id="h"></div><script>document.getElementById("h").attachShadow({ mode: "open" }).innerHTML = '<div id="s" contenteditable aria-label="Shadow note">old</div>';</script>`);
+      expect(await p.call("browser_type", { ref: await p.refOf("Note"), text: "new" })).toMatchObject({ ok: true });
+      expect(await p.page<string>("document.getElementById('go').textContent")).toBe("new");
+      expect(await p.call("browser_type", { ref: await p.refOf("Shadow note"), text: "new" })).toMatchObject({ ok: true });
+      expect(await p.page<string>("document.getElementById('h').shadowRoot.getElementById('s').textContent")).toBe("new");
+    });
+
+    it("types a text longer than a box's maxLength one character at a time, so the focus moves on", async () => {
+      await p.show(`<input aria-label="Digit 1" maxlength="1" oninput="if (this.value) this.nextElementSibling.focus()"><input aria-label="Digit 2" maxlength="1" oninput="if (this.value) this.nextElementSibling.focus()"><input aria-label="Digit 3" maxlength="1">`);
+      expect(await p.call("browser_type", { ref: await p.refOf("Digit 1"), text: "123" })).toEqual({ ok: true, text: "Typed 3 characters one by one; the focus moved on to other fields." });
+      expect(await p.page<string[]>("[...document.querySelectorAll('input')].map((i) => i.value)")).toEqual(["1", "2", "3"]);
+    });
+
+    it("says a field holds something else, and shows what, when it does not take the text", async () => {
+      await p.show(`<input aria-label="Handle" oninput="this.value = this.value.replace(/[^a-z]/g, '')">`);
+      expect(await p.call("browser_type", { ref: await p.refOf("Handle"), text: "ada@example.com" })).toEqual({
+        ok: true,
+        text: `Typed 15 characters into ${await p.refOf("Handle")}, but the field holds something else now; it is in the page part.`,
+        page: { origin: p.origin, text: "field value: adaexamplecom" },
+      });
+    });
+
+    it("does not show what a credential field holds, and presses no Enter when the text did not land", async () => {
+      await p.show(`<input type="password" aria-label="Secret" oninput="this.value = this.value.replace(/\\d/g, '')" onkeydown="document.body.dataset.key = event.key">`);
+      const ref = await p.refOf("Secret");
+      expect(await p.call("browser_type", { ref, text: "ab12", submit: true })).toEqual({ ok: true, text: `Typed 4 characters into ${ref}, but the field does not hold them as typed.` });
+      expect(await p.page<string | undefined>("document.body.dataset.key")).toBeUndefined();
+    });
+  });
 });

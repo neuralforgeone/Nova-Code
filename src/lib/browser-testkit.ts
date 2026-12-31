@@ -4,7 +4,7 @@ import { createRoot, createSignal } from "solid-js";
 import type { AgentEvent, Approvals, BrowserOp, Envelope } from "../../sidecar/protocol.ts";
 import { createBrowser, type BrowserAnswer, type BrowserApi, type Bounds, type Extra } from "./browser";
 import { DEFAULT_BROWSER, type BrowserSettings } from "./browsercfg";
-import { FOCUSED_FIELD_JS, NEW_OVERLAYS_JS, PICK_START_JS } from "./pagejs";
+import { FIELD_AFTER_JS, FOCUSED_FIELD_JS, NEW_OVERLAYS_JS, PICK_START_JS } from "./pagejs";
 
 export const SNAP = { url: "http://127.0.0.1:4317/login", title: "Sign in", lines: ['textbox "Email" [ref=e1]', 'textbox "Password" [ref=e2] (password)', 'button "Sign in" [ref=e3]'] };
 
@@ -71,6 +71,8 @@ export function harness(o: { sessions?: Record<string, string>; folders?: Record
       const v = (x: unknown) => ({ result: { value: JSON.stringify(x) } });
       if (ex === FOCUSED_FIELD_JS) return v(o.focused === undefined ? { type: "text", label: "Search" } : o.focused);
       if (ex === NEW_OVERLAYS_JS) return v(overlay ? [overlay] : []);
+      // The last typed text.
+      if (ex === FIELD_AFTER_JS) return v({ value: String([...cdp].reverse().find((c) => c.method === "Input.insertText")?.params.text ?? ""), moved: false });
       if (ex.includes("data-nova-ref") && ex.includes("lines")) return v({ ...SNAP, url: page });
       if (ex.includes("location.href, title")) return v({ url: page, title: "Sign in", ready: "complete" });
       if (ex.includes("getBoundingClientRect") && ex.includes("scrollIntoView")) return v({ x: 100, y: 200, tag: "INPUT", type: ex.includes('"e2"') && passwordField ? "password" : "email", label: o.field?.label ?? "Email", id: o.field?.id ?? "", autocomplete: o.field?.autocomplete ?? "", labelText: o.field?.labelText ?? "", name: o.field?.name ?? "", placeholder: o.field?.placeholder ?? "", title: o.field?.title ?? "" });

@@ -8,7 +8,7 @@ import { centerJs, FOCUSED_FIELD_JS, focusJs, keyEvents, NEW_OVERLAYS_JS, OVERLA
 // A small DOM stand-in (the test environment has no DOM): enough for the page scripts,
 // with open shadow roots, same-origin frames, focus and element rectangles.
 interface Rect { left: number; top: number; width: number; height: number }
-interface Scope { activeElement: Node_ | null; host: Node_ | null; children: Node_[]; childNodes: Node_[]; body?: Node_; documentElement?: Node_; title?: string; readyState: string; elementFromPoint(x: number, y: number): Node_ | null }
+interface Scope { activeElement: Node_ | null; host: Node_ | null; children: Node_[]; childNodes: Node_[]; body?: Node_; documentElement?: Node_; title?: string; readyState: string; elementFromPoint(x: number, y: number): Node_ | null; createRange(): unknown; getSelection(): unknown }
 
 /** All elements, to find a parent. */
 const ALL: Node_[] = [];
@@ -60,6 +60,7 @@ class Node_ {
     return null;
   }
   getClientRects(): Rect[] { return this.rect ? [this.rect] : []; }
+  getRootNode(): Scope { return this.scope; }
   matches(sel: string): boolean { return sel === ":disabled" && "disabled" in this.attrs; }
   nodeType = 1;
   /** Its own text first, then its element children, as the DOM lists them. */
@@ -98,6 +99,9 @@ function makeScope(host: Node_ | null = null): Scope {
     children,
     childNodes: children,
     readyState: "complete",
+    // Real selection is tested in page-act.real.test.ts.
+    createRange: () => ({ selectNodeContents() {} }),
+    getSelection: () => ({ removeAllRanges() {}, addRange() {} }),
     elementFromPoint(x: number, y: number) {
       // Always look inside the body.
       return hitAt(this.body ? this.body.kids : this.children, x, y, this.host !== null);
@@ -134,9 +138,13 @@ function samplePage() {
   return { doc, body, host, textarea, post, cancel };
 }
 
+/** Window per document, where page scripts keep state. */
+const WINDOWS = new WeakMap<Scope, Record<string, unknown>>();
+
 function runRaw(script: string, doc: Scope, href = "http://127.0.0.1:4317/post"): string {
   const gcs = (el: Node_) => ({ visibility: el.css.visibility ?? "visible", display: el.css.display ?? "block", cursor: el.css.cursor ?? "auto" });
-  return new Function("document", "location", "getComputedStyle", `return ${script};`)(doc, { href }, gcs) as string;
+  if (!WINDOWS.has(doc)) WINDOWS.set(doc, {});
+  return new Function("document", "location", "getComputedStyle", "window", `return ${script};`)(doc, { href }, gcs, WINDOWS.get(doc)) as string;
 }
 
 function runPageScript(script: string, doc: Scope) {
