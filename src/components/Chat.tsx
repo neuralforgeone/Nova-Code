@@ -169,7 +169,7 @@ function ChatView(props: { app: AppState; chat: ChatStore }): JSX.Element {
           if (!last) shown = null;
           if (stick) follow(t);
           // The last item can still grow after this (its layout settling, an image loading).
-          const end = t.lastElementChild;
+          const end = t.querySelector(":scope > :nth-last-child(1 of :not(.srlive))");
           if (end && end !== watched) {
             grow.disconnect();
             grow.observe(end);
