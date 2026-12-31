@@ -9,25 +9,32 @@ interface Sign { text: string; x: number; y: number; colour: string; alpha: numb
 let signs: Sign[] = [];
 let field: Sign[] = [];
 let boxes: { x: number; y: number; colour: string }[] = [];
+/** How far each wipe of the field's canvas went, in its own pixels, and how large that canvas is. */
+let wiped: { w: number; h: number; of: [number, number] }[] = [];
 
 const TOKENS: Record<string, string> = { "--s1": "#000", "--faint": "#3b3a37", "--dim": "#8a8880", "--mid": "#aeaca4", "--fg": "#eceae4", "--acc": "#f2b45c", "--add": "#8ccb9b", "--del": "#ef8f83", "--warn": "#d0a030", "--ui": "mono" };
 const css = (hex: string) => `rgb(${rgb(hex).join(",")})`;
 
 function canvas(out: () => Sign[]): HTMLCanvasElement {
+  let scale = 1;
+  const el = { width: 0, height: 0, getContext: () => ctx };
   const ctx = {
     fillStyle: "", strokeStyle: "", font: "", textAlign: "", textBaseline: "", lineJoin: "", lineWidth: 1, globalAlpha: 1,
-    setTransform() {}, clearRect() {}, beginPath() {}, arc() {}, fill() {}, drawImage() {}, strokeText() {},
+    setTransform(a: number) { scale = a; },
+    clearRect(_x: number, _y: number, w: number, h: number) { wiped.push({ w: w * scale, h: h * scale, of: [el.width, el.height] }); },
+    beginPath() {}, arc() {}, fill() {}, drawImage() {}, strokeText() {},
     measureText: () => ({ width: 4.8 }),
     fillRect(x: number, y: number) { boxes.push({ x, y, colour: this.fillStyle }); },
     fillText(text: string, x: number, y: number) { out().push({ text, x, y, colour: this.fillStyle, alpha: this.globalAlpha }); },
   };
-  return { width: 0, height: 0, getContext: () => ctx } as unknown as HTMLCanvasElement;
+  return el as unknown as HTMLCanvasElement;
 }
 
 beforeEach(() => {
   signs = [];
   field = [];
   boxes = [];
+  wiped = [];
   vi.stubGlobal("document", { createElement: () => canvas(() => field) });
   vi.stubGlobal("getComputedStyle", () => ({ getPropertyValue: (n: string) => TOKENS[n] ?? "" }));
 });
@@ -151,6 +158,20 @@ describe("the drawing of the map", () => {
   it("shows the agent's sign on the file it works on", () => {
     const s = paint(scene({ here: 2 }), { sign: "▌" });
     expect(signs.filter(at(s.l, 2)).map((x) => x.text)).toEqual(["▌"]);
+  });
+
+  it("wipes the whole field before it draws it again, also when the page is zoomed out", () => {
+    const p = createMapPainter(canvas(() => signs));
+    // Compact density at 100% scaling.
+    p.resize(600, 400, 0.92);
+    p.paint(scene(), STILL);
+    p.recolour();
+    p.paint(scene(), STILL);
+    expect(wiped.length).toBeGreaterThan(1);
+    for (const { w, h, of } of wiped) {
+      expect(w).toBeGreaterThanOrEqual(of[0]);
+      expect(h).toBeGreaterThanOrEqual(of[1]);
+    }
   });
 
   it("types itself in: nothing at first, noise on the way", () => {

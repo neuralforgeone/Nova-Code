@@ -211,8 +211,10 @@ export function createMapPainter(canvas: HTMLCanvasElement) {
   function plateField(type: number) {
     if (plated === type) return;
     plated = type;
-    pen.setTransform(scale, 0, 0, scale, 0, 0);
+    // Wiped in its own pixels: below a scale of 1 the page's pixels end before the canvas does.
+    pen.setTransform(1, 0, 0, 1, 0, 0);
     pen.clearRect(0, 0, plate.width, plate.height);
+    pen.setTransform(scale, 0, 0, scale, 0, 0);
     pen.font = `${FIELD_PX}px ${font}`;
     pen.textAlign = "center";
     pen.textBaseline = "middle";

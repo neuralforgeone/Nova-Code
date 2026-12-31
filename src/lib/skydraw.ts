@@ -198,8 +198,9 @@ export function createSkyPainter(canvas: HTMLCanvasElement) {
   };
 
   function paint(s: SkyScene) {
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
     ctx.setTransform(scale, 0, 0, scale, 0, 0);
-    ctx.clearRect(0, 0, band.w, band.h);
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     for (const star of s.stars) {
