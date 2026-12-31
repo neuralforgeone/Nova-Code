@@ -39,7 +39,8 @@ const AIM_JS = `
     return h;
   };
   const within = (n, a) => { for (let x = n; x; x = x.parentNode || x.host) if (x === a) return true; return false; };
-  const hits = (el, h) => within(h, el) || [...(el.labels || [])].some((l) => within(h, l)) || (h.tagName === "LABEL" && h.control === el);
+  // A label may hold a link or a button of its own: there a click does something else.
+  const hits = (el, h) => (within(h, el) && !(el.tagName === "LABEL" && h.closest && h.closest("a[href],button") && within(h.closest("a[href],button"), el))) || [...(el.labels || [])].some((l) => within(h, l)) || (h.tagName === "LABEL" && h.control === el);
   const inRect = (q, x, y) => x >= q.left && x < q.left + q.width && y >= q.top && y < q.top + q.height;
   const disabledEl = (el) => { try { return el.matches(":disabled"); } catch (e) { return false; } };
   const labelOf = (h) => { const t = String(textOf(h) || "").replace(/\\s+/g, " ").trim().slice(0, 60); return h.tagName.toLowerCase() + (h.id ? "#" + h.id : "") + (t ? ": " + t : ""); };
@@ -249,7 +250,7 @@ export const centerJs = (ref: string) => `(() => {
   const point = (p) => ({ x: ox + p.x, y: oy + p.y, tag: el.tagName, ...fieldInfo(el), disabled: disabledEl(el) });
   if (disabledEl(el)) return JSON.stringify(point(m));
   const corner = (fx, fy) => ({ x: box.left + box.width * fx, y: box.top + box.height * fy });
-  const spots = [m, corner(0.25, 0.25), corner(0.75, 0.25), corner(0.25, 0.75), corner(0.75, 0.75)];
+  const spots = [m, corner(0.25, 0.25), corner(0.75, 0.25), corner(0.25, 0.75), corner(0.75, 0.75), corner(0.04, 0.5), corner(0.97, 0.5)];
   const hitAt = (p) => deepest(document, ox + p.x, oy + p.y);
   for (const p of spots) { const h = hitAt(p); if (h && hits(el, h)) return JSON.stringify(point(p)); }
   const top = hitAt(m);
@@ -472,7 +473,7 @@ export const scrollJs = (dir: 1 | -1) => `(() => {
   return JSON.stringify({ moved: true, pct: Math.round(pct * 100) });
 })()`;
 
-export const PAGE_INFO_JS =`JSON.stringify({ url: location.href, title: document.title, ready: document.readyState })`;
+export const PAGE_INFO_JS = `JSON.stringify({ url: location.href, title: document.title, ready: document.readyState })`;
 
 /** A CDP key event for browser_press. `modifiers` is CDP's bitmask: Alt 1, Control 2, Meta 4, Shift 8. */
 export interface KeyEvent {

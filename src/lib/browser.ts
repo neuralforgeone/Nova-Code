@@ -684,14 +684,17 @@ export function createBrowser(d: BrowserDeps) {
     const target = ref || "the focused field";
     await evalJs(aimedFieldJs(ref)).catch(() => {});
     const oneByOne = field.maxLength !== undefined && field.maxLength >= 0 && field.maxLength < text.length;
-    if (oneByOne) for (const ch of text) await d.api.cdp("Input.insertText", { text: ch });
-    else await d.api.cdp("Input.insertText", { text });
+    if (oneByOne) for (const ch of text) await cdp("Input.insertText", { text: ch });
+    else await cdp("Input.insertText", { text });
     const after = await evalJs<{ value: string; moved: boolean }>(FIELD_AFTER_JS);
     const n = text.length;
-    if (!after?.value.includes(text)) {
-      if (oneByOne && after?.moved) return { ok: true, text: `Typed ${n} characters one by one; the focus moved on to other fields.` };
-      if (secret) return { ok: true, text: `Typed ${n} characters into ${target}, but the field does not hold them as typed.` };
-      return { ok: true, text: `Typed ${n} characters into ${target}, but the field holds something else now; it is in the page part.`, page: { origin: origin(), text: `field value: ${(after?.value ?? "").slice(0, 120)}` } };
+    // Editors may change line breaks and double spaces.
+    const bare = (v: string) => v.replace(/\s+/g, "");
+    if (!bare(after?.value ?? "").includes(bare(text))) {
+      const no = submit ? " Enter was not pressed." : "";
+      if (oneByOne && after?.moved) return { ok: true, text: `Typed ${n} characters one by one; the focus moved on to other fields.${no}` };
+      if (secret) return { ok: true, text: `Typed ${n} characters into ${target}, but the field does not hold them as typed.${no}` };
+      return { ok: true, text: `Typed ${n} characters into ${target}, but the field holds something else now; it is in the page part.${no}`, page: { origin: origin(), text: `field value: ${(after?.value ?? "").slice(0, 120)}` } };
     }
     if (submit) await pressEnter();
     return { ok: true, text: `Typed ${n} characters into ${target}${submit ? " and pressed Enter" : ""}. The page is now ${url()}.` };
@@ -906,6 +909,7 @@ export function createBrowser(d: BrowserDeps) {
         const secret = !!f.unreadable || isCredentialField(f);
         // Only type credentials on this computer.
         if (!local && secret) return { ok: false, text: CREDENTIAL_REFUSAL };
+        if (f.readOnly) return { ok: false, text: "The focused field is read-only." };
         return typeChars("", text, submit, f, secret);
       }
       case "browser_press": {

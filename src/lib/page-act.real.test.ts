@@ -267,8 +267,34 @@ describe.skipIf(!CHROMIUM)("the agent's browser acting on a real page", { timeou
     it("does not show what a credential field holds, and presses no Enter when the text did not land", async () => {
       await p.show(`<input type="password" aria-label="Secret" oninput="this.value = this.value.replace(/\\d/g, '')" onkeydown="document.body.dataset.key = event.key">`);
       const ref = await p.refOf("Secret");
-      expect(await p.call("browser_type", { ref, text: "ab12", submit: true })).toEqual({ ok: true, text: `Typed 4 characters into ${ref}, but the field does not hold them as typed.` });
+      expect(await p.call("browser_type", { ref, text: "ab12", submit: true })).toEqual({ ok: true, text: `Typed 4 characters into ${ref}, but the field does not hold them as typed. Enter was not pressed.` });
       expect(await p.page<string | undefined>("document.body.dataset.key")).toBeUndefined();
     });
+  });
+
+  it("a text of several lines in an editor counts as typed, whatever it makes of the line breaks", async () => {
+    await p.show('<div contenteditable="true" aria-label="Note" style="min-height:60px"></div>');
+    const r = await p.call("browser_type", { ref: await p.refOf("Note"), text: "first line\nsecond line" });
+    expect(r).toMatchObject({ ok: true, text: expect.stringMatching(/^Typed 22 characters into e1\. /) });
+  });
+
+  it("a field that writes the text its own way says so, and that Enter was not pressed", async () => {
+    await p.show('<form onsubmit="window.sent = 1; return false"><input aria-label="Phone" oninput="this.value = this.value.replace(/\\D/g, \'\').replace(/^(\\d{3})(\\d+)$/, \'$1-$2\')"><button>Go</button></form>');
+    const r = await p.call("browser_type", { ref: await p.refOf("Phone"), text: "5551234", submit: true });
+    expect(r).toMatchObject({ ok: true, page: { text: "field value: 555-1234" } });
+    expect(r.text).toContain("Enter was not pressed");
+    expect(await p.page("window.sent ?? null")).toBeNull();
+  });
+
+  it("a label with a link in it switches its box instead of following the link", async () => {
+    await p.show('<label style="display:inline-block"><input type="checkbox" id="c" style="display:none">I agree to the <a href="#terms" id="t">general terms and conditions of this shop</a> ok</label>');
+    expect((await p.call("browser_click", { ref: await p.refOf("I agree") })).ok).toBe(true);
+    expect(await p.page("[c.checked, location.hash]")).toEqual([true, ""]);
+  });
+
+  it("does not type into a read-only field that has the focus", async () => {
+    await p.show('<input aria-label="Total" value="42" readonly autofocus>');
+    await p.page("document.querySelector('input').focus()");
+    expect(await p.call("browser_type", { text: "7" })).toMatchObject({ ok: false, text: "The focused field is read-only." });
   });
 });
