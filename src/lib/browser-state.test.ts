@@ -96,11 +96,21 @@ describe("a page that does not load on Windows", () => {
     expect(await h.call("browser_navigate", { url: DEAD })).toMatchObject({ ok: false, text: `${DEAD} did not load: the browser could not open it.` });
   });
 
-  it("says so when the page crashed", async () => {
+  it("says so when the page crashed, and lets no call wait for it", async () => {
     const h = harness();
     await h.b.go(HOME);
     h.send({ kind: "load", state: "crashed" });
     expect(h.toasts).toEqual(["The page crashed. Reload it to go on."]);
+    const n = h.cdp.length;
+    expect(await h.call("browser_snapshot")).toMatchObject({ ok: false, text: "The page crashed. Open it again with browser_navigate." });
+    expect(h.cdp.length).toBe(n);
+    h.setOnOpen((u) => {
+      h.setPage(u);
+      h.send({ kind: "load", state: "started", url: u });
+      h.send(page(u));
+    });
+    expect((await h.call("browser_navigate", { url: HOME })).ok).toBe(true);
+    expect((await h.call("browser_snapshot")).ok).toBe(true);
   });
 });
 
@@ -367,6 +377,30 @@ describe("a dialog the page opens", () => {
     expect(handled()).toEqual([{ accept: true, promptText: "Ada" }]);
   });
 
+  it("one that opens a moment after the click is told with the click, not with the next call", async () => {
+    const h = harness({
+      answerCdp: (m, p) => {
+        if (m === "Input.dispatchMouseEvent" && p.type === "mouseReleased") setTimeout(() => h.send({ kind: "cdp", method: "Page.javascriptDialogOpening", params: { type: "confirm", message: "Leave?" } }), 0);
+        return undefined;
+      },
+    });
+    await h.call("browser_navigate", { url: HOME });
+    const r = await h.call("browser_click", { ref: "e3" });
+    expect(r).toMatchObject({ ok: true, page: { text: "confirm: Leave?" } });
+    expect(r.text).toContain("browser_press Enter accepts it");
+  });
+
+  it("an alert that opened between two calls is closed, and the next call does its work", async () => {
+    const { h, handled } = asking("alert");
+    await h.call("browser_navigate", { url: HOME });
+    h.send({ kind: "cdp", method: "Page.javascriptDialogOpening", params: { type: "alert", message: "Session ends soon" } });
+    const r = await h.call("browser_snapshot");
+    expect(handled()).toEqual([{ accept: true }]);
+    expect(r.ok).toBe(true);
+    expect(r.text).toContain("An alert was open and was closed first");
+    expect(r.page?.text).toMatch(/^alert: Session ends soon\n[\s\S]*button "Sign in"/);
+  });
+
   it("the user's own dialogs are left to the user", async () => {
     const { h, handled } = asking("alert");
     await h.b.go(HOME);
@@ -393,6 +427,16 @@ describe("the viewport menu", () => {
     await h.b.sync();
     expect(holds(h).at(-1)).toEqual({});
     expect(h.spots.at(-1)).toMatchObject({ w: 375 });
+  });
+
+  it("a size of the agent that is wider than the panel is drawn smaller too, so the user sees the whole page", async () => {
+    const h = harness();
+    await h.call("browser_navigate", { url: HOME });
+    await h.call("browser_resize", { width: 1800, height: 900 });
+    expect(holds(h).at(-1)).toMatchObject({ width: 1800, height: 900, scale: 0.5 });
+    await h.call("browser_click", { ref: "e3" });
+    const at = h.cdp.find((c) => c.method === "Input.dispatchMouseEvent")!.params;
+    expect([at.x, at.y]).toEqual([50, 100]);
   });
 
   it("the agent's own size wins while its run lasts, then the user's comes back", async () => {

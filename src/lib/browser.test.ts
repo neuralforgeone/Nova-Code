@@ -626,10 +626,10 @@ describe("browser_resize", () => {
     const h = harness();
     await h.call("browser_navigate", NAV);
     expect(await h.call("browser_resize", { width: 360 })).toEqual({ ok: true, text: "The page is now 360×600 CSS px. browser_resize with width 0 goes back to the panel size." });
-    expect(emulation(h)).toEqual([["Emulation.setDeviceMetricsOverride", { width: 360, height: 600, deviceScaleFactor: 0, mobile: false }]]);
+    expect(emulation(h)).toEqual([["Emulation.setDeviceMetricsOverride", { width: 360, height: 600, scale: 1, deviceScaleFactor: 0, mobile: false }]]);
     h.cdp.length = 0;
     expect((await h.call("browser_resize", { width: 1280, height: 800 })).text).toBe("The page is now 1280×800 CSS px. browser_resize with width 0 goes back to the panel size.");
-    expect(emulation(h)).toEqual([["Emulation.setDeviceMetricsOverride", { width: 1280, height: 800, deviceScaleFactor: 0, mobile: false }]]);
+    expect(emulation(h)).toEqual([["Emulation.setDeviceMetricsOverride", { width: 1280, height: 800, scale: 900 / 1280, deviceScaleFactor: 0, mobile: false }]]);
   });
 
   it("clamps the width to 240-3840 and the height to 240-2160", async () => {

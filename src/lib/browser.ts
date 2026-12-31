@@ -8,6 +8,7 @@ import { errText } from "./errtext";
 import { t } from "./i18n";
 import { shotRef } from "./images";
 import type { KeyLike } from "./keybindings";
+import { isMac } from "./os";
 import { consoleText, entryLine, levelOf, type ConsoleLine, type RemoteObject } from "./pageconsole";
 import { aimedFieldJs, centerJs, chooseOptionJs, CURSOR_HIDE_JS, cursorJs, FIELD_AFTER_JS, FOCUSED_FIELD_JS, focusJs, hasTextJs, isPasteCombo, keyEvents, NEW_OVERLAYS_JS, OVERLAY_MARK_JS, PAGE_INFO_JS, PICK_CANCEL_JS, PICK_POLL_JS, PICK_START_JS, scrollJs, setValueJs, SNAPSHOT_JS } from "./pagejs";
 import { KEY_BINDING, KEY_WORLD, keyPress, keysJs } from "./pagekeys";
@@ -162,8 +163,11 @@ const CREDENTIAL = /(?<![a-z])(pass(word|code|phrase)|passwd|pwd|şifre|parola|t
 const CREDENTIAL_AUTOCOMPLETE = new Set(["current-password", "new-password", "one-time-code"]);
 /** An open alert, confirm or prompt. The page answers nothing until it closes. */
 class DialogOpen extends Error {}
+/** Steps that can open a dialog. */
+const ACTS = new Set<BrowserOp>(["browser_navigate", "browser_click", "browser_type", "browser_press"]);
 /** Most time to wait for a picture of the page. */
 const PICTURE_MS = 250;
+const CRASHED = "The page crashed. Open it again with browser_navigate.";
 const STOPPED = "The user stopped the browser for this run. Do not use the browser tools again in this run; carry on without them.";
 const CREDENTIAL_REFUSAL = "NovaCode does not type credentials into fields on sites that are not on this computer. Ask the user to sign in themselves.";
 const PASTE_REFUSAL = "NovaCode does not paste from the clipboard. Use browser_type to enter text.";
@@ -263,6 +267,8 @@ export function createBrowser(d: BrowserDeps) {
   let loading = false;
   let failed: { url: string; why: string; page: boolean } | null = null;
   const failure = () => failed;
+  /** A crashed page answers no script, so fail at once. */
+  let crashed = false;
   let mainFrame: string | null = null;
   const [history, setHistory] = createSignal({ back: true, forward: true });
   const [dialog, setDialog] = createSignal<{ type: string; message: string } | null>(null);
@@ -385,7 +391,7 @@ export function createBrowser(d: BrowserDeps) {
       return;
     }
     if (e.state === "crashed") {
-      failed = { url: url(), why: "it crashed", page: true };
+      crashed = true;
       pushConsole("error", "The page crashed.");
       if (!agent()) d.toast(t("The page crashed. Reload it to go on."));
       return;
@@ -406,7 +412,7 @@ export function createBrowser(d: BrowserDeps) {
 
   /** The main frame shows a new page or an error page. */
   function onPage(f: { id?: string; url?: string; unreachableUrl?: string }) {
-    loading = false;
+    loading = crashed = false;
     mainFrame = f.id ?? null;
     setDialog(null);
     const at = f.unreachableUrl || f.url;
@@ -481,6 +487,7 @@ export function createBrowser(d: BrowserDeps) {
   /** One DevTools call. Gives up while a dialog is open. */
   function cdp(method: string, params: Record<string, unknown>): Promise<Record<string, unknown>> {
     if (dialog()) return Promise.reject(new DialogOpen());
+    if (crashed && method.startsWith("Runtime.")) return Promise.reject(new Error(CRASHED));
     return new Promise((res, rej) => {
       const off = () => rej(new DialogOpen());
       held.add(off);
@@ -570,7 +577,7 @@ export function createBrowser(d: BrowserDeps) {
     setBusy(false);
     setDialog(null);
     setFrozen(null);
-    loading = left = onTop = false;
+    loading = left = onTop = crashed = false;
     failed = mainFrame = drawn = null;
   }
 
@@ -621,8 +628,8 @@ export function createBrowser(d: BrowserDeps) {
   }
 
   async function mouseClick(x: number, y: number) {
-    // A page drawn smaller takes the pointer where it is drawn.
-    const k = sized ? 1 : (drawn?.scale ?? 1);
+    // Pointer places scale with a smaller page. macOS does this in mac.rs.
+    const k = isMac() ? 1 : (drawn?.scale ?? 1);
     for (const type of ["mouseMoved", "mousePressed", "mouseReleased"])
       await cdp("Input.dispatchMouseEvent", { type, x: x * k, y: y * k, button: type === "mouseMoved" ? "none" : "left", clickCount: type === "mouseMoved" ? 0 : 1 });
   }
@@ -867,7 +874,7 @@ export function createBrowser(d: BrowserDeps) {
         if (!r) return { ok: false, text: "The page did not answer." };
         const cut = r.cut ? " The page is too large, so the snapshot stops early and leaves out the rest." : "";
         const long = r.before + r.after > 0 ? ` The page is long: ${r.before} lines above and ${r.after} lines below are left out. Scroll and read again to see them.` : "";
-        return { ok: true, text: `Snapshot of ${r.url}: ${r.lines.length} lines.${cut}${long} Use the refs with browser_click and browser_type.`, page: { origin: originOf(r.url) ?? origin(), text: [`title: ${r.title}`, ...r.lines].join("\n") } };
+        return { ok: true, text: `Snapshot of ${url()}: ${r.lines.length} lines.${cut}${long} Use the refs with browser_click and browser_type.`, page: { origin: originOf(r.url) ?? origin(), text: [`title: ${r.title}`, ...r.lines].join("\n") } };
       }
       case "browser_click": {
         await need();
@@ -940,8 +947,9 @@ export function createBrowser(d: BrowserDeps) {
         const w = clamp(width, RESIZE_W);
         const h = clamp(Math.round(Number.isFinite(given) ? given : 800), RESIZE_H);
         sized = sid;
-        drawn = null;
-        await cdp("Emulation.setDeviceMetricsOverride", { width: w, height: h, deviceScaleFactor: 0, mobile: false });
+        // Wider than the panel: drawn smaller.
+        drawn = { width: w, height: h, scale: Math.min(1, (host() ?? lastBox).w / w) };
+        await cdp("Emulation.setDeviceMetricsOverride", { ...drawn, deviceScaleFactor: 0, mobile: false });
         return { ok: true, text: `The page is now ${w}×${h} CSS px. browser_resize with width 0 goes back to the panel size.` };
       }
       case "browser_wait_for": {
@@ -983,9 +991,15 @@ export function createBrowser(d: BrowserDeps) {
   }
 
   /** An agent call while a dialog is open. Null: none is open. */
-  async function atDialog(op: BrowserOp, a: Record<string, unknown>): Promise<BrowserAnswer | null> {
+  async function atDialog(sid: string, op: BrowserOp, a: Record<string, unknown>): Promise<BrowserAnswer | null> {
     const g = dialog();
     if (!g || op === "dev_server_start") return null;
+    if (g.type === "alert") {
+      // An alert only has OK, so close it and go on.
+      await answerDialog(true);
+      const res = await run(sid, op, a);
+      return { ...res, text: `${res.text} An alert was open and was closed first; what it said is in the page part.`, page: { origin: res.page?.origin ?? origin(), text: [dialogPage(g).text, ...(res.page ? [res.page.text] : [])].join("\n") } };
+    }
     const key = op === "browser_press" ? String(a.key ?? "").toLowerCase() : "";
     const text = op === "browser_type" && !a.ref && g.type === "prompt" ? String(a.text ?? "") : undefined;
     if (key !== "enter" && key !== "escape" && text === undefined) return { ok: false, text: dialogHelp(g), page: dialogPage(g) };
@@ -994,9 +1008,8 @@ export function createBrowser(d: BrowserDeps) {
   }
 
   /** A dialog opened during an agent step. Alerts are closed, others go to the agent. */
-  async function cutShort(op: BrowserOp): Promise<BrowserAnswer> {
+  async function cutShort(done: boolean): Promise<BrowserAnswer> {
     const g = dialog() ?? { type: "alert", message: "" };
-    const done = op === "browser_click" || op === "browser_press" || op === "browser_navigate";
     if (g.type !== "alert") return { ok: done, text: `${done ? "Done. " : ""}${dialogHelp(g)}`, page: dialogPage(g) };
     await answerDialog(true);
     return { ok: done, text: `The page showed an alert${done ? "" : " before the step was done"}, and it was closed; what it said is in the page part. The page is now ${url()}.`, page: dialogPage(g) };
@@ -1007,9 +1020,12 @@ export function createBrowser(d: BrowserDeps) {
     const sid = e.sid;
     const attempt = async (): Promise<BrowserAnswer> => {
       try {
-        return (await atDialog(e.op, e.args)) ?? (await run(sid, e.op, e.args));
+        const res = (await atDialog(sid, e.op, e.args)) ?? (await run(sid, e.op, e.args));
+        // It opened a moment later, so tell the agent now.
+        return dialog() && res.ok && ACTS.has(e.op) ? cutShort(true) : res;
       } catch (err) {
-        if (err instanceof DialogOpen) return cutShort(e.op);
+        // Clicks and keys are done when a dialog opens, typed text may not be.
+        if (err instanceof DialogOpen) return cutShort(ACTS.has(e.op) && e.op !== "browser_type");
         return { ok: false, text: err instanceof Error ? err.message : String(err) };
       }
     };
