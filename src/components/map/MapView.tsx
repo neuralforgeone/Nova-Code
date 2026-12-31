@@ -83,7 +83,8 @@ export function MapView(props: { app: AppState }): JSX.Element {
   const [picked, setPicked] = createSignal<ReadonlySet<number>>(new Set<number>());
   const [over, setOver] = createSignal(-1);
   const [dragging, setDragging] = createSignal(false);
-  const [shift, setShift] = createSignal(false);
+  /** The pointer moves over the card with shift held. Shift alone does not count. */
+  const [picking, setPicking] = createSignal(false);
   /** The card follows a change through the files that use it. */
   const [reaching, setReaching] = createSignal(false);
   /** The open meeting, kept by session and file. */
@@ -467,6 +468,8 @@ export function MapView(props: { app: AppState }): JSX.Element {
     const onWheel = (e: WheelEvent) => {
       const l = geo();
       if (!l) return;
+      // Scrolling on the card moves the map, unless the card scrolls.
+      for (let el = e.target as Element; el !== box; el = el.parentElement!) if (el.scrollHeight > el.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(el).overflowY)) return;
       e.preventDefault();
       // Shift scrolls sideways, alt up and down.
       if (e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return slide(-(e.deltaX || e.deltaY), 0);
@@ -480,15 +483,15 @@ export function MapView(props: { app: AppState }): JSX.Element {
       const by = clamp(e.deltaY * (ctrl ? 5 : 1), -120, 120) * (ctrl && Math.abs(e.deltaY) >= 50 ? 2.5 : 1);
       fly(zoomAt(l, goal(), x, y, Math.exp(-by * 0.0022)), 140);
     };
-    pane.addEventListener("wheel", onWheel, { passive: false });
+    box.addEventListener("wheel", onWheel, { passive: false });
     const onMod = (e: KeyboardEvent) => {
-      if (e.key === "Shift") setShift(e.type === "keydown");
+      if (e.key === "Shift" && e.type === "keyup") setPicking(false);
       if (e.key !== "Alt" || e.type === "keydown" || !alted) return;
       // Stops Alt from opening the window's menu after a click or scroll.
       e.preventDefault();
       alted = false;
     };
-    const onBlur = () => setShift(false);
+    const onBlur = () => setPicking(false);
     addEventListener("keydown", onMod);
     addEventListener("keyup", onMod);
     addEventListener("blur", onBlur);
@@ -805,6 +808,11 @@ export function MapView(props: { app: AppState }): JSX.Element {
     const avoid = [...near.filter((n) => n.strong).map((n) => ({ box: n.box, cost: n.i === i ? 1000 : 30 })), ...(met() ? met()!.theirs.flatMap((j) => [0.3, 0.5, 0.7, 1].map((t) => ({ box: dot(j, t), cost: 40 }))) : [...links().uses[i], ...links().usedBy[i]].map((j) => ({ box: dot(j), cost: 12 })))];
     return seatFor(l, v, i, w, h, avoid, from);
   }
+  /** Whether the pointer is over the card's place. */
+  const overCard = (e: MouseEvent) => {
+    const [x, y] = spot(e);
+    return !!card && x >= card.offsetLeft && y >= card.offsetTop && x <= card.offsetLeft + card.offsetWidth && y <= card.offsetTop + card.offsetHeight;
+  };
   createEffect(on([at, geo, picked, data, met, reaching], place));
   createEffect(on(view, place));
   const cardRef = (el: HTMLDivElement) => {
@@ -874,7 +882,7 @@ export function MapView(props: { app: AppState }): JSX.Element {
           </span>
         </div>
       </Show>
-      <div class="mapbox" ref={box} hidden={list()} classList={{ picking: shift() && pinned() >= 0 }}>
+      <div class="mapbox" ref={box} hidden={list()} classList={{ picking: picking() }} onPointerMove={(e) => setPicking(e.shiftKey && pinned() >= 0 && overCard(e))}>
         <div
           class="mappane"
           ref={pane}

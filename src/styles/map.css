@@ -33,7 +33,7 @@
 .mapcard{position:absolute;width:320px;max-width:calc(100% - 16px);padding:12px 14px;background:var(--s2);border:1px solid var(--line2);border-radius:var(--r2);box-shadow:var(--shadow);font:11.5px/1.45 var(--ui);color:var(--mid);overflow-wrap:anywhere;min-width:0;z-index:3;pointer-events:none;user-select:text}
 /* Clicks go through the card until it is pinned. */
 .mapcard.pin{pointer-events:auto;border-color:var(--dim)}
-/* Several files are picked with shift: the open card steps aside, or it would cover the next one. */
+/* Shift is held, so clicks go through the card. */
 .picking .mapcard{pointer-events:none;opacity:.25}
 /* Narrow map: the card sits at the bottom and scrolls. */
 .mapcard.dock{width:calc(100% - 16px);max-height:45%;overflow:auto}
