@@ -103,10 +103,12 @@ kbd{font:inherit}
 .bpanel{position:relative;min-height:0;border-top:1px solid var(--line);display:flex;flex-direction:column;transition:opacity .25s,border-color .45s}
 .bpanel.gone{opacity:0;border-top-color:transparent;pointer-events:none}
 .btabs{display:flex;align-items:center;gap:2px;padding:0 8px;border-bottom:1px solid var(--line);min-height:32px;flex:none}
-.btab{padding:7px 10px;color:var(--dim);font-size:11.5px;border-bottom:1px solid transparent;margin-bottom:-1px;transition:color .2s}
+.btab{padding:7px 10px;color:var(--dim);font-size:11.5px;white-space:nowrap;border-bottom:1px solid transparent;margin-bottom:-1px;transition:color .2s}
 .btab:hover{color:var(--fg)}
 .btab[aria-selected="true"]{color:var(--fg);border-bottom-color:var(--acc)}
 .btabs .sp{flex:1}
+.bpanel{container:bpanel / inline-size}
+@container bpanel (max-width:430px){.btab{padding:7px 5px}}
 .ibtn2{color:var(--dim);padding:4px;border-radius:5px}
 .ibtn2:hover{color:var(--fg);background:var(--s2)}
 .bbody{flex:1;min-height:0;overflow:auto}
