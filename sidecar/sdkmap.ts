@@ -388,6 +388,7 @@ export class SdkMapper {
     }
     if (kind === "run") {
       const command = String(s.input.command ?? "");
+      text = text.replace(/\x1b\[[0-9;]*[A-Za-z]/g, "");
       const code = /exit code[: ]+(\d+)/i.exec(text)?.[1];
       const passed = [...text.matchAll(/test result: \w+\. (\d+) passed; (\d+) failed/g)];
       const meta = passed.length ? (passed.some((x) => +x[2]) ? `${passed.reduce((a, x) => a + +x[2], 0)} failed` : `${passed.reduce((a, x) => a + +x[1], 0)} passed`) : "done";

@@ -82,3 +82,12 @@ describe("a picture in a tool's result", () => {
     expect(run("Read", { file_path: "C:/p/a.txt" }, "<system-reminder>Warning: the file exists but the contents are empty.</system-reminder>").end).toMatchObject({ meta: "0 lines", detail: { kind: "read", path: "a.txt" } });
   });
 });
+
+describe("a command's output", () => {
+  it("comes without the terminal's colour codes", () => {
+    const m = mapper();
+    m.map({ type: "assistant", parent_tool_use_id: null, message: { content: [{ type: "tool_use", id: "b1", name: "Bash", input: { command: "pnpm test" } }] } } as never);
+    const out = m.map({ type: "user", parent_tool_use_id: null, message: { content: [{ type: "tool_result", tool_use_id: "b1", content: "\x1b[1m\x1b[32m✓\x1b[39m\x1b[22m a.test.ts\n" }] } } as never);
+    expect(out.find((e) => e.t === "step_end")).toMatchObject({ detail: { kind: "run", output: "✓ a.test.ts" } });
+  });
+});
