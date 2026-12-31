@@ -179,6 +179,11 @@ interface FieldInfo {
   title?: string;
 }
 
+/** Point to click on an element, with its fields (see centerJs). */
+type Aim = FieldInfo & { tag?: string; x: number; y: number; disabled?: boolean };
+/** Answer of centerJs. */
+type Probe = Aim | { state: "hidden" } | { state: "covered"; by: string } | null;
+
 function isCredentialField(f: FieldInfo): boolean {
   return f.type === "password" || [f.label, f.id, f.labelText, f.name, f.placeholder, f.title].some((s) => CREDENTIAL.test(s ?? "")) || (f.autocomplete ?? "").toLowerCase().split(/\s+/).some((t) => CREDENTIAL_AUTOCOMPLETE.has(t));
 }
@@ -609,6 +614,18 @@ export function createBrowser(d: BrowserDeps) {
       await cdp("Input.dispatchMouseEvent", { type, x: x * k, y: y * k, button: type === "mouseMoved" ? "none" : "left", clickCount: type === "mouseMoved" ? 0 : 1 });
   }
 
+  /** Where a click lands, or why it cannot. `what` completes "... does nothing". */
+  async function aimAt(ref: string, what: string): Promise<{ at: Aim } | { no: BrowserAnswer }> {
+    const c = await evalJs<Probe>(centerJs(ref));
+    if (!c) return { no: { ok: false, text: `No element ${ref} on the page. Take a new snapshot.` } };
+    if ("state" in c) {
+      if (c.state === "hidden") return { no: { ok: false, text: `${ref} is not visible any more. Take a new snapshot.` } };
+      return { no: { ok: false, text: `Another element covers ${ref}; it is in the page part. Close it or scroll, then take a new snapshot.`, page: { origin: origin(), text: `covering element: ${c.by}` } } };
+    }
+    if (c.disabled) return { no: { ok: false, text: `${ref} is disabled, so ${what} does nothing.` } };
+    return { at: c };
+  }
+
   async function pressKey(key: string): Promise<boolean> {
     const ev = keyEvents(key);
     if (!ev) return false;
@@ -774,11 +791,16 @@ export function createBrowser(d: BrowserDeps) {
       }
       case "browser_click": {
         await need();
-        const c = await evalJs<{ x: number; y: number; label: string }>(centerJs(s("ref")));
-        if (!c) return { ok: false, text: `No element ${s("ref")} on the page. Take a new snapshot.` };
+        const ref = s("ref");
+        const aim = await aimAt(ref, "a click");
+        if ("no" in aim) return aim.no;
         await evalJs(OVERLAY_MARK_JS).catch(() => {});
-        await evalJs(cursorJs(c.x, c.y, "", true)).catch(() => {});
+        await evalJs(cursorJs(aim.at.x, aim.at.y, "", true)).catch(() => {});
         await sleep(PRESS_BEFORE);
+        // The element may have moved, so ask again.
+        const again = await aimAt(ref, "a click");
+        if ("no" in again) return again.no;
+        const c = again.at;
         await mouseClick(c.x, c.y);
         await sleep(250);
         await settle(5000);
@@ -793,8 +815,9 @@ export function createBrowser(d: BrowserDeps) {
         const ref = s("ref");
         const local = isLocalOrigin(origin(), testExternal());
         if (ref) {
-          const c = await evalJs<FieldInfo & { x: number; y: number }>(centerJs(ref));
-          if (!c) return { ok: false, text: `No element ${ref} on the page. Take a new snapshot.` };
+          const aim = await aimAt(ref, "typing");
+          if ("no" in aim) return aim.no;
+          const c = aim.at;
           const secret = isCredentialField(c);
           // Only type credentials on this computer.
           if (secret && !local) return { ok: false, text: CREDENTIAL_REFUSAL };

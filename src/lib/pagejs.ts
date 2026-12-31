@@ -25,6 +25,26 @@ const PAGE_TREE_JS = `
   const fieldInfo = (el) => { const text = (s) => String(s || "").replace(/\\s+/g, " ").trim(); return { type: (el.getAttribute("type") || "").toLowerCase(), label: text(el.getAttribute("aria-label") || textOf(el) || el.getAttribute("name")).slice(0, 40), id: el.id || "", autocomplete: text(el.getAttribute("autocomplete")).toLowerCase(), labelText: text([...(el.labels || [])].map((l) => l.textContent).join(" ")).slice(0, 80), name: text(el.getAttribute("name")), placeholder: text(el.getAttribute("placeholder")), title: text(el.getAttribute("title")) }; };
 `;
 
+// Deepest element at a point, through shadow roots and frames.
+const AIM_JS = `
+  const deepest = (root, x, y) => {
+    let h = root.elementFromPoint(x, y);
+    for (let i = 0; h && i < 100; i++) {
+      const s = h.shadowRoot ? h.shadowRoot.elementFromPoint(x, y) : null;
+      const d = frameDoc(h);
+      if (s && s !== h) h = s;
+      else if (d && d.body) { const r = h.getBoundingClientRect(); x -= r.left + h.clientLeft; y -= r.top + h.clientTop; h = d.elementFromPoint(x, y); }
+      else break;
+    }
+    return h;
+  };
+  const within = (n, a) => { for (let x = n; x; x = x.parentNode || x.host) if (x === a) return true; return false; };
+  const hits = (el, h) => within(h, el) || [...(el.labels || [])].some((l) => within(h, l)) || (h.tagName === "LABEL" && h.control === el);
+  const inRect = (q, x, y) => x >= q.left && x < q.left + q.width && y >= q.top && y < q.top + q.height;
+  const disabledEl = (el) => { try { return el.matches(":disabled"); } catch (e) { return false; } };
+  const labelOf = (h) => { const t = String(textOf(h) || "").replace(/\\s+/g, " ").trim().slice(0, 60); return h.tagName.toLowerCase() + (h.id ? "#" + h.id : "") + (t ? ": " + t : ""); };
+`;
+
 /** Accessibility-style snapshot: roles, names, text; interactive elements get refs (e1, e2…). */
 export const SNAPSHOT_JS = `(() => {
   ${PAGE_TREE_JS}
@@ -210,16 +230,30 @@ export const SNAPSHOT_JS = `(() => {
   return JSON.stringify({ url: location.href, title: document.title, lines, before: start, after: total - start - win.length, cut });
 })()`;
 
-/** The element's center in viewport pixels (scrolled into view first), or null. */
+/** Point to click on an element, or "hidden" or "covered". Null without such a ref. */
 export const centerJs = (ref: string) => `(() => {
   ${PAGE_TREE_JS}
+  ${AIM_JS}
   const id = ${JSON.stringify(ref.replace(/[^\w-]/g, ""))};
   const first = locate(id);
   if (!first) return JSON.stringify(null);
-  first.el.scrollIntoView({ block: "center", inline: "center" });
+  const emptyOrHidden = (el) => { const r = el.getBoundingClientRect(); const s = getComputedStyle(el); return r.width === 0 || r.height === 0 || s.visibility === "hidden" || s.display === "none"; };
+  if (emptyOrHidden(first.el)) return JSON.stringify({ state: "hidden" });
+  first.el.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
   const { el, ox, oy } = locate(id);
   const r = el.getBoundingClientRect();
-  return JSON.stringify({ x: ox + r.left + r.width / 2, y: oy + r.top + r.height / 2, tag: el.tagName, ...fieldInfo(el) });
+  let box = r;
+  let m = { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+  const rects = [...el.getClientRects()];
+  if (rects.length && !rects.some((q) => inRect(q, m.x, m.y))) { box = rects[0]; m = { x: box.left + box.width / 2, y: box.top + box.height / 2 }; }
+  const point = (p) => ({ x: ox + p.x, y: oy + p.y, tag: el.tagName, ...fieldInfo(el), disabled: disabledEl(el) });
+  if (disabledEl(el)) return JSON.stringify(point(m));
+  const corner = (fx, fy) => ({ x: box.left + box.width * fx, y: box.top + box.height * fy });
+  const spots = [m, corner(0.25, 0.25), corner(0.75, 0.25), corner(0.25, 0.75), corner(0.75, 0.75)];
+  const hitAt = (p) => deepest(document, ox + p.x, oy + p.y);
+  for (const p of spots) { const h = hitAt(p); if (h && hits(el, h)) return JSON.stringify(point(p)); }
+  const top = hitAt(m);
+  return JSON.stringify({ state: "covered", by: top ? labelOf(top) : "outside the window" });
 })()`;
 
 /** The focused field's details before a printable key is typed; `unreadable` when focus is in a frame we cannot read. */

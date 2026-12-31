@@ -8,7 +8,21 @@ import { centerJs, FOCUSED_FIELD_JS, focusJs, keyEvents, NEW_OVERLAYS_JS, OVERLA
 // A small DOM stand-in (the test environment has no DOM): enough for the page scripts,
 // with open shadow roots, same-origin frames, focus and element rectangles.
 interface Rect { left: number; top: number; width: number; height: number }
-interface Scope { activeElement: Node_ | null; host: Node_ | null; children: Node_[]; childNodes: Node_[]; body?: Node_; documentElement?: Node_; title?: string; readyState: string }
+interface Scope { activeElement: Node_ | null; host: Node_ | null; children: Node_[]; childNodes: Node_[]; body?: Node_; documentElement?: Node_; title?: string; readyState: string; elementFromPoint(x: number, y: number): Node_ | null }
+
+/** All elements, to find a parent. */
+const ALL: Node_[] = [];
+
+/** Topmost element at a point. */
+function hitAt(nodes: Node_[], x: number, y: number, shadow: boolean): Node_ | null {
+  for (let i = nodes.length - 1; i >= 0; i--) {
+    const n = nodes[i];
+    const r = n.rect;
+    if (!r || n.css.display === "none" || !(x >= r.left && x < r.left + r.width && y >= r.top && y < r.top + r.height)) continue;
+    return hitAt(n.kids, x, y, shadow) ?? (shadow && n.shadowRoot ? hitAt(n.shadowRoot.children, x, y, true) : null) ?? n;
+  }
+  return null;
+}
 
 /** Like the DOM's HTMLCollection: indexed and iterable, with no array methods. */
 function collection<T>(a: T[]) {
@@ -35,7 +49,18 @@ class Node_ {
   constructor(tagName: string, scope: Scope) {
     this.tagName = tagName.toUpperCase();
     this.scope = scope;
+    ALL.push(this);
   }
+  /** Its parent or shadow root. */
+  get parentNode(): Node_ | Scope | null {
+    for (const p of ALL) {
+      if (p.kids.includes(this)) return p;
+      if (p.shadowRoot?.children.includes(this)) return p.shadowRoot;
+    }
+    return null;
+  }
+  getClientRects(): Rect[] { return this.rect ? [this.rect] : []; }
+  matches(sel: string): boolean { return sel === ":disabled" && "disabled" in this.attrs; }
   nodeType = 1;
   /** Its own text first, then its element children, as the DOM lists them. */
   get childNodes(): { nodeType: number; textContent: string }[] {
@@ -67,7 +92,17 @@ class Node_ {
 
 function makeScope(host: Node_ | null = null): Scope {
   const children: Node_[] = [];
-  return { activeElement: null, host, children, childNodes: children, readyState: "complete" };
+  return {
+    activeElement: null,
+    host,
+    children,
+    childNodes: children,
+    readyState: "complete",
+    elementFromPoint(x: number, y: number) {
+      // Always look inside the body.
+      return hitAt(this.body ? this.body.kids : this.children, x, y, this.host !== null);
+    },
+  };
 }
 
 function element(tag: string, scope: Scope, attrs: Record<string, string> = {}, text = "") {
@@ -94,6 +129,7 @@ function samplePage() {
   const post = element("button", shadow, {}, "Post");
   shadow.children.push(textarea, rich, post);
   const cancel = element("button", doc, {}, "Cancel");
+  cancel.rect = { left: 0, top: 40, width: 100, height: 20 };
   body.append(host, cancel);
   return { doc, body, host, textarea, post, cancel };
 }
@@ -121,7 +157,9 @@ function shadowLoginPage() {
   host.shadowRoot = shadow;
   const password = element("input", shadow, { type: "password", "aria-label": "Password" });
   shadow.children.push(password);
-  body.append(host, element("button", doc, {}, "Sign in"));
+  const signIn = element("button", doc, {}, "Sign in");
+  signIn.rect = { left: 0, top: 40, width: 100, height: 20 };
+  body.append(host, signIn);
   return { doc };
 }
 
