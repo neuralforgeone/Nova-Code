@@ -26,6 +26,10 @@ const CASES: [string, string, string][] = [
   ["fatal: 'C:/wt/a' contains modified or untracked files, use --force to delete it", "The worktree has uncommitted changes, so it was not removed: C:/wt/a", "Worktree'de commit'lenmemiş değişiklikler var, bu yüzden kaldırılmadı: C:/wt/a"],
   ["error: failed to delete 'C:/wt/a': Permission denied", "The folder is in use by another program (a terminal or an editor). Close it and try again.", "Klasörü başka bir program (bir terminal ya da editör) kullanıyor. Onu kapat ve yeniden dene."],
   ["The process cannot access the file because it is being used by another process. (os error 32)", "The folder is in use by another program (a terminal or an editor). Close it and try again.", "Klasörü başka bir program (bir terminal ya da editör) kullanıyor. Onu kapat ve yeniden dene."],
+  // files: Windows writes the reason in its own language
+  ["could not read src/new.ts: The system cannot find the file specified. (os error 2)", "That file or folder does not exist.", "Bu dosya ya da klasör yok."],
+  ["could not read no/such/a.md: Sistem belirtilen yolu bulamıyor. (os error 3)", "That file or folder does not exist.", "Bu dosya ya da klasör yok."],
+  ["binary file", "binary file", "ikili dosya"],
   // keychain
   ["keychain: No matching credential found", "No key is saved in the system keychain.", "Sistem anahtar zincirinde kayıtlı bir anahtar yok."],
   ["keychain: Couldn't access platform storage: locked", "Could not reach the system keychain: locked", "Sistem anahtar zincirine erişilemedi: locked"],

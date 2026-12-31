@@ -66,6 +66,9 @@ const RULES: Rule[] = [
   [/fatal: '([^']+)' already exists/, (m) => t("That worktree folder already exists: {path}", { path: m[1] })],
   [/being used by another process|os error 32|resource busy|Directory not empty|Deletion of directory|unable to unlink|failed to delete '/i, () => t("The folder is in use by another program (a terminal or an editor). Close it and try again.")],
 
+  // The text is in Windows' language, so check the number.
+  [/^could not read [\s\S]*\(os error [23]\)/, () => t("That file or folder does not exist.")],
+
   // Network (reqwest's text, git's curl text).
   [/Could not resolve host: ([^\s'"]+)/i, (m) => t("Could not find {host}: the name did not resolve. Check your network.", { host: m[1] })],
   [/error resolving DNS|failed to lookup address|Name or service not known|No such host is known|getaddrinfo/i, () => t("The server name did not resolve. Check your network.")],

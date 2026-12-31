@@ -148,7 +148,7 @@ export function createAppState(store: SettingsStore) {
   const setLayout = (l: LayoutState, persist = true) => update({ layout: l }, persist);
 
   // Workspace: project, tree, git, editor documents.
-  const ws = createWorkspace({ api: workspaceApi(), makeState: createEditorState, loadLanguage, onError: toast });
+  const ws = createWorkspace({ api: workspaceApi(), makeState: createEditorState, loadLanguage, onError: (m) => toast(errText(m)) });
   // With no editor tab open the chat widens into the editor's room.
   const noTabs = createMemo(() => ws.tabs().tabs.length === 0);
   createEffect(() => !noTabs() && setChatPinned(false));
