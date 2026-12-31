@@ -347,9 +347,10 @@ export function MapView(props: { app: AppState }): JSX.Element {
     }
     if (hop && now - hop.at >= hop.ms) hop = null;
     rings = rings.filter((r) => now - r.at < RING_MS);
-    const m = { type: part(typeAt, TYPE_MS), lock: part(lockAt, LOCK_MS), trails: part(trailAt, TRAIL_MS), flow: part(trailAt + TRAIL_MS, FLOW_MS), wave: (now - waveAt) / WAVE_MS };
+    const wave = (now - waveAt) / WAVE_MS;
+    const m = { type: part(typeAt, TYPE_MS), lock: part(lockAt, LOCK_MS), trails: part(trailAt, TRAIL_MS), flow: part(trailAt + TRAIL_MS, FLOW_MS), wave: wave < furthest() + 1 ? wave : Infinity };
     painter.paint(shown, { ...m, hop: hop && { ...hop, t: part(hop.at, hop.ms) }, rings: rings.map((r) => ({ i: r.i, t: (now - r.at) / RING_MS })), sign: sign(), moving: !!flight || dragging() });
-    if (flight || hop || rings.length || m.type < 1 || m.lock < 1 || (at() >= 0 && m.flow < 1) || (reach() && m.wave < furthest() + 1)) wake();
+    if (flight || hop || rings.length || m.type < 1 || m.lock < 1 || (at() >= 0 && m.flow < 1) || (reach() && m.wave < Infinity)) wake();
   }
   /** Lines between files where sessions meet. */
   const lines = (): [number, number][] => {
@@ -436,8 +437,6 @@ export function MapView(props: { app: AppState }): JSX.Element {
     const w = box.clientWidth;
     const h = box.clientHeight;
     if (!ready || !painter || w < 40 || h < 40) return;
-    canvas.style.width = `${w}px`;
-    canvas.style.height = `${h}px`;
     painter.resize(w, h, (box.getBoundingClientRect().width / w) * devicePixelRatio);
     if (size().w !== w || size().h !== h) setSize({ w, h });
     // Draw at once: resizing clears the canvas.

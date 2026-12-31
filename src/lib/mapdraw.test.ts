@@ -5,37 +5,76 @@ import { createMapPainter, crowded, letterOf, rgb, STILL, type Motion, type Scen
 import { fileNames, folderNames, HOME, layout, linksOf, screen, type GeoFile } from "./mapgeo";
 
 interface Sign { text: string; x: number; y: number; colour: string; alpha: number }
-/** What the visible canvas got, in order; the field has a canvas of its own. */
+/** The two canvases: the map, and the moving signs over it. */
 let signs: Sign[] = [];
-let field: Sign[] = [];
+let still: Sign[] = [];
 let boxes: { x: number; y: number; colour: string }[] = [];
-/** How far each wipe of the field's canvas went, in its own pixels, and how large that canvas is. */
-let wiped: { w: number; h: number; of: [number, number] }[] = [];
+/** Every picture of the field: pixels and width. */
+let fields: { px: Uint32Array; w: number }[] = [];
+/** Place and size of the field on screen. */
+let laid: { x: number; y: number; w: number; h: number; alpha: number }[] = [];
 
 const TOKENS: Record<string, string> = { "--s1": "#000", "--faint": "#3b3a37", "--dim": "#8a8880", "--mid": "#aeaca4", "--fg": "#eceae4", "--acc": "#f2b45c", "--add": "#8ccb9b", "--del": "#ef8f83", "--warn": "#d0a030", "--ui": "mono" };
 const css = (hex: string) => `rgb(${rgb(hex).join(",")})`;
 
-function canvas(out: () => Sign[]): HTMLCanvasElement {
-  let scale = 1;
-  const el = { width: 0, height: 0, getContext: () => ctx };
+function canvas(main = false): HTMLCanvasElement {
+  const el = { width: 0, height: 0, style: {}, after() {}, getContext: () => ctx };
+  /** Everything drawn since the last wipe. */
+  let own: Sign[] = [];
+  let round: [number, number] = [0, 0];
+  const wipe = () => {
+    signs = signs.filter((x) => !own.includes(x));
+    own = [];
+  };
   const ctx = {
     fillStyle: "", strokeStyle: "", font: "", textAlign: "", textBaseline: "", lineJoin: "", lineWidth: 1, globalAlpha: 1,
-    setTransform(a: number) { scale = a; },
-    clearRect(_x: number, _y: number, w: number, h: number) { wiped.push({ w: w * scale, h: h * scale, of: [el.width, el.height] }); },
-    beginPath() {}, arc() {}, fill() {}, drawImage() {}, strokeText() {},
+    setTransform() {}, beginPath() {}, strokeText() {},
+    arc(x: number, y: number) { round = [x, y]; },
+    // A filled circle is a file. One in the background colour only makes room.
+    fill() { if (this.fillStyle !== css("#000")) this.fillText("•", ...round); },
+    clearRect() { wipe(); },
+    drawImage(_: unknown, x: number, y: number, w: number, h: number) { laid.push({ x, y, w, h, alpha: this.globalAlpha }); },
     measureText: () => ({ width: 4.8 }),
-    fillRect(x: number, y: number) { boxes.push({ x, y, colour: this.fillStyle }); },
-    fillText(text: string, x: number, y: number) { out().push({ text, x, y, colour: this.fillStyle, alpha: this.globalAlpha }); },
+    createImageData: (w: number, h: number) => ({ data: new Uint8ClampedArray(w * h * 4), width: w, height: h }),
+    putImageData(i: ImageData) { fields.push({ px: new Uint32Array(i.data.buffer).slice(), w: i.width }); },
+    getImageData(_x: number, _y: number, w: number, h: number) {
+      const px = new Uint32Array(w * h);
+      for (const z of own) px[Math.floor(z.y) * w + Math.floor(z.x)] = 1 + " .·:-=+*#".indexOf(z.text);
+      return { data: new Uint8ClampedArray(px.buffer), width: w, height: h };
+    },
+    fillRect(x: number, y: number, w: number) {
+      if (w === el.width) wipe();
+      else boxes.push({ x, y, colour: this.fillStyle });
+    },
+    fillText(text: string, x: number, y: number) {
+      const sign = { text, x, y, colour: this.fillStyle, alpha: this.globalAlpha };
+      own.push(sign);
+      signs.push(sign);
+      if (main) still.push(sign);
+    },
   };
   return el as unknown as HTMLCanvasElement;
 }
+/** Canvases for the field are not the map itself. */
+const offMap = () => {
+  const el = canvas();
+  const ctx = el.getContext("2d")!;
+  const write = ctx.fillText.bind(ctx);
+  ctx.fillText = (...a: Parameters<typeof write>) => { write(...a); signs.pop(); };
+  return el;
+};
+/** Signs in the last picture of the field. */
+const inked = (f = fields.at(-1)!) => [...f.px].flatMap((p, i) => (p ? [[i % f.w, Math.floor(i / f.w), p]] : []));
 
 beforeEach(() => {
   signs = [];
-  field = [];
+  still = [];
   boxes = [];
-  wiped = [];
-  vi.stubGlobal("document", { createElement: () => canvas(() => field) });
+  fields = [];
+  laid = [];
+  // The first one is the canvas on top.
+  let asked = 0;
+  vi.stubGlobal("document", { createElement: () => (asked++ % 3 ? offMap() : canvas()) });
   vi.stubGlobal("getComputedStyle", () => ({ getPropertyValue: (n: string) => TOKENS[n] ?? "" }));
 });
 afterEach(() => vi.unstubAllGlobals());
@@ -58,7 +97,7 @@ function scene(over: Partial<Scene> = {}, files = FILES): Scene {
 function paint(s: Scene, m: Partial<Motion> = {}) {
   signs = [];
   boxes = [];
-  const p = createMapPainter(canvas(() => signs));
+  const p = createMapPainter(canvas(true));
   p.resize(600, 400, 1);
   p.paint(s, { ...STILL, ...m });
   return s;
@@ -74,8 +113,8 @@ describe("the drawing of the map", () => {
   it("puts one letter on every file's place, by its links, and nothing nowhere", () => {
     const s = paint(scene());
     FILES.forEach((_, i) => expect(signs.filter(at(s.l, i)).map((x) => x.text)).toEqual([letterOf(s.degree[i])[0]]));
-    expect([...signs, ...field].every((x) => Number.isFinite(x.x) && Number.isFinite(x.y))).toBe(true);
-    expect(field.length).toBeGreaterThan(0);
+    expect(signs.every((x) => Number.isFinite(x.x) && Number.isFinite(x.y))).toBe(true);
+    expect(inked().length).toBeGreaterThan(20);
     expect(signs.map((x) => x.text)).toEqual(expect.arrayContaining(["src/", "lib/"]));
   });
 
@@ -129,7 +168,7 @@ describe("the drawing of the map", () => {
   });
 
   it("draws the agent's way as dots in the accent, from file to file", () => {
-    const amber = () => signs.filter((x) => x.text === "·" && x.colour.startsWith("rgb(") && Number(x.colour.slice(4).split(",")[0]) > Number(x.colour.split(",")[2].slice(0, -1)) * 1.8);
+    const amber = () => boxes.filter((x) => Number(x.colour.slice(4).split(",")[0]) > Number(x.colour.split(",")[2].slice(0, -1)) * 1.8);
     paint(scene());
     expect(amber()).toEqual([]);
     paint(scene({ way: [0, 4, 6] }));
@@ -137,6 +176,23 @@ describe("the drawing of the map", () => {
     paint(scene({ way: [0, 4] }));
     expect(amber().length).toBeGreaterThan(5);
     expect(both).toBeGreaterThan(amber().length);
+  });
+
+  it("lets the links of the file in hand run out from it, bright to what it uses, and a pulse along them", () => {
+    const s = scene({ at: 0, lit: new Set([0, 1, 4, 5]) });
+    const [x, y] = screen(s.l, HOME, 0);
+    /** How far the dots are, and their colours. */
+    const run = (m: Partial<Motion>) => {
+      paint(s, m);
+      return { n: boxes.length, far: Math.max(0, ...boxes.map((b) => Math.hypot(b.x - x, b.y - y))), tones: new Set(boxes.map((b) => b.colour)).size };
+    };
+    const [none, some, all] = [run({ trails: 0 }), run({ trails: 0.1 }), run({})];
+    expect(none.n).toBe(0);
+    expect(some.n).toBeGreaterThan(0);
+    expect(some.far).toBeLessThan(all.far * 0.6);
+    // One colour for what it uses, one for what uses it. The pulse is brighter.
+    expect(all.tones).toBe(2);
+    expect(run({ flow: 0.25 }).tones).toBeGreaterThan(4);
   });
 
   it("puts another session's letter beside its files, and joins the files where two sessions meet", () => {
@@ -160,18 +216,118 @@ describe("the drawing of the map", () => {
     expect(signs.filter(at(s.l, 2)).map((x) => x.text)).toEqual(["▌"]);
   });
 
-  it("wipes the whole field before it draws it again, also when the page is zoomed out", () => {
-    const p = createMapPainter(canvas(() => signs));
+  /** A painter that has drawn `s` once. */
+  const begun = (s: Scene, dots = 1) => {
+    const p = createMapPainter(canvas(true));
+    p.resize(600, 400, dots);
+    p.paint(s, STILL);
+    return p;
+  };
+  const moved = (s: Scene, v: Partial<Scene["v"]>): Scene => ({ ...s, v: { ...s.v, ...v } });
+
+  it("leaves nothing of the old field when it types it again, also when the page is zoomed out", () => {
+    const s = scene();
     // Compact density at 100% scaling.
-    p.resize(600, 400, 0.92);
-    p.paint(scene(), STILL);
-    p.recolour();
-    p.paint(scene(), STILL);
-    expect(wiped.length).toBeGreaterThan(1);
-    for (const { w, h, of } of wiped) {
-      expect(w).toBeGreaterThanOrEqual(of[0]);
-      expect(h).toBeGreaterThanOrEqual(of[1]);
-    }
+    const p = begun(s, 0.92);
+    const before = inked();
+    p.paint(moved(s, { k: 3, x: -900, y: -700 }), STILL);
+    p.paint(s, STILL);
+    expect(fields.length).toBe(3);
+    expect(inked()).toEqual(before);
+  });
+
+  it("moves the field with the map as a picture, and types it again only when it has to", () => {
+    const s = moved(scene(), { k: 3, x: -600, y: -400 });
+    const p = begun(s);
+    const was = laid.at(-1)!;
+    for (let i = 1; i <= 30; i++) p.paint(moved(s, { x: -600 + i, y: -400 - i }), { ...STILL, moving: true });
+    expect(fields.length).toBe(1);
+    expect([laid.at(-1)!.x - was.x, laid.at(-1)!.y - was.y]).toEqual([30, -30]);
+    // At rest only the place changes, not the signs.
+    p.paint(moved(s, { x: -570, y: -430 }), STILL);
+    expect(fields.length).toBe(1);
+    // Too far away, so a new picture is made.
+    p.paint(moved(s, { x: -100, y: -400 }), { ...STILL, moving: true });
+    expect(fields.length).toBe(2);
+  });
+
+  it("scales the field on the way to another zoom, and types it in its own size at the end", () => {
+    const s = moved(scene(), { k: 3, x: -600, y: -400 });
+    const p = begun(s);
+    const { w, h } = laid.at(-1)!;
+    // 300, 200 is the middle and stays there.
+    const at = (k: number) => moved(s, { k, x: 300 - (900 * k) / 3, y: 200 - (600 * k) / 3 });
+    p.paint(at(3.3), { ...STILL, moving: true });
+    expect(fields.length).toBe(1);
+    expect(laid.at(-1)!.w / w).toBeCloseTo(1.1);
+    expect(laid.at(-1)!.h / h).toBeCloseTo(1.1);
+    p.paint(at(3.3), STILL);
+    expect(fields.length).toBe(2);
+    expect(laid.at(-1)!.w).toBe(w);
+    // Far fewer pictures than frames.
+    for (let k = 3.3; k < 9; k *= 1.01) p.paint(at(k), { ...STILL, moving: true });
+    expect(fields.length).toBeLessThan(9);
+  });
+
+  it("keeps each character where it was when the field is typed again at the same zoom", () => {
+    const s = moved(scene(), { k: 3, x: -600, y: -400 });
+    const p = begun(s);
+    const [a, f] = [laid.at(-1)!, fields.at(-1)!];
+    p.paint(moved(s, { x: -430.4, y: -400 }), STILL);
+    expect(fields.length).toBe(2);
+    const [b, g] = [laid.at(-1)!, fields.at(-1)!];
+    /** Signs both views show, by place on the map. */
+    const seen = (at: typeof a, of: typeof f, x: number) => inked(of).map(([c, r, p]) => [c + at.x - x, r + at.y, p] as const).filter(([c, r]) => c > 640 && c < 1150 && r > 5 && r < 395).map(([c, r, p]) => `${Math.round(c)} ${r} ${p}`);
+    expect(seen(a, f, -600).length).toBeGreaterThan(10);
+    expect(seen(b, g, -430)).toEqual(seen(a, f, -600));
+    // On whole pixels, or the text blurs.
+    expect([b.x, b.y].every(Number.isInteger)).toBe(true);
+  });
+
+  it("makes the field quiet while only some files count", () => {
+    begun(scene());
+    begun(scene({ at: 0, lit: new Set([0, 1]) }));
+    expect(laid.map((x) => x.alpha === 1)).toEqual([true, false]);
+  });
+
+  it("puts a ring of dots around each folder, typed around from the top", () => {
+    const s = scene({}, NAMES.map((path) => ({ path, uses: [] })));
+    /** Distance of each dot from its ring, and its angle from 0 to 1. */
+    const ring = (m: Partial<Motion>) => {
+      const p = createMapPainter(canvas(true));
+      p.resize(600, 400, 1);
+      p.paint(s, { ...STILL, ...m });
+      const { x: x0, y: y0 } = laid.at(-1)!;
+      return inked().map(([c, r]) => {
+        const all = s.l.folders.map((f) => [Math.abs(Math.hypot(c + x0 - f.x, r + y0 - f.y) - f.r - 1), ((Math.atan2(r + y0 - f.y, c + x0 - f.x) / (2 * Math.PI) + 1.26) % 1)]);
+        return all.sort((a, b) => a[0] - b[0])[0];
+      });
+    };
+    const all = ring({});
+    expect(all.length).toBeGreaterThan(14 * s.l.folders.length);
+    expect(Math.max(...all.map(([off]) => off))).toBeLessThan(1.5);
+    const some = ring({ type: 0.35 });
+    expect(some.length).toBeGreaterThan(5);
+    expect(Math.max(...some.map(([, around]) => around))).toBeLessThan(0.6);
+  });
+
+  it("draws only what moves by itself again: the brackets, the agent's sign, a comet", () => {
+    const s = scene({ here: 2, aim: 0 });
+    const p = begun(s);
+    still = [];
+    p.paint(s, { ...STILL, lock: 0.5 });
+    expect(signs.filter((x) => "[]".includes(x.text))).toHaveLength(2);
+    p.paint(s, { ...STILL, hop: { a: 0, b: 4, t: 0.6 }, rings: [{ i: 4, t: 0.2 }] });
+    expect(signs.filter((x) => x.text === "@").length).toBeGreaterThan(0);
+    expect(still).toEqual([]);
+    p.paint(s, { ...STILL, sign: "▌" });
+    const once = still.length;
+    p.paint(s, { ...STILL, sign: "▐" });
+    expect(signs.filter(at(s.l, 2)).map((x) => x.text)).toEqual(["▐"]);
+    expect(still.length).toBe(once);
+    // Another file is another scene.
+    p.paint({ ...s, aim: 1 }, STILL);
+    expect(still.length).toBeGreaterThan(once);
   });
 
   it("types itself in: nothing at first, noise on the way", () => {

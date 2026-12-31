@@ -8,7 +8,8 @@
 .mapbox{flex:1;min-height:0;position:relative;overflow:hidden;background:var(--s1)}
 .mappane{position:absolute;inset:0;touch-action:none;user-select:none}
 .mappane:focus-visible{outline:1px solid var(--dim);outline-offset:-4px;border-radius:0}
-.mappane canvas{display:block}
+/* Two canvases, one over the other. */
+.mappane canvas{position:absolute;left:0;top:0}
 .mapfit{position:absolute;right:10px;top:10px;z-index:2;padding:3px 10px;font-size:11.5px;background:var(--s2)}
 .mapmsg{position:absolute;inset:0;display:flex;flex-wrap:wrap;align-content:center;align-items:center;justify-content:center;gap:10px;padding:20px;color:var(--mid);font-size:12px;text-align:center}
 /* Legend on one line. What does not fit is cut, but not the button. */
