@@ -83,8 +83,10 @@ While the agent works, the thread fills with its steps:
 - **Status line.** Above the message box, a line shows what the agent is doing right now (thinking, reading, editing, running a command), how long it has run, and "esc to stop".
 - **Steps.** Each file read, search, edit and command is one row. Click a row to see its details: the diff of an edit, or the output and exit code of a command.
 - **Thinking.** A "thought for Ns" row shows that the model reasoned before it acted.
-- **Questions.** The agent may ask you something, such as how many login attempts to allow per minute. Answer in the card.
+- **Questions.** The agent may ask you something, such as how many login attempts to allow per minute. Answer in the card. When an option has a preview, such as a drawn layout or a piece of code, it shows beside the options: point at an option to see its own.
 - **Reply.** At the end, the agent writes a short summary of what it did.
+- **Links.** Web addresses and file names are links, in replies, in the output of commands and in the terminal. A file of the project opens in the editor, at its line when one is named. A picture opens large, and any other file shows in its folder. Pages on this computer open in NovaCode's browser and all others in your own; hold **Ctrl** to swap the two. Right-click a link to see what else you can do with it.
+- **Pictures.** A picture the agent wants to show you appears in its reply. One it only looked at is behind its step: a row that ends with "picture". Click it.
 
 You can steer the agent while it works. Type a message and press **Enter**: the agent reads it after its current step, without stopping, and it shows in the thread as a message marked "sent while working" at the point where the agent got it. Until then it waits as a chip above the composer; click its **×** to take it back. If the run ends before the agent reads it, it starts the next turn as a normal message. To send something only after the run ends, press **Alt+Enter**, or right-click the send button and pick **Queue for after this turn**: it waits in the queue and goes when the run finishes. With an empty box, Enter does nothing while the agent works; **Esc** stops the run.
 

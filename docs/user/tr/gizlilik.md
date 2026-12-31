@@ -8,6 +8,7 @@ NovaCode senin bilgisayarında çalışır. İşini bilgisayarında tutar ve ver
 - **Sohbetler.** Her oturumun konuşması NovaCode'un uygulama verisi klasöründe bir dosyadır.
 - **Anılar.** Genel ve projeye özel anılar (memory) uygulama verisi klasöründe dosya olarak durur, asla reponun içinde değil.
 - **Ekran görüntüleri.** Tarayıcı ekran görüntüleri uygulama verisi klasörüne kaydedilir, asla reponun içine değil.
+- **Agent'ın baktığı resimler.** Her oturumun son 30 resmi aynı klasörde tutulur, böylece adımları onları gösterebilir. Oturum silinince onlar da silinir. Bir yanıt web'den asla resim yüklemez: adresi dışarıya bir şey taşıyabilir. Onun yerine bir bağlantı görürsün.
 - **Anahtarlar ve token'lar.** Model sağlayıcı anahtarları, GitHub token'ın, ortam sırları ve MCP sırları sistemin anahtar zincirinde durur: Windows Kimlik Bilgileri Yöneticisi, macOS Anahtar Zinciri ya da Linux'ta Secret Service. Ayarlar dosyası yalnızca bir anahtarın var olduğunu kaydeder. NovaCode kayıtlı bir anahtarı sana bir daha gösteremez.
 - **Kullanım sayıları.** **Ayarlar › Kullanım** bölümündeki sayılar bu bilgisayarda sayılır.
 

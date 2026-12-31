@@ -49,7 +49,14 @@ A status line above the composer says what the agent is doing in the open sessio
 - **Edit and write** open as inline diff cards: file path, lines added and removed, red and green lines, and "show all N lines" for long diffs.
 - **Read, search, command, skill, browser, environment** rows expand on click (or Enter) to show the code read, the matches, the command's input and output, the skill used and why.
 - **"Thought for 2s"** expands to show the plan.
+- **Pictures** the agent read or got from a server open in the step's card, whole and in their own size; the row says "picture". A click shows them large.
+- **Links:** an address or a path in agent text, in an output, in an error, in the user's own message or in a terminal opens with a click. In prose they carry a quiet underline; in outputs, which can be nothing but paths, paths get it under the pointer. An address goes to the user's browser, a page of this computer to NovaCode's; Ctrl swaps them.
 - **Jump to code:** clicking any diff line, read line or card path opens the file in the editor at that line and flashes it. Changed lines get green or red bars in the gutter.
+
+## Questions
+
+- The options are a list, with "recommended" on the one the agent would take.
+- **Previews:** when options come with one, the card grows wide and has two columns, the options and the preview of the one under the pointer or the focus. All previews lie in one place, so the card keeps its height. In a narrow chat the preview stands below the options.
 
 ## Environments
 
@@ -115,6 +122,7 @@ Accents are amber (default), mint and ice, used only where the agent is active o
 - **Martian Mono:** titles and big numerals.
 - **Geist Mono:** UI and code.
 - **Geist:** chat prose.
+- **Signs for drawings** (frames, trees, bars, arrows) come from an installed font, set to Geist Mono's width (`fonts.css`), so that columns meet. A block with frames in it has touching lines.
 
 ## Motion
 

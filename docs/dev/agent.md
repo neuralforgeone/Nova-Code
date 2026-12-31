@@ -55,7 +55,7 @@ NovaCode never uses credentials from other tools on the machine.
 - **Permissions:** `permissionMode: "default"`. NovaCode decides every edit and shell command in the PreToolUse hook, which the SDK calls for every tool call, including calls its own rules would approve. The hook shows the approval card, waits and returns `allow` or `deny`. `canUseTool` handles AskUserQuestion and anything the hook left open. The SDK's bypass mode is never used.
 - **Tools:** Read, Edit, Write, Glob, Grep, Bash (PowerShell on Windows), AskUserQuestion, Agent, TodoWrite, plus NovaCode's in-process MCP tools (browser, memory).
 - **Folder guard:** the hook denies a file tool whose path leaves the project folder, including reads that need no approval. In full auto it lets them through while `outsideFolder` (Settings › Agent, on by default) is on.
-- **Questions:** AskUserQuestion becomes question cards; answers go back as `updatedInput.answers`, keyed by question text.
+- **Questions:** AskUserQuestion becomes question cards; answers go back as `updatedInput.answers`, keyed by question text. Options can carry a `preview`: the SDK tells the model so only when `toolConfig.askUserQuestion.previewFormat` is set.
 - **Compaction:** the SDK's auto-compaction is off. After each turn NovaCode reads `getContextUsage()` and sends `/compact` past the threshold; `compact_boundary` becomes the divider.
 - **Changes mid-session:** a model change uses `setModel`. An effort change restarts the SDK process with `resume`, because effort is fixed per process.
 
@@ -72,6 +72,8 @@ NovaCode never uses credentials from other tools on the machine.
 - **Commands:** PowerShell 7 (or Windows PowerShell) with `-NoProfile`, or `/bin/sh` elsewhere. Stop kills the whole process tree (`taskkill /T` on Windows).
 - **Compaction:** above the threshold, the model writes a summary that replaces the older turns.
 - **Interrupted turns:** tool calls left without results get a "stopped by the user" result, so the next turn is valid for every provider.
+- **What the chat shows:** every engine is told that its text is Markdown with links, paths and local pictures (`instructions.ts: SHOW_PROMPT`). `src/lib/markdown.ts` renders it with the editor's parser and `src/lib/linktext.ts` finds addresses and paths in it; outputs and terminals use the same finder. Links carry data attributes and no `href`, and `src/lib/chatlinks.ts` opens them. A picture from the web stays a link.
+- **Pictures in tool results** (Read, MCP servers) are written to `chats/images/<session>/` with names of 17 digits, the newest 30 (`images.ts: keepPicture`); the step holds their names.
 - **Images:** image attachments are stored as files next to the chat and read only when a request is built (`sidecar/images.ts`). `sidecar/vision.ts` decides which models take them.
 
 ## Switching provider or model mid-chat

@@ -85,8 +85,10 @@ Agent çalışırken konuşma adım adım dolar:
 - **Durum satırı.** Mesaj kutusunun üstünde agent'ın o an ne yaptığını, ne kadar süredir çalıştığını ve "durdurmak için esc" yazısını görürsün.
 - **Adımlar.** Her dosya okuma, arama, düzenleme ve komut bir satırdır. Ayrıntıyı görmek için satıra tıkla: bir düzenlemenin diff'i ya da bir komutun çıktısı ve çıkış kodu.
 - **Düşünme.** "N sn düşündü" satırı, modelin harekete geçmeden önce düşündüğünü gösterir.
-- **Sorular.** Agent sana bir şey sorabilir, örneğin dakikada kaç giriş denemesine izin verileceğini. Cevabı karttan ver.
+- **Sorular.** Agent sana bir şey sorabilir, örneğin dakikada kaç giriş denemesine izin verileceğini. Cevabı karttan ver. Bir seçeneğin önizlemesi varsa (çizilmiş bir düzen ya da bir kod parçası gibi) seçeneklerin yanında görünür: kendi önizlemesini görmek için seçeneğin üstüne gel.
 - **Yanıt.** Sonunda agent ne yaptığını kısaca özetler.
+- **Bağlantılar.** Web adresleri ve dosya adları tıklanabilir: yanıtlarda, komut çıktılarında ve terminalde. Projedeki bir dosya editörde açılır, satırı yazıyorsa o satırda. Resimler büyük açılır, diğer dosyalar klasöründe gösterilir. Bu bilgisayardaki sayfalar NovaCode'un tarayıcısında, diğerleri senin tarayıcında açılır; ikisini değiştirmek için **Ctrl** tuşunu basılı tut. Başka neler yapabileceğini görmek için bağlantıya sağ tıkla.
+- **Resimler.** Agent'ın sana göstermek istediği resim yanıtında görünür. Yalnızca kendisinin baktığı resim, adımının arkasındadır: sonunda "resim" yazan satır. Üstüne tıkla.
 
 Agent çalışırken de mesaj yazabilirsin. Mesajın sıraya girer ve çalışma bitince gönderilir.
 

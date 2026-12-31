@@ -8,6 +8,7 @@ NovaCode runs on your computer. It keeps your work on your computer and sends da
 - **Chats.** Every session's thread is a file in NovaCode's app data folder.
 - **Memories.** Global and project memories are files in NovaCode's app data folder, never in your repository.
 - **Screenshots.** Browser screenshots are saved in NovaCode's app data folder, never in your repository.
+- **Pictures the agent looked at.** The last 30 of each session are kept in the same folder, so that its steps can show them. They are deleted with the session. A reply never loads a picture from the web: its address could carry something out. You get a link instead.
 - **Keys and tokens.** Model provider keys, your GitHub token, environment secrets and MCP secrets are stored in your system keychain: Windows Credential Manager, the macOS Keychain, or the Secret Service on Linux. The settings file only records that a key exists. NovaCode cannot show you a stored key again.
 - **Usage counts.** The numbers in **Settings › Usage** are counted on this computer.
 - **Browser cookies.** The built-in browser has its own profile. By default it keeps cookies only **until quit**: they are cleared when the browser opens and when NovaCode quits. You can change this in **Settings › Browser › Keep cookies**.
