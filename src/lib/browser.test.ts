@@ -102,9 +102,12 @@ describe("placing the page over the tab", () => {
 
 describe("the agent's browser calls", () => {
   it("a dev server started again stays running when the one it replaced reports its exit late", async () => {
-    const h = harness({ dev: false });
+    // A second start in a folder waits for the first.
+    const folders = { s1: { cwd: "C:/w/wt", project: NOVA } };
+    const h = harness({ dev: false, folders });
     await h.b.startDevFromUser("s1");
     const first = h.devCb()!;
+    folders.s1.cwd = "C:/w/moved";
     await h.b.startDevFromUser("s1");
     const second = h.devCb()!;
     first({ sid: "s1", exit: true });

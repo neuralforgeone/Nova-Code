@@ -564,14 +564,14 @@ export function createBrowser(d: BrowserDeps) {
           const c = await evalJs<FieldInfo & { x: number; y: number }>(centerJs(ref));
           if (!c) return { ok: false, text: `No element ${ref} on the page. Take a new snapshot.` };
           const secret = isCredentialField(c);
-          // Credentials only ever go to sites on this computer.
+          // Only type credentials on this computer.
           if (secret && !local) return { ok: false, text: CREDENTIAL_REFUSAL };
           await evalJs(cursorJs(c.x, c.y, secret ? t("typing ••••") : t("typing “{text}”", { text: s("text").slice(0, 24) }), true)).catch(() => {});
           await sleep(PRESS_BEFORE);
           await mouseClick(c.x, c.y);
           await evalJs(focusJs(ref));
         } else {
-          // No ref: the text goes to the focused field, which must be an editable one.
+          // No ref: use the focused field.
           const f = await evalJs<FieldInfo & { unreadable?: boolean }>(FOCUSED_FIELD_JS);
           if (!f) return { ok: false, text: "No text field has focus. Click the field with browser_click, or give browser_type the field's ref from browser_snapshot." };
           if (!local && (f.unreadable || isCredentialField(f))) return { ok: false, text: CREDENTIAL_REFUSAL };
@@ -739,6 +739,27 @@ export function createBrowser(d: BrowserDeps) {
   /** Each start of a session's dev server: what a replaced one still sends is ignored. */
   const devStarts = new Map<string, number>();
 
+  /** The running server of a folder, this session's first. */
+  function folderServer(sid: string, dir: string | undefined): { sid: string; state: DevState } | null {
+    const own = dev()[sid];
+    if (own?.running && own.cwd && dir && folderKey(own.cwd) === folderKey(dir)) return { sid, state: own };
+    if (!dir) return null;
+    const hit = Object.entries(dev()).find(([, s]) => s.running && s.cwd && folderKey(s.cwd) === folderKey(dir));
+    return hit ? { sid: hit[0], state: hit[1] } : null;
+  }
+
+  /** Waits up to 20 s for the server's address. */
+  async function awaitAddress(sid: string, cfg: { cwd: string; project?: string }): Promise<BrowserAnswer> {
+    for (let i = 0; i < 100; i++) {
+      const s = folderServer(sid, cfg.cwd)?.state;
+      if (s?.url) return { ok: true, text: `The dev server is running at ${s.url}` };
+      if (!s) break;
+      await sleep(200);
+    }
+    const tail = (dev()[sid]?.lines ?? []).slice(-8).map((l) => l.line).join("\n");
+    return { ok: false, text: `The dev server did not print an address within 20 s.${elsewhere(sid, cfg)}`, page: { origin: "dev server output", text: tail || "(no output)" } };
+  }
+
   async function startDev(sid: string, wait: boolean): Promise<BrowserAnswer> {
     const cfg = await d.devFor(sid);
     const up = await runningFor(sid, cfg);
@@ -748,6 +769,8 @@ export function createBrowser(d: BrowserDeps) {
       const text = "This session's environment has no dev-server command. Set one in Settings › Environments.";
       return { ok: false, text: wait ? text : t("This session's environment has no dev-server command. Set one in Settings › Environments.") };
     }
+    // Wait for a slow server instead of starting it again.
+    if (folderServer(sid, cfg.cwd)) return wait ? awaitAddress(sid, cfg) : { ok: false, text: t("The dev server is still starting. Its output is in the Dev server tab.") };
     patchDev(sid, () => ({ running: true, lines: [{ stream: "sys", line: `$ ${cfg.command}` }], url: null, cwd: cfg.cwd, project: cfg.project }));
     const gen = (devStarts.get(sid) ?? 0) + 1;
     devStarts.set(sid, gen);
@@ -773,14 +796,7 @@ export function createBrowser(d: BrowserDeps) {
       return { ok: false, text: wait ? `The dev server did not start: ${why}` : t("The dev server did not start: {why}", { why }) };
     }
     if (!wait) return { ok: true, text: "Starting the dev server." };
-    for (let i = 0; i < 100; i++) {
-      const s = dev()[sid];
-      if (s?.url) return { ok: true, text: `The dev server is running at ${s.url}` };
-      if (s && !s.running) break;
-      await sleep(200);
-    }
-    const tail = (dev()[sid]?.lines ?? []).slice(-8).map((l) => l.line).join("\n");
-    return { ok: false, text: `The dev server did not print an address within 20 s.${elsewhere(sid, cfg)}`, page: { origin: "dev server output", text: tail || "(no output)" } };
+    return awaitAddress(sid, cfg);
   }
 
   /** The palette's "Start the dev server": says where it runs, with "open". */
