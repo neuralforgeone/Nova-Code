@@ -2,7 +2,8 @@ import { createMemo, createRoot } from "solid-js";
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { followsEnd } from "./browser";
+import { errText } from "./errtext";
+import { followsEnd, openDevPage } from "./browser";
 import { harness, NOVA, tick } from "./browser-testkit";
 
 const URL_4317 = "http://127.0.0.1:4317";
@@ -38,6 +39,18 @@ describe("the output while it grows", () => {
     expect(followsEnd({ scrollTop: 600, scrollHeight: 1000, clientHeight: 400 })).toBe(true);
     expect(followsEnd({ scrollTop: 575, scrollHeight: 1000, clientHeight: 400 })).toBe(false);
     expect(followsEnd({ scrollTop: 0, scrollHeight: 1000, clientHeight: 400 })).toBe(false);
+  });
+});
+
+describe("a dev server page that cannot open", () => {
+  it("is shown to the user with the error, not left unhandled", async () => {
+    const h = harness();
+    h.setOnOpen(() => {
+      throw new Error("the page could not load");
+    });
+    const shown: string[] = [];
+    await openDevPage(h.b, URL_4317, (s) => shown.push(s));
+    expect(shown).toEqual([errText(new Error("the page could not load"))]);
   });
 });
 

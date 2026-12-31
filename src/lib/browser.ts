@@ -6,6 +6,7 @@ import { createSignal } from "solid-js";
 import type { AgentEvent, Approvals, BrowserOp, Envelope, ImageRef } from "../../sidecar/protocol.ts";
 import { stepLabel } from "../../sidecar/browsertools.ts";
 import { isLocalOrigin, originOf, siteVerdict, VIEWPORTS, type BrowserSettings, type Viewport } from "./browsercfg";
+import { errText } from "./errtext";
 import { t } from "./i18n";
 import { shotRef } from "./images";
 import { centerJs, CURSOR_HIDE_JS, cursorJs, FOCUSED_FIELD_JS, focusJs, hasTextJs, isPasteCombo, keyEvents, NEW_OVERLAYS_JS, OVERLAY_MARK_JS, PAGE_INFO_JS, PICK_CANCEL_JS, PICK_POLL_JS, PICK_START_JS, SNAPSHOT_JS } from "./pagejs";
@@ -171,6 +172,11 @@ interface FieldInfo {
 
 function isCredentialField(f: FieldInfo): boolean {
   return f.type === "password" || [f.label, f.id, f.labelText].some((s) => CREDENTIAL.test(s ?? "")) || (f.autocomplete ?? "").toLowerCase().split(/\s+/).some((t) => CREDENTIAL_AUTOCOMPLETE.has(t));
+}
+
+/** Opens the dev server's address. Errors show in the page. */
+export function openDevPage(b: { go(url: string): Promise<unknown> }, url: string, fail: (s: string) => void): Promise<unknown> {
+  return b.go(url).catch((e) => fail(errText(e)));
 }
 
 /** Follow new lines when this close to the end. */

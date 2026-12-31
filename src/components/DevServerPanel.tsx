@@ -2,7 +2,7 @@
 // start and stop, and the address it printed.
 
 import { For, Show, createEffect, type JSX } from "solid-js";
-import { followsEnd } from "../lib/browser";
+import { followsEnd, openDevPage } from "../lib/browser";
 import { t } from "../lib/i18n";
 import { toast } from "../lib/toast";
 import type { AppState } from "../state";
@@ -43,7 +43,7 @@ export function DevServerPanel(props: { app: AppState }): JSX.Element {
         <span>{head()}</span>
         <span class="sp" />
         <Show when={st()?.url}>
-          <button class="btn pri" onClick={() => void b.go(st()!.url!)}>
+          <button class="btn pri" onClick={() => void openDevPage(b, st()!.url!, toast)}>
             {t("open in the Browser tab")}
           </button>
         </Show>
