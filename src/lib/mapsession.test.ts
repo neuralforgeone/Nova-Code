@@ -108,6 +108,11 @@ describe("what the session did with the project's files", () => {
     expect(ids(s.opened)).toEqual(["src/a.ts", "src/b.ts"]);
   });
 
+  it("knows a file by other ways to write its path", () => {
+    const s = sessionFiles(["./src/a.ts", "src/lib/../b.ts", " src/c.ts", "src//d.ts", "/home/ada/proj/./src/e.ts", "../elsewhere/f.ts"].map((target, i) => step(String(i), "read", "ok", { target })), ROOT);
+    expect(ids(s.opened)).toEqual(["src/a.ts", "src/b.ts", "src/c.ts", "src/d.ts", "src/e.ts"]);
+  });
+
   it("reads a long chat in one pass", () => {
     const log: SubLine[] = Array.from({ length: 300 }, (_, i) => ({ id: `l${i}`, k: "step", kind: "read", target: `src/f${i}.ts`, state: "ok", meta: "" }));
     const items: Item[] = Array.from({ length: 3000 }, (_, i) => step(`s${i}`, "agent", "ok", { target: "x", log }));

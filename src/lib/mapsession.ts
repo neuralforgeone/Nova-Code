@@ -31,15 +31,25 @@ export function toldIn(text: string): string[] {
   return out;
 }
 
-/** Makes a path as the project has it: a relative one stays, a full one inside `root` loses it, any other is null. Windows and macOS names ignore case. */
+/** Turns any path into a project path, or null. */
 function relative(root: string): (p: string) => string | null {
   const fold = /^[A-Za-z]:/.test(root) || isMac();
   const low = (s: string) => (fold ? s.toLowerCase() : s);
   const r = root.replace(/\\/g, "/").replace(/\/+$/, "");
   return (p) => {
-    const x = p.replace(/\\/g, "/");
-    if (!x.startsWith("/") && !/^[A-Za-z]:\//.test(x)) return x;
-    return low(x).startsWith(`${low(r)}/`) ? x.slice(r.length + 1) : null;
+    let x = p.trim().replace(/\\/g, "/");
+    if (x.startsWith("/") || /^[A-Za-z]:\//.test(x)) {
+      if (!low(x).startsWith(`${low(r)}/`)) return null;
+      x = x.slice(r.length + 1);
+    }
+    const parts: string[] = [];
+    for (const part of x.split("/")) {
+      if (part === "..") {
+        if (!parts.length) return null;
+        parts.pop();
+      } else if (part && part !== ".") parts.push(part);
+    }
+    return parts.join("/");
   };
 }
 
