@@ -84,14 +84,16 @@ export function sanitizeBrowser(v: unknown): BrowserSettings {
   };
 }
 
-/** Normalizes what the user types in the address bar. */
+/** The typed address, or null. http for local servers, https for others. */
 export function addressOf(text: string): string | null {
   const t = text.trim();
-  if (!t) return null;
   if (/^https?:\/\//i.test(t)) return originOf(t) ? t : null;
-  if (/^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(\/|$)/i.test(t)) return `http://${t}`;
-  if (/^[\w-]+(\.[\w-]+)+(:\d+)?(\/|$)/.test(t)) return `https://${t}`;
-  return null;
+  const [, name = "", port] = /^(\[[\da-f:]+\]|[\p{L}\p{N}_-]+(?:\.[\p{L}\p{N}_-]+)*)(?::(\d{1,5}))?(?=[/?#]|$)/iu.exec(t) ?? [];
+  const here = /^(\[.*|(.*\.)?localhost|\d+(\.\d+){3})$/i.test(name);
+  // One word alone is no address, unless it has a port.
+  if (!name || !(here || port || name.includes("."))) return null;
+  const url = `${here || (port && !["443", "8443"].includes(port)) ? "http" : "https"}://${t}`;
+  return originOf(url) ? url : null;
 }
 
 export interface Box {

@@ -30,6 +30,24 @@ describe("site rules", () => {
   });
 });
 
+describe("what is typed into the address bar", () => {
+  it.each([
+    ["localhost:3000?tab=1", "http://localhost:3000?tab=1"],
+    ["localhost#top", "http://localhost#top"],
+    ["[::1]:3000/a", "http://[::1]:3000/a"],
+    ["myapp.localhost:4317/x", "http://myapp.localhost:4317/x"],
+    // The "Network" address of a dev server.
+    ["192.168.1.5:5173", "http://192.168.1.5:5173"],
+    ["my-pc:8080/admin", "http://my-pc:8080/admin"],
+    ["staging.example.com:8080", "http://staging.example.com:8080"],
+    ["example.com:8443", "https://example.com:8443"],
+    ["example.com?q=1", "https://example.com?q=1"],
+    ["  münchen.de/rathaus ", "https://münchen.de/rathaus"],
+  ])("%s opens %s", (typed, opens) => expect(addressOf(typed)).toBe(opens));
+
+  it.each(["", "react", "how to center a div", "http://", "javascript:alert(1)", "C:/Users/x", "a:b"])("%j is no address", (typed) => expect(addressOf(typed)).toBeNull());
+});
+
 describe("placing the page over the tab", () => {
   it("moves the native webview only when the tab really moved", async () => {
     const h = harness();
