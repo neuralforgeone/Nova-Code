@@ -41,10 +41,7 @@ pub struct TestRun {
     pub timed_out: bool,
 }
 
-/// A session's change against its base, from one pass over git: the files
-/// (committed work, uncommitted tracked edits and new files git does not track
-/// yet, sorted, no duplicates), their lines, and whether the branch is already
-/// merged into the base.
+/// A session's change against its base: files, line counts, and whether all of it is already in the base.
 #[derive(Debug, Serialize, Default, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct ReviewChanges {
@@ -59,7 +56,7 @@ pub fn changes_against(root: &Path, base: &str) -> Result<ReviewChanges, String>
     let mut c = git(root);
     c.args(["diff", "--numstat", "--no-renames", "-z", &mb, "--"]);
     let stats = crate::git::parse_numstat(&run(c)?);
-    let mut out = ReviewChanges { merged: is_ancestor(root, "HEAD", base), ..Default::default() };
+    let mut out = ReviewChanges::default();
     let mut files = BTreeSet::new();
     for (path, (added, removed, _)) in stats {
         out.added += added;
@@ -70,6 +67,7 @@ pub fn changes_against(root: &Path, base: &str) -> Result<ReviewChanges, String>
         out.added += f.added;
         files.insert(f.path);
     }
+    out.merged = files.is_empty() && is_ancestor(root, "HEAD", base);
     out.files = files.into_iter().collect();
     Ok(out)
 }
@@ -428,6 +426,17 @@ mod tests {
         assert!(c.files.is_empty());
         assert_eq!((c.added, c.removed), (0, 0));
         assert!(c.merged);
+    }
+
+    #[test]
+    fn work_that_is_not_committed_is_not_merged() {
+        let main = repo();
+        let wt = add_session(main.path(), "a.txt", "x\n");
+        merge_session(main.path(), wt.path(), "nova/x", "main", false, "Add x").unwrap();
+        fs::write(wt.path().join("b.txt"), "more\n").unwrap();
+        let c = changes_against(wt.path(), "main").unwrap();
+        assert_eq!(c.files, vec!["b.txt"]);
+        assert!(!c.merged);
     }
 
     #[test]
