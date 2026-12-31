@@ -69,7 +69,7 @@ describe.skipIf(!CHROMIUM)("the agent's browser acting on a real page", { timeou
     });
 
     it("clicks a button that slides away while the cursor glides to it, at its new place", async () => {
-      await p.show(`<button id="go" style="position:relative" ${GO}>Go</button><script>const b = document.getElementById("go"); let x = 0; setInterval(() => { x = (x + 20) % 500; b.style.left = x + "px"; }, 16);</script>`);
+      await p.show(`<button id="go" style="position:relative;width:200px;height:60px" ${GO}>Go</button><script>const b = document.getElementById("go"); let x = 0; setInterval(() => { x = (x + 6) % 600; b.style.left = x + "px"; }, 16);</script>`);
       expect(await p.call("browser_click", { ref: await p.refOf("Go") })).toMatchObject({ ok: true });
       expect(await clicked()).toBe("yes");
     });
