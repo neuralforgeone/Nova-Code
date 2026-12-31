@@ -18,7 +18,7 @@ import { workspaceApi } from "./lib/ipc";
 import { agentApi, sessionApi } from "./lib/agentapi";
 import { providerRef, resolveModel, type AgentSettings, type MemorySettings, type ModelRef, type SubagentModel } from "./lib/agentcfg";
 import type { EnvConfig } from "./lib/envcfg";
-import type { Approvals, Effort } from "../sidecar/protocol.ts";
+import type { Approvals, Effort, MapData } from "../sidecar/protocol.ts";
 import { createProviders } from "./lib/providers";
 import { createSessions, metaLine, titleText } from "./lib/sessions";
 import { SECTIONS } from "./lib/setreg";
@@ -165,6 +165,13 @@ export function createAppState(store: SettingsStore) {
   // The map's data, and the file to show next.
   const mapApi = createMapApi((c) => aapi.send(c));
   const [mapFile, setMapFile] = createSignal<string | null>(null);
+  /** Newest map of the last few folders. */
+  const [maps, setMaps] = createSignal<ReadonlyMap<string, MapData>>(new Map());
+  const loadMap = async (project: string, root: string) => {
+    const d = await mapApi.load(project, root);
+    setMaps((m) => new Map([...[...m].filter(([r]) => r !== root).slice(-3), [root, d]]));
+    return d;
+  };
   /** Opens the Map tab, at `path` when given. */
   const openMap = (path?: string) => {
     setMapFile(path ?? null);
@@ -936,8 +943,8 @@ export function createAppState(store: SettingsStore) {
     setAgent,
     sessions,
     power,
-    /** The project map: its data, and the Map tab's file (open, focus, seen). */
-    map: { load: mapApi.load, open: openMap, focus: mapFile, seen: () => setMapFile(null) },
+    /** The project map: data and the file to show. */
+    map: { load: loadMap, latest: (root: string) => maps().get(root), open: openMap, focus: mapFile, seen: () => setMapFile(null) },
     multi,
     scheduler,
     usage,

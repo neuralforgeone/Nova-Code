@@ -11,6 +11,7 @@ import { ENV_TYPES } from "../lib/envcfg";
 import type { SessionMeta } from "../lib/sessions";
 import type { AppState } from "../state";
 import { Grip } from "./Grip";
+import { Sky } from "./Sky";
 import { Composer } from "./chat/Composer";
 import { StatusLine } from "./chat/StatusLine";
 import { Thread } from "./chat/Thread";
@@ -259,6 +260,7 @@ function ChatView(props: { app: AppState; chat: ChatStore }): JSX.Element {
   return (
     <div class="chatcol" ref={host}>
       <div class="sky">
+        <Sky app={app} chat={chat} />
         <Grip app={app} col="convo" />
         <div class="chath">
           <button class="ib" aria-label={t("pop out as mini chat")} data-tip={t("pop out as mini chat")} onClick={() => void app.openMini()}>

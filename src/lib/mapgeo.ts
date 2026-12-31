@@ -37,6 +37,10 @@ function linked(files: readonly GeoFile[]) {
   return { uses, usedBy, degree };
 }
 
+/** Same files and links give the same map. */
+export const sameFiles = (a: readonly GeoFile[], b: readonly GeoFile[]) =>
+  a.length === b.length && a.every((f, i) => f.path === b[i].path && f.uses.length === b[i].uses.length && f.uses.every((u, k) => u === b[i].uses[k]));
+
 export function linksOf(files: readonly GeoFile[]): { usedBy: number[][]; degree: number[] } {
   const { usedBy, degree } = linked(files);
   return { usedBy, degree };

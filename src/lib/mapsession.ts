@@ -61,6 +61,10 @@ export function linesOf(detail: StepDetail | undefined, meta: string): [number, 
   return [added ? Number(added[1]) : 0, removed ? Number(removed[1]) : 0];
 }
 
+/** Items about files. Streaming text is left out to save work. */
+export const aboutFiles = (items: readonly Item[]): Item[] => items.filter((i) => i.k === "step" || i.k === "user" || i.k === "goalturn");
+export const sameItems = (a: readonly Item[], b: readonly Item[]) => a.length === b.length && a.every((x, i) => x === b[i]);
+
 /** What the agent did with the files. */
 export function sessionFiles(items: readonly Item[], root: string): SessionFiles {
   const told = new Set<string>();

@@ -54,7 +54,7 @@ export interface Motion {
 }
 export const STILL: Motion = { type: 1, lock: 1, trails: 1, flow: 1, hop: null, rings: [], sign: "", moving: false };
 
-type RGB = [number, number, number];
+export type RGB = [number, number, number];
 const RAMP = " .·:-=+*#";
 const NOISE = "·:-=+*#%@<>/";
 const COMET = "@O*o+•··.";
@@ -74,8 +74,8 @@ export const rgb = (v: string): RGB => {
   return /^[0-9a-f]{6}$/i.test(s) ? ([0, 2, 4].map((i) => parseInt(s.slice(i, i + 2), 16)) as RGB) : [136, 136, 136];
 };
 const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
-const mix = (a: RGB, b: RGB, k: number): RGB => a.map((v, i) => v + (b[i] - v) * clamp(k, 0, 1)) as RGB;
-const css = (c: RGB) => `rgb(${Math.round(c[0])},${Math.round(c[1])},${Math.round(c[2])})`;
+export const mix = (a: RGB, b: RGB, k: number): RGB => a.map((v, i) => v + (b[i] - v) * clamp(k, 0, 1)) as RGB;
+export const css = (c: RGB) => `rgb(${Math.round(c[0])},${Math.round(c[1])},${Math.round(c[2])})`;
 const ease = (t: number) => 1 - (1 - t) ** 3;
 const noise = () => NOISE[(Math.random() * NOISE.length) | 0];
 
