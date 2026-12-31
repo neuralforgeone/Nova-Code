@@ -173,12 +173,14 @@ export function Sky(props: { app: AppState; chat: Chat }): JSX.Element {
 
   /** The space above the title, in page pixels. */
   function fit() {
-    const box = host.parentElement!;
+    const box = host.parentElement;
+    // The chat can be closed before the fonts load.
+    if (!box || !painter) return;
     const w = box.clientWidth;
     const top = box.querySelector<HTMLElement>(".skytext")!.offsetTop - 1;
     const h = w < 160 || top < 34 ? 0 : top;
     host.style.height = `${h}px`;
-    if (!painter || !h) return void setBand(null);
+    if (!h) return void setBand(null);
     painter.resize({ w, h }, (box.getBoundingClientRect().width / w) * devicePixelRatio);
     if (band()?.w !== w || band()?.h !== h) {
       drawn = new Map();
