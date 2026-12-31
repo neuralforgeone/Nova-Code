@@ -28,59 +28,70 @@ const PAGE_TREE_JS = `
 /** Accessibility-style snapshot: roles, names, text; interactive elements get refs (e1, e2…). */
 export const SNAPSHOT_JS = `(() => {
   ${PAGE_TREE_JS}
-  const CONTAINERS = ["article", "section", "region", "group", "main", "nav", "aside", "form", "li"];
+  // Things to use get a ref; lines have no ref; any other role is a container, named ones get a line.
+  const THINGS = ["button", "link", "checkbox", "radio", "switch", "tab", "menuitem", "menuitemcheckbox", "menuitemradio", "option", "treeitem", "textbox", "searchbox", "combobox", "spinbutton", "slider"];
+  const LINE_ROLES = ["heading", "img", "alert", "status"];
+  const CONTAINER_TAGS = Object.assign(Object.create(null), { article: "article", aside: "complementary", details: "group", dialog: "dialog", fieldset: "group", figure: "figure", footer: "contentinfo", form: "form", header: "banner", li: "listitem", main: "main", menu: "list", nav: "navigation", ol: "list", section: "region", table: "table", ul: "list" });
   const out = []; let n = 0; let seen = 0; let cut = false;
   const focused = activeEl();
   const vis = (el) => { if (el.hasAttribute("hidden")) return false; const r = el.getBoundingClientRect(); const s = getComputedStyle(el); return r.width > 0 && r.height > 0 && s.visibility !== "hidden" && s.display !== "none"; };
   const clean = (s) => String(s || "").replace(/\\s+/g, " ").trim().slice(0, 80);
-  const name = (el) => clean(el.getAttribute("aria-label") || (el.labels && el.labels[0] && el.labels[0].textContent) || el.getAttribute("placeholder") || el.getAttribute("aria-placeholder") || el.getAttribute("data-placeholder") || el.getAttribute("title") || el.getAttribute("alt") || (el.tagName === "INPUT" ? "" : textOf(el)) || el.getAttribute("name"));
-  const role = (el) => {
+  const roleOf = (el) => {
+    const explicit = (el.getAttribute("role") || "").trim().split(/\\s+/)[0].toLowerCase();
+    if (explicit === "none" || explicit === "presentation") return "";
+    if (explicit === "combobox" && el.querySelector("input,textarea")) return "";
+    if (explicit) return explicit;
     const t = el.tagName.toLowerCase(); const ty = (el.getAttribute("type") || "").toLowerCase();
-    if (el.getAttribute("role")) return el.getAttribute("role");
     const ce = el.getAttribute("contenteditable");
-    if (el.isContentEditable || (ce !== null && ce !== "false")) return "textbox";
-    if (t === "a" && el.hasAttribute("href")) return "link";
+    if ((el.isContentEditable || (ce !== null && ce !== "false")) && !(el.parentElement && el.parentElement.isContentEditable)) return "textbox";
+    if (t === "a") return el.hasAttribute("href") ? "link" : "";
     if (t === "button" || (t === "input" && ["submit", "button", "reset"].includes(ty))) return "button";
     if (t === "input" && ty === "checkbox") return "checkbox";
     if (t === "input" && ty === "radio") return "radio";
-    if (t === "input" && ty === "hidden") return null;
+    if (t === "input" && ty === "hidden") return "";
     if (t === "input" || t === "textarea") return "textbox";
     if (t === "select") return "combobox";
     if (/^h[1-6]$/.test(t)) return "heading";
     if (t === "img") return "img";
-    return null;
+    return CONTAINER_TAGS[t] || "";
   };
+  const isThing = (el) => THINGS.includes(roleOf(el));
+  const hidden = (el) => { const s = getComputedStyle(el); return el.hasAttribute("hidden") || el.getAttribute("aria-hidden") === "true" || NO_TEXT.includes(el.tagName) || s.display === "none" || s.visibility === "hidden"; };
+  /** The text of an element without the text of the things inside it, which are listed on their own. */
+  const visibleText = (el) => { let s = ""; for (const c of el.childNodes) { if (c.nodeType === 3) s += c.textContent + " "; else if (c.nodeType === 1 && !isThing(c) && !hidden(c)) s += visibleText(c) + " "; } return s; };
+  const labelOf = (el) => { const ids = (el.getAttribute("aria-labelledby") || "").trim(); return clean(ids ? ids.split(/\\s+/).map((id) => { const t = (el.getRootNode ? el.getRootNode() : document).getElementById(id); return t ? visibleText(t) : ""; }).join(" ") : el.getAttribute("aria-label")); };
+  const name = (el) => clean(labelOf(el) || (el.labels && el.labels[0] && el.labels[0].textContent) || el.getAttribute("placeholder") || el.getAttribute("aria-placeholder") || el.getAttribute("data-placeholder") || el.getAttribute("title") || el.getAttribute("alt") || (el.tagName === "INPUT" ? "" : visibleText(el)) || el.getAttribute("name"));
+  const stateOf = (el, r) => { const s = el === focused ? " [focused]" : ""; if (el.type === "password") return s + " (password)"; return r === "textbox" && el.value ? s + ' value="' + clean(el.value).slice(0, 40) + '"' : s; };
   eachNode(document.documentElement, 0, 0, (el) => { if (el.removeAttribute) el.removeAttribute("data-nova-ref"); });
-  const walk = (el, depth) => {
+  // only: inside a thing or a heading, where just the things to use are listed.
+  const walk = (el, depth, only) => {
     for (const c of kids(el)) {
       if (cut) return;
       if (++seen > LIMIT.nodes || depth > LIMIT.depth) { cut = true; return; }
       if (c.id === "__nova_cursor" || c.id === "__nova_pick") continue;
-      if (["SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE"].includes(c.tagName)) continue;
-      if (c.getAttribute("aria-hidden") === "true") continue;
+      if (NO_TEXT.includes(c.tagName) || c.getAttribute("aria-hidden") === "true") continue;
       const shown = vis(c);
-      const r = shown ? role(c) : null;
-      if (shown && CONTAINERS.includes(r ?? c.tagName.toLowerCase())) {
-        const label = clean(c.getAttribute("aria-label"));
-        if (label) out.push('heading "' + label + '"');
-      } else if (r) {
-        const inter = !["heading", "img", "alert", "status"].includes(r);
-        let line = r + ' "' + name(c) + '"';
-        if (inter) { const ref = "e" + (++n); c.setAttribute("data-nova-ref", ref); line += " [ref=" + ref + "]"; }
-        if (c === focused) line += " [focused]";
-        if (c.type === "password") line += " (password)";
-        else if (r === "textbox" && c.value) line += ' value="' + clean(c.value).slice(0, 40) + '"';
-        out.push(line);
-        if (inter) continue;
-      } else if (shown && [...c.children].every((k) => NO_TEXT.includes(k.tagName))) {
-        const t = clean(textOf(c));
-        if (t) out.push("text: " + textOf(c).replace(/\\s+/g, " ").trim().slice(0, 200));
+      const r = shown ? roleOf(c) : "";
+      if (THINGS.includes(r)) {
+        const ref = "e" + (++n);
+        c.setAttribute("data-nova-ref", ref);
+        out.push(r + ' "' + name(c) + '" [ref=' + ref + "]" + stateOf(c, r));
+        walk(c, depth + 1, true);
+        continue;
       }
-      walk(c, depth + 1);
+      if (r && !only) {
+        const t = LINE_ROLES.includes(r) ? name(c) : labelOf(c);
+        if (t) out.push(r + ' "' + t + '"');
+      }
+      if (!r && shown && !only && [...c.children].every((k) => NO_TEXT.includes(k.tagName))) {
+        const t = visibleText(c).replace(/\\s+/g, " ").trim().slice(0, 200);
+        if (t) out.push("text: " + t);
+      }
+      walk(c, depth + 1, only || LINE_ROLES.includes(r));
       if (out.length > 400) return;
     }
   };
-  walk(document.body || document.documentElement, 0);
+  walk(document.body || document.documentElement, 0, false);
   return JSON.stringify({ url: location.href, title: document.title, lines: out.slice(0, 400), cut: cut || out.length > 400 });
 })()`;
 

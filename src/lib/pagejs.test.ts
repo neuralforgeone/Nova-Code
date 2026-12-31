@@ -244,7 +244,7 @@ describe("page scripts reach into shadow roots and frames", () => {
     expect(p.host.shadowRoot!.activeElement).toBe(p.textarea);
   });
 
-  it("a named container is a heading line, and the controls inside it keep their refs", () => {
+  it("a named container is a line with its role and name, and the controls inside it keep their refs", () => {
     const doc = makeScope();
     const html = element("html", doc);
     const body = element("body", doc);
@@ -257,10 +257,10 @@ describe("page scripts reach into shadow roots and frames", () => {
     region.append(element("button", doc, {}, "Edit"));
     body.append(article, region);
     expect(runPageScript(SNAPSHOT_JS, doc).lines).toEqual([
-      'heading "Comment by ada"',
+      'article "Comment by ada"',
       'button "Reply" [ref=e1]',
       'textbox "Reply box" [ref=e2]',
-      'heading "Comments"',
+      'region "Comments"',
       'button "Edit" [ref=e3]',
     ]);
   });
