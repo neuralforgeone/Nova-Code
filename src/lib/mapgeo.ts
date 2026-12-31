@@ -156,19 +156,25 @@ export function layout(files: readonly GeoFile[], w: number, h: number): MapLayo
     a.x -= x / 2; a.y -= y / 2; b.x += x / 2; b.y += y / 2;
     stirred ||= Math.abs(x) + Math.abs(y) > 0.05;
   };
+  /** The name of `u` must not touch the circle of `v`. */
+  const clear = (u: Folder, v: Folder) => {
+    if (u.quiet) return;
+    const cy = u.y - u.r - LABEL / 2 - 1;
+    const nx = clamp(v.x, u.x - u.half, u.x + u.half), ny = clamp(v.y, cy - LABEL / 2, cy + LABEL / 2);
+    const ex = v.x - nx, ey = v.y - ny, e = Math.hypot(ex, ey);
+    if (e >= v.r + 2) return;
+    if (e > 0.01) move(u, v, (ex / e) * (v.r + 2 - e), (ey / e) * (v.r + 2 - e));
+    else move(u, v, 0, v.y < u.y ? -v.r : v.r);
+  };
   // Folders are circles with names. None may overlap.
   const apart = (a: Folder, b: Folder) => {
-    const dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy) || 0.01;
+    const dx = b.x - a.x, dy = b.y - a.y;
+    // Skips far pairs early. This runs millions of times.
+    if (Math.abs(dy) > a.r + b.r + LABEL + 9 || Math.abs(dx) > Math.max(a.r, a.half) + Math.max(b.r, b.half) + 9) return;
+    const d = Math.hypot(dx, dy) || 0.01;
     if (d < a.r + b.r + 9) { const m = (a.r + b.r + 9 - d) / d; move(a, b, dx * m, dy * m); }
-    for (const [u, v] of [[a, b], [b, a]]) {
-      if (u.quiet) continue;
-      const cy = u.y - u.r - LABEL / 2 - 1;
-      const nx = clamp(v.x, u.x - u.half, u.x + u.half), ny = clamp(v.y, cy - LABEL / 2, cy + LABEL / 2);
-      const ex = v.x - nx, ey = v.y - ny, e = Math.hypot(ex, ey);
-      if (e >= v.r + 2) continue;
-      if (e > 0.01) move(u, v, (ex / e) * (v.r + 2 - e), (ey / e) * (v.r + 2 - e));
-      else move(u, v, 0, v.y < u.y ? -v.r : v.r);
-    }
+    clear(a, b);
+    clear(b, a);
     if (a.quiet || b.quiet) return;
     // One extra pixel, because of rounding.
     const ox = a.half + b.half + 2 - Math.abs(b.x - a.x), oy = LABEL + 1 - Math.abs(b.y - b.r - (a.y - a.r));
@@ -195,12 +201,11 @@ export function layout(files: readonly GeoFile[], w: number, h: number): MapLayo
     f.y = (d * Math.sin(t)) / Math.sqrt(ax);
   });
   // Pulls linked folders together.
+  const pairs: { a: Folder; b: Folder; by: number }[] = [];
+  every((a, b, i, j) => pull[i][j] && pairs.push({ a, b, by: 0.0022 * Math.log1p(pull[i][j]) }));
   for (let it = 0; it < 600; it++) {
     const k = 1 - it / 600;
-    every((a, b, i, j) => {
-      const pw = 0.0022 * Math.log1p(pull[i][j]) * k;
-      if (pw) move(a, b, -2 * pw * (b.x - a.x), -2 * pw * (b.y - a.y));
-    });
+    for (const { a, b, by } of pairs) if (by * k) move(a, b, -2 * (by * k) * (b.x - a.x), -2 * (by * k) * (b.y - a.y));
     for (const f of fs) { f.x *= 1 - 0.006 * k; f.y *= 1 - 0.006 * ax * k; }
     every(apart);
   }
