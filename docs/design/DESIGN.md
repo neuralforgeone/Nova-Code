@@ -66,6 +66,24 @@ The editor's **Browser** tab is the same browser the agent uses.
 - **While the agent drives:** an amber banner says what it is doing and offers **take over** and **stop**. A visible cursor shows its clicks and typing. Console errors are counted. Its screenshots land in the chat as cards.
 - **New sites:** the agent asks first (allow once / always allow / block). localhost is always allowed.
 
+## Project map
+
+The editor's **Map** tab shows the project's files and what the agent does with them. It is drawn from characters: folders are rings of dots, links are a field that glows where much is connected.
+
+| Sign | Meaning |
+| --- | --- |
+| `•` `o` `O` `@` | a file, by its number of links |
+| `o` in amber | the agent opened it; in reverse: it changed it |
+| `( )` | the agent was told about it |
+| `{ }` | it goes with the message that is being typed |
+| `[ ]` | the file in hand |
+| `◆` | it has a note |
+| `1` `2` `3` | a change to the file in hand reaches it in so many steps; `T` is a test |
+| `A` to `H` | another session changed it; `~` in the warning colour joins files where two sessions meet |
+
+- **Under the map:** the agent's steps as signs, with a replay.
+- **Above the chat:** the same files as a night sky. The session's files are stars in amber, joined in the order the agent went through them.
+
 ## Status language
 
 There are no tick marks. A session row has a spinning amber ring while it works, an amber dot when it needs you, a red dot when it failed, and nothing when it finished or is idle. The meta text under the title always says why.
@@ -100,7 +118,8 @@ Each motion is tied to a trigger:
 - Text decodes when content changes.
 - Diff lines materialize.
 - Panels slide on toggle (one 480 to 520 ms ease-out, no overshoot).
-- The sky band brightens only while the agent works.
+- The sky band brightens and twinkles only while the agent works.
+- On the map, a comet runs from file to file with the agent, and a change spreads as a wave.
 
 Canvases draw only while something moves, cap at about 15 fps during long runs, and stop when the window is hidden. Reduced motion turns all of this off.
 
