@@ -154,6 +154,8 @@ pub async fn browser_open(app: AppHandle, url: String, b: Bounds, cookies: Strin
                 tauri::webview::PageLoadEvent::Finished => ("Page.loadEventFired", json!({})),
             };
             emit(w.app_handle(), mac::event(method, params));
+        // Without this, Tauri takes every drop and drag and drop fails inside pages.
+        .disable_drag_drop_handler()
         });
     let window = app.get_window("main").ok_or("no main window")?;
     let w = window
