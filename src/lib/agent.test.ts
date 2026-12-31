@@ -117,6 +117,10 @@ describe("slash commands and @ mentions", () => {
     expect(fuzzyFiles("login.rs", files)[0]).toBe("src/auth/login.rs");
     expect(fuzzyFiles("lgn", files)).toContain("tests/login_test.rs");
     expect(fuzzyFiles("", files, 2)).toHaveLength(2);
+    // Letters in a row score higher than scattered ones.
+    const many = ["src/lib/tabs.test.ts", "sidecar/tools-hardening.test.ts", "src-tauri/src/tree.rs", "src/lib/browser-state.test.ts", "src/state.ts", "src/lib/statebar.ts"];
+    expect(fuzzyFiles("state", many).slice(0, 3)).toEqual(["src/state.ts", "src/lib/statebar.ts", "src/lib/browser-state.test.ts"]);
+    expect(fuzzyFiles("lib/st", many)[0]).toBe("src/lib/statebar.ts");
   });
   it("collects mentioned files that exist", () => {
     const set = new Set(["src/login.rs", "Cargo.toml"]);

@@ -78,11 +78,7 @@ export function mentionAt(text: string, caret: number): { start: number; query: 
   return { start: caret - m[2].length - 1, query: m[2].replace(/\\/g, "/") };
 }
 
-/**
- * Fuzzy score of `query` against a path: every query character must appear
- * in order. Matches in the file name, at word starts and in runs score higher.
- * Returns -1 when it does not match.
- */
+/** Fuzzy score for a path, or -1. File names and whole words score higher. */
 export function fuzzyScore(query: string, path: string): number {
   if (!query) return 1;
   const q = query.toLowerCase();
@@ -102,8 +98,11 @@ export function fuzzyScore(query: string, path: string): number {
     j++;
   }
   if (j < q.length) return -1;
-  // Shorter paths win ties; an exact file name wins outright.
-  if (p.slice(nameStart) === q) score += 50;
+  // Shorter paths win ties.
+  const name = p.slice(nameStart);
+  if (name.startsWith(q)) score += name === q || name[q.length] === "." ? 50 : 40;
+  else if (name.includes(q)) score += 20;
+  else if (p.includes(q)) score += 15;
   return score - path.length * 0.01;
 }
 
