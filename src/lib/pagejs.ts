@@ -35,7 +35,7 @@ export const SNAPSHOT_JS = `(() => {
   const VALUE_ROLES = ["textbox", "searchbox", "spinbutton", "slider", "combobox"];
   const LINE_ROLES = ["heading", "img", "alert", "status"];
   const CONTAINER_TAGS = Object.assign(Object.create(null), { article: "article", aside: "complementary", details: "group", dialog: "dialog", fieldset: "group", figure: "figure", footer: "contentinfo", form: "form", header: "banner", li: "listitem", main: "main", menu: "list", nav: "navigation", ol: "list", section: "region", table: "table", ul: "list" });
-  const out = []; let n = 0; let seen = 0; let cut = false;
+  const out = []; let seen = 0; let cut = false;
   const focused = activeEl();
   const vis = (el) => { if (el.hasAttribute("hidden")) return false; const r = el.getBoundingClientRect(); const s = getComputedStyle(el); return r.width > 0 && r.height > 0 && s.visibility !== "hidden" && s.display !== "none"; };
   const clean = (s) => String(s || "").replace(/\\s+/g, " ").trim().slice(0, 80);
@@ -102,8 +102,10 @@ export const SNAPSHOT_JS = `(() => {
   };
   eachNode(document.documentElement, 0, 0, (el) => { if (el.removeAttribute) el.removeAttribute("data-nova-ref"); });
   // The text since the last line; inline elements continue it, a block, a thing or a line ends it.
-  let run = "";
-  const flush = () => { const t = run.replace(/\\s+/g, " ").trim(); run = ""; if (!t) return; const line = "text: " + t; out.push(line.length > 300 ? line.slice(0, 299) + "…" : line); };
+  // Each line keeps its element's bottom edge in the top window (offY: the frames above it), for the window of lines.
+  let run = ""; let runBottom = 0; let offY = 0;
+  const flush = () => { const t = run.replace(/\\s+/g, " ").trim(); run = ""; if (!t) return; const line = "text: " + t; out.push({ head: line.length > 300 ? line.slice(0, 299) + "…" : line, el: null, bottom: runBottom, thing: false, state: "" }); };
+  const add = (head, el, thing, state) => out.push({ head, el, bottom: offY + el.getBoundingClientRect().bottom, thing, state });
   const breakMemo = new WeakMap();
   /** Whether an element holds something a text line cannot run through: a thing, a line, a shadow root or a frame. */
   const breaks = (el) => { if (!breakMemo.has(el)) breakMemo.set(el, Boolean(el.shadowRoot || el.tagName === "IFRAME" || roleOf(el) || [...el.children].some(breaks))); return breakMemo.get(el); };
@@ -119,11 +121,11 @@ export const SNAPSHOT_JS = `(() => {
     const textOk = mode === 0 && !quiet && !closed && getComputedStyle(el).visibility !== "hidden";
     for (const c of contentOf(el)) {
       if (cut) return;
-      if (c.nodeType === 3) { if (textOk) run += c.textContent + " "; continue; }
+      if (c.nodeType === 3) { if (textOk) { if (!run) runBottom = offY + el.getBoundingClientRect().bottom; run += c.textContent + " "; } continue; }
       if (c.nodeType === 1 && (!closed || c.tagName === "SUMMARY")) showNode(c, depth, mode, quiet);
     }
   };
-  const thingLine = (c, r, t) => { const ref = "e" + (++n); c.setAttribute("data-nova-ref", ref); return r + ' "' + t + '" [ref=' + ref + "]" + stateOf(c, r); };
+  const thingLine = (c, r, t) => add(r + ' "' + t + '"', c, true, stateOf(c, r));
   const showNode = (c, depth, mode, quiet) => {
     if (++seen > LIMIT.nodes || depth > LIMIT.depth) { cut = true; return; }
     if (c.id === "__nova_cursor" || c.id === "__nova_pick") return;
@@ -136,20 +138,20 @@ export const SNAPSHOT_JS = `(() => {
     const q = quiet || (c.tagName === "LABEL" && !!c.control && vis(c.control));
     if (THINGS.includes(r)) {
       flush();
-      out.push(thingLine(c, r, name(c)));
+      thingLine(c, r, name(c));
       walk(c, depth + 1, 2, q);
       return;
     }
     if (c.tagName === "IFRAME" && !frameDoc(c)) {
       flush();
-      if (shown && mode === 0) out.push('frame "' + clean(c.getAttribute("title") || (c.getAttribute("src") || "").split("?")[0]) + '" (its content cannot be read)');
+      if (shown && mode === 0) add('frame "' + clean(c.getAttribute("title") || (c.getAttribute("src") || "").split("?")[0]) + '" (its content cannot be read)', c, false, "");
       return;
     }
     if (!r && shown && mode < 2 && isClickable(c, s) && !hasThing(c)) {
       const t = name(c);
       if (t) {
         flush();
-        out.push(thingLine(c, "clickable", t));
+        thingLine(c, "clickable", t);
         walk(c, depth + 1, 2, q);
         return;
       }
@@ -158,7 +160,7 @@ export const SNAPSHOT_JS = `(() => {
       flush();
       if (mode === 0) {
         const t = LINE_ROLES.includes(r) ? name(c) : labelOf(c);
-        if (t) out.push(r + ' "' + t + '"');
+        if (t) add(r + ' "' + t + '"', c, false, "");
       }
       walk(c, depth + 1, LINE_ROLES.includes(r) ? Math.max(mode, 1) : mode, q);
       flush();
@@ -167,12 +169,27 @@ export const SNAPSHOT_JS = `(() => {
     const inline = s.display.startsWith("inline") || s.display === "contents";
     if (inline && !breaks(c)) return walk(c, depth + 1, mode, q);
     flush();
+    const saved = offY;
+    if (c.tagName === "IFRAME") offY += c.getBoundingClientRect().top + c.clientTop;
     walk(c, depth + 1, mode, q);
+    offY = saved;
     flush();
   };
   walk(document.body || document.documentElement, 0, 0, false);
   flush();
-  return JSON.stringify({ url: location.href, title: document.title, lines: out.slice(0, 400), cut: cut || out.length > 400 });
+  // 400 lines from the first one at or below the top of the window, or the last 400 when fewer remain.
+  const total = out.length;
+  const first = out.findIndex((e) => e.bottom > 0);
+  const start = total > 400 ? Math.min(first < 0 ? total : first, total - 400) : 0;
+  const win = out.slice(start, start + 400);
+  let k = 0;
+  const lines = win.map((e) => {
+    if (!e.thing) return e.head;
+    const ref = "e" + (++k);
+    e.el.setAttribute("data-nova-ref", ref);
+    return e.head + " [ref=" + ref + "]" + e.state;
+  });
+  return JSON.stringify({ url: location.href, title: document.title, lines, before: start, after: total - start - win.length, cut });
 })()`;
 
 /** The element's center in viewport pixels (scrolled into view first), or null. */

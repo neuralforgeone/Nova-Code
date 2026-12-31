@@ -192,6 +192,40 @@ describe.skipIf(!CHROMIUM)("the page snapshot on a real page", { timeout: 60_000
     expect(await p.read()).toEqual(['button "Inside" [ref=e1]']);
   });
 
+  // Long pages
+  it("a long page gives 400 lines and says how many are left out below", async () => {
+    const links = Array.from({ length: 600 }, (_, i) => `<a href="/l${i + 1}">Link ${i + 1}</a><br>`).join("");
+    await p.show(`${links}<button onclick="document.body.append('Clicked last')">Last</button>`);
+    const answer = await p.call("browser_snapshot");
+    expect(answer.text).toContain(" The page is long: 0 lines above and 201 lines below are left out. Scroll and read again to see them.");
+    expect(answer.text).not.toContain("stops early");
+    const lines = await p.read();
+    expect(lines).toHaveLength(400);
+    expect(lines.at(-1)).toBe('link "Link 400" [ref=e400]');
+  });
+
+  it("after scrolling, the next lines are read, and the button at the end has a ref that works", async () => {
+    const links = Array.from({ length: 600 }, (_, i) => `<a href="/l${i + 1}">Link ${i + 1}</a><br>`).join("");
+    await p.show(`${links}<button onclick="document.body.append('Clicked last')">Last</button>`);
+    await p.page("window.scrollTo(0, 1e6)");
+    const answer = await p.call("browser_snapshot");
+    expect(answer.text).toMatch(/The page is long: [1-9]\d* lines above and 0 lines below are left out/);
+    expect(await p.call("browser_click", { ref: await p.refOf("Last") })).toMatchObject({ ok: true });
+    expect(await p.call("browser_wait_for", { text: "Clicked last" })).toMatchObject({ ok: true });
+  });
+
+  it("a page of 15,000 elements is read whole, and the snapshot answers quickly", async () => {
+    const items = Array.from({ length: 5000 }, (_, i) => `<div><span>Item ${i + 1}</span><a href="/i/${i + 1}">Open</a></div>`).join("");
+    await p.show(items);
+    await p.page("window.scrollTo(0, 1e6)");
+    const t0 = Date.now();
+    const answer = await p.call("browser_snapshot");
+    const ms = Date.now() - t0;
+    expect(answer.text).not.toContain("stops early");
+    expect((await p.read()).at(-1)).toBe('link "Open" [ref=e200]');
+    expect(ms).toBeLessThan(5000);
+  });
+
   it("a link named by the image in it, a button by its text not its title, an svg by its title", async () => {
     await p.show(`<a href="/cart"><img alt="Cart"></a><button title="Save the file">Save</button><a href="/x"><svg><title>Close icon</title></svg></a><button><svg aria-label="Play"></svg></button><a href="/t" title="Tip" style="display:inline-block;width:12px;height:12px"></a>`);
     expect(await p.read()).toEqual([
