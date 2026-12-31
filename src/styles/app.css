@@ -246,4 +246,6 @@ html[data-density="compact"] body{zoom:.92}
 .etabsbar{display:flex;align-items:stretch;border-bottom:1px solid var(--line);min-height:38px;flex:none;min-width:0}
 .etabsbar .etabs{flex:1;min-width:0;border-bottom:0}
 .etabsbar .grip{align-self:center;margin:0 6px}
+.etabsbar .ibtn2{align-self:center;margin-left:2px}
+.etabsbar .ibtn2[aria-pressed="true"]{color:var(--fg)}
 .cgrip{position:absolute;left:10px;top:8px;z-index:3}

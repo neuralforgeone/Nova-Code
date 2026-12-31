@@ -151,6 +151,8 @@ export const DEFAULT_BINDINGS: [string, string][] = [
   ["ctrl+shift+g", "sidebar.changes"],
   ["ctrl+n", "session.new"],
   ["ctrl+shift+m", "mini.open"],
+  ["alt+m", "map.open"],
+  ["ctrl+shift+b", "browser.open"],
   ["alt+]", "walkthrough.next"],
   ["alt+[", "walkthrough.prev"],
 ];

@@ -114,6 +114,17 @@ export function EditorArea(props: { app: AppState }): JSX.Element {
     queueMicrotask(() => (e.currentTarget as HTMLElement)?.querySelector<HTMLElement>('[aria-selected="true"]')?.focus());
   };
 
+  /** Tabs that are not files. */
+  const door = (kind: "map" | "browser", icon: "map" | "globe", text: string) => {
+    const id = `${kind}.open`;
+    const keys = () => displayCombo(app.keys.comboFor(id) ?? "");
+    return (
+      <button class="ibtn2" aria-label={t(text)} data-tip={t(text) + (keys() ? ` (${keys()})` : "")} aria-pressed={active()?.kind === kind} onClick={() => app.commands.run(id)}>
+        <Icon name={icon} size={14} />
+      </button>
+    );
+  };
+
   const row = (id: string, text: string) => (
     <button onClick={() => app.commands.run(id)}>
       <span>{t(text)}</span>
@@ -148,6 +159,8 @@ export function EditorArea(props: { app: AppState }): JSX.Element {
           )}
         </For>
       </div>
+      {door("map", "map", "Open the project map")}
+      {door("browser", "globe", "Open the Browser tab")}
       <Grip app={app} col="bench" />
       </div>
       <div class="editor" role="tabpanel" aria-label={active()?.kind === "review" ? t("Review") : active()?.kind === "map" ? t("Map") : active()?.path ?? t("welcome")}>
@@ -174,6 +187,8 @@ export function EditorArea(props: { app: AppState }): JSX.Element {
               <div class="keys">
                 {row("sidebar.explorer", "Show Explorer")}
                 {row("search.findInFiles", "Find in files")}
+                {row("map.open", "Open the project map")}
+                {row("browser.open", "Open the Browser tab")}
                 {row("view.toggleBottom", "Toggle terminal panel")}
                 {row("palette.open", "Search commands")}
               </div>

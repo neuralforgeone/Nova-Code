@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_BINDINGS, KeybindingRegistry, captureStep, comboFromEvent, displayCombo, normalizeCombo, terminalKey } from "./keybindings";
+import { DEFAULT_BINDINGS, KeybindingRegistry, RESERVED, captureStep, comboFromEvent, displayCombo, normalizeCombo, terminalKey, usable } from "./keybindings";
 
 const ev = (key: string, m: Partial<{ ctrl: boolean; meta: boolean; alt: boolean; shift: boolean; code: string }> = {}) => ({
   key,
@@ -37,6 +37,24 @@ describe("combos", () => {
     expect(comboFromEvent(ev("k", { meta: true }), true)).toBe("ctrl+k");
     expect(comboFromEvent(ev("k", { meta: true }), false)).toBe("k");
     expect(comboFromEvent(ev("Control", { ctrl: true }), false)).toBeNull();
+  });
+});
+
+describe("the default shortcuts", () => {
+  it("use each combo and each command once, and none that belongs to the text box", () => {
+    const [combos, ids] = [DEFAULT_BINDINGS.map(([c]) => normalizeCombo(c)), DEFAULT_BINDINGS.map(([, id]) => id)];
+    expect(new Set(combos).size).toBe(combos.length);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(combos.filter((c) => RESERVED.has(c) || !usable(c))).toEqual([]);
+  });
+
+  it("open the map and the browser on both systems", () => {
+    const reg = new KeybindingRegistry();
+    DEFAULT_BINDINGS.forEach(([c, id]) => reg.bind(c, id));
+    expect(reg.match(ev("m", { alt: true, code: "KeyM" }), false)).toBe("map.open");
+    expect(reg.match(ev("µ", { alt: true, code: "KeyM" }), true)).toBe("map.open");
+    expect(reg.match(ev("B", { ctrl: true, shift: true }), false)).toBe("browser.open");
+    expect(reg.match(ev("b", { meta: true, shift: true }), true)).toBe("browser.open");
   });
 });
 

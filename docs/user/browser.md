@@ -6,6 +6,8 @@ The agent can drive the browser on Windows and macOS. On Linux the tab may open,
 
 ## The Browser tab
 
+Open it with the globe at the right end of the tab bar, or with **ctrl shift b**.
+
 The toolbar has:
 
 - back, forward, reload and the address bar;
