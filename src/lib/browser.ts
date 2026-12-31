@@ -385,11 +385,7 @@ export function createBrowser(d: BrowserDeps) {
     const target = typeof e.url === "string" ? e.url : "";
     loading = e.state === "started";
     setBusy(loading);
-    if (loading) {
-      // The browser's error page tries again by itself: that is the same failure, not a new load.
-      if (!target || target !== failed?.url) failed = null;
-      return;
-    }
+    if (loading) return void (failed = null);
     if (e.state === "crashed") {
       crashed = true;
       pushConsole("error", "The page crashed.");
