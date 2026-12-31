@@ -75,6 +75,40 @@ describe.skipIf(!CHROMIUM)("the agent's browser acting on a real page", { timeou
     });
   });
 
+  describe("browser_scroll", () => {
+    const FLUSH = `<style>html, body { margin: 0 }</style>`;
+
+    it("scrolls the page by 80% of the window at once, also when the page scrolls smoothly", async () => {
+      await p.show(`${FLUSH}<style>html { scroll-behavior: smooth }</style><div style="height:3000px"></div>`);
+      const h = await p.page<number>("innerHeight");
+      const r = await p.call("browser_scroll", { direction: "down" });
+      expect(r).toEqual({ ok: true, text: expect.stringMatching(/^Scrolled down, now at \d+%\.$/) });
+      expect(await p.page<number>("Math.round(scrollY)")).toBe(Math.round(h * 0.8));
+    });
+
+    it("says the page is at the bottom, or at the top, when it cannot move that way", async () => {
+      await p.show(`${FLUSH}<div style="height:1000px"></div>`);
+      let last = await p.call("browser_scroll", { direction: "down" });
+      for (let i = 0; i < 4; i++) last = await p.call("browser_scroll", { direction: "down" });
+      expect(last).toEqual({ ok: true, text: "Nothing moved: it is at the bottom already." });
+      await p.show(`${FLUSH}<div style="height:1000px"></div>`);
+      expect(await p.call("browser_scroll", { direction: "up" })).toEqual({ ok: true, text: "Nothing moved: it is at the top already." });
+    });
+
+    it("scrolls the box in the middle of the window when the page itself cannot move", async () => {
+      await p.show(`${FLUSH}<div id="box" style="height:100vh;overflow:auto"><div style="height:3000px"></div></div>`);
+      expect(await p.call("browser_scroll", { direction: "down" })).toEqual({ ok: true, text: expect.stringMatching(/^Scrolled down, now at \d+%\.$/) });
+      expect(await p.page<number>("document.getElementById('box').scrollTop")).toBeGreaterThan(0);
+      expect(await p.page<number>("scrollY")).toBe(0);
+    });
+
+    it("scrolls the largest box in the window when none is in the middle", async () => {
+      await p.show(`${FLUSH}<div id="box" style="position:fixed;left:0;top:0;width:200px;height:200px;overflow:auto"><div style="height:3000px"></div></div>`);
+      expect(await p.call("browser_scroll", { direction: "down" })).toMatchObject({ ok: true, text: expect.stringContaining("Scrolled down") });
+      expect(await p.page<number>("document.getElementById('box').scrollTop")).toBeGreaterThan(0);
+    });
+  });
+
   describe("browser_type", () => {
     it("chooses the option whose text matches, ignoring case and outer spaces; else the one that contains it", async () => {
       await p.show(`<select id="go" onchange="document.body.dataset.change=this.value"><option value="no">Norway</option><option value="se">Sweden</option></select>`);

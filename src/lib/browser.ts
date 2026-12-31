@@ -9,7 +9,7 @@ import { t } from "./i18n";
 import { shotRef } from "./images";
 import type { KeyLike } from "./keybindings";
 import { consoleText, entryLine, levelOf, type ConsoleLine, type RemoteObject } from "./pageconsole";
-import { aimedFieldJs, centerJs, chooseOptionJs, CURSOR_HIDE_JS, cursorJs, FIELD_AFTER_JS, FOCUSED_FIELD_JS, focusJs, hasTextJs, isPasteCombo, keyEvents, NEW_OVERLAYS_JS, OVERLAY_MARK_JS, PAGE_INFO_JS, PICK_CANCEL_JS, PICK_POLL_JS, PICK_START_JS, setValueJs, SNAPSHOT_JS } from "./pagejs";
+import { aimedFieldJs, centerJs, chooseOptionJs, CURSOR_HIDE_JS, cursorJs, FIELD_AFTER_JS, FOCUSED_FIELD_JS, focusJs, hasTextJs, isPasteCombo, keyEvents, NEW_OVERLAYS_JS, OVERLAY_MARK_JS, PAGE_INFO_JS, PICK_CANCEL_JS, PICK_POLL_JS, PICK_START_JS, scrollJs, setValueJs, SNAPSHOT_JS } from "./pagejs";
 import { KEY_BINDING, KEY_WORLD, keyPress, keysJs } from "./pagekeys";
 
 export interface Bounds {
@@ -914,8 +914,9 @@ export function createBrowser(d: BrowserDeps) {
       case "browser_scroll": {
         await need();
         const dir = s("direction") === "up" ? -1 : 1;
-        await evalJs(`JSON.stringify(window.scrollBy(0, ${dir} * Math.round(innerHeight * 0.8)) ?? true)`);
-        return { ok: true, text: `Scrolled ${dir < 0 ? "up" : "down"}.` };
+        const r = await evalJs<{ moved: boolean; pct?: number }>(scrollJs(dir));
+        if (!r?.moved) return { ok: true, text: dir < 0 ? "Nothing moved: it is at the top already." : "Nothing moved: it is at the bottom already." };
+        return { ok: true, text: `Scrolled ${dir < 0 ? "up" : "down"}, now at ${r.pct}%.` };
       }
       case "browser_resize": {
         await need();

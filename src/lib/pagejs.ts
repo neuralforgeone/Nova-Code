@@ -413,7 +413,35 @@ export const PICK_CANCEL_JS = `(() => { if (window.__novaPicking) { const k = ne
 
 export const hasTextJs = (text: string) => `JSON.stringify((document.body ? document.body.innerText : "").includes(${JSON.stringify(text)}))`;
 
-export const PAGE_INFO_JS = `JSON.stringify({ url: location.href, title: document.title, ready: document.readyState })`;
+/** Scrolls 80% of the window: the page, or the box that can scroll. */
+export const scrollJs = (dir: 1 | -1) => `(() => {
+  const dir = ${dir};
+  const doc = document.scrollingElement || document.documentElement;
+  const pageCan = dir > 0 ? scrollY < doc.scrollHeight - innerHeight - 1 : scrollY > 0;
+  const scrolls = (e) => { const o = getComputedStyle(e).overflowY; return (o === "auto" || o === "scroll" || o === "overlay") && e.scrollHeight > e.clientHeight; };
+  const canMove = (e) => (dir > 0 ? e.scrollTop + e.clientHeight < e.scrollHeight - 1 : e.scrollTop > 0);
+  let box = null;
+  if (!pageCan) {
+    const mid = document.elementFromPoint(innerWidth / 2, innerHeight / 2);
+    for (let e = mid; e && e !== doc && e !== document.body; e = e.parentElement) if (scrolls(e) && canMove(e)) { box = e; break; }
+    if (!box) {
+      let area = 0;
+      for (const e of document.querySelectorAll("*")) {
+        if (!scrolls(e) || !canMove(e)) continue;
+        const r = e.getBoundingClientRect();
+        const visible = r.bottom > 0 && r.right > 0 && r.top < innerHeight && r.left < innerWidth;
+        if (visible && r.width * r.height > area) { area = r.width * r.height; box = e; }
+      }
+    }
+  }
+  if (!pageCan && !box) return JSON.stringify({ moved: false });
+  if (pageCan) window.scrollBy({ top: dir * Math.round(innerHeight * 0.8), behavior: "instant" });
+  else box.scrollBy({ top: dir * Math.round(box.clientHeight * 0.8), behavior: "instant" });
+  const pct = pageCan ? scrollY / Math.max(1, doc.scrollHeight - innerHeight) : box.scrollTop / Math.max(1, box.scrollHeight - box.clientHeight);
+  return JSON.stringify({ moved: true, pct: Math.round(pct * 100) });
+})()`;
+
+export const PAGE_INFO_JS =`JSON.stringify({ url: location.href, title: document.title, ready: document.readyState })`;
 
 /** A CDP key event for browser_press. `modifiers` is CDP's bitmask: Alt 1, Control 2, Meta 4, Shift 8. */
 export interface KeyEvent {
