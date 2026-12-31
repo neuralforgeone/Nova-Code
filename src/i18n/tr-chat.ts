@@ -265,7 +265,11 @@ export const TR_CHAT: Record<string, string> = {
   "show all {n} lines": "{n} satırın hepsini göster",
   "show all": "hepsini göster",
 
-  // Paths in the chat (right-click menu)
+  // Right-click menu for paths and addresses
+  "Open in your browser": "Kendi tarayıcında aç",
+  "Open in NovaCode's browser": "NovaCode'un tarayıcısında aç",
+  "Copy address": "Adresi kopyala",
+  "Address copied": "Adres kopyalandı",
   "path actions": "yol işlemleri",
   "Show in folder": "Klasörde göster",
   "Show in Finder": "Finder'da göster",

@@ -18,7 +18,7 @@ import { t } from "../../lib/i18n";
 import { errText } from "../../lib/errtext";
 import { toast } from "../../lib/toast";
 import { goalLabel, threadNote } from "../../lib/notes";
-import { absOf, openPathMenu, pathApi, pathError, relOf, splitLine } from "../../lib/pathmenu";
+import { onLinkClick, onLinkMenu, onNameOver, type LinkHost } from "../../lib/chatlinks";
 import { stepLabel, stepMeta } from "../../lib/stepmeta";
 
 /** t under another name, for blocks where a callback names its item t. */
@@ -181,6 +181,7 @@ function MsgActions(props: { chat: Chat; id: string; text: string; last: boolean
 export function Thread(props: {
   chat: Chat;
   jump: (p: string, line: number) => void;
+  links: LinkHost;
   openProviders: () => void;
   readShot?: (f: string) => Promise<string>;
   openShot?: (dataUrl: string) => void;
@@ -209,29 +210,8 @@ export function Thread(props: {
     return i < 0 ? undefined : items[i].id;
   });
 
-  const onClick = (e: MouseEvent) => {
-    if (onCopyClick(e)) return;
-    const c = (e.target as HTMLElement).closest?.("code.path") as HTMLElement | null;
-    // A full path shows in its folder; a project path opens in the editor.
-    if (c?.dataset.abs) return void pathApi.reveal(splitLine(c.dataset.abs).path).catch((err) => toast(pathError(err)));
-    if (!c?.dataset.path) return;
-    const [p, l] = c.dataset.path.split(":");
-    if (chat.files().includes(p)) props.jump(p, Number(l) || 1);
-  };
-  // Right-click on a path: show in folder, open in the editor, VS Code or Notepad, copy.
-  const onMenu = (e: MouseEvent) => {
-    const c = (e.target as HTMLElement).closest?.("code.path") as HTMLElement | null;
-    const root = chat.root();
-    if (!c || (!c.dataset.abs && !root)) return;
-    e.preventDefault();
-    if (c.dataset.abs) {
-      const { path, line } = splitLine(c.dataset.abs);
-      const rel = relOf(root, path);
-      return openPathMenu({ x: e.clientX, y: e.clientY, abs: path, rel: rel && chat.files().includes(rel) ? rel : null, line });
-    }
-    const { path, line } = splitLine(c.dataset.path ?? "");
-    openPathMenu({ x: e.clientX, y: e.clientY, abs: absOf(root!, path), rel: chat.files().includes(path) ? path : null, line });
-  };
+  const onClick = (e: MouseEvent) => void (onCopyClick(e) || onLinkClick(e, props.links));
+  const onKey = (e: KeyboardEvent) => e.key === "Enter" && (e.target as HTMLElement).matches("[role=link]") && onLinkClick(e, props.links);
 
   const Row = (rp: { it: Extract<Item, { k: "step" }>; last: boolean }) => {
     const def = rp.it.kind === "edit" || rp.it.kind === "write";
@@ -283,7 +263,7 @@ export function Thread(props: {
   };
 
   return (
-    <div class="thread" onClick={onClick} onContextMenu={onMenu}>
+    <div class="thread" onClick={onClick} onKeyDown={onKey} onMouseOver={(e) => onNameOver(e, props.links)} onContextMenu={(e) => onLinkMenu(e, props.links)}>
       <Show when={!chat.thread().items.length}>
         <div class="empty">
           <b>{t("Start with a task")}</b>

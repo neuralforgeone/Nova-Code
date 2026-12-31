@@ -18,6 +18,7 @@ import { Thread } from "./chat/Thread";
 import { FindBar, type FindApi } from "./chat/FindBar";
 import { Icon } from "./Icon";
 import { fill } from "./chat/Thread";
+import { linkHost } from "./chat/links";
 import { titleText } from "../lib/sessions";
 import { t } from "../lib/i18n";
 import { layer } from "../lib/layers";
@@ -66,6 +67,7 @@ function ChatView(props: { app: AppState; chat: ChatStore }): JSX.Element {
     if (app.chatFocus()) app.setChatFocus(false);
     void app.ws.openAt(p, line);
   };
+  const links = linkHost(app, chat.root, chat.files);
 
   // Follow the bottom until the user scrolls up; scrolling back to the bottom follows again.
   // Only a move up stops it: the thread growing under a programmatic scroll never does.
@@ -367,6 +369,7 @@ function ChatView(props: { app: AppState; chat: ChatStore }): JSX.Element {
       <Thread
         chat={chat}
         jump={jump}
+        links={links}
         openProviders={() => app.actions.openSettings("providers")}
         readShot={(f) => app.browser.shotRead(f)}
         openShot={(u) => app.browser.setLightbox(u)}

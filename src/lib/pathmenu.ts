@@ -1,6 +1,4 @@
-// Paths in the chat: a click on a full path shows the file in its folder, a right-click
-// on any path offers what else to do with it. Nothing opens a file with its default
-// app: a path the agent wrote can point at a program (src-tauri/src/reveal.rs).
+// Right-click menu for paths and addresses. Never opens a file directly: it could be a program.
 
 import { createSignal } from "solid-js";
 import { t } from "./i18n";
@@ -42,14 +40,13 @@ export function relOf(root: string | null, abs: string): string | null {
   return fold(a).startsWith(fold(r) + "/") ? a.slice(r.length + 1) : null;
 }
 
-export interface PathMenuState {
-  x: number;
-  y: number;
+export type PathMenuState = { x: number; y: number } & ({
   abs: string;
   /** Set when the file is in the project: it can open in NovaCode's editor. */
   rel: string | null;
   line: number;
-}
+  url?: undefined;
+} | { url: string });
 
 const [state, setState] = createSignal<PathMenuState | null>(null);
 export const pathMenu = state;

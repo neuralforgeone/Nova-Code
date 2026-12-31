@@ -1,5 +1,4 @@
-// The right-click menu for a path in the chat (lib/pathmenu.ts): show it in its folder,
-// open it in NovaCode's editor, VS Code or Notepad, or copy it.
+// Right-click menu for paths and addresses in the chat.
 
 import { For, Show, onCleanup, onMount, type JSX } from "solid-js";
 import { t } from "../lib/i18n";
@@ -9,37 +8,34 @@ import { isMac } from "../lib/platform";
 import { toast } from "../lib/toast";
 import type { AppState } from "../state";
 
-type Item = { id: string; label: string; show: (m: PathMenuState) => boolean; run: (m: PathMenuState) => Promise<unknown> | void };
-
 export function PathMenu(props: { app: AppState }): JSX.Element {
   const app = props.app;
   let el: HTMLDivElement | undefined;
   const attempt = (p: Promise<unknown>) => void p.catch((e) => toast(pathError(e)));
-  const winOrMac = () => isMac() || navigator.userAgent.includes("Windows");
-  const ITEMS: Item[] = [
-    { id: "reveal", label: isMac() ? "Show in Finder" : "Show in folder", show: () => true, run: (m) => attempt(pathApi.reveal(m.abs)) },
-    {
-      id: "editor",
-      label: "Open in the editor",
-      show: (m) => !!m.rel,
-      run: (m) => {
-        if (app.chatFocus()) app.setChatFocus(false);
-        void app.ws.openAt(m.rel!, m.line);
-      },
-    },
-    { id: "vscode", label: "Open in VS Code", show: () => true, run: (m) => attempt(pathApi.openIn(m.abs, "vscode")) },
-    { id: "notepad", label: isMac() ? "Open in TextEdit" : "Open in Notepad", show: winOrMac, run: (m) => attempt(pathApi.openIn(m.abs, "notepad")) },
-    {
-      id: "copy",
-      label: "Copy path",
-      show: () => true,
-      run: (m) =>
-        void navigator.clipboard?.writeText(m.abs).then(
-          () => toast(t("Path copied")),
-          () => toast(t("Could not copy")),
-        ),
-    },
-  ];
+  const copy = (text: string, done: string) =>
+    void navigator.clipboard?.writeText(text).then(
+      () => toast(done),
+      () => toast(t("Could not copy")),
+    );
+  const edit = (path: string, line: number) => {
+    if (app.chatFocus()) app.setChatFocus(false);
+    void app.ws.openAt(path, line);
+  };
+  /** Menu items for the clicked path or address. */
+  const itemsFor = (m: PathMenuState): { label: string; run: () => void }[] =>
+    m.url !== undefined
+      ? [
+          { label: t("Open in your browser"), run: () => attempt(app.browser.openExternal(m.url)) },
+          { label: t("Open in NovaCode's browser"), run: () => attempt(app.browser.go(m.url)) },
+          { label: t("Copy address"), run: () => copy(m.url, t("Address copied")) },
+        ]
+      : [
+          { label: isMac() ? t("Show in Finder") : t("Show in folder"), run: () => attempt(pathApi.reveal(m.abs)) },
+          ...(m.rel ? [{ label: t("Open in the editor"), run: () => edit(m.rel!, m.line) }] : []),
+          { label: t("Open in VS Code"), run: () => attempt(pathApi.openIn(m.abs, "vscode")) },
+          ...(isMac() || navigator.userAgent.includes("Windows") ? [{ label: isMac() ? t("Open in TextEdit") : t("Open in Notepad"), run: () => attempt(pathApi.openIn(m.abs, "notepad")) }] : []),
+          { label: t("Copy path"), run: () => copy(m.abs, t("Path copied")) },
+        ];
   const away = (e: Event) => {
     if (pathMenu() && !(e.target instanceof Node && el?.contains(e.target))) closePathMenu();
   };
@@ -67,7 +63,7 @@ export function PathMenu(props: { app: AppState }): JSX.Element {
   return (
     <Show when={pathMenu()}>
       {(m) => {
-        const items = () => ITEMS.filter((i) => i.show(m()));
+        const items = () => itemsFor(m());
         // Kept on screen: flipped left or up near the right and bottom edges.
         const W = 220;
         const left = () => Math.max(8, Math.min(m().x, window.innerWidth - W - 8));
@@ -83,12 +79,11 @@ export function PathMenu(props: { app: AppState }): JSX.Element {
                   class="it2"
                   role="menuitem"
                   onClick={() => {
-                    const cur = m();
                     closePathMenu();
-                    void i.run(cur);
+                    i.run();
                   }}
                 >
-                  {t(i.label)}
+                  {i.label}
                 </button>
               )}
             </For>

@@ -4,13 +4,20 @@
 import { For, Show, createMemo, createSignal, onCleanup, onMount, type JSX } from "solid-js";
 import { lang, setLang, t } from "../lib/i18n";
 import { renderMarkdown } from "../lib/markdown";
+import { browserApi } from "../lib/browserapi";
+import { onLinkClick, type LinkHost } from "../lib/chatlinks";
 import { onCopyClick } from "../lib/copycode";
 import { NO_TICKS, isTicked, ticksOf, toggleTick, type Ticks } from "../lib/ticks";
 import { MINI_CMD, MINI_STATE, type MiniCmd, type MiniSnapshot } from "../lib/mini";
+import { pathApi } from "../lib/pathmenu";
 import { localTitle } from "./chat/Cards";
 import { StatusLine } from "./chat/StatusLine";
 import { Tooltips } from "./Tooltips";
 import { Select } from "./Select";
+
+/** This window has no editor or browser, so links open outside. */
+const reveal = (path: string) => void pathApi.reveal(path).catch(() => {});
+const LINKS: LinkHost = { root: () => null, files: () => [], edit: () => {}, reveal, picture: reveal, large: () => {}, page: (url) => void browserApi().openExternal(url).catch(() => {}) };
 
 export function MiniApp(): JSX.Element {
   const [snap, setSnap] = createSignal<MiniSnapshot>({ sessions: [], current: null, lang: lang() });
@@ -107,7 +114,7 @@ export function MiniApp(): JSX.Element {
               fallback={
                 <Show
                   when={s().question}
-                  fallback={<Show when={s().last} fallback={<div class="dim">{s().meta}</div>}>{(l) => <div class="md" onClick={onCopyClick} innerHTML={renderMarkdown(l())} />}</Show>}
+                  fallback={<Show when={s().last} fallback={<div class="dim">{s().meta}</div>}>{(l) => <div class="md" onClick={(e) => void (onCopyClick(e) || onLinkClick(e, LINKS))} innerHTML={renderMarkdown(l())} />}</Show>}
                 >
                   {(q) => (
                     <div>
