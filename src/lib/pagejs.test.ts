@@ -99,7 +99,7 @@ function samplePage() {
 }
 
 function runRaw(script: string, doc: Scope, href = "http://127.0.0.1:4317/post"): string {
-  const gcs = (el: Node_) => ({ visibility: el.css.visibility ?? "visible", display: el.css.display ?? "block" });
+  const gcs = (el: Node_) => ({ visibility: el.css.visibility ?? "visible", display: el.css.display ?? "block", cursor: el.css.cursor ?? "auto" });
   return new Function("document", "location", "getComputedStyle", `return ${script};`)(doc, { href }, gcs) as string;
 }
 
@@ -508,7 +508,7 @@ describe("snapshot budget", () => {
     expect(r.page?.text).not.toContain("Deep");
   });
 
-  it("a cross-origin iframe is skipped and the rest of the page is still listed", () => {
+  it("a cross-origin iframe is a frame line and the rest of the page is still listed", () => {
     const p = samplePage();
     const frame = element("iframe", p.doc);
     Object.defineProperty(frame, "contentDocument", { get() { throw new Error("cross-origin"); } });
@@ -519,6 +519,7 @@ describe("snapshot budget", () => {
       'textbox "Rich text" [ref=e2]',
       'button "Post" [ref=e3]',
       'button "Cancel" [ref=e4]',
+      'frame "" (its content cannot be read)',
     ]);
     expect(snap.cut).toBe(false);
   });

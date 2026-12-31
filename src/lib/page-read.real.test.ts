@@ -160,6 +160,38 @@ describe.skipIf(!CHROMIUM)("the page snapshot on a real page", { timeout: 60_000
     expect(await p.read()).toEqual(['textbox "Your email" [ref=e1]', 'textbox "Aria name" [ref=e2]', 'textbox "Search" [ref=e3]', 'textbox "q" [ref=e4]']);
   });
 
+  // Clickable things
+  it("an element with an onclick, a tabindex of 0 or more, or a pointer cursor is clickable", async () => {
+    await p.show(`<div onclick="go()">Archive</div><span tabindex="0">Open</span><div><span style="cursor:pointer">Star</span></div><div style="cursor:pointer"><span>Child</span></div>`);
+    expect(await p.read()).toEqual([
+      'clickable "Archive" [ref=e1]',
+      'clickable "Open" [ref=e2]',
+      'clickable "Star" [ref=e3]',
+      'clickable "Child" [ref=e4]',
+    ]);
+  });
+
+  it("a clickable element is not one when it holds a thing, has no name, or is in a thing", async () => {
+    await p.show(`<div onclick="go()"><a href="/a">Link</a></div><div onclick="go()" style="width:20px;height:20px"></div><button><span onclick="go()">Go</span></button>`);
+    expect(await p.read()).toEqual(['link "Link" [ref=e1]', 'button "Go" [ref=e2]']);
+  });
+
+  it("a visible label whose checkbox or radio is hidden is that control, with its state, and the ref is on the label", async () => {
+    await p.show(`<label>Agree <input type="checkbox" checked style="display:none"></label><label>Yes <input type="radio" name="r" style="display:none"></label>`);
+    expect(await p.read()).toEqual(['checkbox "Agree" [ref=e1] (checked)', 'radio "Yes" [ref=e2]']);
+  });
+
+  it("a frame whose content cannot be read is a line with its title, or its src without the query", async () => {
+    await p.show(`<iframe title="Ads" src="http://127.0.0.2:9/ad?token=abc" style="width:200px;height:60px"></iframe><iframe src="http://127.0.0.2:9/inner/page?x=1" style="width:200px;height:60px"></iframe><iframe src="http://127.0.0.2:9/hidden" style="display:none"></iframe>`);
+    expect(await p.read()).toEqual(['frame "Ads" (its content cannot be read)', 'frame "http://127.0.0.2:9/inner/page" (its content cannot be read)']);
+  });
+
+  it("a frame of this site is read as part of the page, its things with refs", async () => {
+    await p.show(`<iframe srcdoc="<button>Inside</button>" style="width:200px;height:60px"></iframe>`);
+    await new Promise((r) => setTimeout(r, 300));
+    expect(await p.read()).toEqual(['button "Inside" [ref=e1]']);
+  });
+
   it("a link named by the image in it, a button by its text not its title, an svg by its title", async () => {
     await p.show(`<a href="/cart"><img alt="Cart"></a><button title="Save the file">Save</button><a href="/x"><svg><title>Close icon</title></svg></a><button><svg aria-label="Play"></svg></button><a href="/t" title="Tip" style="display:inline-block;width:12px;height:12px"></a>`);
     expect(await p.read()).toEqual([

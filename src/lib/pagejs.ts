@@ -54,6 +54,8 @@ export const SNAPSHOT_JS = `(() => {
     if (t === "select") return "combobox";
     if (/^h[1-6]$/.test(t)) return "heading";
     if (t === "img") return "img";
+    // A label of a hidden checkbox or radio is that control, with the label as its ref.
+    if (t === "label" && el.control && ["checkbox", "radio"].includes(el.control.type) && !vis(el.control)) return el.control.type;
     return CONTAINER_TAGS[t] || "";
   };
   const isThing = (el) => THINGS.includes(roleOf(el));
@@ -79,10 +81,11 @@ export const SNAPSHOT_JS = `(() => {
   /** What follows a line's ref: focus, then the states in a fixed order, then the value and the options of a field. */
   const stateOf = (el, r) => {
     const at = (k) => el.getAttribute(k);
-    let s = el === focused ? " [focused]" : "";
-    s += flag(el.type === "password", "password");
-    if (CHECKABLE.includes(r)) s += flag(el.indeterminate || at("aria-checked") === "mixed", "mixed") || flag(el.checked === true || at("aria-checked") === "true", "checked");
-    s += flag(el.matches(":disabled") || at("aria-disabled") === "true", "disabled") + flag(el.readOnly === true || at("aria-readonly") === "true", "read-only");
+    const src = el.control || el; // a label that is a checkbox or radio: the control has the state
+    let s = src === focused ? " [focused]" : "";
+    s += flag(src.type === "password", "password");
+    if (CHECKABLE.includes(r)) s += flag(src.indeterminate || at("aria-checked") === "mixed", "mixed") || flag(src.checked === true || at("aria-checked") === "true", "checked");
+    s += flag(src.matches(":disabled") || at("aria-disabled") === "true", "disabled") + flag(src.readOnly === true || at("aria-readonly") === "true", "read-only");
     const expanded = at("aria-expanded") ?? (el.tagName === "SUMMARY" && el.parentElement && el.parentElement.tagName === "DETAILS" ? String(el.parentElement.open) : null);
     s += flag(expanded === "true", "expanded") || flag(expanded === "false", "collapsed");
     s += flag(at("aria-selected") === "true", "selected") + flag(at("aria-pressed") === "true", "pressed");
@@ -104,18 +107,24 @@ export const SNAPSHOT_JS = `(() => {
   const breakMemo = new WeakMap();
   /** Whether an element holds something a text line cannot run through: a thing, a line, a shadow root or a frame. */
   const breaks = (el) => { if (!breakMemo.has(el)) breakMemo.set(el, Boolean(el.shadowRoot || el.tagName === "IFRAME" || roleOf(el) || [...el.children].some(breaks))); return breakMemo.get(el); };
+  const thingMemo = new WeakMap();
+  const hasThing = (el) => { if (!thingMemo.has(el)) thingMemo.set(el, [...el.children].some((k) => isThing(k) || hasThing(k))); return thingMemo.get(el); };
+  /** An element with no role that a click handler, a tabindex of 0 or more, or a pointer cursor (its parent has another) makes clickable. */
+  const isClickable = (c, s) => { const tab = c.getAttribute("tabindex"); const up = c.parentElement ? getComputedStyle(c.parentElement).cursor : "auto"; return c.hasAttribute("onclick") || (tab !== null && /^\\s*\\d+\\s*$/.test(tab)) || (s.cursor === "pointer" && up !== "pointer"); };
   const contentOf = (el) => { const d = frameDoc(el); return [...(el.shadowRoot ? el.shadowRoot.childNodes : []), ...(d && d.body ? [d.body] : []), ...el.childNodes]; };
-  // only: inside a thing or a heading, where just the things to use are listed. quiet: the text is the name of a control.
-  const walk = (el, depth, only, quiet) => {
+  // mode: 0 lists everything; 1 is inside a heading, alert or status and 2 inside a thing, where only things (and clickables in 1) are listed.
+  // quiet: the text is the name of a control.
+  const walk = (el, depth, mode, quiet) => {
     const closed = el.tagName === "DETAILS" && !el.open;
-    const textOk = !only && !quiet && !closed && getComputedStyle(el).visibility !== "hidden";
+    const textOk = mode === 0 && !quiet && !closed && getComputedStyle(el).visibility !== "hidden";
     for (const c of contentOf(el)) {
       if (cut) return;
       if (c.nodeType === 3) { if (textOk) run += c.textContent + " "; continue; }
-      if (c.nodeType === 1 && (!closed || c.tagName === "SUMMARY")) showNode(c, depth, only, quiet);
+      if (c.nodeType === 1 && (!closed || c.tagName === "SUMMARY")) showNode(c, depth, mode, quiet);
     }
   };
-  const showNode = (c, depth, only, quiet) => {
+  const thingLine = (c, r, t) => { const ref = "e" + (++n); c.setAttribute("data-nova-ref", ref); return r + ' "' + t + '" [ref=' + ref + "]" + stateOf(c, r); };
+  const showNode = (c, depth, mode, quiet) => {
     if (++seen > LIMIT.nodes || depth > LIMIT.depth) { cut = true; return; }
     if (c.id === "__nova_cursor" || c.id === "__nova_pick") return;
     if (NO_TEXT.includes(c.tagName) || c.getAttribute("aria-hidden") === "true") return;
@@ -123,33 +132,45 @@ export const SNAPSHOT_JS = `(() => {
     if (c.hasAttribute("hidden") || s.display === "none") return;
     const shown = vis(c);
     const r = shown ? roleOf(c) : "";
+    // A label whose visible control is in it: the label's text is the control's name.
+    const q = quiet || (c.tagName === "LABEL" && !!c.control && vis(c.control));
     if (THINGS.includes(r)) {
       flush();
-      const ref = "e" + (++n);
-      c.setAttribute("data-nova-ref", ref);
-      out.push(r + ' "' + name(c) + '" [ref=' + ref + "]" + stateOf(c, r));
-      walk(c, depth + 1, true, quiet);
+      out.push(thingLine(c, r, name(c)));
+      walk(c, depth + 1, 2, q);
       return;
+    }
+    if (c.tagName === "IFRAME" && !frameDoc(c)) {
+      flush();
+      if (shown && mode === 0) out.push('frame "' + clean(c.getAttribute("title") || (c.getAttribute("src") || "").split("?")[0]) + '" (its content cannot be read)');
+      return;
+    }
+    if (!r && shown && mode < 2 && isClickable(c, s) && !hasThing(c)) {
+      const t = name(c);
+      if (t) {
+        flush();
+        out.push(thingLine(c, "clickable", t));
+        walk(c, depth + 1, 2, q);
+        return;
+      }
     }
     if (r) {
       flush();
-      if (!only) {
+      if (mode === 0) {
         const t = LINE_ROLES.includes(r) ? name(c) : labelOf(c);
         if (t) out.push(r + ' "' + t + '"');
       }
-      walk(c, depth + 1, only || LINE_ROLES.includes(r), quiet);
+      walk(c, depth + 1, LINE_ROLES.includes(r) ? Math.max(mode, 1) : mode, q);
       flush();
       return;
     }
-    // A label whose visible control is in it: the label's text is the control's name.
-    const q = quiet || (c.tagName === "LABEL" && !!c.control && vis(c.control));
     const inline = s.display.startsWith("inline") || s.display === "contents";
-    if (inline && !breaks(c)) return walk(c, depth + 1, only, q);
+    if (inline && !breaks(c)) return walk(c, depth + 1, mode, q);
     flush();
-    walk(c, depth + 1, only, q);
+    walk(c, depth + 1, mode, q);
     flush();
   };
-  walk(document.body || document.documentElement, 0, false, false);
+  walk(document.body || document.documentElement, 0, 0, false);
   flush();
   return JSON.stringify({ url: location.href, title: document.title, lines: out.slice(0, 400), cut: cut || out.length > 400 });
 })()`;
