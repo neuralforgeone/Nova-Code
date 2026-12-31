@@ -1,35 +1,11 @@
-// A small, safe Markdown renderer for agent replies. Everything is escaped
-// first; only the constructs below become markup. No raw HTML, no images,
-// links shown as text with their address (nothing in the chat navigates).
+// Turns Markdown replies into safe HTML. Links have no href (see chatlinks.ts). Nothing loads from the web.
 
+import { TreeFragment, type SyntaxNode, type Tree } from "@lezer/common";
+import { GFM, parser as base, type InlineContext } from "@lezer/markdown";
 import { t } from "./i18n";
-import { isAbsPath } from "./pathmenu";
+import { codeTarget, linkTarget, localLength, pathLength, pathTarget, urlLength, type Target } from "./linktext";
 
 export const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-
-/** Looks like a project file path, so inline code can jump to it. */
-const PATHISH = /^[\w.-]+(\/[\w.-]+)*\.[a-z0-9]{1,8}(:\d+)?$/i;
-
-function inline(s: string): string {
-  // Split out code spans first so nothing inside them is formatted.
-  const parts = s.split(/(`[^`\n]+`)/g);
-  return parts
-    .map((p) => {
-      if (p.length > 1 && p.startsWith("`") && p.endsWith("`")) {
-        const c = p.slice(1, -1);
-        if (PATHISH.test(c) && c.includes("/")) return `<code class="path" data-path="${esc(c)}">${esc(c)}</code>`;
-        // A full path: a click shows it in its folder (lib/pathmenu.ts).
-        if (isAbsPath(c)) return `<code class="path" data-abs="${esc(c)}">${esc(c)}</code>`;
-        return `<code>${esc(c)}</code>`;
-      }
-      return esc(p)
-        .replace(/\*\*([^*\n]+)\*\*/g, "<b>$1</b>")
-        .replace(/(^|[^\w*])\*([^*\n]+)\*(?!\w)/g, "$1<i>$2</i>")
-        .replace(/(^|[^\w_])_([^_\n]+)_(?!\w)/g, "$1<i>$2</i>")
-        .replace(/\[([^\]\n]+)\]\((https?:[^)\s]+)\)/g, '$1 <span class="url">($2)</span>');
-    })
-    .join("");
-}
 
 /** A code block with its copy button (lib/copycode.ts copies the code element's text). */
 export const codeBlock = (code: string, lang = "") =>
@@ -37,83 +13,254 @@ export const codeBlock = (code: string, lang = "") =>
 
 const copyButton = () => `<button type="button" class="cpy" data-copy aria-label="${esc(t("Copy code"))}">${esc(t("copy"))}</button>`;
 
-/**
- * An opening code fence: three or more backticks or tildes, then an info string whose first
- * word is the language (```js title=x, ```{.python}). A backtick fence takes no backtick in it.
- */
-function openFence(l: string): { indent: number; fence: string; lang: string } | null {
-  const m = /^([ \t]*)(`{3,}|~{3,})(.*)$/.exec(l);
-  if (!m || (m[2][0] === "`" && m[3].includes("`"))) return null;
-  return { indent: m[1].length, fence: m[2], lang: (m[3].trim().split(/\s+/)[0] ?? "").replace(/[^\w+#.-]/g, "").replace(/^\.+/, "") };
-}
+// Parsing
 
-/** Markdown to HTML. `open` keeps an unclosed code fence open (while streaming). */
-export const renderMarkdown = (src: string): string => renderBlocks(src).join("");
+/** Longest path to look for. */
+const AHEAD = 400;
+/** A path cannot start after these. */
+const INSIDE = /[\w/\\.:@#~$%&=+-]/;
+/** A link whose path has spaces: `![a](C:\My Files\a.png)`. */
+const SPACED = /^!?\[([^\]\n]*)\]\(((?:[A-Za-z]:[\\/]|~\/|\.{0,2}\/|[\w.-]+\/)[^()<>\n]*? [^()<>\n]*?\.[A-Za-z0-9]{1,8}(?:[:#][^\s)]*)?)\)/;
 
-/** Markdown to HTML, one string per top-level block (paragraph, list, code block…). */
-export function renderBlocks(src: string): string[] {
-  const lines = src.replace(/\r\n/g, "\n").split("\n");
-  const out: string[] = [];
-  let i = 0;
-  let para: string[] = [];
-  const flush = () => {
-    if (para.length) out.push(`<p>${inline(para.join(" "))}</p>`);
-    para = [];
-  };
-  while (i < lines.length) {
-    const l = lines[i];
-    // The closing fence is the same character, at least as long, so a ``` block inside a
-    // ```` block stays inside it. The opening fence's indent comes off every line of the code.
-    const fence = openFence(l);
-    if (fence) {
-      flush();
-      const close = new RegExp(`^[ \\t]*${fence.fence[0] === "`" ? "`" : "~"}{${fence.fence.length},}\\s*$`);
-      const dedent = new RegExp(`^[ \\t]{0,${fence.indent}}`);
-      const body: string[] = [];
-      i++;
-      while (i < lines.length && !close.test(lines[i])) body.push(lines[i++].replace(dedent, ""));
-      i++;
-      out.push(codeBlock(body.join("\n"), fence.lang));
-      continue;
-    }
-    const h = /^(#{1,4})\s+(.*)$/.exec(l);
-    if (h) {
-      flush();
-      out.push(`<p class="mdh">${inline(h[2])}</p>`);
-      i++;
-      continue;
-    }
-    if (/^\s*([-*+]|\d+[.)])\s+/.test(l)) {
-      flush();
-      const ordered = /^\s*\d+[.)]\s+/.test(l);
-      const start = Number(/^\s*(\d+)/.exec(l)?.[1] ?? 1);
-      const items: string[] = [];
-      while (i < lines.length && /^\s*([-*+]|\d+[.)])\s+/.test(lines[i])) {
-        let t = lines[i].replace(/^\s*([-*+]|\d+[.)])\s+/, "");
-        i++;
-        // A fence under an item ends the list here: it renders as a code block, and the list goes on after it.
-        while (i < lines.length && /^\s{2,}\S/.test(lines[i]) && !/^\s*([-*+]|\d+[.)])\s+/.test(lines[i]) && !openFence(lines[i])) t += " " + lines[i++].trim();
-        items.push(`<li>${inline(t)}</li>`);
-      }
-      out.push(ordered ? `<ol${start > 1 ? ` start="${start}"` : ""}>${items.join("")}</ol>` : `<ul>${items.join("")}</ul>`);
-      continue;
-    }
-    if (/^\s*>\s?/.test(l)) {
-      flush();
-      const q: string[] = [];
-      while (i < lines.length && /^\s*>\s?/.test(lines[i])) q.push(lines[i++].replace(/^\s*>\s?/, ""));
-      // A quote with a code fence in it renders its blocks; a plain quote stays one line of text.
-      out.push(`<blockquote>${q.some((x) => openFence(x)) ? renderMarkdown(q.join("\n")) : inline(q.join(" "))}</blockquote>`);
-      continue;
-    }
-    if (!l.trim()) {
-      flush();
-      i++;
-      continue;
-    }
-    para.push(l.trim());
-    i++;
+/** Runs first, because `\_` and `__tests__` mean something in Markdown. */
+function places(cx: InlineContext, next: number, pos: number): number {
+  if (next === 91 /* [ */ || next === 33 /* ! */) {
+    const m = SPACED.exec(cx.slice(pos, Math.min(cx.end, pos + AHEAD)));
+    if (!m) return -1;
+    const url = pos + m[0].length - 1 - m[2].length;
+    const mark = pos + (next === 33 ? 2 : 1);
+    return cx.addElement(cx.elt(next === 33 ? "Image" : "Link", pos, pos + m[0].length, [cx.elt("LinkMark", pos, mark), cx.elt("LinkMark", mark + m[1].length, mark + m[1].length + 1), cx.elt("LinkMark", url - 1, url), cx.elt("URL", url, url + m[2].length), cx.elt("LinkMark", url + m[2].length, url + m[2].length + 1)]));
   }
-  flush();
-  return out;
+  const before = pos > cx.offset ? String.fromCharCode(cx.char(pos - 1)) : "\n";
+  if ((next === 104 || next === 72) /* h, H */ && !/[A-Za-z0-9]/.test(before)) {
+    const url = urlLength(cx.slice(pos, Math.min(cx.end, pos + 2000)));
+    if (url) return cx.addElement(cx.elt("URL", pos, pos + url));
+  }
+  if (INSIDE.test(before)) return -1;
+  const ahead = cx.slice(pos, Math.min(cx.end, pos + AHEAD));
+  const local = localLength(ahead);
+  if (local) return cx.addElement(cx.elt("Local", pos, pos + local));
+  const path = pathLength(ahead, before === "\n");
+  return path ? cx.addElement(cx.elt("Path", pos, pos + path)) : -1;
 }
+
+// No underlined headings: agents mean a rule.
+const parser = base.configure([GFM, { remove: ["SetextHeading"] }, { defineNodes: ["Path", "Local"], parseInline: [{ name: "Path", parse: places, before: "Escape" }] }]);
+
+// HTML
+
+interface Doc {
+  s: string;
+  /** Addresses like "[d]: https://…". */
+  defs: Map<string, string>;
+}
+const named = (label: string) => label.replace(/^\[|\]$/g, "").trim().toLowerCase();
+
+const children = (n: SyntaxNode): SyntaxNode[] => {
+  const out: SyntaxNode[] = [];
+  for (let c = n.firstChild; c; c = c.nextSibling) out.push(c);
+  return out;
+};
+
+const WRAPPED: Record<string, string> = { StrongEmphasis: "b", Emphasis: "i", Strikethrough: "s" };
+/** Markdown signs, not text. */
+const SIGNS = new Set(["EmphasisMark", "StrikethroughMark", "CodeMark", "LinkMark", "HeaderMark", "QuoteMark", "ListMark", "LinkLabel", "LinkTitle", "Comment", "ProcessingInstruction"]);
+/** Allowed tags, without attributes. */
+const TAGS = /^<(?:br\s*\/?|\/?(?:kbd|sub|sup))>$/i;
+const tag = (raw: string) => (TAGS.test(raw) ? raw.toLowerCase().replace(/\s*\/?>$/, ">") : esc(raw));
+
+/** Shorter lines keep their line break. */
+const WRAP = 60;
+/** Plain text with its line breaks. */
+const plain = (d: Doc, from: number, to: number) =>
+  esc(d.s.slice(from, to)).replace(/[ \t]*\n[ \t]*/g, () => {
+    const at = d.s.indexOf("\n", from);
+    const start = d.s.lastIndexOf("\n", at - 1) + 1;
+    from = at + 1;
+    return at - start < WRAP ? "<br>" : " ";
+  });
+
+const attrs = (to: Target) => `data-${to.kind}="${esc(to.value)}"`;
+/** `own`: the text is not the address, so show it as a hint. */
+const link = (to: Target, html: string, own: boolean) => `<a class="mdlink${to.kind === "href" ? "" : " path"}" ${attrs(to)}${own ? ` data-tip="${esc(to.value)}"` : ""} role="link" tabindex="0">${html}</a>`;
+const code = (text: string, to: Target | null) => (!to ? `<code>${esc(text)}</code>` : to.kind === "href" ? `<code class="mdlink" ${attrs(to)} role="link" tabindex="0">${esc(text)}</code>` : `<code class="path" ${attrs(to)}>${esc(text)}</code>`);
+
+/** Text of a node. `inLink`: no links inside links. */
+function inline(d: Doc, n: SyntaxNode, inLink = false, from = n.from, to = n.to): string {
+  let out = "";
+  for (let c = n.firstChild; c; c = c.nextSibling) {
+    if (c.to <= from) continue;
+    if (c.from >= to) break;
+    out += plain(d, from, c.from) + span(d, c, inLink);
+    from = c.to;
+  }
+  return out + plain(d, from, to);
+}
+
+function span(d: Doc, n: SyntaxNode, inLink: boolean): string {
+  const raw = d.s.slice(n.from, n.to);
+  if (WRAPPED[n.name]) return `<${WRAPPED[n.name]}>${inline(d, n, inLink)}</${WRAPPED[n.name]}>`;
+  if (SIGNS.has(n.name)) return "";
+  switch (n.name) {
+    case "InlineCode": {
+      const text = raw.replace(/^`+|`+$/g, "").replace(/\s*\n\s*/g, " ").replace(/^ (.*\S.*) $/, "$1");
+      return code(text, inLink ? null : codeTarget(text));
+    }
+    case "Path":
+      return code(raw, inLink ? null : pathTarget(raw));
+    case "Local":
+      return inLink ? esc(raw) : link({ kind: "href", value: `http://${raw}` }, esc(raw), false);
+    case "URL":
+    case "Autolink": {
+      const text = raw.replace(/^<|>$/g, "");
+      const to = inLink ? null : linkTarget(text);
+      return to ? link(to, esc(text), false) : esc(text);
+    }
+    case "Link":
+    case "Image":
+      return linked(d, n, inLink);
+    case "Escape":
+      return esc(raw.slice(1));
+    case "Entity":
+      return /^&(?:#\d{1,7}|#x[\da-f]{1,6}|[a-z][a-z\d]{1,31});$/i.test(raw) ? raw : esc(raw);
+    case "HardBreak":
+      return "<br>";
+    case "HTMLTag":
+      return tag(raw);
+    case "TaskMarker":
+      return `<span class="mdbox${/x/i.test(raw) ? " on" : ""}">${esc(raw.toLowerCase())}</span>`;
+    default:
+      return inline(d, n, inLink);
+  }
+}
+
+function linked(d: Doc, n: SyntaxNode, inLink: boolean): string {
+  const [open, close] = children(n).filter((c) => c.name === "LinkMark");
+  const url = n.getChild("URL");
+  const label = n.getChild("LinkLabel");
+  const dest = url ? d.s.slice(url.from, url.to) : d.defs.get(named(d.s.slice(label?.from ?? open.to, label?.to ?? close?.from ?? open.to)));
+  // Brackets without a target stay text: "items[0]".
+  if (dest === undefined || !close) return esc(d.s.slice(n.from, open.to)) + inline(d, n, inLink, open.to, close?.from ?? n.to) + esc(d.s.slice(close?.from ?? n.to, n.to));
+  const to = linkTarget(dest);
+  if (n.name === "Image") {
+    const alt = d.s.slice(open.to, close.from).replace(/\s+/g, " ").trim();
+    const words = alt || dest.split(/[\\/]/).pop() || dest;
+    // Web pictures stay links: loading one could leak data.
+    if (!to || to.kind === "href") return to ? link(to, esc(words), true) : `${esc(words)} (${esc(dest)})`;
+    return `<span class="mdimg" data-img="${esc(to.value)}" data-alt="${esc(alt)}"><code class="path" ${attrs(to)}>${esc(words)}</code></span>`;
+  }
+  const words = inline(d, n, true, open.to, close.from);
+  if (inLink) return words;
+  return to ? link(to, words, d.s.slice(open.to, close.from) !== dest) : `${words} (${esc(dest)})`;
+}
+
+/** Code of a fence without its indent. */
+function fenced(d: Doc, n: SyntaxNode): string {
+  const text = children(n).filter((c) => c.name === "CodeText").map((c) => d.s.slice(c.from, c.to)).join("");
+  const indent = n.from - (d.s.lastIndexOf("\n", n.from - 1) + 1);
+  return n.parent?.name === "Document" && indent ? text.replace(new RegExp(`^[ \\t]{1,${indent}}`, "gm"), "") : text;
+}
+
+function item(d: Doc, n: SyntaxNode): string {
+  const parts = children(n).filter((c) => c.name !== "ListMark" && c.name !== "QuoteMark");
+  const task = parts[0]?.name === "Task";
+  // First line in the item, the rest as blocks.
+  return `<li${task ? ' class="task"' : ""}>${parts.map((c, i) => (!i && /^(?:Paragraph|Task)$/.test(c.name) ? inline(d, c) : block(d, c))).join("")}</li>`;
+}
+
+function table(d: Doc, n: SyntaxNode): string {
+  const rows = children(n);
+  const line = rows.find((r) => r.name === "TableDelimiter");
+  const align = line ? d.s.slice(line.from, line.to).trim().replace(/^\||\|$/g, "").split("|").map((a) => (/:\s*$/.test(a) ? (/^\s*:/.test(a) ? "c" : "r") : "")) : [];
+  /** Empty cells have no node, so count the pipes. */
+  const cells = (r: SyntaxNode) => {
+    const out: string[] = [];
+    let cell: string | null = null;
+    for (const c of children(r)) {
+      if (c.name === "TableCell") cell = inline(d, c).trim();
+      else if (c.name === "TableDelimiter") {
+        if (c.from > r.from || cell !== null) out.push(cell ?? "");
+        cell = null;
+      }
+    }
+    if (cell !== null) out.push(cell);
+    return out;
+  };
+  const row = (r: SyntaxNode, el: string) => {
+    const got = cells(r);
+    return `<tr>${align.map((a, i) => `<${el}${a ? ` class="${a}"` : ""}>${got[i] ?? ""}</${el}>`).join("")}</tr>`;
+  };
+  const head = rows.find((r) => r.name === "TableHeader");
+  return `<div class="mdtab"><table><thead>${head ? row(head, "th") : ""}</thead><tbody>${rows.filter((r) => r.name === "TableRow").map((r) => row(r, "td")).join("")}</tbody></table></div>`;
+}
+
+function block(d: Doc, n: SyntaxNode): string {
+  const level = /^ATXHeading(\d)$/.exec(n.name)?.[1];
+  if (level) return `<p class="mdh h${level}" role="heading" aria-level="${level}">${inline(d, n).trim()}</p>`;
+  switch (n.name) {
+    case "Paragraph":
+      return `<p>${inline(d, n)}</p>`;
+    case "BulletList":
+      return `<ul>${children(n).map((c) => item(d, c)).join("")}</ul>`;
+    case "OrderedList": {
+      const start = parseInt(d.s.slice(n.from, n.from + 9), 10);
+      return `<ol${start > 1 ? ` start="${start}"` : ""}>${children(n).map((c) => item(d, c)).join("")}</ol>`;
+    }
+    case "Blockquote": {
+      const parts = children(n).filter((c) => c.name !== "QuoteMark");
+      return `<blockquote>${parts.length === 1 && parts[0].name === "Paragraph" ? inline(d, parts[0]) : parts.map((c) => block(d, c)).join("")}</blockquote>`;
+    }
+    case "FencedCode": {
+      const info = n.getChild("CodeInfo");
+      // The first word is the language.
+      const lang = (info ? d.s.slice(info.from, info.to).trim().split(/\s+/)[0] : "").replace(/[^\w+#.-]/g, "").replace(/^\.+/, "");
+      return codeBlock(fenced(d, n), lang);
+    }
+    case "CodeBlock": {
+      const text = children(n).filter((c) => c.name === "CodeText").map((c) => d.s.slice(c.from, c.to)).join("");
+      // A fence that is indented too far is still code.
+      return /^(?:`{3,}|~{3,})/.test(text) ? renderMarkdown(text) : codeBlock(text);
+    }
+    case "HorizontalRule":
+      return "<hr>";
+    case "Table":
+      return table(d, n);
+    case "HTMLBlock":
+      return `<p>${d.s.slice(n.from, n.to).split(/(<[^>]*>)/).map((x, i) => (i % 2 ? tag(x) : esc(x))).join("").replace(/\n/g, "<br>")}</p>`;
+    default:
+      return "";
+  }
+}
+
+/** Renders a streaming reply. Only new text is parsed. */
+export function createRenderer(): (src: string) => string[] {
+  let text = "";
+  let tree: Tree | null = null;
+  let done = new WeakMap<Tree, string>();
+  return (src) => {
+    const s = src.replace(/\r\n/g, "\n");
+    const grown = tree !== null && s.startsWith(text);
+    tree = parser.parse(s, grown ? TreeFragment.applyChanges(TreeFragment.addTree(tree!), [{ fromA: text.length, toA: text.length, fromB: text.length, toB: s.length }]) : undefined);
+    text = s;
+    if (!grown) done = new WeakMap();
+    const blocks = children(tree.topNode);
+    const d: Doc = { s, defs: new Map() };
+    for (const n of blocks) {
+      const [label, url] = n.name === "LinkReference" ? [n.getChild("LinkLabel"), n.getChild("URL")] : [];
+      if (label && url) d.defs.set(named(s.slice(label.from, label.to)), s.slice(url.from, url.to));
+    }
+    return blocks.flatMap((n) => {
+      // A later address can change older blocks.
+      const known = d.defs.size || !n.tree ? undefined : done.get(n.tree);
+      const html = known ?? block(d, n);
+      if (n.tree && known === undefined && !d.defs.size) done.set(n.tree, html);
+      return html || [];
+    });
+  };
+}
+
+/** Markdown to HTML, one string per block. */
+export const renderBlocks = (src: string): string[] => createRenderer()(src);
+
+/** Markdown to HTML. Open fences run to the end. */
+export const renderMarkdown = (src: string): string => renderBlocks(src).join("");

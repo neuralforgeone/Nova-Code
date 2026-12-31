@@ -3,9 +3,9 @@
 // keep their DOM, so long replies stay cheap and a code block's "copied" state survives.
 
 import { For, createMemo, type JSX } from "solid-js";
-import { renderBlocks } from "../../lib/markdown";
+import { createRenderer } from "../../lib/markdown";
 
-/** The nodes of one block's HTML (the HTML is escaped by renderBlocks). */
+/** DOM nodes for one block. The HTML is already escaped. */
 function nodes(html: string): Node[] {
   const t = document.createElement("template");
   t.innerHTML = html;
@@ -13,7 +13,8 @@ function nodes(html: string): Node[] {
 }
 
 export function Markdown(props: { text: string; class?: string }): JSX.Element {
-  const blocks = createMemo(() => renderBlocks(props.text));
+  const render = createRenderer();
+  const blocks = createMemo(() => render(props.text));
   return (
     <div class={props.class}>
       <For each={blocks()}>{(html) => nodes(html)}</For>

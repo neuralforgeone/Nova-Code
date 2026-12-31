@@ -39,11 +39,10 @@ describe("code fences", () => {
     expect(codes(md("~~~ a`b", "ok", "~~~"))).toEqual(["ok"]);
   });
 
-  it("renders a fence under a list item, and the list goes on after it", () => {
+  it("keeps a fence under a list item in that item, and the list goes on after it", () => {
     const html = md("1. Run:", "   ```sh", "   npm i", "   ```", "2. Then start it");
     expect(codes(html)).toEqual(["npm i"]);
-    expect(html).toContain("<li>Run:</li>");
-    expect(html).toContain('<ol start="2"><li>Then start it</li></ol>');
+    expect(html).toMatch(/^<ol><li>Run:<div class="mdcode">.*<\/div><\/li><li>Then start it<\/li><\/ol>$/s);
   });
 
   it("renders a fence inside a quote", () => {
