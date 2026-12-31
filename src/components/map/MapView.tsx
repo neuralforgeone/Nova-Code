@@ -298,6 +298,7 @@ export function MapView(props: { app: AppState }): JSX.Element {
       if (!l) return;
       hop = null;
       rings = [];
+      setOver(-1);
       if (drawn) {
         // After a resize or new data, keep the same place in view.
         const was = drawn;
@@ -430,9 +431,14 @@ export function MapView(props: { app: AppState }): JSX.Element {
   }
   /** Pins this file's card. An unsaved note keeps the old one open. */
   function pin(i: number, several?: ReadonlySet<number>): boolean {
-    if (writing() !== "words") show(i, several);
-    else card?.querySelector("textarea")?.focus();
-    return writing() !== "words";
+    if (writing() !== "words") {
+      show(i, several);
+      return true;
+    }
+    const area = card?.querySelector("textarea");
+    if (area) setList(false);
+    area?.focus();
+    return false;
   }
   function show(i: number, several: ReadonlySet<number> = new Set()) {
     clearTimeout(rest);

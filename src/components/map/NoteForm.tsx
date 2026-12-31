@@ -8,9 +8,12 @@ import { errText } from "../../lib/errtext";
 import { t } from "../../lib/i18n";
 import { noteFile, noteProblem } from "../../lib/mapnote";
 
-/** Whether a form is open, and whether it holds words that are not saved. The map does not change under an open form. */
-const [writing, setWriting] = createSignal<false | "open" | "words">(false);
-export { writing };
+/** Open forms, and whether they have unsaved text. */
+const [forms, setForms] = createSignal<ReadonlyMap<object, "open" | "words">>(new Map());
+/** Whether a note is being written. The map waits with new data then. */
+export const writing = (): false | "open" | "words" => ([...forms().values()].includes("words") ? "words" : forms().size > 0 && "open");
+/** New files the map does not know yet. */
+const written = new Set<string>();
 
 export function NoteForm(props: { note: MapNote | null; files: string[]; taken: string[]; project: string; onDone: (saved: boolean) => void }): JSX.Element {
   const before = props.note ? props.note.body || props.note.description : "";
@@ -18,17 +21,26 @@ export function NoteForm(props: { note: MapNote | null; files: string[]; taken: 
   const [files, setFiles] = createSignal(props.files.join(", "));
   const [msg, setMsg] = createSignal("");
   let area!: HTMLTextAreaElement;
+  const me = {};
+  const mark = (how: "open" | "words" | null) =>
+    setForms((m) => {
+      const next = new Map(m);
+      if (how) next.set(me, how);
+      else next.delete(me);
+      return next;
+    });
   onMount(() => area.focus());
-  createEffect(() => setWriting(text().trim() && text() !== before ? "words" : "open"));
-  onCleanup(() => setWriting(false));
+  createEffect(() => mark(text().trim() && text() !== before ? "words" : "open"));
+  onCleanup(() => mark(null));
 
   const save = async () => {
     const list = fileList(files());
     const problem = noteProblem(text(), list);
     if (problem) return setMsg(problem);
-    const out = noteFile(text(), list, props.note, props.taken);
+    const out = noteFile(text(), list, props.note, [...props.taken, ...written]);
     try {
       await envApi.memoryWrite(props.project, out.file, out.text);
+      if (!props.note) written.add(out.file);
       props.onDone(true);
     } catch (e) {
       setMsg(errText(e));
