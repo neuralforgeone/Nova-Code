@@ -8,13 +8,13 @@ import { commandEnv, makeEnvironment } from "./env.ts";
 import { Guide } from "./guide.ts";
 import { mapFor, type MapView } from "./map.ts";
 import { mapData } from "./mapdata.ts";
-import { mapText, pickFiles } from "./mappick.ts";
+import { forMessage } from "./mappick.ts";
 import { MemoryStore, dataDir, fromRemember, memoryFor } from "./memory.ts";
 import { listMuseModels, MuseEngine } from "./muse.ts";
 import { NativeEngine } from "./native.ts";
 import { probe } from "./mcp.ts";
 import { setLimitWindows, withUsageNote } from "./limits.ts";
-import { mapOn, type AgentCommand, type AgentEvent, type Attachment, type StartOptions } from "./protocol.ts";
+import { mapOn, type AgentCommand, type AgentEvent, type Attachment, type MapAsk, type MapEdit, type MapPick, type StartOptions } from "./protocol.ts";
 import { SCRIPTED_MODELS, ScriptedModel } from "./scripted.ts";
 
 export type Out = (sid: string, e: AgentEvent) => void;
@@ -64,6 +64,9 @@ export const REMOTE_ONLY_NATIVE =
 
 /** How long a message waits for the map. */
 const MAP_WAIT = 8000;
+const NO_EDIT: MapEdit = { without: [], with: [] };
+/** Files and notes as one text. */
+const together = (files: string, notes: string) => [files, notes].filter(Boolean).join("\n\n");
 
 export class Session {
   private sid: string;
@@ -98,9 +101,9 @@ export class Session {
   }
 
   /** Map text for a message, or null when the user stopped. */
-  private async projectMap(about: string, attached: Attachment[]): Promise<Attachment[] | null> {
+  private async projectMap(about: string, attached: Attachment[], edit: MapEdit): Promise<Attachment[] | null> {
     const guide = this.guide;
-    if (!guide || !(about.trim() || attached.length)) return [];
+    if (!guide || edit.off || !(about.trim() || attached.length)) return [];
     const wait = (this.mapWait = new AbortController());
     const slow = setTimeout(() => this.emit({ t: "status", kind: "map" }), 300);
     try {
@@ -108,22 +111,18 @@ export class Session {
       if (wait.signal.aborted) return null;
       if (!view) throw new Error(`not ready after ${MAP_WAIT / 1000} s`);
       const idOf = (p: string) => view.files.get(p)?.id;
-      for (const a of attached) if (idOf(a.path)) this.mapped.set(a.path, idOf(a.path)!);
-      const known = new Set([...this.mapped].filter(([p, id]) => idOf(p) === id).map(([p]) => p));
-      // What is attached with @ is there in full: the rest of the message says what else to look for.
-      const rest = attached.reduce((t, a) => t.replaceAll(`@${a.path}`, " "), about);
-      const picked = pickFiles(view, rest, known);
-      const more = picked.more.filter((p) => !this.mapped.has(p));
-      const list = mapText(view, picked.files, rest, more);
-      const notes = await guide.notes([...list.files, ...attached.map((a) => a.path)], view);
+      const paths = attached.map((a) => a.path);
+      const list = forMessage(view, about, paths, this.mapped, edit);
+      for (const p of paths) if (idOf(p)) this.mapped.set(p, idOf(p)!);
+      const notes = await guide.notes([...list.files, ...paths], view);
       if (wait.signal.aborted) {
         this.forget();
         return null;
       }
       if (!list.files.length && !notes.count) return [];
-      if (list.files.length) for (const p of more) this.mapped.set(p, "");
+      for (const p of list.more) this.mapped.set(p, "");
       for (const f of list.files) this.mapped.set(f, idOf(f)!);
-      const text = [list.text, notes.text].filter(Boolean).join("\n\n");
+      const text = together(list.text, notes.text);
       const count = (n: number, what: string) => (n ? [`${n} ${what}${n === 1 ? "" : "s"}`] : []);
       const id = newId("map");
       this.emit({ t: "step", id, kind: "map", target: [...count(list.files.length, "file"), ...count(notes.count, "note")].join(", ") });
@@ -136,6 +135,29 @@ export class Session {
       clearTimeout(slow);
       wait.abort();
       this.mapWait = null;
+    }
+  }
+
+  /** What the map would send. Changes nothing. */
+  private async mapPick(ask: MapAsk): Promise<MapPick> {
+    const nothing: MapPick = { files: [], more: 0, notes: 0, tokens: 0 };
+    const edit = ask.edit ?? NO_EDIT;
+    if (edit.off || !(ask.text.trim() || ask.attached.length)) return nothing;
+    // A new engine knows no files yet.
+    const own = this.guide && this.opts?.map?.project === ask.project && this.opts.root === ask.root ? this.guide : null;
+    const guide = own ?? new Guide({ map: { project: ask.project }, root: ask.root, memory: ask.memory });
+    const wait = new AbortController();
+    try {
+      const view = await Promise.race([guide.view(), sleep(MAP_WAIT, wait.signal)]);
+      if (!view) return nothing;
+      const list = forMessage(view, ask.text, ask.attached, own ? this.mapped : new Map(), edit);
+      const notes = await guide.peek([...list.files, ...ask.attached], view);
+      const text = together(list.text, notes.text);
+      return { files: list.files, more: list.more.length, notes: notes.count, tokens: text ? estTokens(text) : 0 };
+    } catch {
+      return nothing;
+    } finally {
+      wait.abort();
     }
   }
 
@@ -170,7 +192,7 @@ export class Session {
         if (this.busy) await this.busy.catch(() => {});
         const attached = cmd.attachments ?? [];
         this.busy = (async () => {
-          const map = await this.projectMap(cmd.about ?? cmd.text, attached);
+          const map = await this.projectMap(cmd.about ?? cmd.text, attached, cmd.map ?? NO_EDIT);
           if (!map) return this.emit({ t: "done", reason: "interrupted" });
           await eng.send(withUsageNote(cmd.text, eng.spend?.()), [...map, ...attached]);
         })().catch((e) => {
@@ -253,6 +275,8 @@ export class Session {
         this.emit({ t: "map", id: cmd.id, data: mapData(view, memories) });
         return;
       }
+      case "map_pick":
+        return this.emit({ t: "map_pick", id: cmd.id, ...(await this.mapPick(cmd)) });
       case "mcp_reconnect":
         await this.engine?.mcpReconnect?.(cmd.server);
         return;

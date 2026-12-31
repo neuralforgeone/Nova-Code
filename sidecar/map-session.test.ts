@@ -1,13 +1,13 @@
 // Tests the project map in a session, with a local model server.
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { ProjectMap } from "./map.ts";
 import { MemoryStore } from "./memory.ts";
-import type { AgentCommand, AgentEvent, Attachment, StartOptions } from "./protocol.ts";
+import type { AgentCommand, AgentEvent, Attachment, MapAsk, MapEdit, StartOptions } from "./protocol.ts";
 import { Session } from "./session.ts";
 
 const MAP = '<file path="NovaCode project map">';
@@ -72,7 +72,20 @@ afterEach(() => {
 
 const start = (o: Partial<StartOptions> = {}) =>
   s.handle({ c: "start", provider: { id: "local", kind: "openai", baseUrl }, model: "m", window: 100_000, effort: "high", approvals: "ask", root, compactAt: 0.85, map: { project: root }, ...o });
-const send = (text: string, o: { attachments?: Attachment[]; about?: string } = {}) => s.handle({ c: "send", text, attachments: [], ...o } as AgentCommand);
+const send = (text: string, o: { attachments?: Attachment[]; about?: string; map?: MapEdit } = {}) => s.handle({ c: "send", text, attachments: [], ...o } as AgentCommand);
+const NOTHING = { files: [], more: 0, notes: 0, tokens: 0 };
+/** The paths in a map text. */
+const told = (text: string) => [...text.matchAll(/^(\S.*?) \(\d+ lines?\)/gm)].map((m) => m[1]);
+/** What the map would send with these words. */
+const ask = async (text: string, o: Partial<MapAsk> = {}) => {
+  await s.handle({ c: "map_pick", id: "p", text, attached: [], project: root, root, ...o });
+  const e = out.at(-1)!;
+  expect(e).toMatchObject({ t: "map_pick", id: "p" });
+  const { t: _t, id: _id, ...pick } = e as Extract<AgentEvent, { t: "map_pick" }>;
+  return pick;
+};
+/** A note about the basket in the test's data folder. */
+const saveBasketNote = () => new MemoryStore(path.join(dir, "data"), root).save("project", { name: "Basket limit", description: "limit", type: "project", body: "At most 50 items.", files: ["src/basket.ts"] });
 /** The latest message the model got. */
 const last = () => seen.at(-1)!.at(-1)!.content;
 const rows = () => out.flatMap((e) => (e.t === "step" && e.kind === "map" ? [e] : []));
@@ -298,5 +311,112 @@ describe("a map that takes long or fails", () => {
     expect(last()).toBe("fix the basket");
     expect(out).toContainEqual({ t: "log", level: "warn", message: expect.stringContaining("disk on fire") });
     expect(ends()).toEqual(["end"]);
+  });
+});
+
+describe("what the project map would bring with a message as it is typed", () => {
+  const TEXT = "the basket shows the wrong price and tax";
+  beforeEach(() => write("src/tax.ts", "// Sales tax on an item, the rate.\nexport const rate = 0;\n"));
+
+  it("names the files before the session starts, and the first real message brings exactly those", async () => {
+    const asked = await ask(TEXT);
+    expect(asked).toEqual({ files: ["src/basket.ts", "src/price.ts"], more: 1, notes: 0, tokens: expect.any(Number) });
+    await start();
+    await send(TEXT);
+    expect(told(last())).toEqual(asked.files);
+    expect(last()).toContain("More files that may fit, best first: src/tax.ts");
+    expect(rows()).toMatchObject([{ target: "2 files" }]);
+    const end = out.find((e) => e.t === "step_end" && e.id === rows()[0].id);
+    expect(end).toMatchObject({ meta: `about ${asked.tokens} tokens` });
+    expect(ends()).toEqual(["end"]);
+  });
+
+  it("changes nothing: asking twice gives the same, and the first message still gets them all", async () => {
+    await start();
+    const first = await ask(TEXT);
+    expect(await ask(TEXT)).toEqual(first);
+    await send(TEXT);
+    expect(told(last())).toEqual(first.files);
+  });
+
+  it("brings nothing new once a message has brought the files", async () => {
+    await start();
+    await send(TEXT);
+    expect(await ask(TEXT)).toEqual(NOTHING);
+    await send(TEXT);
+    expect(last()).toBe(TEXT);
+  });
+
+  it("counts a note, still brings it with the real message, and leaves the note's file as it was", async () => {
+    const notes = () => new MemoryStore(path.join(dir, "data"), root).list();
+    await saveBasketNote();
+    await start({ memory: { project: root, read: true, write: true } });
+    // The first message saves the file ids; after a reset the note is sent again.
+    await send(TEXT);
+    await s.handle({ c: "clear" });
+    mkdirSync(path.join(root, "src/shop"));
+    renameSync(path.join(root, "src/basket.ts"), path.join(root, "src/shop/basket.ts"));
+    const asked = await ask(TEXT);
+    expect(asked).toMatchObject({ notes: 1 });
+    expect((await notes())[0].files).toEqual(["src/basket.ts"]);
+    await send(TEXT);
+    expect(last()).toContain("Notes about these files");
+    expect(rows().at(-1)).toMatchObject({ target: `${asked.files.length} files, 1 note` });
+    expect((await notes())[0].files).toEqual(["src/basket.ts", "src/shop/basket.ts"]);
+  });
+
+  it("leaves out a picked file the user took out, and the others stay", async () => {
+    const edit = { without: ["src/price.ts"], with: [] };
+    expect(await ask(TEXT, { edit })).toEqual({ files: ["src/basket.ts"], more: 1, notes: 0, tokens: expect.any(Number) });
+    await start();
+    await send(TEXT, { map: edit });
+    expect(told(last())).toEqual(["src/basket.ts"]);
+    expect(last()).toContain("More files that may fit, best first: src/tax.ts");
+  });
+
+  it("brings a file the picking left out first in the text, also one the model has had", async () => {
+    await start();
+    await send(TEXT);
+    const edit = { without: [], with: ["src/basket.ts"] };
+    const asked = await ask("hello there", { edit });
+    expect(asked.files).toEqual(["src/basket.ts"]);
+    await send("hello there", { map: edit });
+    expect(told(last())).toEqual(["src/basket.ts"]);
+    expect(rows().at(-1)).toMatchObject({ target: "1 file" });
+  });
+
+  it("ignores a path the map does not hold", async () => {
+    expect(await ask(TEXT, { edit: { without: [], with: ["src/nope.ts"] } })).toEqual(await ask(TEXT));
+  });
+
+  it("brings nothing when the map is off for the message, also an attached file's note", async () => {
+    await saveBasketNote();
+    await start({ memory: { project: root, read: true, write: true } });
+    const off = { off: true, without: [], with: [] };
+    const attachments = [{ path: "src/basket.ts", text: "export {}" }];
+    expect(await ask("hello there", { attached: ["src/basket.ts"], edit: off })).toEqual(NOTHING);
+    await send("hello there", { attachments, map: off });
+    expect(last()).not.toContain("Notes about");
+    expect(rows()).toEqual([]);
+    expect(ends()).toEqual(["end"]);
+  });
+
+  it("counts no notes when memory is off", async () => {
+    await saveBasketNote();
+    await start({ memory: null });
+    expect(await ask("fix the basket")).toEqual({ files: ["src/basket.ts"], more: 0, notes: 0, tokens: expect.any(Number) });
+  });
+
+  it("answers again once the map is switched on for a session that ran without it: the next message brings it", async () => {
+    await start({ map: null });
+    await send(TEXT);
+    expect(last()).toBe(TEXT);
+    expect((await ask(TEXT)).files).toEqual(["src/basket.ts", "src/price.ts"]);
+  });
+
+  it("gives an empty answer when the project cannot be read, and no error event", async () => {
+    vi.spyOn(ProjectMap.prototype, "at").mockRejectedValueOnce(new Error("disk on fire"));
+    expect(await ask(TEXT)).toEqual(NOTHING);
+    expect(out.some((e) => e.t === "error")).toBe(false);
   });
 });

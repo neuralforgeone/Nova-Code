@@ -2,6 +2,7 @@
 
 import type { Commit, MapFile, MapView } from "./map.ts";
 import { ownNames, pairs, wordsOf } from "./mapfacts.ts";
+import type { MapEdit } from "./protocol.ts";
 
 /** Files shown with summary, names and links. */
 export const MAP_FILES = 5;
@@ -152,8 +153,15 @@ function entryOf(f: MapFile, want: Set<string>, said: Set<string>, listed: Set<s
   return lines.join("\n");
 }
 
-/** What the map says about these files, with what fits the words first, then `more` by path. Stops at `room` characters; `files`: the ones it holds. */
-export function listText(view: MapView, files: readonly string[], words: string, more: readonly string[] = [], room = MAP_CHARS): { text: string; files: string[] } {
+/** A text about files: described ones, and ones named by path. */
+export interface Listed {
+  text: string;
+  files: string[];
+  more: string[];
+}
+
+/** Text about these files, as far as `room` allows. */
+export function listText(view: MapView, files: readonly string[], words: string, more: readonly string[] = [], room = MAP_CHARS): Listed {
   const want = new Set(wordsOf(words));
   const said = namesIn(words);
   const listed = new Set(files);
@@ -167,19 +175,33 @@ export function listText(view: MapView, files: readonly string[], words: string,
     text += entry;
     included.push(p);
   }
-  if (!included.length) return { text: "", files: [] };
+  if (!included.length) return { text: "", files: [], more: [] };
   let paths = "";
+  const named: string[] = [];
   for (const p of more) {
     const next = paths ? `${paths}, ${clean(p)}` : `\n\n${MORE}${clean(p)}`;
     if (text.length + next.length > room) break;
     paths = next;
+    named.push(p);
   }
-  return { text: text + paths, files: included };
+  return { text: text + paths, files: included, more: named };
 }
 
 /** Text about the files that fit in the room. */
-export function mapText(view: MapView, files: readonly string[], message: string, more: readonly string[] = []): { text: string; files: string[] } {
+export function mapText(view: MapView, files: readonly string[], message: string, more: readonly string[] = []): Listed {
   const intro = `${INTRO}${view.cut ? CUT : ""}\n\n`;
   const list = listText(view, files, message, more, MAP_CHARS - intro.length);
-  return list.files.length ? { text: intro + list.text, files: list.files } : list;
+  return list.files.length ? { ...list, text: intro + list.text } : list;
+}
+
+/** What the map sends with a message. `mapped`: files the model knows, by content id. */
+export function forMessage(view: MapView, about: string, attached: readonly string[], mapped: ReadonlyMap<string, string>, edit: MapEdit): Listed {
+  const known = new Set([...[...mapped].filter(([p, id]) => view.files.get(p)?.id === id).map(([p]) => p), ...attached.filter((p) => view.files.has(p))]);
+  // Attached files are sent in full, so look for other ones.
+  const rest = attached.reduce((t, p) => t.replaceAll(`@${p}`, " "), about);
+  const picked = pickFiles(view, rest, known);
+  // Left out after the picking, or other files would drop out too.
+  const ours = new Set([...edit.with, ...edit.without]);
+  const files = [...edit.with.filter((p) => view.files.has(p)), ...picked.files.filter((p) => !ours.has(p))];
+  return mapText(view, files, rest, picked.more.filter((p) => !ours.has(p) && !mapped.has(p) && !attached.includes(p)));
 }

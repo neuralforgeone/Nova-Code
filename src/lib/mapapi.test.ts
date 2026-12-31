@@ -79,3 +79,67 @@ describe("the project map's answers", () => {
     expect(api.onEvent({ sid: "s1", t: "text", id: "t", delta: "hi" })).toBe(false);
   });
 });
+
+describe("what the project map would bring with a message", () => {
+  const ASK = { text: "fix the basket", attached: [], project: "/p", root: "/p/src" };
+  const PICK = { files: ["src/basket.ts"], more: 2, notes: 1, tokens: 40 };
+
+  it("asks in the session itself and resolves with the numbers only", async () => {
+    const api = createMapApi(send);
+    const got = api.pick("s1", ASK);
+    expect(sent).toEqual([{ sid: "s1", c: "map_pick", id: expect.any(String), ...ASK }]);
+    expect(api.onEvent({ sid: "s1", t: "map_pick", id: idOf(), ...PICK })).toBe(true);
+    await expect(got).resolves.toEqual(PICK);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("rejects with an Error of what send threw, and keeps nothing", async () => {
+    const thrown = await createMapApi(async () => {
+      throw new Error("pipe closed");
+    })
+      .pick("s1", ASK)
+      .catch((e: unknown) => e);
+    expect(thrown).toBeInstanceOf(Error);
+    expect((thrown as Error).message).toBe("pipe closed");
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("rejects when no answer comes within 30 s, and a late answer does nothing", async () => {
+    const api = createMapApi(send);
+    const got = api.pick("s1", ASK);
+    const failed = expect(got).rejects.toThrow("The project map did not answer within 30 s.");
+    await vi.advanceTimersByTimeAsync(30_000);
+    await failed;
+    expect(vi.getTimerCount()).toBe(0);
+    expect(api.onEvent({ sid: "s1", t: "map_pick", id: idOf(), ...PICK })).toBe(true);
+  });
+
+  it("gives each of two asks at once its own answer", async () => {
+    const api = createMapApi(send);
+    const a = api.pick("s1", ASK);
+    const b = api.pick("s2", { ...ASK, text: "other words" });
+    expect(idOf(0)).not.toBe(idOf(1));
+    api.onEvent({ sid: "s2", t: "map_pick", id: idOf(1), ...PICK, more: 0 });
+    api.onEvent({ sid: "s1", t: "map_pick", id: idOf(0), ...PICK });
+    await expect(a).resolves.toEqual(PICK);
+    await expect(b).resolves.toEqual({ ...PICK, more: 0 });
+  });
+
+  it("takes the answer whatever its session, and ignores one that no ask waits for", async () => {
+    const api = createMapApi(send);
+    const got = api.pick("s1", ASK);
+    expect(api.onEvent({ sid: "s2", t: "map_pick", id: idOf(), ...PICK })).toBe(true);
+    await expect(got).resolves.toEqual(PICK);
+    expect(api.onEvent({ sid: "s1", t: "map_pick", id: "nobody", ...PICK })).toBe(true);
+  });
+
+  it("does not mix a pick with a load", async () => {
+    const api = createMapApi(send);
+    const got = api.pick("s1", ASK);
+    const loaded = api.load("/p", "/p");
+    expect(api.onEvent({ sid: "map", t: "map", id: idOf(1), data: DATA })).toBe(true);
+    api.onEvent({ sid: "s1", t: "map_pick", id: idOf(0), ...PICK });
+    await expect(loaded).resolves.toEqual(DATA);
+    await expect(got).resolves.toEqual(PICK);
+  });
+});

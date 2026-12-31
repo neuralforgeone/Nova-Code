@@ -42,13 +42,15 @@ export function notesRow(n: Notes): AgentEvent[] {
   ];
 }
 
+type GuideOptions = Pick<StartOptions, "map" | "root" | "memory">;
+
 export class Guide {
-  private o: StartOptions;
+  private o: GuideOptions;
   /** Notes each agent already has. "" is the main agent. */
   private told = new Map<string, Set<string>>();
 
-  /** For a session whose map is on (`mapOn`). */
-  constructor(o: StartOptions) {
+  /** Used when the map is on, or to preview what a message sends. */
+  constructor(o: GuideOptions) {
     this.o = o;
   }
 
@@ -61,8 +63,8 @@ export class Guide {
     this.told.clear();
   }
 
-  /** The notes about files. With the map: moved files are followed, and what the files are now is written down once. */
-  private async list(view: MapView | null): Promise<Memory[]> {
+  /** Notes about files. Follows moved files; `writes` false only reads. */
+  private async list(view: MapView | null, writes = true): Promise<Memory[]> {
     const mem = memoryFor(this.o);
     if (!mem?.read) return [];
     // A memory that cannot be read must not block the map.
@@ -71,7 +73,7 @@ export class Guide {
     return Promise.all(
       notes.map(async (m) => {
         const next = brought(m, view);
-        if (next && mem.write) await mem.store.refresh(m, next).catch(() => false);
+        if (next && mem.write && writes) await mem.store.refresh(m, next).catch(() => false);
         return next ?? m;
       }),
     );
@@ -91,6 +93,12 @@ export class Guide {
   /** Notes about these files the agent does not have yet. */
   async notes(paths: readonly string[], view: MapView, who = ""): Promise<Notes> {
     return this.tell(this.fresh(await this.list(view), paths, who), view, who);
+  }
+
+  /** Same as `notes`, but sends and saves nothing. */
+  async peek(paths: readonly string[], view: MapView): Promise<Notes> {
+    const { text, notes } = notesText(this.fresh(await this.list(view, false), paths, ""), view);
+    return { text, count: notes.length };
   }
 
   /** Notes for a file the agent just read or changed. */
