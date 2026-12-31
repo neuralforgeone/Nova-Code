@@ -174,6 +174,8 @@ export function createAppState(store: SettingsStore) {
   };
   /** Opens the Map tab, at `path` when given. */
   const openMap = (path?: string) => {
+    // The expanded chat covers the editor.
+    setChatFocus(false);
     setMapFile(path ?? null);
     ws.openMap();
   };
