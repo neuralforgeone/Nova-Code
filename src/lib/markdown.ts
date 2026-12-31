@@ -7,9 +7,12 @@ import { codeTarget, linkTarget, localLength, pathLength, pathTarget, urlLength,
 
 export const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
+/** Fixed-width text. Frames and trees get lines that touch. */
+export const fixed = (text: string, inner = esc(text)) => `<pre${/[\u2500-\u259f]/.test(text) ? ' class="draw"' : ""}>${inner}</pre>`;
+
 /** A code block with its copy button (lib/copycode.ts copies the code element's text). */
 export const codeBlock = (code: string, lang = "") =>
-  `<div class="mdcode">${lang ? `<span class="lang">${esc(lang)}</span>` : ""}${copyButton()}<pre><code>${esc(code)}</code></pre></div>`;
+  `<div class="mdcode">${lang ? `<span class="lang">${esc(lang)}</span>` : ""}${copyButton()}${fixed(code, `<code>${esc(code)}</code>`)}</div>`;
 
 const copyButton = () => `<button type="button" class="cpy" data-copy aria-label="${esc(t("Copy code"))}">${esc(t("copy"))}</button>`;
 

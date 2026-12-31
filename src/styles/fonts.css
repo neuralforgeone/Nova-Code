@@ -55,3 +55,26 @@
   src: url("../assets/fonts/martian-mono-latin-ext-standard-normal.woff2") format("woff2");
   unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
 }
+
+/* Signs for frames, trees and bars. Scaled to Geist Mono's width so columns line up. */
+@font-face {
+  font-family: "Signs";
+  font-display: swap;
+  src: local("Menlo"), local("Menlo-Regular"), local("DejaVu Sans Mono"), local("DejaVuSansMono");
+  size-adjust: 99.66%;
+  unicode-range: U+2190-21FF, U+2500-27BF, U+2800-28FF;
+}
+@font-face {
+  font-family: "Signs";
+  font-display: swap;
+  src: local("Consolas");
+  size-adjust: 109.13%;
+  unicode-range: U+2190-21FF, U+2500-27BF, U+2800-28FF;
+}
+@font-face {
+  font-family: "Signs";
+  font-display: swap;
+  src: local("Cascadia Code"), local("Cascadia Code Regular"), local("CascadiaCode-Regular"), local("Cascadia Mono"), local("Cascadia Mono Regular"), local("CascadiaMono-Regular");
+  size-adjust: 102.4%;
+  unicode-range: U+2190-21FF, U+2500-27BF, U+2800-28FF;
+}
