@@ -411,7 +411,27 @@ export const PICK_START_JS = `(() => {
 export const PICK_POLL_JS = `(() => { const p = window.__novaPick; if (p) window.__novaPick = null; return JSON.stringify(p || null); })()`;
 export const PICK_CANCEL_JS = `(() => { if (window.__novaPicking) { const k = new KeyboardEvent("keydown", { key: "Escape" }); dispatchEvent(k); } window.__novaPick = null; return JSON.stringify(true); })()`;
 
-export const hasTextJs = (text: string) => `JSON.stringify((document.body ? document.body.innerText : "").includes(${JSON.stringify(text)}))`;
+/** Whether a reader can see this text on the page. */
+export const hasTextJs = (text: string) => `(() => {
+  const SKIP = ["SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE", "HEAD"];
+  const readerText = (el) => {
+    if (SKIP.includes(el.tagName) || el.hidden) return "";
+    const cs = getComputedStyle(el);
+    if (cs.display === "none") return "";
+    if (el.tagName === "BR") return " ";
+    if (el.tagName === "IFRAME") { let d = null; try { d = el.contentDocument; } catch (e) { d = null; } return d && d.body ? readerText(d.body) : ""; }
+    const shown = cs.visibility === "visible";
+    const kids = el.shadowRoot ? [...el.shadowRoot.childNodes] : el.tagName === "SLOT" && el.assignedNodes ? el.assignedNodes({ flatten: true }) : [...el.childNodes];
+    let s = "";
+    for (const n of kids) {
+      if (n.nodeType === 3) { if (shown) s += n.textContent; }
+      else if (n.nodeType === 1) s += readerText(n);
+    }
+    return cs.display === "inline" ? s : " " + s + " ";
+  };
+  const norm = (s) => s.replace(/\\s+/g, " ").trim().toLowerCase();
+  return JSON.stringify(norm(readerText(document.documentElement)).includes(norm(${JSON.stringify(text)})));
+})()`;
 
 /** Scrolls 80% of the window: the page, or the box that can scroll. */
 export const scrollJs = (dir: 1 | -1) => `(() => {

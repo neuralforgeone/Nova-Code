@@ -76,7 +76,7 @@ export function harness(o: { sessions?: Record<string, string>; folders?: Record
       if (ex.includes("data-nova-ref") && ex.includes("lines")) return v({ ...SNAP, url: page });
       if (ex.includes("location.href, title")) return v({ url: page, title: "Sign in", ready: "complete" });
       if (ex.includes("getBoundingClientRect") && ex.includes("scrollIntoView")) return v({ x: 100, y: 200, tag: "INPUT", type: ex.includes('"e2"') && passwordField ? "password" : "email", label: o.field?.label ?? "Email", id: o.field?.id ?? "", autocomplete: o.field?.autocomplete ?? "", labelText: o.field?.labelText ?? "", name: o.field?.name ?? "", placeholder: o.field?.placeholder ?? "", title: o.field?.title ?? "" });
-      if (ex.includes("innerText") && ex.includes("includes")) return v(ex.includes("Signed in"));
+      if (ex.includes("readerText") && ex.includes("includes")) return v(ex.includes("Signed in"));
       return v(true);
     },
     screenshot: async (sid) => {

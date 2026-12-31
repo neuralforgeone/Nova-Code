@@ -75,6 +75,30 @@ describe.skipIf(!CHROMIUM)("the agent's browser acting on a real page", { timeou
     });
   });
 
+  describe("browser_wait_for", () => {
+    const FAST = 1500;
+
+    it("finds the text whatever the case, and whatever spaces, line breaks or non-breaking spaces lie between words", async () => {
+      await p.show(`<p>Signed\n     in</p><p>Welcome&nbsp;back</p><p>Hello<br>again</p>`);
+      expect(await p.call("browser_wait_for", { text: "SIGNED IN", timeout_ms: FAST })).toEqual({ ok: true, text: expect.stringContaining("Found") });
+      expect(await p.call("browser_wait_for", { text: "welcome back", timeout_ms: FAST })).toMatchObject({ ok: true });
+      expect(await p.call("browser_wait_for", { text: "hello again", timeout_ms: FAST })).toMatchObject({ ok: true });
+    });
+
+    it("finds text inside an open shadow root and inside a same-origin frame", async () => {
+      await p.show(`<div id="h"></div><script>document.getElementById("h").attachShadow({ mode: "open" }).innerHTML = "<p>Inside the shadow</p>";</script><iframe srcdoc="<p>Inside the frame</p>"></iframe>`);
+      expect(await p.call("browser_wait_for", { text: "Inside the shadow", timeout_ms: FAST })).toMatchObject({ ok: true });
+      expect(await p.call("browser_wait_for", { text: "Inside the frame", timeout_ms: FAST })).toMatchObject({ ok: true });
+    });
+
+    it("does not count text that is hidden from the reader", async () => {
+      await p.show(`<p style="display:none">Gone now</p><p style="visibility:hidden">Also gone</p><p hidden>Not here</p>`);
+      expect(await p.call("browser_wait_for", { text: "Gone now", timeout_ms: FAST })).toMatchObject({ ok: false });
+      expect(await p.call("browser_wait_for", { text: "Also gone", timeout_ms: FAST })).toMatchObject({ ok: false });
+      expect(await p.call("browser_wait_for", { text: "Not here", timeout_ms: FAST })).toMatchObject({ ok: false });
+    });
+  });
+
   describe("browser_scroll", () => {
     const FLUSH = `<style>html, body { margin: 0 }</style>`;
 
