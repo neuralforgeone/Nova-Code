@@ -166,6 +166,8 @@ export function Composer(props: { app: AppState; chat: Chat }): JSX.Element {
     if (m) return fuzzyFiles(m.query, chat.files(), 8).map((f) => ({ key: "@" + f, label: "@" + f.split("/").pop(), desc: f }));
     return [];
   });
+  // Load new files for the @ menu.
+  createEffect(on(createMemo(() => !!mentionAt(text(), caret())), (at) => at && void chat.refreshFiles()));
   const [dismissed, setDismissed] = createSignal("");
   const showSug = () => suggestions().length > 0 && dismissed() !== text();
 

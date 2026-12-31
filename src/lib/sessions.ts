@@ -752,7 +752,7 @@ export function createSessions(d: SessionsDeps) {
       chat.inject({ t: "step_end", id: stepId, ok: true, meta: `${((performance.now() - t0) / 1000).toFixed(1)} s`, detail: { kind: "text", text: tr("Created {path} on branch {branch}, from {base}. The agent's files and commands stay in this folder.", { path: w.path, branch: w.branch, base: w.base }) } });
       if (w.copied) copyStep(id, w.copied, chat);
       patch(id, { folder: w.path, branch: w.branch, base, baseRef: from === base ? null : from, worktree: true }, true);
-      if (currentId() === id) await d.showFolder(w.path);
+      if (currentId() === id) await show(id, w.path);
       return true;
     } catch (e) {
       chat.inject({ t: "step_end", id: stepId, ok: false, meta: "failed", detail: { kind: "text", text: String(e instanceof Error ? e.message : e) } });
@@ -1126,8 +1126,14 @@ export function createSessions(d: SessionsDeps) {
     if (!m) return;
     chatFor(id);
     setCurrentId(id);
-    if (m.folder) await d.showFolder(m.folder).catch(() => {});
+    if (m.folder) await show(id, m.folder).catch(() => {});
     void refreshChanges(id);
+  }
+
+  /** Shows a session's folder and loads its file list for @ and links. */
+  async function show(id: string, folder: string) {
+    await d.showFolder(folder);
+    void chats.get(id)?.refreshFiles();
   }
 
   /**

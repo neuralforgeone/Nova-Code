@@ -106,6 +106,47 @@ async function merged(h: ReturnType<typeof harness>) {
   return h.s.meta(m.id)!;
 }
 
+describe("the files a chat knows", () => {
+  /** Files of the folder on screen. */
+  const listing = (h: ReturnType<typeof harness>) => (h.api.listFiles = async () => [`${h.shown.at(-1)?.split("/").at(-1)}.ts`]);
+
+  it("are there as soon as its session is shown, before the agent did anything", async () => {
+    const h = harness();
+    listing(h);
+    await h.api.attach(h.s.dispatch);
+    await h.s.load();
+    const m = (await h.s.newSession())!;
+    await tick();
+    expect(h.s.chat(m.id)!.files()).toEqual(["nova.ts"]);
+  });
+
+  it("are those of the worktree once the first message made one", async () => {
+    const h = harness();
+    listing(h);
+    await h.api.attach(h.s.dispatch);
+    await h.s.load();
+    const m = (await h.s.newSession())!;
+    await h.s.chatFor(m.id).send("Add rate limiting to login");
+    await tick();
+    expect(h.s.chat(m.id)!.files()).toEqual(["nova-wt-1.ts"]);
+  });
+
+  it("are the newest list, also when an older question is answered later", async () => {
+    const h = harness();
+    await h.api.attach(h.s.dispatch);
+    await h.s.load();
+    const m = (await h.s.newSession())!;
+    await tick();
+    const answers: ((f: string[]) => void)[] = [];
+    h.api.listFiles = () => new Promise((r) => void answers.push(r));
+    const both = [h.s.chat(m.id)!.refreshFiles(), h.s.chat(m.id)!.refreshFiles()];
+    answers[1](["new.ts"]);
+    answers[0](["old.ts"]);
+    await Promise.all(both);
+    expect(h.s.chat(m.id)!.files()).toEqual(["new.ts"]);
+  });
+});
+
 describe("copies of a session", () => {
   it("a duplicate keeps a model that was kept, not picked", async () => {
     const h = harness();

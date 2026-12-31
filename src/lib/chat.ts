@@ -256,12 +256,11 @@ export function createChat(d: ChatDeps) {
     return true;
   }
 
+  let listing = 0;
   async function refreshFiles() {
-    try {
-      setFiles(await d.api.listFiles());
-    } catch {
-      setFiles([]);
-    }
+    const me = ++listing;
+    const found = await d.api.listFiles().catch(() => []);
+    if (me === listing) setFiles(found);
   }
 
   function onEvent(e: Envelope<AgentEvent>) {
