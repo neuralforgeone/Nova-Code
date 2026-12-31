@@ -787,7 +787,7 @@ export function createBrowser(d: BrowserDeps) {
         // The process this start replaced ends after it: its exit is not this one's.
         if (devStarts.get(sid) !== gen) return;
         if (e.exit) {
-          patchDev(sid, (s) => ({ ...s, running: false, lines: [...s.lines, { stream: "sys", line: "the dev server stopped" }] }));
+          patchDev(sid, (s) => ({ ...s, running: false, url: null, lines: [...s.lines, { stream: "sys", line: "the dev server stopped" }] }));
           return;
         }
         patchDev(sid, (s) => ({ ...s, lines: [...s.lines.slice(-999), { stream: String(e.stream), line: String(e.line) }], url: s.url ?? (typeof e.url === "string" ? e.url : null) }));
@@ -826,7 +826,7 @@ export function createBrowser(d: BrowserDeps) {
 
   async function stopDev(sid: string) {
     await d.api.devStop(sid).catch(() => {});
-    patchDev(sid, (s) => ({ ...s, running: false }));
+    patchDev(sid, (s) => ({ ...s, running: false, url: null }));
   }
 
   const metrics = () => d.api.cdp("Page.getLayoutMetrics", {}).catch(() => null) as Promise<Metrics>;

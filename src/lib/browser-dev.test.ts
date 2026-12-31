@@ -28,6 +28,23 @@ describe("a dev server that is still starting", () => {
   });
 });
 
+describe("a dev server that is gone", () => {
+  it("shows no address to open once it exits", async () => {
+    const h = harness();
+    expect(await h.call("dev_server_start")).toMatchObject({ ok: true });
+    expect(h.b.dev().s1.url).toBe(URL_4317);
+    h.devCb()!({ sid: "s1", exit: true });
+    expect(h.b.dev().s1).toMatchObject({ running: false, url: null });
+  });
+
+  it("shows no address to open once it is stopped", async () => {
+    const h = harness();
+    await h.call("dev_server_start");
+    await h.b.stopDev("s1");
+    expect(h.b.dev().s1).toMatchObject({ running: false, url: null });
+  });
+});
+
 describe("what the agent hears when no address came", () => {
   it("a server still running after 20 s tells the agent how to keep waiting", async () => {
     const h = harness({ dev: false });
