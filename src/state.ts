@@ -198,6 +198,7 @@ export function createAppState(store: SettingsStore) {
     api: aapi,
     power,
     diffOf: (m) => shipApi().rangeDiff(m.folder, m.baseRef ?? m.base ?? "HEAD", true),
+    mapPick: mapApi.pick,
     // Late-bound: the multi-run store is made after the sessions.
     discardRuns: (m) => multi.discardAll(m),
     // Late-bound too: the drafts channel is made after the sessions.

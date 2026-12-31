@@ -4,7 +4,7 @@
 
 import { batch, createMemo, createSignal } from "solid-js";
 import { APPROVALS, isWaiting } from "../../sidecar/protocol.ts";
-import type { AgentEvent, Approvals, Attachment, Effort, Envelope, EnvSpec } from "../../sidecar/protocol.ts";
+import type { AgentEvent, Approvals, Attachment, Effort, Envelope, EnvSpec, MapAsk, MapPick } from "../../sidecar/protocol.ts";
 import { memoryFor, type AgentSettings, type ModelRef } from "./agentcfg";
 import type { Power } from "./power";
 import { effectiveRole, roleSpec } from "./powercfg";
@@ -237,6 +237,8 @@ export interface SessionsDeps {
   saveMarkdown?: (name: string, text: string) => Promise<string | null>;
   /** A short title from the session's model, for its first finished turn (`thread`: the request and reply). */
   nameSession?: (id: string, thread: string) => Promise<string>;
+  /** What the map would send with a message. */
+  mapPick?: (sid: string, ask: MapAsk) => Promise<MapPick>;
   now?: () => number;
 }
 
@@ -609,6 +611,12 @@ export function createSessions(d: SessionsDeps) {
       },
       onEnvReady: () => patch(id, { setupDone: true }, true),
       onActivity: (e) => activity(id, e),
+      // Uses the same files and memory as a real start.
+      mapPick: async (ask) => {
+        const m = meta(id);
+        if (!d.mapPick || !m || !d.agent().projectMap || m.envType === "ssh") return null;
+        return d.mapPick(id, { ...ask, project: m.project, root: m.folder, memory: memoryFor(d.agent().memory, m.project, m.noMemory) });
+      },
     };
   }
 

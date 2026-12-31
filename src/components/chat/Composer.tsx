@@ -2,12 +2,12 @@
 // the context ring, the model and effort picker, stop and send. Attachments
 // and queued follow-ups show as chips above it.
 
-import { For, Show, createEffect, createMemo, createSignal, on, onCleanup, onMount, type JSX } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal, on, onCleanup, onMount, untrack, type JSX } from "solid-js";
 import { createResource as createThumb } from "solid-js";
 import { APPROVALS, EFFORTS, type Approvals } from "../../../sidecar/protocol.ts";
 import { offered, reportedWindow, windowOf } from "../../lib/agentcfg";
 import { fmtWindow, isContributor } from "../../../sidecar/modelinfo.ts";
-import { chipText } from "../../lib/queue";
+import { carries, chipText } from "../../lib/queue";
 import { fuzzyFiles, mentionAt, skillMatches, slashMatches, slashQuery } from "../../lib/slash";
 import { cacheHitPct, contextPct, contextTone } from "../../lib/thread";
 import { fmtUsd } from "../../lib/usage";
@@ -126,6 +126,29 @@ export function Composer(props: { app: AppState; chat: Chat }): JSX.Element {
   const assumed = () => {
     const c = cur();
     return !!c && reportedWindow(c.model) === undefined;
+  };
+
+  // Ask the map a moment after typing stops.
+  createEffect(
+    on([chat.draft, chat.attached, chat.mapEdit, chat.goal, running, () => app.settings().agent.projectMap], ([draft, , , , busy]) => {
+      if (!draft.trim() || busy) return void untrack(chat.askMap);
+      const timer = setTimeout(() => void chat.askMap(), 350);
+      onCleanup(() => clearTimeout(timer));
+    }),
+  );
+  /** The user turned the map off for this message. */
+  const mapOff = () => !!chat.mapEdit().off;
+  /** The clicked button disappears, so give the focus back. */
+  const switchMap = (off: boolean) => (chat.setMapOff(off), ta.focus());
+  const mapShown = () => (mapOff() ? !!text().trim() : chat.mapFiles().length > 0 || !!chat.mapPick()?.notes) && runModels().length < 2;
+  const mapLabel = () => {
+    const files = chat.mapFiles().length;
+    const notes = chat.mapPick()?.notes ?? 0;
+    return `${t("map")} · ${[...(files ? [tn(files, "{n} file", "{n} files")] : []), ...(notes ? [tn(notes, "{n} note", "{n} notes")] : [])].join(", ")}`;
+  };
+  const mapTip = () => {
+    const more = chat.mapPick()?.more ?? 0;
+    return [...chat.mapFiles(), ...(more ? [t("and {n} more", { n: more })] : [])].join("\n");
   };
 
   const suggestions = createMemo((): MenuItem[] => {
@@ -460,6 +483,29 @@ export function Composer(props: { app: AppState; chat: Chat }): JSX.Element {
             </button>
           </span>
         </Show>
+        <Show when={mapShown()}>
+          <span class="chip dchip" classList={{ off: mapOff() }} aria-live="off" data-tip={mapTip()}>
+            <Show
+              when={!mapOff()}
+              fallback={
+                <>
+                  <span>{t("without the map")}</span>
+                  <button type="button" class="lnk2" onClick={() => switchMap(false)}>
+                    {t("undo")}
+                  </button>
+                </>
+              }
+            >
+              <button type="button" class="qt" onClick={() => app.map.open()}>
+                {mapLabel()}
+              </button>
+              <Show when={chat.mapPick()?.tokens}>{(n) => <span class="dn">{t("about {n} tokens", { n: n() })}</span>}</Show>
+              <button type="button" class="k" aria-label={t("send without the map")} data-tip={t("send without the map")} onClick={() => switchMap(true)}>
+                ×
+              </button>
+            </Show>
+          </span>
+        </Show>
         <For each={chat.steers()}>
           {(s) => (
             <span class="chip qchip steer" data-tip={t("The agent reads this after its current step: {text}", { text: s.text })}>
@@ -483,7 +529,7 @@ export function Composer(props: { app: AppState; chat: Chat }): JSX.Element {
                 <span class="chip qchip" data-tip={q.text}>
                   <button type="button" class="qt" aria-label={t("edit queued message")} onClick={() => setEditing(q.id)}>
                     {t("queued: {text}", { text: chipText(q.text) })}
-                    <Show when={q.carry}>{(c) => <span class="qatt">{tn(c().files.length + c().extras.length + c().images.length, "+ {n} attachment", "+ {n} attachments")}</span>}</Show>
+                    <Show when={carries(q.carry) ? q.carry : undefined}>{(c) => <span class="qatt">{tn(c().files.length + c().extras.length + c().images.length, "+ {n} attachment", "+ {n} attachments")}</span>}</Show>
                   </button>
                   <button type="button" class="k" aria-label={t("remove queued message")} onClick={() => chat.removeQueued(q.id)}>
                     ×
@@ -574,6 +620,8 @@ export function Composer(props: { app: AppState; chat: Chat }): JSX.Element {
           placeholder={running() ? t("Enter: the agent reads it after its current step · {keys}: after this turn · esc stops", { keys: displayCombo("alt+enter") }) : t("Ask NovaCode to build, fix, or explain something")}
           onInput={(e) => {
             setText(e.currentTarget.value);
+            // Clearing the box by hand also clears the map change.
+            if (!e.currentTarget.value.trim()) chat.clearMap();
             setCaret(e.currentTarget.selectionStart ?? 0);
             setSel(0);
             setErr("");

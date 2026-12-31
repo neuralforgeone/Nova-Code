@@ -6,7 +6,7 @@ import { batch, createSignal } from "solid-js";
 import { t as tr } from "./i18n";
 import { errText } from "./errtext";
 import { CACHE_REBUILT, en, MUSE_INSTRUCTIONS, GOAL_LIMIT_NOTE, GOAL_MET_MANY, GOAL_MET_ONE, GOAL_TURN, NO_LEFT } from "./notes";
-import { isWaiting, type AgentCommand, type AgentEvent, type Answer, type Approvals, type Attachment, type Decision, type Effort, type Envelope, type RoleSpec, type StartOptions, type StepDetail } from "../../sidecar/protocol.ts";
+import { isWaiting, type AgentCommand, type AgentEvent, type Answer, type Approvals, type Attachment, type Decision, type Effort, type Envelope, type MapAsk, type MapEdit, type MapPick, type RoleSpec, type StartOptions, type StepDetail } from "../../sidecar/protocol.ts";
 import { providerRef, resolveModel, windowOf, type AgentSettings, type ModelEntry, type ProviderConfig, type SubagentModel } from "./agentcfg";
 import type { AgentApi } from "./agentapi";
 import { widens } from "./powercfg";
@@ -34,6 +34,8 @@ export interface ChatHooks {
   fork?(from?: string): void;
   /** /rewind, and edit or resend of the last message: undoes the last turn and its file changes. */
   rewind?(mode: "rewind" | "edit" | "resend"): void;
+  /** What the map would send. Null without a map. */
+  mapPick?(ask: Pick<MapAsk, "text" | "attached" | "edit">): Promise<MapPick | null>;
 }
 
 export interface ChatDeps {
@@ -97,6 +99,16 @@ function restoreGoal(v: unknown): Goal | null {
   return { text: r.text, limit: Math.max(1, Math.min(100, Number(r.limit) || GOAL_LIMIT)), turns: Math.max(0, Number(r.turns) || 0), state: st, ...(typeof r.left === "string" ? { left: r.left } : {}) };
 }
 
+const NO_EDIT: MapEdit = { without: [], with: [] };
+
+/** The user changed the map's files for this message. */
+const edited = (e: MapEdit) => !!e.off || e.without.length > 0 || e.with.length > 0;
+
+/** Words for the map: the text, and the goal when there is one. */
+function aboutWords(t: string, g: Goal | null): string | undefined {
+  return g && (g.state === "active" || g.state === "stopped") ? `${t}\n${g.text}` : undefined;
+}
+
 /** Steer messages the agent never read, as queued follow-ups: text ones join into one, one with images stands alone. */
 function unreadAsQueue(left: Queued[]): Queued[] {
   const out: Queued[] = [];
@@ -129,6 +141,12 @@ export function createChat(d: ChatDeps) {
   const [goal, setGoalRaw] = createSignal<Goal | null>(null);
   /** After a stop, an error or a restart the queue waits: "send next", or a turn the user sends that ends normally, picks it up again. */
   const [paused, setPaused] = createSignal(false);
+  /** Last answer of the map for the text in the box. */
+  const [mapPick, setMapPick] = createSignal<MapPick | null>(null);
+  /** The user's changes to those files. */
+  const [mapEdit, setMapEditRaw] = createSignal<MapEdit>(NO_EDIT);
+  /** Counts the questions to the map. Old answers are ignored. */
+  let asking = 0;
   /** A message is on its way out but the thread does not show it running yet. */
   let sending = false;
   let drainTimer: ReturnType<typeof setTimeout> | undefined;
@@ -445,9 +463,18 @@ export function createChat(d: ChatDeps) {
   }
 
   /** What the composer holds besides its text. */
-  const inBox = (): Carried => ({ files: attached(), extras: extras().map((x) => ({ label: x.label, text: x.text, ...(x.image ? { image: x.image } : {}) })), images: images().map((im) => ({ file: im.file, mime: im.mime, name: im.name })) });
+  const inBox = (): Carried => ({ files: attached(), extras: extras().map((x) => ({ label: x.label, text: x.text, ...(x.image ? { image: x.image } : {}) })), images: images().map((im) => ({ file: im.file, mime: im.mime, name: im.name })), ...(edited(mapEdit()) ? { map: mapEdit() } : {}) });
 
-  /** Empties the composer's files, chips and images (the image files stay: a queued message still needs them). */
+  /** Clears the map's answer. Late answers are ignored. */
+  function leaveMap() {
+    asking++;
+    batch(() => {
+      setMapEditRaw(NO_EDIT);
+      setMapPick(null);
+    });
+  }
+
+  /** Clears the message box. Image files stay for queued messages. */
   function takeBox(): Carried {
     const c = inBox();
     batch(() => {
@@ -455,11 +482,15 @@ export function createChat(d: ChatDeps) {
       setExtras([]);
       setImages([]);
     });
+    leaveMap();
     return c;
   }
 
+  /** Attached files, then files named with @. */
+  const filesFor = (text: string, attachedFiles: readonly string[]): string[] => [...new Set([...attachedFiles, ...mentionedFiles(text, new Set(files()))])];
+
   async function attachmentsFor(text: string, carry: Carried): Promise<Attachment[]> {
-    const paths = [...new Set([...carry.files, ...mentionedFiles(text, new Set(files()))])];
+    const paths = filesFor(text, carry.files);
     const out: Attachment[] = [];
     for (const p of paths) {
       const t = await d.fileText(p);
@@ -508,8 +539,9 @@ export function createChat(d: ChatDeps) {
         d.toast(later || !carries(box) ? tr("Queued. NovaCode reads it after the current run") : tr("Queued. Images and files do not steer, so it sends after this turn"));
         return true;
       }
-      // Steer: the running agent reads it after its current step, without stopping.
+      // Steer: the agent reads it after this step. No map goes along.
       const c = steerImages ? (opts.carry ?? takeBox()) : undefined;
+      if (!c && !opts.carry) leaveMap();
       const s: Queued = { id: `steer-${sid}-${Date.now().toString(36)}-${steers().length}`, text: t, ...(c ? { carry: c } : {}) };
       setSteers([...steers(), s]);
       scheduleSave(300);
@@ -583,8 +615,8 @@ export function createChat(d: ChatDeps) {
       setTurnRole(runRole?.id ?? "");
       const gl = goal();
       const toward = gl?.state === "active" ? gl : null;
-      const about = opts.about ?? (opts.quiet ? "" : toward ? `${t}\n${toward.text}` : undefined);
-      await d.api.send({ sid, c: "send", text: toward ? t + goalSuffix(toward) : t, attachments: atts, ...(about === undefined ? {} : { about }) });
+      const about = opts.about ?? (opts.quiet ? "" : aboutWords(t, goal()));
+      await d.api.send({ sid, c: "send", text: toward ? t + goalSuffix(toward) : t, attachments: atts, ...(about === undefined ? {} : { about }), ...(carry.map ? { map: carry.map } : {}) });
       return "sent";
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
@@ -874,6 +906,46 @@ export function createChat(d: ChatDeps) {
     return roleWaits;
   }
 
+  /** Files the map sends now, with the user's changes. */
+  const mapFiles = (): string[] => {
+    const p = mapPick();
+    const e = mapEdit();
+    if (!p || e.off) return [];
+    const picked = p.files.filter((f) => !e.without.includes(f));
+    return [...picked, ...e.with.filter((f) => !picked.includes(f))];
+  };
+
+  /** Adds or removes a file for this message. */
+  function toggleMapFile(path: string) {
+    const e = mapEdit();
+    const goes = mapFiles().includes(path);
+    const rest = { without: e.without.filter((x) => x !== path), with: e.with.filter((x) => x !== path) };
+    setMapEditRaw({ ...e, ...rest, ...(goes ? { without: [...rest.without, path] } : { with: [...rest.with, path] }) });
+  }
+
+  /** Turns the map off or on for the next message. */
+  function setMapOff(off: boolean) {
+    const e = mapEdit();
+    setMapEditRaw(off ? { ...e, off: true } : { without: e.without, with: e.with });
+  }
+
+  /** Asks the map about the text in the box. */
+  async function askMap(): Promise<void> {
+    const seq = ++asking;
+    const t = draft().trim();
+    const cur = current();
+    if (!t || parseSlash(t) || thread().running || sending || !cur || cur.provider.kind === "scripted" || !d.hooks?.mapPick) {
+      setMapPick(null);
+      return;
+    }
+    try {
+      const got = await d.hooks.mapPick({ text: aboutWords(t, goal()) ?? t, attached: filesFor(t, attached()), edit: mapEdit() });
+      if (seq === asking) setMapPick(got);
+    } catch {
+      if (seq === asking) setMapPick(null);
+    }
+  }
+
   const api = {
     sid,
     /** The folder the session works in (its worktree, or the project). */
@@ -890,6 +962,13 @@ export function createChat(d: ChatDeps) {
       setDraftRaw(t);
       scheduleSave(400);
     },
+    mapPick,
+    mapEdit,
+    mapFiles,
+    toggleMapFile,
+    setMapOff,
+    clearMap: leaveMap,
+    askMap,
     files,
     attached,
     expanded,
