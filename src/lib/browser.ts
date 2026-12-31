@@ -118,6 +118,8 @@ export interface BrowserDeps {
   titleOf?: (sid: string) => string;
   /** The folder, dev command and variables for a session's dev server. */
   devFor: (sid: string) => Promise<{ cwd: string; command: string; vars: Record<string, string>; envId?: string; secrets?: string[]; project?: string } | null>;
+  /** The folder of a session. */
+  folderOf?: (sid: string) => string | null;
   showTab: () => void;
   /** The project on screen, and the project a session belongs to. Without them every page counts as on screen. */
   project?: () => string | null;
@@ -748,6 +750,15 @@ export function createBrowser(d: BrowserDeps) {
     return hit ? { sid: hit[0], state: hit[1] } : null;
   }
 
+  /** The server to show: this session's, one in its folder, or the old output. */
+  function devOf(sid: string): { sid: string; state: DevState } | null {
+    const own = dev()[sid];
+    if (own?.running) return { sid, state: own };
+    const other = folderServer(sid, d.folderOf?.(sid) ?? undefined);
+    if (other) return other;
+    return own ? { sid, state: own } : null;
+  }
+
   /** Waits up to 20 s for the server's address. */
   async function awaitAddress(sid: string, cfg: { cwd: string; project?: string }): Promise<BrowserAnswer> {
     // Session whose server output is shown.
@@ -920,6 +931,7 @@ export function createBrowser(d: BrowserDeps) {
       void sync();
     },
     dev,
+    devOf,
     lightbox,
     setLightbox,
     testExternal,

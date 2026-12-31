@@ -92,6 +92,7 @@ export function harness(o: { sessions?: Record<string, string>; folders?: Record
       approvals: () => o.approvals ?? "ask",
       titleOf: (sid) => (sid === "s1" ? "the first session" : "another"),
       devFor: async (sid) => ({ cwd: o.folders?.[sid]?.cwd ?? "C:/w/wt", command: "npm run dev", vars: {}, project: o.folders?.[sid]?.project }),
+      folderOf: (sid) => o.folders?.[sid]?.cwd ?? "C:/w/wt",
       showTab: () => void tabs++,
       showDevLogs: () => {},
       toast: (s) => void toasts.push(s),

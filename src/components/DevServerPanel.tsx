@@ -10,7 +10,18 @@ export function DevServerPanel(props: { app: AppState }): JSX.Element {
   const app = props.app;
   const b = app.browser;
   const sid = () => app.sessions.currentId();
-  const st = () => (sid() ? b.dev()[sid()!] : undefined);
+  /** The dev server of this folder, from this or another session. */
+  const seen = () => (sid() ? b.devOf(sid()!) : null);
+  const st = () => seen()?.state;
+  /** Server state, and the session that started it. */
+  const head = () => {
+    const v = seen();
+    const from = v && v.sid !== sid() ? app.sessions.meta(v.sid)?.title ?? t("another session") : null;
+    const s = v?.state;
+    if (!s?.running) return t("not running");
+    if (from) return s.url ? t("running at {url}, started by “{session}”", { url: s.url, session: from }) : t("starting…, started by “{session}”", { session: from });
+    return s.url ? t("running at {url}", { url: s.url }) : t("starting…");
+  };
   let box!: HTMLDivElement;
   createEffect(() => {
     st()?.lines.length;
@@ -20,7 +31,7 @@ export function DevServerPanel(props: { app: AppState }): JSX.Element {
     <div class="devp">
       <div class="devh">
         <span class={`st ${st()?.running ? "working" : "idle"}`} aria-hidden="true" />
-        <span>{st()?.running ? (st()?.url ? t("running at {url}", { url: st()!.url! }) : t("starting…")) : t("not running")}</span>
+        <span>{head()}</span>
         <span class="sp" />
         <Show when={st()?.url}>
           <button class="btn pri" onClick={() => void b.go(st()!.url!)}>
@@ -35,7 +46,7 @@ export function DevServerPanel(props: { app: AppState }): JSX.Element {
             </button>
           }
         >
-          <button class="btn" onClick={() => void b.stopDev(sid()!)}>
+          <button class="btn" onClick={() => void b.stopDev(seen()!.sid)}>
             {t("stop")}
           </button>
         </Show>

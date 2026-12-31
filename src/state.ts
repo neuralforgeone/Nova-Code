@@ -481,6 +481,7 @@ export function createAppState(store: SettingsStore) {
     },
     project: () => projectRoot(),
     projectOf: (sid) => sessions.meta(sid)?.project ?? null,
+    folderOf: (sid) => sessions.meta(sid)?.folder ?? null,
     showTab: () => ws.openBrowser(),
     showDevLogs: () => {
       actions.setBottomTab("devserver");

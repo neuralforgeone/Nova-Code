@@ -256,6 +256,8 @@ export const TR_APP: Record<string, string> = {
 
   // Dev server panel
   "running at {url}": "{url} adresinde çalışıyor",
+  "running at {url}, started by “{session}”": "{url} adresinde çalışıyor, başlatan: “{session}”",
+  "starting…, started by “{session}”": "başlıyor…, başlatan: “{session}”",
   "starting…": "başlatılıyor…",
   "not running": "çalışmıyor",
   "open in the Browser tab": "Tarayıcı sekmesinde aç",
