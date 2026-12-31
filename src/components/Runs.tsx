@@ -4,14 +4,12 @@
 
 import { For, Show, createMemo, createResource, createSignal, onCleanup, onMount, type JSX } from "solid-js";
 import { renderMarkdown } from "../lib/markdown";
-import { onLinkClick, onLinkMenu } from "../lib/chatlinks";
-import { onCopyClick } from "../lib/copycode";
 import type { RunView } from "../lib/multirun";
 import type { AppState } from "../state";
 import { modelOptions } from "./AgentsSettings";
 import { Select } from "./Select";
 import { StatusLine } from "./chat/StatusLine";
-import { linkHost } from "./chat/links";
+import { linkHost, textEvents } from "./chat/links";
 import { fmtNumber, t, tn } from "../lib/i18n";
 import { stepMeta } from "../lib/stepmeta";
 import { errText } from "../lib/errtext";
@@ -80,7 +78,7 @@ function RunCol(props: { app: AppState; r: RunView; picked: boolean; canKeep: bo
         <b>{fmtMs(r().ms)}</b>
       </div>
       <Show when={why()}>
-        <div class="rwhy md" onClick={(e) => void (onCopyClick(e) || onLinkClick(e, links))} onContextMenu={(e) => onLinkMenu(e, links)} innerHTML={renderMarkdown(why())} />
+        <div class="rwhy md" {...textEvents(links)} innerHTML={renderMarkdown(why())} />
       </Show>
       <Show when={!r().running} fallback={<pre class="rdiff"><span class="h">{t("the diff shows when the run is done")}</span></pre>}>
         <DiffText text={diff() ?? ""} />

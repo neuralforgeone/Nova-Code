@@ -4,8 +4,10 @@
 import { For, Show, createEffect, type JSX } from "solid-js";
 import { followsEnd, openDevPage } from "../lib/browser";
 import { t } from "../lib/i18n";
+import { withLinks } from "../lib/markdown";
 import { toast } from "../lib/toast";
 import type { AppState } from "../state";
+import { sessionLinks, textEvents } from "./chat/links";
 
 export function DevServerPanel(props: { app: AppState }): JSX.Element {
   const app = props.app;
@@ -60,9 +62,9 @@ export function DevServerPanel(props: { app: AppState }): JSX.Element {
           </button>
         </Show>
       </div>
-      <div class="devlog" ref={box} onScroll={(e) => (following = followsEnd(e.currentTarget))} role="log" aria-label={t("dev-server output")}>
+      <div class="devlog" ref={box} onScroll={(e) => (following = followsEnd(e.currentTarget))} {...textEvents(sessionLinks(app))} role="log" aria-label={t("dev-server output")}>
         <Show when={st()?.lines.length} fallback={<div class="empty sm">{t("The dev server's output shows here. Its command comes from the session's environment (Settings › Environments).")}</div>}>
-          <For each={st()!.lines}>{(l) => <div class={`dl ${l.stream}`}>{l.line}</div>}</For>
+          <For each={st()!.lines}>{(l) => <div class={`dl ${l.stream}`} innerHTML={withLinks(l.line)} />}</For>
         </Show>
       </div>
     </div>

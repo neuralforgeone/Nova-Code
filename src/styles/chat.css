@@ -30,7 +30,7 @@
 .mdlink:hover,.path:hover{color:var(--acc);text-decoration-color:var(--acc)}
 .mdlink:focus-visible{outline:1px solid var(--acc);outline-offset:2px;border-radius:2px}
 /* Outputs can be full of paths, so underline them only on hover. */
-.tdet :is(.io2,.txt:not(.md)) .path:not(:hover){text-decoration-color:transparent}
+:is(.tdet :is(.io2,.txt:not(.md)),.devlog) .path:not(:hover){text-decoration-color:transparent}
 .lnk2{color:var(--acc);text-decoration:underline;text-underline-offset:3px;font-size:inherit}
 
 /* messages */

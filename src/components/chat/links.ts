@@ -1,11 +1,23 @@
 // What a link in agent text does in the main window.
 
-import type { LinkHost } from "../../lib/chatlinks";
+import { onLinkClick, onLinkMenu, onNameOver, type LinkHost } from "../../lib/chatlinks";
+import { onCopyClick } from "../../lib/copycode";
 import { errText } from "../../lib/errtext";
 import { imageApi } from "../../lib/images";
 import { absOf, pathApi, pathError } from "../../lib/pathmenu";
 import { toast } from "../../lib/toast";
 import type { AppState } from "../../state";
+
+/** Events for links and copy buttons in agent text. */
+export const textEvents = (h: LinkHost) => ({
+  onClick: (e: MouseEvent) => void (onCopyClick(e) || onLinkClick(e, h)),
+  onKeyDown: (e: KeyboardEvent) => void (e.key === "Enter" && (e.target as HTMLElement).matches("[role=link]") && onLinkClick(e, h)),
+  onMouseOver: (e: MouseEvent) => onNameOver(e, h),
+  onContextMenu: (e: MouseEvent) => void onLinkMenu(e, h),
+});
+
+/** For the terminal and the dev server log. */
+export const sessionLinks = (app: AppState): LinkHost => linkHost(app, () => app.chat()?.root() ?? app.ws.project()?.root ?? null, () => app.chat()?.files() ?? []);
 
 export function linkHost(app: AppState, root: () => string | null, files: () => readonly string[]): LinkHost {
   const reveal = (path: string) => void pathApi.reveal(path).catch((e) => toast(pathError(e)));

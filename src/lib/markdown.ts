@@ -273,24 +273,31 @@ export const renderBlocks = (src: string): string[] => createRenderer()(src);
 /** Markdown to HTML. Open fences run to the end. */
 export const renderMarkdown = (src: string): string => renderBlocks(src).join("");
 
-/** Plain text with links. */
-export function withLinks(s: string): string {
-  let out = "";
-  let from = 0;
+/** Addresses and paths in plain text, with their places. */
+export function placesIn(s: string): { at: number; end: number; to: Target }[] {
+  const out: { at: number; end: number; to: Target }[] = [];
   for (let i = 0; i < s.length; i++) {
     const hit = placeAt(s.charCodeAt(i), i ? s[i - 1] : "\n", (n) => s.slice(i, i + n));
     if (!hit) continue;
     let end = i + hit[1];
     const raw = s.slice(i, end);
-    out += esc(s.slice(from, i));
-    if (hit[0] === "Path") {
-      // Some compilers write "a.ts(12,5)".
-      const at = /^\((\d+)(?:,\d+)*\)/.exec(s.slice(end, end + 24));
-      if (at) end += at[0].length;
-      out += `<span class="path" ${attrs(pathTarget(at ? `${raw}:${at[1]}` : raw))}>${esc(s.slice(i, end))}</span>`;
-    } else out += link({ kind: "href", value: hit[0] === "URL" ? raw : `http://${raw}` }, esc(raw), false);
-    from = end;
+    // Some compilers write "a.ts(12,5)".
+    const line = hit[0] === "Path" && /^\((\d+)(?:,\d+)*\)/.exec(s.slice(end, end + 24));
+    if (line) end += line[0].length;
+    out.push({ at: i, end, to: hit[0] === "Path" ? pathTarget(line ? `${raw}:${line[1]}` : raw) : { kind: "href", value: hit[0] === "URL" ? raw : `http://${raw}` } });
     i = end - 1;
+  }
+  return out;
+}
+
+/** Plain text with links. */
+export function withLinks(s: string): string {
+  let out = "";
+  let from = 0;
+  for (const { at, end, to } of placesIn(s)) {
+    const text = esc(s.slice(at, end));
+    out += esc(s.slice(from, at)) + (to.kind === "href" ? link(to, text, false) : `<span class="path" ${attrs(to)}>${text}</span>`);
+    from = end;
   }
   return out + esc(s.slice(from));
 }

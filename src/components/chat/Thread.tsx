@@ -6,7 +6,6 @@ import { Index, Match, Show, Switch, createEffect, createMemo, createResource, c
 import type { Chat } from "../../lib/chat";
 import { renderMarkdown, withLinks } from "../../lib/markdown";
 import { Markdown } from "./Markdown";
-import { onCopyClick } from "../../lib/copycode";
 import { createTicker } from "../../lib/motion";
 import type { Item } from "../../lib/thread";
 import { lastTurnIndex } from "../../lib/sessions";
@@ -18,7 +17,8 @@ import { t } from "../../lib/i18n";
 import { errText } from "../../lib/errtext";
 import { toast } from "../../lib/toast";
 import { goalLabel, threadNote } from "../../lib/notes";
-import { onLinkClick, onLinkMenu, onNameOver, type LinkHost } from "../../lib/chatlinks";
+import type { LinkHost } from "../../lib/chatlinks";
+import { textEvents } from "./links";
 import { isPicture, stepLabel, stepMeta } from "../../lib/stepmeta";
 
 /** t under another name, for blocks where a callback names its item t. */
@@ -210,9 +210,6 @@ export function Thread(props: {
     return i < 0 ? undefined : items[i].id;
   });
 
-  const onClick = (e: MouseEvent) => void (onCopyClick(e) || onLinkClick(e, props.links));
-  const onKey = (e: KeyboardEvent) => e.key === "Enter" && (e.target as HTMLElement).matches("[role=link]") && onLinkClick(e, props.links);
-
   const Row = (rp: { it: Extract<Item, { k: "step" }>; last: boolean }) => {
     const def = rp.it.kind === "edit" || rp.it.kind === "write";
     // A subagent's card opens while it still works: its prompt first, then its log.
@@ -263,7 +260,7 @@ export function Thread(props: {
   };
 
   return (
-    <div class="thread" onClick={onClick} onKeyDown={onKey} onMouseOver={(e) => onNameOver(e, props.links)} onContextMenu={(e) => onLinkMenu(e, props.links)}>
+    <div class="thread" {...textEvents(props.links)}>
       <Show when={!chat.thread().items.length}>
         <div class="empty">
           <b>{t("Start with a task")}</b>

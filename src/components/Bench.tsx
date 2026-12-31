@@ -15,6 +15,7 @@ import { EditorArea } from "./EditorArea";
 import { Icon } from "./Icon";
 import { Resizer } from "./Resizer";
 import { DevServerPanel } from "./DevServerPanel";
+import { sessionLinks, textEvents } from "./chat/links";
 import { createHealth, diagnostics, type Health, type McpEntry } from "../lib/health";
 import { repoServerId } from "../lib/powercfg";
 import { osLine } from "../lib/crash";
@@ -233,7 +234,7 @@ export function BottomPanel(props: { app: AppState; onDragging: (on: boolean) =>
   };
 
   onMount(() => {
-    app.terms.attach(termHost);
+    app.terms.attach(termHost, sessionLinks(app));
     onCleanup(() => app.terms.attach(null));
   });
 
@@ -317,7 +318,7 @@ export function BottomPanel(props: { app: AppState; onDragging: (on: boolean) =>
                 </div>
               }
             >
-              <div class="atree">
+              <div class="atree" {...textEvents(sessionLinks(app))}>
                 <div class="an">
                   <div class="ah">
                     <b>{app.chat()?.current()?.model.name ?? t("agent")}</b>

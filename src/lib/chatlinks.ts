@@ -60,6 +60,15 @@ const targetOf = (el: HTMLElement): Target | null => {
 };
 const linkAt = (e: Event) => (e.target as Element | null)?.closest?.<HTMLElement>("[data-href],[data-path],[data-abs]") ?? null;
 
+/** Opens a link. `other`: use the other browser. */
+export function follow(to: Target, h: LinkHost, other = false): void {
+  const way = whereTo(to, h.root(), h.files());
+  if (!way) return;
+  if (way.do === "page") h.page(way.url, way.inside !== other);
+  else if (way.do === "edit") h.edit(way.path, way.line);
+  else h[way.do](way.path);
+}
+
 /** Handles a click or Enter on a link. True when it was one. */
 export function onLinkClick(e: MouseEvent | KeyboardEvent, h: LinkHost): boolean {
   // Selecting text is not a click.
@@ -68,13 +77,8 @@ export function onLinkClick(e: MouseEvent | KeyboardEvent, h: LinkHost): boolean
   if (img) return h.large(img.src), true;
   const el = linkAt(e);
   const to = el && targetOf(el);
-  if (!to) return false;
-  const way = whereTo(to, h.root(), h.files());
-  if (!way) return true;
-  if (way.do === "page") h.page(way.url, way.inside !== (e.ctrlKey || e.metaKey));
-  else if (way.do === "edit") h.edit(way.path, way.line);
-  else h[way.do](way.path);
-  return true;
+  if (to) follow(to, h, e.ctrlKey || e.metaKey);
+  return !!to;
 }
 
 /** Opens the right-click menu for a link. */

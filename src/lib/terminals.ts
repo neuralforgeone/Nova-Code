@@ -5,10 +5,12 @@
 import { createSignal } from "solid-js";
 import { FitAddon } from "@xterm/addon-fit";
 import { Terminal, type ITheme } from "@xterm/xterm";
+import type { LinkHost } from "./chatlinks";
 import { t } from "./i18n";
 import { terminalKey } from "./keybindings";
 import { inTauri, isMac } from "./platform";
 import { terminalFontFamily } from "./termfont";
+import { addLinks } from "./termlinks";
 import type { ResolvedLook } from "./theme";
 
 export interface ShellInfo {
@@ -228,6 +230,7 @@ export function createTerminals(opts: TerminalOptions) {
     select(key);
     term.open(el);
     fitActive();
+    addLinks(term, () => links);
     // The app's right-click menu (lib/textmenu.ts) reaches the terminal through these events:
     // xterm draws its own selection, so the page's selection does not hold it.
     el.addEventListener("nova-copy", () => void (term.hasSelection() && navigator.clipboard.writeText(term.getSelection())));
@@ -330,10 +333,12 @@ export function createTerminals(opts: TerminalOptions) {
     if (inst) shown(inst);
   }
 
-  /** The panel's terminal area mounts and unmounts its host element. */
-  function attach(el: HTMLElement | null) {
+  let links: LinkHost | null = null;
+  /** Connects the panel's terminal area. `to` handles links. */
+  function attach(el: HTMLElement | null, to: LinkHost | null = null) {
     resizeObs?.disconnect();
     host = el;
+    links = to;
     if (!el) return;
     for (const i of instances.values()) el.appendChild(i.el);
     resizeObs = new ResizeObserver(queueFit);
