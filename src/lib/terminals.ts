@@ -66,6 +66,9 @@ function cssVar(name: string): string {
   return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 }
 
+/** Smaller letters in compact density. */
+const fontSize = () => 12 * (Number(cssVar("--scale")) || 1);
+
 function withAlpha(hex: string, a: number): string {
   const m = /^#?([0-9a-f]{6})$/i.exec(hex);
   if (!m) return hex;
@@ -202,7 +205,7 @@ export function createTerminals(opts: TerminalOptions) {
     const term = new Terminal({
       // The user's font, Geist Mono, then installed Nerd/Powerline fonts for prompt glyphs.
       fontFamily: terminalFontFamily(opts.fontFamily()),
-      fontSize: 12,
+      fontSize: fontSize(),
       lineHeight: 1.3,
       cursorBlink: false,
       cursorStyle: "bar",
@@ -343,6 +346,12 @@ export function createTerminals(opts: TerminalOptions) {
     for (const i of instances.values()) i.term.options.theme = theme;
   }
 
+  /** New density: set the font size and fit again. */
+  function rescale() {
+    for (const i of instances.values()) i.term.options.fontSize = fontSize();
+    queueFit();
+  }
+
   function setScrollback(n: number) {
     for (const i of instances.values()) i.term.options.scrollback = n;
   }
@@ -368,6 +377,7 @@ export function createTerminals(opts: TerminalOptions) {
     close,
     attach,
     retheme,
+    rescale,
     setScrollback,
     fit: queueFit,
     focus: () => (active() !== null ? instances.get(active()!)?.term.focus() : undefined),

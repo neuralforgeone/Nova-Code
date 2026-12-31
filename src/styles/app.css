@@ -229,7 +229,8 @@ body.resizing-v,body.resizing-v *{cursor:row-resize!important}
 @media (prefers-reduced-motion:reduce){html:not([data-motion="full"]) *,html:not([data-motion="full"]) *::before,html:not([data-motion="full"]) *::after{animation:none!important;transition:none!important}}
 html[data-motion="reduce"] *,html[data-motion="reduce"] *::before,html[data-motion="reduce"] *::after{animation:none!important;transition:none!important}
 /* Compact density: the whole UI a little smaller. */
-html[data-density="compact"] body{zoom:.92}
+html[data-density="compact"]{--scale:.92}
+html[data-density="compact"] body{zoom:var(--scale)}
 /* Visible focus for keyboard users on every control. */
 :focus-visible{outline:2px solid var(--acc);outline-offset:2px}
 .sin:focus-visible,textarea:focus-visible{outline-offset:0}

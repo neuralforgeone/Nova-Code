@@ -251,6 +251,7 @@ export function BottomPanel(props: { app: AppState; onDragging: (on: boolean) =>
   );
   // Recolor terminals after a look or accent change (once the CSS variables apply).
   createEffect(on([app.look, () => app.settings().accent], () => requestAnimationFrame(() => app.terms.retheme()), { defer: true }));
+  createEffect(on(() => app.settings().prefs.density, () => requestAnimationFrame(() => app.terms.rescale()), { defer: true }));
 
   return (
     <div class="bpanel" classList={{ gone: !open() }} inert={!open()} aria-hidden={!open()} onTransitionEnd={() => app.terms.fit()}>
