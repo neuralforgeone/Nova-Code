@@ -63,8 +63,12 @@ export const SNAPSHOT_JS = `(() => {
   const svgName = (el) => el.getAttribute("aria-label") || ([...el.children].find((k) => k.tagName.toLowerCase() === "title") || { textContent: "" }).textContent;
   /** What an element adds to a name: an image's alt, an svg's label or title, else its text. */
   const textPart = (el) => (el.tagName === "IMG" ? el.getAttribute("alt") || "" : el.tagName.toLowerCase() === "svg" ? svgName(el) : visibleText(el));
+  /** What is drawn inside an element: a shadow tree instead of its own children, and in a slot what was put there. */
+  const flat = (el) => { const given = el.tagName === "SLOT" ? el.assignedNodes() : []; return given.length ? given : [...(el.shadowRoot || el).childNodes]; };
+  const inside = (el) => flat(el).filter((c) => c.nodeType === 1);
   /** The text of an element without the text of the things inside it, which are listed on their own. */
-  const visibleText = (el) => { let s = ""; for (const c of el.childNodes) { if (c.nodeType === 3) s += c.textContent + " "; else if (c.nodeType === 1 && !isThing(c) && !hidden(c)) s += textPart(c) + " "; } return s; };
+  const visibleText = (el) => { let s = ""; for (const c of flat(el)) { if (c.nodeType === 3) s += c.textContent + " "; else if (c.nodeType === 1 && !isThing(c) && !hidden(c)) s += textPart(c) + " "; } return s; };
+  const long = (s) => { const t = String(s || "").replace(/\\s+/g, " ").trim(); return t.length > 160 ? t.slice(0, 159) + "…" : t; };
   const labelOf = (el) => { const ids = (el.getAttribute("aria-labelledby") || "").trim(); return clean(ids ? ids.split(/\\s+/).map((id) => { const t = (el.getRootNode ? el.getRootNode() : document).getElementById(id); return t ? textPart(t) : ""; }).join(" ") : el.getAttribute("aria-label")); };
   const placeholderOf = (el) => el.getAttribute("placeholder") || el.getAttribute("aria-placeholder") || el.getAttribute("data-placeholder") || "";
   /** A field is named by its labels, then its placeholder, title and button text, then its name attribute; other things by their text. */
@@ -73,9 +77,9 @@ export const SNAPSHOT_JS = `(() => {
       const ty = (el.getAttribute("type") || "").toLowerCase();
       const labels = el.labels ? [...el.labels].map((l) => visibleText(l)).join(" ") : "";
       const own = ty === "image" ? el.getAttribute("alt") : ["submit", "reset", "button"].includes(ty) ? el.getAttribute("value") || { submit: "Submit", reset: "Reset" }[ty] || "" : "";
-      return clean(labelOf(el) || labels || placeholderOf(el) || el.getAttribute("title") || own || el.getAttribute("name"));
+      return long(labelOf(el) || labels || placeholderOf(el) || el.getAttribute("title") || own || el.getAttribute("name"));
     }
-    return clean(labelOf(el) || textPart(el) || el.getAttribute("title") || placeholderOf(el));
+    return long(labelOf(el) || textPart(el) || el.getAttribute("title") || placeholderOf(el));
   };
   const flag = (on, word) => (on ? " (" + word + ")" : "");
   /** What follows a line's ref: focus, then the states in a fixed order, then the value and the options of a field. */
@@ -103,25 +107,37 @@ export const SNAPSHOT_JS = `(() => {
   eachNode(document.documentElement, 0, 0, (el) => { if (el.removeAttribute) el.removeAttribute("data-nova-ref"); });
   // The text since the last line; inline elements continue it, a block, a thing or a line ends it.
   // Each line keeps its element's bottom edge in the top window (offY: the frames above it), for the window of lines.
-  let run = ""; let runBottom = 0; let offY = 0;
-  const flush = () => { const t = run.replace(/\\s+/g, " ").trim(); run = ""; if (!t) return; const line = "text: " + t; out.push({ head: line.length > 300 ? line.slice(0, 299) + "…" : line, el: null, bottom: runBottom, thing: false, state: "" }); };
+  let run = ""; let runTop = 0; let runBottom = 0; let offY = 0;
+  // Stands for a line break that is drawn as one (code, pre-wrap): such a line keeps its indent.
+  const BR = "\\u0001";
+  const flush = () => {
+    const parts = run.split(BR); run = "";
+    parts.forEach((part, i) => {
+      const t = parts.length > 1 ? part.replace(/\\s+$/, "") : part.replace(/\\s+/g, " ").trim();
+      if (!t.trim()) return;
+      const line = "text: " + t;
+      out.push({ head: line.length > 300 ? line.slice(0, 299) + "…" : line, el: null, bottom: runTop + ((runBottom - runTop) * (i + 1)) / parts.length, thing: false, state: "" });
+    });
+  };
   const add = (head, el, thing, state) => out.push({ head, el, bottom: offY + el.getBoundingClientRect().bottom, thing, state });
   const breakMemo = new WeakMap();
   /** Whether an element holds something a text line cannot run through: a thing, a line, a shadow root or a frame. */
-  const breaks = (el) => { if (!breakMemo.has(el)) breakMemo.set(el, Boolean(el.shadowRoot || el.tagName === "IFRAME" || roleOf(el) || [...el.children].some(breaks))); return breakMemo.get(el); };
+  const breaks = (el) => { if (!breakMemo.has(el)) breakMemo.set(el, Boolean(el.shadowRoot || el.tagName === "IFRAME" || roleOf(el) || inside(el).some(breaks))); return breakMemo.get(el); };
   const thingMemo = new WeakMap();
-  const hasThing = (el) => { if (!thingMemo.has(el)) thingMemo.set(el, [...el.children].some((k) => isThing(k) || hasThing(k))); return thingMemo.get(el); };
-  /** An element with no role that a click handler, a tabindex of 0 or more, or a pointer cursor (its parent has another) makes clickable. */
-  const isClickable = (c, s) => { const tab = c.getAttribute("tabindex"); const up = c.parentElement ? getComputedStyle(c.parentElement).cursor : "auto"; return c.hasAttribute("onclick") || (tab !== null && /^\\s*\\d+\\s*$/.test(tab)) || (s.cursor === "pointer" && up !== "pointer"); };
-  const contentOf = (el) => { const d = frameDoc(el); return [...(el.shadowRoot ? el.shadowRoot.childNodes : []), ...(d && d.body ? [d.body] : []), ...el.childNodes]; };
+  const hasThing = (el) => { if (!thingMemo.has(el)) thingMemo.set(el, inside(el).some((k) => isThing(k) || hasThing(k))); return thingMemo.get(el); };
+  /** An element with no role that a click handler, a tabindex of 0 or more, or a pointer cursor (its parent has another) makes clickable. A label names its field, and a long text with a tab stop is there to be scrolled. */
+  const isClickable = (c, s) => { if (c.tagName === "LABEL") return false; const stop = c.getAttribute("tabindex"); const tab = stop === null || c.tagName === "PRE" || visibleText(c).length > 160 ? null : stop; const up = c.parentElement ? getComputedStyle(c.parentElement).cursor : "auto"; return c.hasAttribute("onclick") || (tab !== null && /^\\s*\\d+\\s*$/.test(tab)) || (s.cursor === "pointer" && up !== "pointer"); };
+  const contentOf = (el) => { const d = frameDoc(el); return [...(d && d.body ? [d.body] : []), ...flat(el)]; };
   // mode: 0 lists everything; 1 is inside a heading, alert or status and 2 inside a thing, where only things (and clickables in 1) are listed.
   // quiet: the text is the name of a control.
   const walk = (el, depth, mode, quiet) => {
     const closed = el.tagName === "DETAILS" && !el.open;
-    const textOk = mode === 0 && !quiet && !closed && getComputedStyle(el).visibility !== "hidden";
+    const own = getComputedStyle(el);
+    const textOk = mode === 0 && !quiet && !closed && own.visibility !== "hidden";
+    const lines = /^(pre|break-spaces)/.test(own.whiteSpace || "");
     for (const c of contentOf(el)) {
       if (cut) return;
-      if (c.nodeType === 3) { if (textOk) { if (!run) runBottom = offY + el.getBoundingClientRect().bottom; run += c.textContent + " "; } continue; }
+      if (c.nodeType === 3) { if (textOk) { if (!run) { const box = el.getBoundingClientRect(); runTop = offY + box.top; runBottom = offY + box.bottom; } run += lines ? c.textContent.replace(/\\n/g, BR) : c.textContent + " "; } continue; }
       if (c.nodeType === 1 && (!closed || c.tagName === "SUMMARY")) showNode(c, depth, mode, quiet);
     }
   };
@@ -152,7 +168,9 @@ export const SNAPSHOT_JS = `(() => {
       if (t) {
         flush();
         thingLine(c, "clickable", t);
-        walk(c, depth + 1, 2, q);
+        // A name that was cut leaves the rest unsaid: then the text follows as usual.
+        walk(c, depth + 1, t.endsWith("…") ? mode : 2, q);
+        flush();
         return;
       }
     }

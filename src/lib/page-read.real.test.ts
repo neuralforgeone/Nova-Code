@@ -236,4 +236,33 @@ describe.skipIf(!CHROMIUM)("the page snapshot on a real page", { timeout: 60_000
       'link "Tip" [ref=e5]',
     ]);
   });
+
+  it("web components read as they are drawn: what is put into a slot stands where the slot is", async () => {
+    await p.show(`<my-btn>Save</my-btn><my-card><p>Body text</p><h2 slot="title">Profile</h2></my-card>
+      <script>
+        const make = (tag, html) => customElements.define(tag, class extends HTMLElement { constructor() { super(); this.attachShadow({ mode: "open" }).innerHTML = html; } });
+        make("my-btn", "<button><slot>nothing given</slot></button>");
+        make("my-card", '<section><slot name="title">No title</slot><div><slot></slot></div><footer>Card end</footer></section>');
+      </script>`);
+    expect(await p.read()).toEqual(['button "Save" [ref=e1]', 'heading "Profile"', "text: Body text", "text: Card end"]);
+  });
+
+  it("code keeps its lines, also in a box that can be scrolled with the keys", async () => {
+    await p.show('<p>Run:</p><pre tabindex="0"><code><b>def</b> f(x):\n    <i>return</i> x + 1\n\nprint(f(2))</code></pre>');
+    expect(await p.read()).toEqual(["text: Run:", "text: def f(x):", "text:     return x + 1", "text: print(f(2))"]);
+  });
+
+  it("a long name is kept to 160 characters, and a card's text is not lost behind it", async () => {
+    const words = (n: number) => Array.from({ length: n }, (_, i) => `word${i}`).join(" ");
+    await p.show(`<a href="/a">${words(20)}</a><div onclick="1"><p>${words(60)}</p><p>The end</p></div>`);
+    const lines = await p.read();
+    expect(lines[0]).toBe(`link "${words(20)}" [ref=e1]`);
+    expect(lines[1]).toBe(`clickable "${words(60).slice(0, 159)}…" [ref=e2]`);
+    expect(lines.slice(2)).toEqual([`text: ${words(60)}`.slice(0, 299) + "…", "text: The end"]);
+  });
+
+  it("a label with a hand cursor is still only the name of its field", async () => {
+    await p.show('<style>label{cursor:pointer}</style><label for="m">Email</label><input id="m">');
+    expect(await p.read()).toEqual(['textbox "Email" [ref=e1]']);
+  });
 });
