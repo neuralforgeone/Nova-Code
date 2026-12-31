@@ -384,18 +384,45 @@ export function fileNames(l: MapLayout, v: View, texts: readonly string[], want:
   return out;
 }
 
-/** Where the card goes: in the pane, off its own file, near it, and over as little as possible of what `avoid` names, each with what it costs to cover it. Docks to a far edge on a narrow map. */
-export function cardSpot(l: MapLayout, v: View, i: number, w: number, h: number, avoid: readonly { box: Box; cost: number }[]): { left: number; top: number; dock: boolean } {
+/** Best place for the card near its file. An open card (`from`) moves as little as possible. */
+export function cardSpot(l: MapLayout, v: View, i: number, w: number, h: number, avoid: readonly { box: Box; cost: number }[], from?: { left: number; top: number }): { left: number; top: number; dock: boolean } {
   const dock = l.w < 520;
   const [x, y] = screen(l, v, i);
   if (dock) return { left: 8, top: y > l.h / 2 ? 8 : l.h - h - 8, dock };
   const own: Box = [x - 12, y - 12, x + 12, y + 12];
   let bestCost = Infinity, left = 8, top = 8;
-  for (const l0 of [x + 22, x - 22 - w, x - w / 2, 8, l.w - w - 8]) for (const t0 of [y - 34, y + 24, y - 24 - h, y - h / 2, 8, l.h - h - 8]) {
+  const lefts = [x + 22, x - 22 - w, x - w / 2, 8, l.w - w - 8], tops = [y - 34, y + 24, y - 24 - h, y - h / 2, 8, l.h - h - 8];
+  if (from) { lefts.push(from.left); tops.push(from.top); }
+  for (const l0 of lefts) for (const t0 of tops) {
     const cl = clamp(l0, 8, Math.max(8, l.w - w - 8)), ct = clamp(t0, 8, Math.max(8, l.h - h - 8));
     const card: Box = [cl, ct, cl + w, ct + h];
-    const cost = avoid.reduce((sum, a) => sum + (overlap(card, a.box) ? a.cost : 0), overlap(card, own) ? 1e5 : 0) + Math.hypot(cl + w / 2 - x, ct + h / 2 - y) * 0.15;
+    const way = from ? Math.hypot(cl - from.left, ct - from.top) : Math.hypot(cl + w / 2 - x, ct + h / 2 - y) * 0.15;
+    const cost = avoid.reduce((sum, a) => sum + (overlap(card, a.box) ? a.cost : 0), overlap(card, own) ? 1e5 : 0) + way;
     if (cost < bestCost) { bestCost = cost; left = cl; top = ct; }
   }
   return { left, top, dock };
+}
+
+/** Place of a card relative to its file. */
+export interface Seat { x: number; y: number; before: boolean; above: boolean; dock: boolean }
+
+/** Place for a card that opens or moves aside. */
+export function seatFor(l: MapLayout, v: View, i: number, w: number, h: number, avoid: readonly { box: Box; cost: number }[], from?: { left: number; top: number }): Seat {
+  const { left, top, dock } = cardSpot(l, v, i, w, h, avoid, from);
+  const [x, y] = screen(l, v, i);
+  const before = left + w <= x, above = top + h <= y;
+  return { x: before ? x - left - w : left - x, y: above ? y - top - h : top - y, before, above: dock ? top <= 8 : above, dock };
+}
+
+/** Card position for this place. Stops at the edge of the pane. */
+export function seatSpot(l: MapLayout, v: View, i: number, w: number, h: number, s: Seat): { left: number; top: number } {
+  if (s.dock) return { left: 8, top: s.above ? 8 : l.h - h - 8 };
+  const [x, y] = screen(l, v, i);
+  return { left: clamp(s.before ? x - s.x - w : x + s.x, 8, Math.max(8, l.w - w - 8)), top: clamp(s.above ? y - s.y - h : y + s.y, 8, Math.max(8, l.h - h - 8)) };
+}
+
+/** Whether the card covers its own file. */
+export function covers(l: MapLayout, v: View, i: number, w: number, h: number, s: Seat): boolean {
+  const [x, y] = screen(l, v, i), { left, top } = seatSpot(l, v, i, w, h, s);
+  return overlap([left, top, left + w, top + h], [x - 12, y - 12, x + 12, y + 12]);
 }

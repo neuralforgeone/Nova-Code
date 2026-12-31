@@ -6,7 +6,7 @@ import { errText } from "../../lib/errtext";
 import { fmtNumber, t, tn } from "../../lib/i18n";
 import { createMapPainter, letterOf, type Scene } from "../../lib/mapdraw";
 import { findFiles } from "../../lib/mapfind";
-import { HOME, atHome, bringIn, cardSpot, carry, closer, fileAt, fileNames, folderNames, grow, held, layout, linksOf, nearby, sameFiles, screen, step, toFolder, zoomAt, type Box, type FolderName, type GeoFile, type MapLayout, type View } from "../../lib/mapgeo";
+import { HOME, atHome, bringIn, carry, closer, covers, fileAt, fileNames, folderNames, grow, held, layout, linksOf, nearby, sameFiles, screen, seatFor, seatSpot, step, toFolder, zoomAt, type Box, type FolderName, type GeoFile, type MapLayout, type Seat, type View } from "../../lib/mapgeo";
 import { noteMarks } from "../../lib/mapnote";
 import { meetings, type Meeting } from "../../lib/mapothers";
 import { reachOf, testsOf } from "../../lib/mapreach";
@@ -38,6 +38,8 @@ const RING_MS = 750;
 /** Time for one step of a change. */
 const WAVE_MS = 380;
 const FLY_MS = 460;
+/** Time for the card to move aside. */
+const ASIDE_MS = 220;
 /** How long the pointer rests before a card opens. */
 const REST_MS = 280;
 /** Collects file changes for this long. */
@@ -314,7 +316,8 @@ export function MapView(props: { app: AppState }): JSX.Element {
 
   let shown: Scene | null = null;
   let raf = 0;
-  let flight: { from: View; to: View; at: number; ms: number } | null = null;
+  /** `ahead`: the card waits where its file will be. */
+  let flight: { from: View; to: View; at: number; ms: number; ahead: boolean } | null = null;
   let hop: { a: number; b: number; at: number; ms: number } | null = null;
   let rings: { i: number; at: number }[] = [];
   /** Start time of each motion. Null: next frame. */
@@ -360,13 +363,14 @@ export function MapView(props: { app: AppState }): JSX.Element {
     if (!list()) wake();
   });
 
-  function fly(to: View, ms = FLY_MS) {
+  function fly(to: View, ms = FLY_MS, ahead = false) {
+    if (ahead) seat = null;
     if (reducedMotion()) {
       flight = null;
       setView(to);
       return;
     }
-    flight = { from: view(), to, at: performance.now(), ms };
+    flight = { from: view(), to, at: performance.now(), ms, ahead };
     place();
     wake();
   }
@@ -559,7 +563,7 @@ export function MapView(props: { app: AppState }): JSX.Element {
     focus();
     const l = geo();
     const to = l && (closer(l, goal(), i) ?? bringIn(l, goal(), i));
-    if (to) fly(to);
+    if (to) fly(to, FLY_MS, true);
   }
   const close = () => {
     show(-1);
@@ -573,7 +577,7 @@ export function MapView(props: { app: AppState }): JSX.Element {
     setQuery("");
     setMeeting(keyOf(m));
     focus();
-    fly(HOME);
+    fly(HOME, FLY_MS, true);
   }
   /** Shows what a change to the open file can break, and goes back. */
   let before = HOME;
@@ -582,7 +586,7 @@ export function MapView(props: { app: AppState }): JSX.Element {
     if (on) before = goal();
     setReaching(on);
     focus();
-    fly(on ? HOME : before);
+    fly(on ? HOME : before, FLY_MS, true);
   }
   /** Plays the route again on the whole map. */
   function play() {
@@ -724,7 +728,7 @@ export function MapView(props: { app: AppState }): JSX.Element {
       const i = at() >= 0 ? step(l, at(), ...way) : l.folders[0].files[0];
       const to = bringIn(l, goal(), i);
       if (pin(-1)) setCur(i);
-      if (to) fly(to);
+      if (to) fly(to, FLY_MS, true);
     } else if (e.key === "Enter" && at() >= 0) {
       if (cur() >= 0) go(cur());
       else open(pinned());
@@ -758,13 +762,40 @@ export function MapView(props: { app: AppState }): JSX.Element {
 
   // Card
 
+  /** The card's place beside its file. Chosen once, so it does not jump. */
+  let seat: Seat | null = null;
+  let seated = "";
+  /** Waits where its file will be. */
+  let ahead = false;
   function place() {
     const l = geo();
     const i = met()?.mine ?? at();
     if (!card || !l || i < 0) return;
-    // On its way to another view, the card already goes where the file will be.
-    const v = goal();
-    const near = flight ? namesAt(l, v, folderNames(l, v, aim())) : names();
+    const [w, h] = [card.offsetWidth, card.offsetHeight];
+    const whose = [files()[i].path, reaching(), meeting()].join("\n");
+    const was = whose === seated && seat?.dock === l.w < 520 ? seat : null;
+    // Scrolled on the way: move with the map from now on.
+    const back = ahead && !!flight && !flight.ahead;
+    ahead = !!flight?.ahead;
+    const to = ahead ? flight!.to : view();
+    if (!was || covers(l, to, i, w, h, was)) {
+      const next = chooseSeat(l, to, i, w, h, was ? seatSpot(l, to, i, w, h, was) : undefined);
+      // No free side: the card stays.
+      if (!was || !covers(l, to, i, w, h, next)) seat = next;
+    }
+    seated = whose;
+    const { left, top } = seatSpot(l, to, i, w, h, seat!);
+    if (was && (back || seat !== was) && !reducedMotion()) {
+      // Start from where the card is now.
+      const on = new DOMMatrixReadOnly(getComputedStyle(card).transform);
+      card.animate([{ transform: `translate(${card.offsetLeft + on.e - left}px, ${card.offsetTop + on.f - top}px)` }, { transform: "none" }], { duration: ASIDE_MS, easing: "ease-out" });
+    }
+    card.style.left = `${left}px`;
+    card.style.top = `${top}px`;
+  }
+  /** The best place beside the file, or the nearest one for an open card. */
+  function chooseSeat(l: MapLayout, v: View, i: number, w: number, h: number, from?: { left: number; top: number }): Seat {
+    const near = v === view() ? names() : namesAt(l, v, folderNames(l, v, aim()));
     /** Mixes the way to another file, 0 to 1. */
     const dot = (j: number, way = 1): Box => {
       const [a, b] = screen(l, v, i);
@@ -772,12 +803,10 @@ export function MapView(props: { app: AppState }): JSX.Element {
       return [x - 6, y - 6, x + 6, y + 6];
     };
     const avoid = [...near.filter((n) => n.strong).map((n) => ({ box: n.box, cost: n.i === i ? 1000 : 30 })), ...(met() ? met()!.theirs.flatMap((j) => [0.3, 0.5, 0.7, 1].map((t) => ({ box: dot(j, t), cost: 40 }))) : [...links().uses[i], ...links().usedBy[i]].map((j) => ({ box: dot(j), cost: 12 })))];
-    const p = cardSpot(l, v, i, card.offsetWidth, card.offsetHeight, avoid);
-    card.style.left = `${p.left}px`;
-    card.style.top = `${p.top}px`;
+    return seatFor(l, v, i, w, h, avoid, from);
   }
   createEffect(on([at, geo, picked, data, met, reaching], place));
-  createEffect(on(view, () => flight || place()));
+  createEffect(on(view, place));
   const cardRef = (el: HTMLDivElement) => {
     card = el;
     const sized = new ResizeObserver(place);

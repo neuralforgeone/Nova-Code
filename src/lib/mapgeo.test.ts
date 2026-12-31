@@ -8,6 +8,7 @@ import {
   cardSpot,
   carry,
   closer,
+  covers,
   fileAt,
   fileNames,
   folderNames,
@@ -15,6 +16,8 @@ import {
   layout,
   linksOf,
   screen,
+  seatFor,
+  seatSpot,
   step,
   toFolder,
   zoomAt,
@@ -240,6 +243,94 @@ describe.each(SIZES)("layout at %i x %i", (w, h) => {
       const covers = x > c.left - 12 && x < c.left + cw + 12 && y > c.top - 12 && y < c.top + ch + 12;
       expect(covers).toBe(false);
     }
+  });
+});
+
+describe("the card of a file while the map moves", () => {
+  const l = layout(files, 840, 470);
+  const cw = 320, ch = 250;
+  const i = l.spots.findIndex((s) => Math.abs(s.x - 420) < 60 && Math.abs(s.y - 235) < 60);
+  /** Moves the map in steps and counts how often the card changes sides. */
+  const walk = (views: View[], w = cw, h = ch, l0 = l) => {
+    let seat = seatFor(l0, views[0], i, w, h, []), changes = 0, alone = 0;
+    let at = seatSpot(l0, views[0], i, w, h, seat), file = screen(l0, views[0], i);
+    for (const v of views) {
+      let kept = true;
+      if (covers(l0, v, i, w, h, seat)) {
+        const next = seatFor(l0, v, i, w, h, [], at);
+        if (!covers(l0, v, i, w, h, next)) [seat, kept, changes] = [next, false, changes + 1];
+      }
+      const p = seatSpot(l0, v, i, w, h, seat), f = screen(l0, v, i);
+      if (kept) alone = Math.max(alone, Math.hypot(p.left - at.left, p.top - at.top) - Math.hypot(f[0] - file[0], f[1] - file[1]));
+      [at, file] = [p, f];
+    }
+    return { changes, alone };
+  };
+  const pan = (from: number, to: number, n: number, y = 0): View[] => Array.from({ length: n + 1 }, (_, k) => held(l, { k: 1.6, x: from + ((to - from) * k) / n, y }));
+
+  it("goes exactly as far as its file, and is back where it was when the map is", () => {
+    const v = held(l, { k: 1.6, x: -250, y: -140 });
+    const seat = seatFor(l, v, i, cw, ch, []);
+    const [x, y] = screen(l, v, i), a = seatSpot(l, v, i, cw, ch, seat);
+    const moved = held(l, { ...v, x: v.x + 9, y: v.y - 6 });
+    const b = seatSpot(l, moved, i, cw, ch, seat), [x2, y2] = screen(l, moved, i);
+    expect([b.left - a.left, b.top - a.top].map(Math.round)).toEqual([x2 - x, y2 - y].map(Math.round));
+    expect(seatSpot(l, v, i, cw, ch, seat)).toEqual(a);
+  });
+
+  it("changes sides at most once on the way across, and never runs ahead of its file", () => {
+    for (const y of [-200, -80, 40]) {
+      const there = walk(pan(500, -900, 28, y));
+      expect(there.changes).toBeLessThanOrEqual(1);
+      expect(there.alone).toBeLessThan(1);
+      expect(walk([...pan(500, -900, 28, y), ...pan(-900, 500, 28, y)]).changes).toBeLessThanOrEqual(3);
+    }
+  });
+
+  it("steps aside by the shortest way when its file comes under it", () => {
+    // The file moves up under the card.
+    const v = held(l, { k: 1.6, x: 500 - l.spots[i].x * 1.6, y: 300 - l.spots[i].y * 1.6 });
+    const from = { left: 340, top: 8 };
+    expect(screen(l, v, i).map(Math.round)).toEqual([500, 300]);
+    const up = { ...v, y: v.y - 55 };
+    const p = cardSpot(l, up, i, cw, ch, [], from);
+    expect(Math.hypot(p.left - from.left, p.top - from.top)).toBeLessThan(200);
+    expect(covers(l, up, i, cw, ch, seatFor(l, up, i, cw, ch, [], from))).toBe(false);
+    // Something is in the way, so take the next best side.
+    const other = cardSpot(l, up, i, cw, ch, [{ box: [p.left, p.top, p.left + 10, p.top + 10], cost: 1000 }], from);
+    expect([other.left, other.top]).not.toEqual([p.left, p.top]);
+  });
+
+  it("stays in the pane when its file leaves it", () => {
+    for (const v of [...pan(500, -900, 20), ...pan(500, -900, 20, 300), held(l, { k: 8, x: 0, y: 0 }), held(l, { k: 8, x: -5000, y: -3000 })]) {
+      const p = seatSpot(l, v, i, cw, ch, seatFor(l, HOME, i, cw, ch, []));
+      expect(p.left).toBeGreaterThanOrEqual(8);
+      expect(p.top).toBeGreaterThanOrEqual(8);
+      expect(p.left + cw).toBeLessThanOrEqual(l.w - 8);
+      expect(p.top + ch).toBeLessThanOrEqual(l.h - 8);
+    }
+  });
+
+  it("keeps its distance when it grows: the edge that faces the file stays", () => {
+    const seat = seatFor(l, HOME, i, cw, ch, []);
+    const [x, y] = screen(l, HOME, i);
+    const gap = (w: number, h: number) => {
+      const p = seatSpot(l, HOME, i, w, h, seat);
+      return [Math.max(p.left - x, x - p.left - w), Math.max(p.top - y, y - p.top - h)].map((n) => (n > 0 ? Math.round(n) : 0));
+    };
+    expect(gap(cw, ch - 60)).toEqual(gap(cw, ch));
+  });
+
+  it("does not flutter where no side is free, or on a narrow map", () => {
+    const small = layout(files, 540, 300);
+    const s = small.spots[i];
+    const views = Array.from({ length: 40 }, (_, k) => held(small, { k: 1.2, x: 270 - s.x * 1.2 + Math.sin(k) * 30, y: 150 - s.y * 1.2 + Math.cos(k * 1.7) * 30 }));
+    expect(walk(views, cw, ch, small).changes).toBeLessThanOrEqual(1);
+    const narrow = layout(files, 460, 560);
+    const n = narrow.spots[i];
+    // The file crosses the middle, the card stays on its side.
+    const across = Array.from({ length: 40 }, (_, k) => held(narrow, { k: 1.5, x: 230 - n.x * 1.5, y: 280 - n.y * 1.5 + (k % 2 ? 20 : -20) }));
+    expect(walk(across, 444, 200, narrow).changes).toBe(0);
   });
 });
 
