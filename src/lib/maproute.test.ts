@@ -85,6 +85,12 @@ describe("the agent's route through the files", () => {
     ]);
   });
 
+  it("knows whether it is the chat's newest turn", () => {
+    expect(route.newest).toBe(false);
+    expect(routeOf(CHAT.slice(0, TURN2_END), ROOT).newest).toBe(true);
+    expect(routeOf([user("hi")], ROOT).newest).toBe(false);
+  });
+
   it("has at the start only what was before the route", () => {
     const at0 = filesAfter(route, 0);
     expect(ids(at0.told)).toEqual(["src/a.ts", "src/d.ts"]);

@@ -23,6 +23,19 @@ describe("the sky", () => {
     }
   });
 
+  it("leaves the corner with the buttons free", () => {
+    const { stars } = starsIn(field, frameOf(field, []), { w: 430, h: 110 }, []);
+    expect(stars.some((s) => s.x > 430 - 78 && s.y >= 40)).toBe(true);
+    expect(stars.filter((s) => s.x > 430 - 78 && s.y < 40)).toEqual([]);
+  });
+
+  it("keeps a dozen files of one folder apart", () => {
+    const lib = FILES.map((f) => f.path).filter((p) => p.startsWith("src/lib/")).slice(0, 12);
+    const { own } = starsIn(field, frameOf(field, lib), BAND, numbered(lib));
+    expect(own).toHaveLength(12);
+    own.forEach((a, i) => own.slice(i + 1).forEach((b) => expect(Math.hypot(a.x - b.x, a.y - b.y)).toBeGreaterThanOrEqual(13)));
+  });
+
   it("keeps stars apart, so they never run into a smear", () => {
     for (const files of [[], seen]) {
       const { stars, own } = starsIn(field, frameOf(field, files), BAND, numbered(files));
@@ -60,6 +73,8 @@ describe("the sky", () => {
     expect(own).toHaveLength(1);
     const [again] = starsIn(field, frameOf(field, ["src/lib/brand-new.ts"]), BAND, numbered(["src/lib/brand-new.ts"])).own;
     expect(again).toEqual(own[0]);
+    // New folder: use the nearest one on the map.
+    expect(starsIn(field, frameOf(field, []), BAND, numbered(["src/lib/new/deep/x.ts"])).own).toHaveLength(1);
   });
 
   it("finds the star under the pointer", () => {
@@ -78,6 +93,8 @@ describe("the sky", () => {
     const many: GeoFile[] = Array.from({ length: 20_000 }, (_, i) => ({ path: `pkg${i % 40}/src/m${i % 7}/f${i}.ts`, uses: [(i * 7) % 20_000, (i * 13) % 20_000] }));
     const t = performance.now();
     const f = fieldOf(many);
+    // The files with the most links.
+    expect(f.spots.size).toBe(700);
     starsIn(f, frameOf(f, []), BAND, []);
     expect(performance.now() - t).toBeLessThan(600);
   });

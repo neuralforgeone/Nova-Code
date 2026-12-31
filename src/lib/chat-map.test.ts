@@ -165,6 +165,15 @@ describe("when the project map is asked", () => {
 });
 
 describe("the files that go along", () => {
+  it("the words are the goal's too when the goal was stopped: this message picks it up again", async () => {
+    const h = await harness();
+    h.chat.startGoal("all tests pass");
+    h.chat.stopGoal();
+    h.chat.setDraft("go on");
+    await h.chat.askMap();
+    expect(h.asks.at(-1)?.text).toBe("go on\nall tests pass");
+  });
+
   it("a file left out is back when it is toggled again", async () => {
     const h = await harness({ answer: async () => ({ files: ["src/a.ts", "src/b.ts"], more: 0, notes: 0, tokens: 1 }) });
     h.chat.setDraft("x");
