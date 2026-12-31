@@ -31,6 +31,12 @@ describe("a click on a path", () => {
     expect(to("path", "src/brand/new-file.ts")).toEqual({ do: "edit", path: "src/brand/new-file.ts", line: 1 });
   });
 
+  it("knows a file attached with @, and git's a/ and b/", () => {
+    expect(to("path", "@src/state.ts")).toEqual({ do: "edit", path: "src/state.ts", line: 1 });
+    expect(to("path", "b/src/state.ts:3")).toEqual({ do: "edit", path: "src/state.ts", line: 3 });
+    expect(to("path", "@scope/pkg/index.js")).toMatchObject({ path: "@scope/pkg/index.js" });
+  });
+
   it("shows a picture, and a folder or a file elsewhere in its folder", () => {
     expect(to("path", "public/logo.png")).toEqual({ do: "picture", path: "C:\\work\\nova\\public\\logo.png" });
     expect(to("abs", "C:\\Users\\ada\\shot 1.PNG")).toEqual({ do: "picture", path: "C:\\Users\\ada\\shot 1.PNG" });

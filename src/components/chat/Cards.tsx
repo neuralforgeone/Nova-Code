@@ -5,7 +5,7 @@
 import { For, Match, Show, Switch, createEffect, createSignal, on, onCleanup, onMount, type JSX } from "solid-js";
 import type { Answer, DiffLine, QuestionOption, StepDetail, SubLine } from "../../../sidecar/protocol.ts";
 import type { Decision } from "../../lib/thread";
-import { esc, renderMarkdown } from "../../lib/markdown";
+import { esc, renderMarkdown, withLinks } from "../../lib/markdown";
 import { copyFrom } from "../../lib/copycode";
 import { t } from "../../lib/i18n";
 import type { LinkHost } from "../../lib/chatlinks";
@@ -309,7 +309,7 @@ export function DetailCard(props: { d: StepDetail; kind: string; jump: Jump; lin
             <Show when={d().output || d().code !== null}>
               <div class="io2">
                 <b>OUT</b>
-                <span>{d().output || t("(no output)")}</span>
+                <span innerHTML={d().output ? withLinks(d().output) : esc(t("(no output)"))} />
                 <Show when={d().output}>
                   <CopyButton text={d().output} label={t("Copy output")} />
                 </Show>
@@ -344,7 +344,7 @@ export function DetailCard(props: { d: StepDetail; kind: string; jump: Jump; lin
           >
             <Show when={d().text || !d().pics}>
               <div class="txt">
-                {d().text || t("Done.")}
+                <div innerHTML={withLinks(d().text || t("Done."))} />
                 <Show when={d().text}>
                   <CopyButton text={d().text} label={t("Copy output")} />
                 </Show>

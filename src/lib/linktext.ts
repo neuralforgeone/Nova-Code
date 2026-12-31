@@ -13,7 +13,8 @@ const EXT =
   "tsx?|jsx?|[cm][tj]s|jsonc?|mdx?|txt|s?css|less|html?|xml|svg|png|jpe?g|gif|webp|avif|ico|pdf|rs|toml|lock|pyi?|ipynb|rb|go|java|kts?|cc?|h|cpp|hpp|cs|csproj|sln|fs|swift|mm?|php|luau?|sh|bash|zsh|ps1|psm1|bat|cmd|sql|ya?ml|ini|cfg|conf|env|csv|tsv|log|vue|svelte|astro|gd|tscn|tres|godot|gdshader|glsl|wgsl|proto|graphql|dart|zig|exs?|gradle|properties|plist|exe|dll|msi|dmg|app|zip|gz|tar|wasm|map|snap|diff|patch|woff2?|ttf|mp[34]|wav|db|sqlite";
 /** Windows paths. Folder names may have spaces. */
 const WIN = /^[A-Za-z]:(?:\\(?:(?![^\\\n]*(?:\.\w{1,5}|[,;:!?.])\s)[^\\/:*?"<>|\n]+\\)*[^\\/:*?"<>|\s]*|\/[^\s:*?"<>|]*)(?::\d+)?/;
-const NIX = /^(?:~|\/(?:Users|home|tmp|var|etc|opt|usr|private|mnt|root|srv|Applications|Volumes))\/[^\s:*?"<>|()]*(?::\d+)?/;
+/** Git Bash writes "C:\Users" as "/c/Users". */
+const NIX = /^(?:~|\/(?:[A-Za-z]\/)?(?:Users|home|tmp|var|etc|opt|usr|private|mnt|root|srv|Applications|Volumes))\/[^\s:*?"<>|()]*(?::\d+)?/;
 /** One part of a path. Brackets must come in pairs, like "app/[slug]/page.tsx". */
 const PART = "(?:[\\w@.$+-]|\\[[\\w.-]+\\]|\\([\\w.-]+\\))+";
 const REL = new RegExp(`^(?=[\\w@.$])(?:${PART}/)+(?:${PART})?\\.(?:${EXT})(?::\\d+(?:[:-]\\d+)?)?(?![\\w/\\\\])`, "i");
@@ -21,7 +22,7 @@ const REL = new RegExp(`^(?=[\\w@.$])(?:${PART}/)+(?:${PART})?\\.(?:${EXT})(?::\
 const DOMAIN = /^(?:[\w-]+\.)+[a-z]{2,}\//i;
 const LOCAL = /^(?:localhost|127\.0\.0\.1|0\.0\.0\.0)(?::\d{2,5}(?:\/[^\s<>"'`|]*)?|\/[^\s<>"'`|]+)/;
 /** Cuts the end of a sentence. */
-const trimmed = (s: string) => s.replace(/[.,;:!?)\]}'"»”]+$/, "").length;
+const trimmed = (s: string) => s.replace(/[.,;:!?)\]}'"»”`]+$/, "").length;
 
 /** Length of the web address at the start, or 0. Knows ports and localhost. */
 export function urlLength(text: string): number {
@@ -35,14 +36,17 @@ export function urlLength(text: string): number {
   return /^https?:\/\/[^/?#]/i.test(u) ? u.length : 0;
 }
 
-/** How long the path at the start of `text` is, or 0. `alone`: nothing stands before it on its line, so the whole line can be one, with spaces. */
-export function pathLength(text: string, alone: boolean): number {
-  if (alone) {
-    const line = text.split("\n", 1)[0].trimEnd();
-    if (isAbsPath(line) && /\.[A-Za-z0-9]{1,8}(?::\d+)?$/.test(line) && !/(?:\.\w{1,5}|[,;:!?.])\s/.test(line)) return line.length;
-  }
+/** Length of the path at the start, or 0. In quotes or alone on a line it may have spaces. */
+export function pathLength(text: string, before: string): number {
+  const quoted = /["'“]/.test(before);
+  const whole = quoted ? (/^[^"'”\n<>|*?]+(?=["'”])/.exec(text)?.[0] ?? "") : before === "\n" ? text.split("\n", 1)[0].trimEnd() : "";
+  // Skip sentences and commands that start with a path.
+  if ((WIN.test(whole) || NIX.test(whole)) && (quoted ? whole.length > 3 : /\.[A-Za-z0-9]{1,8}(?::\d+)?$/.test(whole)) && !/(?:\.\w{1,5}|[,;:!?.])\s|\s--?\w/.test(whole)) return whole.length;
   // ".json/.txt" is not a file.
   const m = WIN.exec(text) ?? NIX.exec(text) ?? (DOMAIN.test(text) || /^\.\w+\/\.\w+(?!\S*\/)/.test(text) ? null : REL.exec(text));
+  // "a.cpp(133,24): error" ends at a.cpp.
+  const place = m && /^(.*?\.\w{1,8})\(\d+(?:,\d+)*\):/.exec(text);
+  if (place && place[1].length < m[0].length) return place[1].length;
   // Skip "C:\" and "~/" alone.
   return m && m[0].length > 3 ? trimmed(m[0]) : 0;
 }
@@ -54,7 +58,12 @@ export const localLength = (text: string): number => {
 };
 
 /** A path as a target. */
-export const pathTarget = (p: string): Target => (isAbsPath(splitLine(p).path) ? { kind: "abs", value: p } : { kind: "path", value: p.replace(/\\/g, "/").replace(/^\.\//, "") });
+export function pathTarget(p: string): Target {
+  if (!isAbsPath(splitLine(p).path)) return { kind: "path", value: p.replace(/\\/g, "/").replace(/^\.\//, "") };
+  // Git Bash writes "/c/Users", JSON writes "C:\\Users".
+  const value = p.replace(/^\/([A-Za-z])\/(?=Users\/)/, (_, d: string) => `${d.toUpperCase()}:/`);
+  return { kind: "abs", value: /^[A-Za-z]:/.test(value) ? value.replace(/\\{2,}/g, "\\") : value };
+}
 
 const FILE = new RegExp(`^${PART}(?:/${PART})*\\.(?=\\w*[a-z])\\w{1,8}(?::\\d+(?:[:-]\\d+)?)?$`, "i");
 const FOLDER = new RegExp(`^${PART}(?:/${PART})*/$`);
@@ -65,7 +74,7 @@ export function codeTarget(c: string): Target | null {
   if (localLength(c) === c.length && c) return { kind: "href", value: `http://${c}` };
   const p = c.includes("/") ? c : c.replace(/\\/g, "/");
   if (p.includes("/") && !DOMAIN.test(p) && (FILE.test(p) || FOLDER.test(p))) return { kind: "path", value: p };
-  return isAbsPath(c) ? { kind: "abs", value: c } : null;
+  return isAbsPath(c) ? pathTarget(c) : null;
 }
 
 const decoded = (s: string) => {

@@ -36,10 +36,11 @@ export function whereTo(to: Target, root: string | null, files: readonly string[
   const rel = to.kind === "path" ? path : relOf(root, path);
   if (rel === null) return { do: PICTURE.test(path) ? "picture" : "reveal", path };
   if (!root) return null;
-  const at = rel.replace(/\/+$/, "");
+  // "@src/a.ts" is an attached file, "b/src/a.ts" comes from a git diff.
+  const at = rel.replace(/\/+$/, "").replace(/^(?:@|[ab]\/)(?=(.+))/, (lead, name: string) => (files.includes(name) ? "" : lead));
   if (PICTURE.test(at)) return { do: "picture", path: absOf(root, at) };
   if (files.includes(at)) return { do: "edit", path: at, line };
-  if (at !== rel || files.some((f) => f.startsWith(`${at}/`))) return { do: "reveal", path: absOf(root, at) };
+  if (rel.endsWith("/") || files.some((f) => f.startsWith(`${at}/`))) return { do: "reveal", path: absOf(root, at) };
   // Agents often leave out the first folders. Take the match closest to the top.
   const ends = files.filter((f) => f.endsWith(`/${at}`)).sort((a, b) => a.length - b.length);
   return { do: "edit", path: ends[0] ?? at, line };

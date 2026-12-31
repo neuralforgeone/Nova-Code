@@ -1,7 +1,7 @@
 // Tests how replies look: links, tables, lists and pictures.
 
 import { describe, expect, it } from "vitest";
-import { createRenderer, renderBlocks, renderMarkdown } from "./markdown";
+import { createRenderer, renderBlocks, renderMarkdown, withLinks } from "./markdown";
 
 const md = (...lines: string[]) => renderMarkdown(lines.join("\n"));
 /** Link targets in order: "href …", "path …" or "abs …". */
@@ -203,5 +203,63 @@ describe("a reply that streams in", () => {
     const t = performance.now();
     for (let n = 0; n < 200; n++) grow(long + "word ".repeat(n));
     expect((performance.now() - t) / 200).toBeLessThan(4);
+  });
+});
+
+describe("plain text: a command's output, an error, what the user wrote", () => {
+  const found = (s: string) => targets(withLinks(s));
+
+  it("has its addresses and paths as links", () => {
+    expect(found("  ➜  Local:   http://localhost:5173/\n  ➜  Network: use --host")).toEqual(["href http://localhost:5173/"]);
+    expect(found("listening on localhost:3000")).toEqual(["href http://localhost:3000"]);
+    expect(found("Wrote C:\\work\\out\\a.txt and dist/index.html")).toEqual(["abs C:\\work\\out\\a.txt", "path dist/index.html"]);
+    expect(found("Error 402: see https://example.com/billing.")).toEqual(["href https://example.com/billing"]);
+    // A whole line that is a path with spaces.
+    expect(found("done\r\nC:\\My Files\\a b.txt\r\nend")).toEqual(["abs C:\\My Files\\a b.txt"]);
+  });
+
+  it("knows the places compilers and tests name", () => {
+    expect(found("src/a.ts(12,5): error TS2322: x")).toEqual(["path src/a.ts:12"]);
+    expect(found("  --> src/main.rs:7:13")).toEqual(["path src/main.rs:7:13"]);
+    expect(found(" ❯ src/lib/a.test.ts:12:35")).toEqual(["path src/lib/a.test.ts:12:35"]);
+    expect(withLinks("src/a.ts(12,5): x")).toBe('<span class="path" data-path="src/a.ts:12">src/a.ts(12,5)</span>: x');
+    expect(found("C:\\w\\a b\\bvh.cpp(133,24): error C2065")).toEqual(["abs C:\\w\\a b\\bvh.cpp:133"]);
+    expect(found("C:\\w\\x.targets(24): error MSB4019")).toEqual(["abs C:\\w\\x.targets:24"]);
+    expect(found("copied C:\\w\\report.final(1).txt")).toEqual(["abs C:\\w\\report.final(1).txt"]);
+  });
+
+  it("takes a path in quotes whole", () => {
+    expect(found('"C:/Program Files/7-Zip/7z.exe" x')).toEqual(["abs C:/Program Files/7-Zip/7z.exe"]);
+    expect(found("cd 'C:\\My Files\\app' && ls")).toEqual(["abs C:\\My Files\\app"]);
+    expect(found('cd "/c/Users/ada/My Files/app"')).toEqual(["abs C:/Users/ada/My Files/app"]);
+    expect(targets(md('Run "C:/My Files/a b.exe" now.'))).toEqual(["abs C:/My Files/a b.exe"]);
+    // Web server paths and markup are not files.
+    for (const s of ['href="/api/download/x"', "Route::get('/admin/products/index.php')", '<path d="M0 0"/><b title="/x/y">', "/admin/products/index.php", "'/\\s+/u'"]) expect(found(s), s).toEqual([]);
+    // A quoted command or sentence is not a path.
+    expect(found('"C:/tools/x.exe --all b"')).toEqual(["abs C:/tools/x.exe"]);
+    expect(found('"C:/a/b.txt is missing"')).toEqual(["abs C:/a/b.txt"]);
+    expect(found("wrote \`C:\\a\\b.md\`")).toEqual(["abs C:\\a\\b.md"]);
+  });
+
+  it("knows how Git Bash and JSON write a drive", () => {
+    expect(found('{"file":"C:\\\\Users\\\\ada\\\\a.txt"}')).toEqual(["abs C:\\Users\\ada\\a.txt"]);
+    expect(found("cd /c/Users/ada/work/a.ts")).toEqual(["abs C:/Users/ada/work/a.ts"]);
+    expect(targets(md("It is in `/c/Users/ada/a.md`, or /d/Users/x/b.md."))).toEqual(["abs C:/Users/ada/a.md", "abs D:/Users/x/b.md"]);
+    expect(found("GET /c/orders/1.json")).toEqual([]);
+  });
+
+  it("stays the text it is", () => {
+    const text = "a <b> & \"c\"\n\n  1.2.3 and/or 12/31/2026 origin/main **x** `y` [z](w)\n\tC:\\a\\<x>\r\nhttps://a.b/?x=1&y=2 end  ";
+    expect(words(withLinks(text))).toBe(text);
+    expect(found("1.2.3 and/or 12/31/2026 origin/main a/b n/a I/O")).toEqual([]);
+    expect(withLinks('C:\\a"><img src=x>').replace(/<span class="path"[^<>]*>|<\/span>/g, "")).not.toMatch(/[<>"]/);
+  });
+
+  it("does not take long", () => {
+    const out = "src/lib/some/file.test.ts:120:33 passed in 12 ms, see https://example.com/a and C:\\Users\\ada\\x.log\n".repeat(600);
+    withLinks(out);
+    const t = performance.now();
+    withLinks(out);
+    expect(performance.now() - t).toBeLessThan(150);
   });
 });

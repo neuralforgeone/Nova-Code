@@ -29,6 +29,8 @@
 .mdlink:not(code){color:inherit;text-decoration-color:var(--dim)}
 .mdlink:hover,.path:hover{color:var(--acc);text-decoration-color:var(--acc)}
 .mdlink:focus-visible{outline:1px solid var(--acc);outline-offset:2px;border-radius:2px}
+/* Outputs can be full of paths, so underline them only on hover. */
+.tdet :is(.io2,.txt) .path:not(:hover){text-decoration-color:transparent}
 .lnk2{color:var(--acc);text-decoration:underline;text-underline-offset:3px;font-size:inherit}
 
 /* messages */
@@ -152,7 +154,7 @@
 .tdet .subst .m{color:var(--dim)}.tdet .subst .m.no{color:var(--del)}
 .tdet .io2{display:grid;grid-template-columns:38px minmax(0,1fr);white-space:pre-wrap;font-size:11.5px}
 .tdet .io2 b{font-weight:400;color:var(--dim);padding:5px 8px;background:var(--s2)}
-.tdet .io2 span{padding:5px 8px;color:var(--mid);word-break:break-word}
+.tdet .io2>span{padding:5px 8px;color:var(--mid);word-break:break-word}
 .tdet .io2+.io2{border-top:1px solid var(--line)}
 
 /* approvals and questions */

@@ -22,6 +22,20 @@ const INSIDE = /[\w/\\.:@#~$%&=+-]/;
 /** A link whose path has spaces: `![a](C:\My Files\a.png)`. */
 const SPACED = /^!?\[([^\]\n]*)\]\(((?:[A-Za-z]:[\\/]|~\/|\.{0,2}\/|[\w.-]+\/)[^()<>\n]*? [^()<>\n]*?\.[A-Za-z0-9]{1,8}(?:[:#][^\s)]*)?)\)/;
 
+/** The address or path that starts here. `next`: first character, `text`: the next n. */
+function placeAt(next: number, before: string, text: (n: number) => string): ["URL" | "Local" | "Path", number] | null {
+  if ((next === 104 || next === 72) /* h, H */ && !/[A-Za-z0-9]/.test(before)) {
+    const url = urlLength(text(2000));
+    if (url) return ["URL", url];
+  }
+  if (INSIDE.test(before)) return null;
+  const ahead = text(AHEAD);
+  const local = localLength(ahead);
+  if (local) return ["Local", local];
+  const path = pathLength(ahead, before);
+  return path ? ["Path", path] : null;
+}
+
 /** Runs first, because `\_` and `__tests__` mean something in Markdown. */
 function places(cx: InlineContext, next: number, pos: number): number {
   if (next === 91 /* [ */ || next === 33 /* ! */) {
@@ -31,17 +45,8 @@ function places(cx: InlineContext, next: number, pos: number): number {
     const mark = pos + (next === 33 ? 2 : 1);
     return cx.addElement(cx.elt(next === 33 ? "Image" : "Link", pos, pos + m[0].length, [cx.elt("LinkMark", pos, mark), cx.elt("LinkMark", mark + m[1].length, mark + m[1].length + 1), cx.elt("LinkMark", url - 1, url), cx.elt("URL", url, url + m[2].length), cx.elt("LinkMark", url + m[2].length, url + m[2].length + 1)]));
   }
-  const before = pos > cx.offset ? String.fromCharCode(cx.char(pos - 1)) : "\n";
-  if ((next === 104 || next === 72) /* h, H */ && !/[A-Za-z0-9]/.test(before)) {
-    const url = urlLength(cx.slice(pos, Math.min(cx.end, pos + 2000)));
-    if (url) return cx.addElement(cx.elt("URL", pos, pos + url));
-  }
-  if (INSIDE.test(before)) return -1;
-  const ahead = cx.slice(pos, Math.min(cx.end, pos + AHEAD));
-  const local = localLength(ahead);
-  if (local) return cx.addElement(cx.elt("Local", pos, pos + local));
-  const path = pathLength(ahead, before === "\n");
-  return path ? cx.addElement(cx.elt("Path", pos, pos + path)) : -1;
+  const hit = placeAt(next, pos > cx.offset ? String.fromCharCode(cx.char(pos - 1)) : "\n", (n) => cx.slice(pos, Math.min(cx.end, pos + n)));
+  return hit ? cx.addElement(cx.elt(hit[0], pos, pos + hit[1])) : -1;
 }
 
 // No underlined headings: agents mean a rule.
@@ -264,3 +269,25 @@ export const renderBlocks = (src: string): string[] => createRenderer()(src);
 
 /** Markdown to HTML. Open fences run to the end. */
 export const renderMarkdown = (src: string): string => renderBlocks(src).join("");
+
+/** Plain text with links. */
+export function withLinks(s: string): string {
+  let out = "";
+  let from = 0;
+  for (let i = 0; i < s.length; i++) {
+    const hit = placeAt(s.charCodeAt(i), i ? s[i - 1] : "\n", (n) => s.slice(i, i + n));
+    if (!hit) continue;
+    let end = i + hit[1];
+    const raw = s.slice(i, end);
+    out += esc(s.slice(from, i));
+    if (hit[0] === "Path") {
+      // Some compilers write "a.ts(12,5)".
+      const at = /^\((\d+)(?:,\d+)*\)/.exec(s.slice(end, end + 24));
+      if (at) end += at[0].length;
+      out += `<span class="path" ${attrs(pathTarget(at ? `${raw}:${at[1]}` : raw))}>${esc(s.slice(i, end))}</span>`;
+    } else out += link({ kind: "href", value: hit[0] === "URL" ? raw : `http://${raw}` }, esc(raw), false);
+    from = end;
+    i = end - 1;
+  }
+  return out + esc(s.slice(from));
+}

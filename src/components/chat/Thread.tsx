@@ -4,7 +4,7 @@
 
 import { Index, Match, Show, Switch, createEffect, createMemo, createResource, createSignal, type JSX } from "solid-js";
 import type { Chat } from "../../lib/chat";
-import { renderMarkdown } from "../../lib/markdown";
+import { renderMarkdown, withLinks } from "../../lib/markdown";
 import { Markdown } from "./Markdown";
 import { onCopyClick } from "../../lib/copycode";
 import { createTicker } from "../../lib/motion";
@@ -108,7 +108,7 @@ function ShotCard(props: { file: string; caption: string; url?: string; read: (f
       <figcaption>
         <span class="shotcap">{props.caption}</span>
         <Show when={props.url}>
-          <span class="shoturl">{props.url}</span>
+          <span class="shoturl" innerHTML={withLinks(props.url!)} />
         </Show>
       </figcaption>
     </figure>
@@ -302,7 +302,7 @@ export function Thread(props: {
                   <Show when={u().steered}>
                     <div class="sentw">{tr("sent while working")}</div>
                   </Show>
-                  {u().text}
+                  <span innerHTML={withLinks(u().text)} />
                   <Show when={u().atts.length}>
                     <div class="atts">{u().atts.map((a) => "@" + a).join("  ")}</div>
                   </Show>
@@ -372,15 +372,17 @@ export function Thread(props: {
               {(e) => (
                 <div class="errc" role="alert">
                   <b>{t(e().message.startsWith(ENV_FAIL) ? "Setting up the environment failed" : (ERR_TITLE[e().kind] ?? ERR_TITLE.internal))}</b>
-                  <p>
-                    {e().message.startsWith(ENV_FAIL)
-                      ? e().message.slice(ENV_FAIL.length).trim()
-                      : e().message.startsWith(WT_FAIL)
-                        ? t("Could not create the worktree: {err}", { err: errText(e().message.slice(WT_FAIL.length)) })
-                        : e().kind === "internal"
-                          ? errText(e().message)
-                          : e().message}
-                  </p>
+                  <p
+                    innerHTML={withLinks(
+                      e().message.startsWith(ENV_FAIL)
+                        ? e().message.slice(ENV_FAIL.length).trim()
+                        : e().message.startsWith(WT_FAIL)
+                          ? t("Could not create the worktree: {err}", { err: errText(e().message.slice(WT_FAIL.length)) })
+                          : e().kind === "internal"
+                            ? errText(e().message)
+                            : e().message,
+                    )}
+                  />
                   <Show when={e().kind === "auth" || e().kind === "model"}>
                     <div class="acts">
                       <button class="btn" onClick={props.openProviders}>
