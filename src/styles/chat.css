@@ -156,7 +156,8 @@
 /* live status line */
 .agstat{display:flex;align-items:center;gap:9px;margin:0 16px 6px;padding:6px 12px;overflow:hidden;border:1px solid var(--line);border-radius:var(--r);background:var(--s2);font-size:12px;min-width:0;animation:rise .3s var(--ease);flex:none}
 .agi{width:14px;flex:none;text-align:center;color:var(--acc);font-size:13px;line-height:1}
-.agv{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:var(--prose);font-size:13px;color:var(--fg);background:linear-gradient(90deg,var(--fg) 0%,var(--fg) 38%,var(--acc) 50%,var(--fg) 62%,var(--fg) 100%);background-size:260% 100%;-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;animation:shimmer 2.4s linear infinite}
+.agv{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:var(--prose);font-size:13px;color:var(--fg);background:linear-gradient(90deg,var(--fg) 0%,var(--fg) 38%,var(--acc) 50%,var(--fg) 62%,var(--fg) 100%);background-size:260% 100%;-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;animation:shimmer 2.4s steps(72) infinite}
+/* In steps, because this runs as long as the agent works. */
 @keyframes shimmer{from{background-position:100% 0}to{background-position:-160% 0}}
 .agstat[data-g="wait"] .agv{animation:none;-webkit-text-fill-color:var(--acc)}
 .agstat[data-g="wait"]{border-color:var(--acc)}

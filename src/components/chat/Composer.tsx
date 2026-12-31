@@ -684,7 +684,7 @@ export function Composer(props: { app: AppState; chat: Chat }): JSX.Element {
                 stroke-dasharray="44"
                 stroke-dashoffset={String(44 - (44 * pct()) / 100)}
                 transform="rotate(-90 9 9)"
-                style={{ transition: "stroke-dashoffset .6s var(--ease)" }}
+                style={{ transition: "stroke-dashoffset .6s steps(24)" }}
               />
             </svg>
             <span classList={{ hot: pct() >= 60 }} style={{ color: pct() >= 60 ? contextTone(pct()) : undefined }}>{t("{n}%", { n: pct() })}</span>
