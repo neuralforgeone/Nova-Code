@@ -122,7 +122,7 @@ function SiteCard(props: { id: string; origin: string; decision?: "once" | "alwa
     <div class="sitec" classList={{ expired: !!props.expired }} data-wait={props.decision || props.expired ? undefined : ""} role="group" aria-label={t("site permission")}>
       <div class="sitet">{fill(t("NovaCode wants to open {origin}"), { origin: <b>{props.origin}</b> })}</div>
       <Show when={props.expired && !props.decision}>
-        <div class="sited">{t("This request expired: NovaCode closed before you answered.")}</div>
+        <div class="sited">{t("This request expired before you answered.")}</div>
       </Show>
       <Show
         when={props.decision || props.expired}

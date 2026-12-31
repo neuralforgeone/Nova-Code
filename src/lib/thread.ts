@@ -169,7 +169,7 @@ export function reduce(s: ThreadState, e: AgentEvent, now: number, imgs: { file:
       return { ...s, items: [...s.items, { k: "shot", id: e.id, file: e.file, caption: e.caption, url: e.url }] };
     case "site": {
       // The answer updates the card in place.
-      if (s.items.some((i) => i.k === "site" && i.id === e.id)) return { ...s, items: s.items.map((i) => (i.k === "site" && i.id === e.id ? { ...i, decision: e.decision } : i)) };
+      if (s.items.some((i) => i.k === "site" && i.id === e.id)) return { ...s, items: s.items.map((i) => (i.k === "site" && i.id === e.id ? { ...i, decision: e.decision, ...(e.expired ? { expired: true } : {}) } : i)) };
       return { ...s, items: [...s.items, { k: "site", id: e.id, origin: e.origin, decision: e.decision }] };
     }
     case "comment":

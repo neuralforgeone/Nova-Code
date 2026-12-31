@@ -142,8 +142,8 @@ export type AgentEvent =
   | { t: "browser_call"; id: string; op: BrowserOp; args: Record<string, unknown> }
   /** UI only: a screenshot card in the thread (the file is under app data shots/). */
   | { t: "shot"; id: string; file: string; caption: string; url?: string }
-  /** UI only: the agent asks to use a site that is not on this computer. */
-  | { t: "site"; id: string; origin: string; decision?: "once" | "always" | "block" }
+  /** UI only: asks to open a site. `expired`: nobody waits for the answer. */
+  | { t: "site"; id: string; origin: string; decision?: "once" | "always" | "block"; expired?: boolean }
   | { t: "log"; level: "info" | "warn"; message: string }
   /** The user picked "always in this project": the UI stores it per project. */
   | { t: "remember"; tool: "edit" | "command"; command?: string }

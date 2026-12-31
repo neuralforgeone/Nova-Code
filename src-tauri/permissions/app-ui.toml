@@ -116,6 +116,7 @@ permissions = [
   "allow-review-stop-tests",
   "allow-browser-open",
   "allow-browser-place",
+  "allow-browser-blur",
   "allow-browser-close",
   "allow-browser-events",
   "allow-browser-cdp",

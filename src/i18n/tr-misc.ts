@@ -60,5 +60,8 @@ export const TR_MISC: Record<string, string> = {
   "The dev server is still starting. Its output is in the Dev server tab.": "Dev sunucusu hâlâ başlıyor. Çıktısı Dev sunucusu sekmesinde.",
   "Token counts come from the providers; costs are the Claude engine's estimates. Updated {when}.": "Token sayıları sağlayıcılardan gelir; maliyetler Claude motorunun tahminleridir. Güncelleme: {when}.",
   "This question expired: NovaCode closed before you answered. Send a message to go on.": "Bu sorunun süresi doldu: sen yanıtlamadan NovaCode kapandı. Devam etmek için bir mesaj gönder.",
-  "This request expired: NovaCode closed before you answered.": "Bu isteğin süresi doldu: sen yanıtlamadan NovaCode kapandı.",
+  "This request expired before you answered.": "Bu isteğin süresi, sen yanıtlamadan doldu.",
+  "The page crashed. Reload it to go on.": "Sayfa çöktü. Devam etmek için yeniden yükle.",
+  "The browser closed by itself. Open the page again.": "Tarayıcı kendiliğinden kapandı. Sayfayı yeniden aç.",
+  "Screenshot saved: {path}": "Ekran görüntüsü kaydedildi: {path}",
 };

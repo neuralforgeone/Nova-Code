@@ -89,6 +89,7 @@ pub fn run() {
                 // Opt-in reports of Rust panics: a local file, only while the setting is on.
                 crash::install(dir.clone());
             }
+            browser::on_start(app.handle());
             if let Some(main) = app.get_webview_window("main") {
                 chrome::harden(&main);
             }
@@ -234,6 +235,7 @@ pub fn run() {
             review::review_stop_tests,
             browser::browser_open,
             browser::browser_place,
+            browser::browser_blur,
             browser::browser_close,
             browser::browser_events,
             browser::browser_cdp,

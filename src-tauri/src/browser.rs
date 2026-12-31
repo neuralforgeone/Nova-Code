@@ -23,6 +23,10 @@ pub struct Browser {
     events: Mutex<Option<Channel<Value>>>,
     /// Whether the page is on screen (false: parked off screen, still rendering).
     shown: AtomicBool,
+    /// Whether the keyboard is in the page.
+    focused: AtomicBool,
+    /// Whether the "until quit" profile was cleared since the start.
+    emptied: Mutex<bool>,
     #[cfg(target_os = "macos")]
     size: Mutex<Size>,
 }
@@ -39,8 +43,7 @@ fn data(app: &AppHandle) -> Result<PathBuf, String> {
     app.path().app_data_dir().map_err(|e| e.to_string())
 }
 
-/// Where the browser keeps cookies and storage: kept ("always"), or a folder
-/// cleared on every start and at quit ("session"). "never" is incognito.
+/// Where cookies and storage live: kept, or cleared at every start and quit. "never" is incognito.
 pub fn profile_dir(data: &Path, cookies: &str) -> PathBuf {
     data.join(if cookies == "always" { "browser-profile" } else { "browser-session" })
 }
@@ -105,11 +108,29 @@ type Builder = tauri::webview::WebviewBuilder<tauri::Wry>;
 fn with_profile(app: &AppHandle, builder: Builder, cookies: &str) -> Result<Builder, String> {
     let dir = profile_dir(&data(app)?, cookies);
     if cookies != "always" {
-        // A session profile starts empty every time.
-        let _ = std::fs::remove_dir_all(&dir);
+        empty_once(&app.state::<Browser>().emptied, &dir);
     }
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     Ok(builder.data_directory(dir).incognito(cookies == "never"))
+}
+
+/// Clears the "until quit" profile once per start.
+fn empty_once(done: &Mutex<bool>, dir: &Path) {
+    let mut done = done.lock().unwrap();
+    if !*done {
+        let _ = std::fs::remove_dir_all(dir);
+        *done = true;
+    }
+}
+
+/// Deletes at start what the last quit could not.
+pub fn on_start(app: &AppHandle) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        if let Ok(d) = data(&app) {
+            empty_once(&app.state::<Browser>().emptied, &profile_dir(&d, "session"));
+        }
+    });
 }
 
 /// WebKit takes no folder, and without a store of its own the page would share the one NovaCode's
@@ -132,6 +153,8 @@ pub async fn browser_open(app: AppHandle, url: String, b: Bounds, cookies: Strin
     let origin = app_origin(&app);
     let app2 = app.clone();
     let builder = with_profile(&app, tauri::webview::WebviewBuilder::new(LABEL, tauri::WebviewUrl::External(u)), &cookies)?
+        // Without this, Tauri takes every drop and drag and drop fails inside pages.
+        .disable_drag_drop_handler()
         .on_navigation(move |url| {
             #[cfg(target_os = "macos")]
             if frame_content(url) {
@@ -154,8 +177,6 @@ pub async fn browser_open(app: AppHandle, url: String, b: Bounds, cookies: Strin
                 tauri::webview::PageLoadEvent::Finished => ("Page.loadEventFired", json!({})),
             };
             emit(w.app_handle(), mac::event(method, params));
-        // Without this, Tauri takes every drop and drag and drop fails inside pages.
-        .disable_drag_drop_handler()
         });
     let window = app.get_window("main").ok_or("no main window")?;
     let w = window
@@ -179,15 +200,37 @@ fn place(w: &tauri::Webview, b: Bounds) -> Result<(), String> {
     w.set_size(tauri::LogicalSize::new(b.w.max(1.0), b.h.max(1.0))).map_err(|e| e.to_string())
 }
 
-/// Moves the browser to where the page is shown, or to where it is parked off screen at the
-/// same size. Never hidden: a hidden page does not paint, so its DevTools calls never answer.
+/// Moves the page, or parks it off screen. Never hides it: hidden pages do not answer DevTools. `quiet` mutes it.
 #[tauri::command]
-pub fn browser_place(app: AppHandle, b: Bounds, shown: bool) -> Result<(), String> {
+pub fn browser_place(app: AppHandle, b: Bounds, shown: bool, quiet: bool) -> Result<(), String> {
     let Some(w) = app.get_webview(LABEL) else { return Ok(()) };
     place(&w, b)?;
-    app.state::<Browser>().shown.store(shown, Ordering::Relaxed);
+    mute(&w, quiet);
+    let state = app.state::<Browser>();
+    if state.shown.swap(shown, Ordering::Relaxed) && !shown && state.focused.load(Ordering::Relaxed) {
+        // Typing now goes to the app, not the parked page.
+        browser_blur(app.clone())?;
+    }
     w.show().map_err(|e| e.to_string())
 }
+
+/// Gives the keyboard back to NovaCode's window.
+#[tauri::command]
+pub fn browser_blur(app: AppHandle) -> Result<(), String> {
+    app.get_webview("main").map_or(Ok(()), |w| w.set_focus().map_err(|e| e.to_string()))
+}
+
+#[cfg(windows)]
+fn mute(w: &tauri::Webview, on: bool) {
+    use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2_8;
+    use windows::core::Interface;
+    let _ = w.with_webview(move |pw| unsafe {
+        let _ = pw.controller().CoreWebView2().and_then(|c| c.cast::<ICoreWebView2_8>()).and_then(|c| c.SetIsMuted(on));
+    });
+}
+
+#[cfg(not(windows))]
+fn mute(_w: &tauri::Webview, _on: bool) {}
 
 /// Whether the page is on screen, as the last placement said.
 fn shown(app: &AppHandle) -> bool {
@@ -251,6 +294,7 @@ pub struct Shot {
     /// `<sid>/<name>.png` under app data `shots/`.
     pub file: String,
     pub url: String,
+    pub path: String,
 }
 
 fn sid_ok(s: &str) -> bool {
@@ -264,8 +308,9 @@ pub fn save_shot(data: &Path, sid: &str, png: &[u8]) -> Result<Shot, String> {
     let dir = data.join("shots").join(sid);
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let name = format!("{}.png", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0));
-    std::fs::write(dir.join(&name), png).map_err(|e| e.to_string())?;
-    Ok(Shot { file: format!("{sid}/{name}"), url: format!("data:image/png;base64,{}", b64(png)) })
+    let path = dir.join(&name);
+    std::fs::write(&path, png).map_err(|e| e.to_string())?;
+    Ok(Shot { file: format!("{sid}/{name}"), url: format!("data:image/png;base64,{}", b64(png)), path: path.display().to_string() })
 }
 
 /// A saved screenshot as a data URL. Only files under app data `shots/`.
@@ -322,6 +367,9 @@ pub async fn browser_clear_data(app: AppHandle) -> Result<(), String> {
             }
             tokio_sleep(200).await;
         }
+        if dir.exists() {
+            return Err(format!("Some browsing data is still in use and was not deleted: {}. Try again in a moment.", dir.display()));
+        }
     }
     Ok(())
 }
@@ -370,9 +418,6 @@ pub fn browser_test_external() -> Option<String> {
         std::env::var("NOVA_TEST_EXTERNAL_ORIGIN").ok().filter(|s| s.starts_with("http://127.0.0.1:") || s.starts_with("http://localhost:"))
     } else {
         None
-        if dir.exists() {
-            return Err(format!("Some browsing data is still in use and was not deleted: {}. Try again in a moment.", dir.display()));
-        }
     }
 }
 
@@ -452,15 +497,32 @@ async fn cdp(_w: &tauri::Webview, _method: &str, _params: &Value, _shown: bool) 
     Err("NovaCode cannot drive the browser on Linux yet; see docs/dev/browser.md.".into())
 }
 
-/// Streams console messages, page errors and loads to the UI.
+/// DevTools events the UI gets.
+#[cfg(windows)]
+const EVENTS: [&str; 9] = [
+    "Runtime.consoleAPICalled",
+    "Runtime.exceptionThrown",
+    "Runtime.bindingCalled",
+    // Failed requests and blocked scripts come only from here.
+    "Log.entryAdded",
+    "Page.loadEventFired",
+    "Page.frameNavigated",
+    "Page.navigatedWithinDocument",
+    "Page.javascriptDialogOpening",
+    "Page.javascriptDialogClosed",
+];
+
+/// Sends console messages, errors, dialogs and loads to the UI.
 #[cfg(windows)]
 fn listen(app: &AppHandle, w: &tauri::Webview) {
     use webview2_com::DevToolsProtocolEventReceivedEventHandler;
     use windows::core::{HSTRING, PWSTR};
     let app = app.clone();
     let _ = w.with_webview(move |pw| unsafe {
-        let Ok(core) = pw.controller().CoreWebView2() else { return };
-        for ev in ["Runtime.consoleAPICalled", "Runtime.exceptionThrown", "Page.loadEventFired", "Page.frameNavigated"] {
+        let controller = pw.controller();
+        let Ok(core) = controller.CoreWebView2() else { return };
+        let _ = listen_native(&app, &controller, &core);
+        for ev in EVENTS {
             let Ok(rcv) = core.GetDevToolsProtocolEventReceiver(&HSTRING::from(ev)) else { continue };
             let app = app.clone();
             let name = ev.to_string();
@@ -479,11 +541,104 @@ fn listen(app: &AppHandle, w: &tauri::Webview) {
             let _ = rcv.add_DevToolsProtocolEventReceived(&handler, &mut token);
         }
         // Events only flow once the domains are on.
-        for m in ["Runtime.enable", "Page.enable"] {
+        for m in ["Runtime.enable", "Page.enable", "Log.enable"] {
             let h = webview2_com::CallDevToolsProtocolMethodCompletedHandler::create(Box::new(|_, _| Ok(())));
             let _ = core.CallDevToolsProtocolMethod(&HSTRING::from(m), &HSTRING::from("{}"), &h);
         }
     });
+}
+
+/// Events DevTools does not have: load start and failure, crash, keyboard focus.
+#[cfg(windows)]
+unsafe fn listen_native(app: &AppHandle, controller: &webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Controller, core: &webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2) -> windows::core::Result<()> {
+    use std::{cell::RefCell, rc::Rc};
+    use webview2_com::Microsoft::Web::WebView2::Win32::*;
+    use webview2_com::{FocusChangedEventHandler, NavigationCompletedEventHandler, NavigationStartingEventHandler, ProcessFailedEventHandler};
+    let mut token = 0i64;
+    // The newest load. Older ones are not reported.
+    let newest = Rc::new(RefCell::new((0u64, String::new())));
+    let (a, seen) = (app.clone(), newest.clone());
+    core.add_NavigationStarting(
+        &NavigationStartingEventHandler::create(Box::new(move |_, args| {
+            if let Some(args) = args {
+                let (mut id, mut uri) = (0u64, windows::core::PWSTR::null());
+                args.NavigationId(&mut id)?;
+                args.Uri(&mut uri)?;
+                let url = webview2_com::take_pwstr(uri);
+                emit(&a, json!({ "kind": "load", "state": "started", "url": url }));
+                *seen.borrow_mut() = (id, url);
+            }
+            Ok(())
+        })),
+        &mut token,
+    )?;
+    let a = app.clone();
+    core.add_NavigationCompleted(
+        &NavigationCompletedEventHandler::create(Box::new(move |core, args| {
+            let (Some(core), Some(args)) = (core, args) else { return Ok(()) };
+            let (mut id, mut ok, mut status) = (0u64, Default::default(), COREWEBVIEW2_WEB_ERROR_STATUS::default());
+            args.NavigationId(&mut id)?;
+            args.IsSuccess(&mut ok)?;
+            args.WebErrorStatus(&mut status)?;
+            let (number, url) = newest.borrow().clone();
+            if number == id && !ok.as_bool() {
+                emit(&a, load_ended(&url, status.0));
+            } else if number == 0 && !ok.as_bool() {
+                // The first load started before we listened.
+                let mut uri = windows::core::PWSTR::null();
+                core.Source(&mut uri)?;
+                emit(&a, load_ended(&webview2_com::take_pwstr(uri), status.0));
+            }
+            Ok(())
+        })),
+        &mut token,
+    )?;
+    let a = app.clone();
+    core.add_ProcessFailed(
+        &ProcessFailedEventHandler::create(Box::new(move |_, args| {
+            let mut kind = COREWEBVIEW2_PROCESS_FAILED_KIND::default();
+            if let Some(args) = args {
+                args.ProcessFailedKind(&mut kind)?;
+            }
+            // After a browser crash the webview is dead. After a page crash it can reload.
+            match kind {
+                COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED => emit(&a, json!({ "kind": "gone" })),
+                COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED => emit(&a, json!({ "kind": "load", "state": "crashed" })),
+                _ => {}
+            }
+            Ok(())
+        })),
+        &mut token,
+    )?;
+    let set = |on: bool| {
+        let a = app.clone();
+        FocusChangedEventHandler::create(Box::new(move |_, _| {
+            a.state::<Browser>().focused.store(on, Ordering::Relaxed);
+            Ok(())
+        }))
+    };
+    controller.add_GotFocus(&set(true), &mut token)?;
+    controller.add_LostFocus(&set(false), &mut token)
+}
+
+/// Error text of a failed load for the UI. `why` is macOS only, null when stopped.
+#[cfg(any(windows, test))]
+fn load_ended(url: &str, status: i32) -> Value {
+    // Numbers from WebView2's API.
+    let why = match status {
+        // Stopped or replaced. Real failures show the browser's error page.
+        9 | 14 => return json!({ "kind": "load", "state": "failed", "url": url, "why": null }),
+        1..=5 => "its certificate is not valid",
+        6 | 12 => "nothing answers at this address",
+        7 => "it took too long to answer",
+        8 => "it did not answer like a web server",
+        10 => "the connection was closed",
+        11 => "there is no internet connection",
+        13 => "there is no server with this name",
+        17 | 18 => "it needs a sign-in",
+        _ => "the browser could not open it",
+    };
+    json!({ "kind": "load", "state": "failed", "url": url, "why": why, "page": true })
 }
 
 /// Loads come from `on_page_load` (see `browser_open`), so only WebKit reports them, never the page.
@@ -541,12 +696,41 @@ mod tests {
     }
 
     #[test]
+    fn a_load_that_was_stopped_has_no_reason_and_a_failed_one_does() {
+        assert_eq!(load_ended("http://localhost:1/", 14)["why"], Value::Null);
+        assert_eq!(load_ended("http://localhost:1/", 9)["why"], Value::Null);
+        assert_eq!(load_ended("http://localhost:1/", 12)["why"], "nothing answers at this address");
+        for status in 0..19 {
+            let e = load_ended("http://localhost:1/", status);
+            assert_eq!((&e["kind"], &e["state"], &e["url"]), (&json!("load"), &json!("failed"), &json!("http://localhost:1/")));
+        }
+    }
+
+    #[test]
+    fn the_profile_until_quit_is_emptied_once_per_start() {
+        let d = tempfile::tempdir().unwrap();
+        let dir = profile_dir(d.path(), "session");
+        let done = Mutex::new(false);
+        let fill = || {
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("cookies"), b"x").unwrap();
+        };
+        fill();
+        empty_once(&done, &dir);
+        assert!(!dir.exists());
+        fill();
+        empty_once(&done, &dir);
+        assert!(dir.join("cookies").exists());
+    }
+
+    #[test]
     fn profiles_and_screenshots_stay_in_app_data() {
         let d = tempfile::tempdir().unwrap();
         assert!(profile_dir(d.path(), "always").ends_with("browser-profile"));
         assert!(profile_dir(d.path(), "session").ends_with("browser-session"));
         let s = save_shot(d.path(), "s1", b"\x89PNG fake").unwrap();
         assert!(s.file.starts_with("s1/") && s.url.starts_with("data:image/png;base64,"));
+        assert_eq!(Path::new(&s.path), shot_path(d.path(), &s.file).unwrap());
         assert_eq!(std::fs::read(shot_path(d.path(), &s.file).unwrap()).unwrap(), b"\x89PNG fake");
         assert!(save_shot(d.path(), "../x", b"x").is_err());
         assert!(shot_path(d.path(), "s1/../../secret.png").is_err());

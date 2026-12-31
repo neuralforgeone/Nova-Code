@@ -11,7 +11,7 @@ async function invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T
 
 export const tauriBrowserApi: BrowserApi = {
   open: (url, b, cookies) => invoke("browser_open", { url, b, cookies }),
-  place: (b, shown) => invoke("browser_place", { b, shown }),
+  place: (b, shown, quiet) => invoke("browser_place", { b, shown, quiet }),
   close: () => invoke("browser_close"),
   cdp: (method, params) => invoke("browser_cdp", { method, params }),
   screenshot: (sid, clip) => invoke("browser_screenshot", { sid, clip: clip ?? null }),
@@ -34,6 +34,9 @@ export const tauriBrowserApi: BrowserApi = {
   devStop: (sid) => invoke("devserver_stop", { sid }),
   devRunning: () => invoke<RunningDevServer[]>("devserver_running"),
 };
+
+/** Gives the keyboard back to NovaCode's window. */
+export const leavePage = (): Promise<void> => (inTauri() ? invoke("browser_blur") : Promise.resolve());
 
 const desktopOnly = async (): Promise<never> => {
   throw new Error(t("The browser needs the desktop app."));

@@ -34,7 +34,7 @@ import { isMac } from "./lib/os";
 import { createTray } from "./lib/tray";
 import { createShip } from "./lib/ship";
 import { createBrowser } from "./lib/browser";
-import { browserApi } from "./lib/browserapi";
+import { browserApi, leavePage } from "./lib/browserapi";
 import type { BrowserSettings } from "./lib/browsercfg";
 import { dialogState } from "./lib/dialog";
 import { layerOpen } from "./lib/layers";
@@ -46,6 +46,7 @@ import { saveMarkdownFile } from "./lib/snapapi";
 import { osLine } from "./lib/crash";
 import { STATUS_REPLAY } from "./lib/replay";
 import { basename } from "./lib/paths";
+import { pathApi, pathError } from "./lib/pathmenu";
 import { sameSession, snapshot, withSession } from "./lib/restore";
 import { activeTab } from "./lib/tabs";
 import { createTerminals } from "./lib/terminals";
@@ -114,6 +115,8 @@ export function createAppState(store: SettingsStore) {
   const [findOpen, setFindOpen] = createSignal(false);
   /** A panel handle is being dragged or the window resized: the native browser waits it out hidden. */
   const [resizing, setResizing] = createSignal(false);
+  /** A column is being moved. */
+  const [moving, setMoving] = createSignal(false);
   /** The chat was resized while no editor tab was open: it keeps that size until a tab opens. */
   const [chatPinned, setChatPinned] = createSignal(false);
   const setChatDrag = (on: boolean) => on && setChatPinned(true);
@@ -457,6 +460,13 @@ export function createAppState(store: SettingsStore) {
   });
   document.addEventListener("visibilitychange", () => ship.onVisible());
 
+  /** Things that would be covered by the page. */
+  const covered = createMemo(() => settingsOpen() || paletteOpen() || dashOpen() || !!dialogState.current() || !!chatMenu() || layerOpen() || resizing() || moving());
+  /** Shows the Browser tab. */
+  const openBrowser = () => {
+    setChatFocus(false);
+    ws.openBrowser();
+  };
   // The built-in browser, shared by the sessions; the agent's calls come in on the agent channel.
   const browser = createBrowser({
     api: browserApi(),
@@ -482,15 +492,24 @@ export function createAppState(store: SettingsStore) {
     project: () => projectRoot(),
     projectOf: (sid) => sessions.meta(sid)?.project ?? null,
     folderOf: (sid) => sessions.meta(sid)?.folder ?? null,
-    showTab: () => ws.openBrowser(),
+    // The agent must not close the user's expanded chat.
+    showTab: (agent) => (agent ? ws.openBrowser() : openBrowser()),
     showDevLogs: () => {
       actions.setBottomTab("devserver");
       actions.show("bottom", true);
     },
     toast,
-    covered: () => settingsOpen() || paletteOpen() || dashOpen() || !!dialogState.current() || !!chatMenu() || layerOpen() || resizing(),
+    covered: () => covered(),
+    keys: () => keys.list().map(([combo]) => combo),
+    onKey: (e) => {
+      const id = keys.match(e, isMac());
+      if (!id) return;
+      void leavePage().catch(() => {});
+      commands.run(id);
+    },
+    reveal: (path) => void pathApi.reveal(path).catch((e) => toast(pathError(e))),
   });
-  createEffect(on(() => [settingsOpen(), paletteOpen(), dashOpen(), dialogState.current(), chatMenu(), layerOpen(), resizing(), projectRoot()], () => void browser.sync(), { defer: true }));
+  createEffect(on([covered, projectRoot], () => void browser.sync(), { defer: true }));
   createEffect(on(() => sessions.currentId(), () => void ship.refresh()));
   // Preferences take effect at once: language, motion, density, editor.
   createEffect(() => {
@@ -697,6 +716,7 @@ export function createAppState(store: SettingsStore) {
       const t = ws.tabs().tabs.find((x) => x.id === id);
       if (t?.kind === "file" && t.dirty && !(await settleDirty([t.path], "Closing"))) return;
       ws.closeTab(id);
+      if (t?.kind === "browser") void browser.tabClosed();
     },
     saveActive: async () => {
       const t = activeTab(ws.tabs());
@@ -743,7 +763,7 @@ export function createAppState(store: SettingsStore) {
     exportMarkdown: (sid) => sessions.exportMarkdown(sid),
     browse: async (url) => {
       if (url) await browser.go(url).catch((e) => toast(errText(e)));
-      else ws.openBrowser();
+      else openBrowser();
     },
     saveMarkdown: (name, text, folder) => saveMarkdownFile(name, text, folder),
     folderOf: (sid) => sessions.meta(sid)?.folder ?? null,
@@ -864,7 +884,7 @@ export function createAppState(store: SettingsStore) {
           },
         ]
       : []),
-    { id: "browser.open", title: "Open the Browser tab", keywords: "preview web page dev server", run: () => ws.openBrowser() },
+    { id: "browser.open", title: "Open the Browser tab", keywords: "preview web page dev server", run: openBrowser },
     { id: "map.open", title: "Open the project map", keywords: "graph files links notes", run: () => (ws.project() ? openMap() : toast(tx("Open a folder first"))) },
     { id: "browser.devserver", title: "Start the dev server", keywords: "browser run serve", run: () => { const id = sessions.currentId(); if (id) void browser.startDevFromUser(id); else toast(tx("Open a session first")); } },
     { id: "walkthrough.start", title: "Walk me through the changes", keywords: "review explain diff", run: () => void ship.startWalk() },
@@ -916,6 +936,8 @@ export function createAppState(store: SettingsStore) {
     settingsOpen,
     findOpen,
     setResizing,
+    moving,
+    setMoving,
     setChatDrag,
     /** Projects with a session that finished or failed since they were last open. */
     unseen,

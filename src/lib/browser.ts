@@ -1,6 +1,4 @@
-// The built-in browser, UI side: the webview's place on screen, the toolbar's
-// actions, the agent's browser calls (site permission, take over, stop, the
-// visible cursor), the element picker, screenshots and per-session dev servers.
+// The built-in browser on the UI side: toolbar, loads, dialogs, agent calls, picker and dev servers.
 
 import { createSignal } from "solid-js";
 import type { AgentEvent, Approvals, BrowserOp, Envelope, ImageRef } from "../../sidecar/protocol.ts";
@@ -9,7 +7,10 @@ import { isLocalOrigin, originOf, siteVerdict, VIEWPORTS, type BrowserSettings, 
 import { errText } from "./errtext";
 import { t } from "./i18n";
 import { shotRef } from "./images";
+import type { KeyLike } from "./keybindings";
+import { consoleText, entryLine, levelOf, type ConsoleLine, type RemoteObject } from "./pageconsole";
 import { centerJs, CURSOR_HIDE_JS, cursorJs, FOCUSED_FIELD_JS, focusJs, hasTextJs, isPasteCombo, keyEvents, NEW_OVERLAYS_JS, OVERLAY_MARK_JS, PAGE_INFO_JS, PICK_CANCEL_JS, PICK_POLL_JS, PICK_START_JS, SNAPSHOT_JS } from "./pagejs";
+import { KEY_BINDING, KEY_WORLD, keyPress, keysJs } from "./pagekeys";
 
 export interface Bounds {
   x: number;
@@ -31,11 +32,11 @@ export function placement(box: Bounds | null, last: Bounds, shown: boolean): { b
 
 export interface BrowserApi {
   open(url: string, b: Bounds, cookies: string): Promise<void>;
-  /** Moves the page; `shown` false parks it off screen (the core never hides it). */
-  place(b: Bounds, shown: boolean): Promise<void>;
+  /** Moves the page. `shown` false parks it off screen, `quiet` mutes it. */
+  place(b: Bounds, shown: boolean, quiet: boolean): Promise<void>;
   close(): Promise<void>;
   cdp(method: string, params: Record<string, unknown>): Promise<Record<string, unknown>>;
-  screenshot(sid: string, clip?: { x: number; y: number; width: number; height: number; scale: number } | null): Promise<{ file: string; url: string }>;
+  screenshot(sid: string, clip?: { x: number; y: number; width: number; height: number; scale: number } | null): Promise<{ file: string; url: string; path?: string }>;
   shotRead(file: string): Promise<string>;
   openExternal(url: string): Promise<void>;
   clearData(): Promise<void>;
@@ -121,7 +122,8 @@ export interface BrowserDeps {
   devFor: (sid: string) => Promise<{ cwd: string; command: string; vars: Record<string, string>; envId?: string; secrets?: string[]; project?: string } | null>;
   /** The folder of a session. */
   folderOf?: (sid: string) => string | null;
-  showTab: () => void;
+  /** Opens the Browser tab. `agent`: keep the rest of the layout. */
+  showTab: (agent: boolean) => void;
   /** The project on screen, and the project a session belongs to. Without them every page counts as on screen. */
   project?: () => string | null;
   projectOf?: (sid: string) => string | null;
@@ -129,14 +131,13 @@ export interface BrowserDeps {
   toast: (s: string, action?: { label: string; run: () => void }) => void;
   /** Overlays (settings, palette, dialogs, menus) the native webview would cover. */
   covered: () => boolean;
+  /** NovaCode's shortcuts that also work in pages. */
+  keys?: () => string[];
+  onKey?: (e: KeyLike) => void;
+  /** Shows a file in its folder. */
+  reveal?: (path: string) => void;
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
-}
-
-export interface ConsoleLine {
-  level: "log" | "info" | "warn" | "error" | "debug";
-  text: string;
-  at: number;
 }
 
 export interface DevState {
@@ -159,6 +160,11 @@ const clamp = (n: number, [lo, hi]: readonly [number, number]) => Math.min(hi, M
 const CREDENTIAL = /(?<![a-z])(pass(word|code|phrase)|token|api[-_ ]?key|secret|one[-_ ]?time|otp)(?![a-z])/i;
 /** Autocomplete values that mark a credential field. */
 const CREDENTIAL_AUTOCOMPLETE = new Set(["current-password", "new-password", "one-time-code"]);
+/** An open alert, confirm or prompt. The page answers nothing until it closes. */
+class DialogOpen extends Error {}
+/** Most time to wait for a picture of the page. */
+const PICTURE_MS = 250;
+const STOPPED = "The user stopped the browser for this run. Do not use the browser tools again in this run; carry on without them.";
 const CREDENTIAL_REFUSAL = "NovaCode does not type credentials into fields on sites that are not on this computer. Ask the user to sign in themselves.";
 const PASTE_REFUSAL = "NovaCode does not paste from the clipboard. Use browser_type to enter text.";
 
@@ -193,6 +199,8 @@ function evalValue<T>(r: Record<string, unknown>): T | null {
   return typeof res.value === "string" ? (JSON.parse(res.value) as T) : null;
 }
 
+type SiteAnswer = "once" | "always" | "block";
+
 export function createBrowser(d: BrowserDeps) {
   const sleep = d.sleep ?? ((ms: number) => new Promise((r) => setTimeout(r, ms)));
   const now = d.now ?? (() => Date.now());
@@ -200,12 +208,16 @@ export function createBrowser(d: BrowserDeps) {
   const [opened, setOpened] = createSignal(false);
   const [url, setUrl] = createSignal("");
   const [title, setTitle] = createSignal("");
-  const [address, setAddress] = createSignal("");
+  /** Typed in the address bar but not opened. */
+  const [typed, setTyped] = createSignal<string | null>(null);
+  const [editing, setEditing] = createSignal(false);
   const [host, setHost] = createSignal<Bounds | null>(null);
   const [consoleLines, setConsole] = createSignal<ConsoleLine[]>([]);
   const [errors, setErrors] = createSignal(0);
   const [agent, setAgent] = createSignal<{ sid: string; label: string } | null>(null);
   const [takeover, setTakeover] = createSignal(false);
+  /** The session the user took the browser from. */
+  let takenFrom: string | null = null;
   const [picking, setPicking] = createSignal(false);
   const [menu, setMenu] = createSignal<string | null>(null);
   const [dev, setDev] = createSignal<Record<string, DevState>>({});
@@ -218,15 +230,29 @@ export function createBrowser(d: BrowserDeps) {
   const stopped = new Set<string>();
   /** Origins the user allowed once, per session, for the current run. */
   const onceAllowed = new Map<string, Set<string>>();
-  const siteWaits = new Map<string, (d: "once" | "always" | "block") => void>();
+  const siteWaits = new Map<string, { sid: string; done: (d: SiteAnswer | null) => void }>();
   let resume: (() => void)[] = [];
   /** The session whose browser_resize is holding the page at a set size; cleared when its run ends. */
   let sized: string | null = null;
   let agentTimer: ReturnType<typeof setTimeout> | undefined;
   let listening = false;
-  /** Whether a new page is on its way, and why the last one did not come (see onLoad). */
+  /** A page is loading. */
+  const [busy, setBusy] = createSignal(false);
+  /** Loading state and the last error. `page`: the browser shows its own error page. */
   let loading = false;
-  let loadError: string | null = null;
+  let failed: { url: string; why: string; page: boolean } | null = null;
+  const failure = () => failed;
+  let mainFrame: string | null = null;
+  const [history, setHistory] = createSignal({ back: true, forward: true });
+  const [dialog, setDialog] = createSignal<{ type: string; message: string } | null>(null);
+  /** Calls that wait for an open dialog. */
+  const held = new Set<() => void>();
+  /** Picture shown while something covers the page. `x` and `w`: its place and width. */
+  const [frozen, setFrozen] = createSignal<{ src: string; x: number; w: number } | null>(null);
+  /** Tab closed while an agent used the page. It closes when the run ends. */
+  let left = false;
+  /** An agent step is running, so its keys are not the user's. */
+  let acting = false;
 
   void d.api.testExternal().then(setTestExternal).catch(() => {});
   // Dev servers keep running in the core when the window reloads: show them, so they can be stopped.
@@ -244,8 +270,12 @@ export function createBrowser(d: BrowserDeps) {
   }
 
   const onScreen = (p: string | null) => !d.project || (!!p && !!d.project() && folderKey(p) === folderKey(d.project()!));
-  /** Whether the page is on screen: the tab shows it, and no panel, menu or project's own session covers it. */
-  const visible = () => opened() && !!host() && onScreen(pageProject()) && !d.covered() && !menu() && !lightbox();
+  /** An open page of this project. */
+  const here = () => opened() && onScreen(pageProject());
+  /** Whether the page is on screen and not covered. */
+  const visible = () => here() && !!host() && !d.covered() && (!menu() || menu() === "console") && !lightbox();
+  /** Text in the address bar: typed text, else the page's address. */
+  const address = () => typed() ?? (here() ? url() : "");
 
   /**
    * Keeps the native webview over the tab, or parked off screen when it is not shown (another
@@ -265,6 +295,8 @@ export function createBrowser(d: BrowserDeps) {
     current = placeLoop();
     return current;
   }
+  /** Whether the page was on screen after the last move. */
+  let onTop = false;
   async function placeLoop() {
     // Set and cleared inside this one call: a sync() between the loop ending and a later tick is never lost.
     placing = true;
@@ -274,12 +306,40 @@ export function createBrowser(d: BrowserDeps) {
         const box = bounds();
         if (box) lastBox = box;
         if (!opened()) return;
+        if (onTop && box && here() && !visible()) await freeze(box);
         const p = placement(box, lastBox, visible());
-        await d.api.place(p.b, p.shown).catch(() => {});
+        // Sound may go on behind a menu, but not without the tab.
+        await d.api.place(p.b, p.shown, !box || !here()).catch(() => {});
+        onTop = p.shown;
+        if (p.shown || !box) setFrozen(null);
+        await hold();
       } while (again);
     } finally {
       placing = false;
     }
+  }
+
+  /** Takes a picture before something covers the page. */
+  async function freeze(box: Bounds) {
+    if (dialog()) return;
+    const shot = await Promise.race([d.api.cdp("Page.captureScreenshot", { format: "jpeg", quality: 80 }).catch(() => null), sleep(PICTURE_MS).then(() => null)]);
+    const data = (shot as { data?: unknown } | null)?.data;
+    if (typeof data !== "string" || !data) return;
+    setFrozen({ src: `data:image/jpeg;base64,${data}`, x: box.x - (host()?.x ?? box.x), w: box.w });
+    // Two frames, so the picture shows before the page leaves.
+    await sleep(34);
+  }
+
+  /** Width from the viewport menu. Wider than the panel is drawn smaller. */
+  let drawn: { width: number; height: number; scale: number } | null = null;
+  async function hold() {
+    const h = host();
+    if (!h || !opened() || sized) return;
+    const width = VIEWPORTS.find((v) => v.id === d.settings().viewport)?.width ?? 0;
+    const want = width > h.w ? { width, height: Math.round((h.h * width) / h.w), scale: h.w / width } : null;
+    if (want?.width === drawn?.width && want?.height === drawn?.height) return;
+    drawn = want;
+    await (want ? d.api.cdp("Emulation.setDeviceMetricsOverride", { ...want, deviceScaleFactor: 0, mobile: false }) : d.api.cdp("Emulation.clearDeviceMetricsOverride", {})).catch(() => {});
   }
 
   async function listen() {
@@ -293,37 +353,69 @@ export function createBrowser(d: BrowserDeps) {
     if (level === "error") setErrors((n) => n + 1);
   }
 
-  /**
-   * A load that started or failed. Only macOS reports these: WebKit keeps the old page until the new
-   * one answers, and has no error page, so without them a dead server looks like the page before it.
-   */
+  /** A load started, failed or crashed. No `why`: it was stopped or replaced. */
   function onLoad(e: Record<string, unknown>) {
+    const target = typeof e.url === "string" ? e.url : "";
     loading = e.state === "started";
-    if (loading) return void (loadError = null);
+    setBusy(loading);
+    if (loading) {
+      // The browser's error page tries again by itself: that is the same failure, not a new load.
+      if (!target || target !== failed?.url) failed = null;
+      return;
+    }
+    if (e.state === "crashed") {
+      failed = { url: url(), why: "it crashed", page: true };
+      pushConsole("error", "The page crashed.");
+      if (!agent()) d.toast(t("The page crashed. Reload it to go on."));
+      return;
+    }
     if (typeof e.why !== "string") return;
     // Some of WebKit's sentences end with a full stop and some do not.
-    loadError = e.why.replace(/\.$/, "");
-    const target = typeof e.url === "string" ? e.url : "";
-    pushConsole("error", `${target} did not load: ${loadError}`);
-    // The agent hears it in its answer.
-    if (!agent()) d.toast(t("{url} did not load: {why}", { url: target, why: loadError }));
+    failed = { url: target, why: e.why.replace(/\.$/, ""), page: e.page === true };
+    pushConsole("error", `${target} did not load: ${failed.why}`);
+    // The agent or the error page reports it.
+    if (!agent() && !failed.page) d.toast(t("{url} did not load: {why}", { url: target, why: failed.why }));
+  }
+
+  /** The page's address changed. Typed text stays. */
+  function moved(to: string) {
+    setUrl(to);
+    if (!editing()) setTyped(null);
+  }
+
+  /** The main frame shows a new page or an error page. */
+  function onPage(f: { id?: string; url?: string; unreachableUrl?: string }) {
+    loading = false;
+    mainFrame = f.id ?? null;
+    setDialog(null);
+    const at = f.unreachableUrl || f.url;
+    if (!at) return;
+    if (!f.unreachableUrl) failed = null;
+    else if (failed?.url !== at) failed = { url: at, why: "the browser could not open it", page: true };
+    moved(at);
+    setErrors(0);
+    setConsole((l) => [...l.slice(-199), { level: "page", text: at, at: now() }]);
+    void readHistory();
   }
 
   function onEvent(e: Record<string, unknown>) {
     if (e.kind === "newWindow" && typeof e.url === "string") {
       if (d.settings().openLinks === "default") void d.api.openExternal(e.url).catch(() => {});
-      else void go(e.url, pageProject());
+      else void go(e.url, pageProject(), !!agent()).catch(() => {});
       return;
+    }
+    if (e.kind === "gone") {
+      d.toast(t("The browser closed by itself. Open the page again."));
+      return void closePage();
     }
     if (e.kind === "load") return onLoad(e);
     if (e.kind !== "cdp") return;
     const p = (e.params ?? {}) as Record<string, unknown>;
     switch (e.method) {
       case "Runtime.consoleAPICalled": {
-        const args = (p.args as { value?: unknown; description?: string }[] | undefined) ?? [];
-        const text = args.map((a) => (a.value !== undefined ? String(a.value) : (a.description ?? ""))).join(" ");
-        const t = String(p.type ?? "log");
-        pushConsole(t === "error" || t === "assert" ? "error" : t === "warning" ? "warn" : t === "info" ? "info" : t === "debug" ? "debug" : "log", text);
+        const text = consoleText((p.args as RemoteObject[] | undefined) ?? []);
+        // console.groupEnd() prints nothing.
+        if (text) pushConsole(levelOf(p.type), text);
         break;
       }
       case "Runtime.exceptionThrown": {
@@ -331,55 +423,145 @@ export function createBrowser(d: BrowserDeps) {
         pushConsole("error", x.exception?.description ?? x.text ?? "Uncaught error");
         break;
       }
-      case "Page.frameNavigated": {
-        const f = (p.frame ?? {}) as { parentId?: string; url?: string };
-        if (!f.parentId) loading = false;
-        if (!f.parentId && f.url) {
-          setUrl(f.url);
-          setAddress(f.url);
-          setErrors(0);
-        }
+      case "Log.entryAdded": {
+        const line = entryLine((p.entry ?? {}) as Parameters<typeof entryLine>[0]);
+        if (line) pushConsole(line.level, line.text);
         break;
       }
+      case "Runtime.bindingCalled": {
+        const press = acting ? null : keyPress(p);
+        if (press) d.onKey?.(press);
+        break;
+      }
+      case "Page.frameNavigated": {
+        const f = (p.frame ?? {}) as { id?: string; parentId?: string; url?: string; unreachableUrl?: string };
+        if (!f.parentId) onPage(f);
+        break;
+      }
+      case "Page.navigatedWithinDocument":
+        if (typeof p.url !== "string" || (mainFrame && p.frameId !== mainFrame)) break;
+        moved(p.url);
+        void readHistory();
+        break;
       case "Page.loadEventFired":
+        setBusy(false);
         void info();
+        break;
+      case "Page.javascriptDialogOpening":
+        setDialog({ type: String(p.type ?? "alert"), message: String(p.message ?? "") });
+        for (const off of [...held]) off();
+        break;
+      case "Page.javascriptDialogClosed":
+        setDialog(null);
         break;
     }
   }
 
+  /** One DevTools call. Gives up while a dialog is open. */
+  function cdp(method: string, params: Record<string, unknown>): Promise<Record<string, unknown>> {
+    if (dialog()) return Promise.reject(new DialogOpen());
+    return new Promise((res, rej) => {
+      const off = () => rej(new DialogOpen());
+      held.add(off);
+      void d.api.cdp(method, params).then(res, rej).finally(() => held.delete(off));
+    });
+  }
+
   async function info() {
     try {
-      const r = evalValue<{ url: string; title: string; ready: string }>(await d.api.cdp("Runtime.evaluate", { expression: PAGE_INFO_JS, returnByValue: true }));
-      if (r) {
-        setUrl(r.url);
-        setTitle(r.title);
-        if (!address() || address() === url()) setAddress(r.url);
-      }
-      return r;
+      const r = evalValue<{ url: string; title: string; ready: string }>(await cdp("Runtime.evaluate", { expression: PAGE_INFO_JS, returnByValue: true }));
+      if (!r) return null;
+      // Keep the address that failed, not the error page's.
+      if (!r.url.startsWith("chrome-error:")) moved(r.url);
+      setTitle(r.title);
+      return { ...r, url: url() };
     } catch {
       return null;
     }
   }
 
-  async function evalJs<T>(expr: string): Promise<T | null> {
-    return evalValue<T>(await d.api.cdp("Runtime.evaluate", { expression: expr, returnByValue: true, awaitPromise: false }));
+  /** Whether back and forward work. macOS cannot tell, so both stay on. */
+  async function readHistory() {
+    const h = (await cdp("Page.getNavigationHistory", {}).catch(() => null)) as { currentIndex?: number; entries?: unknown[] } | null;
+    if (h?.entries) setHistory({ back: (h.currentIndex ?? 0) > 0, forward: (h.currentIndex ?? 0) < h.entries.length - 1 });
   }
 
-  /** Opens `target` in the browser (the tab is brought up first). */
-  async function go(target: string, from: string | null = d.project?.() ?? null) {
+  async function evalJs<T>(expr: string): Promise<T | null> {
+    return evalValue<T>(await cdp("Runtime.evaluate", { expression: expr, returnByValue: true, awaitPromise: false }));
+  }
+
+  /** Only one webview can open at a time. */
+  let opening: Promise<void> = Promise.resolve();
+  function open(target: string, b: Bounds): Promise<void> {
+    opening = opening.catch(() => {}).then(async () => {
+      await listen();
+      await d.api.open(target, b, d.settings().cookies);
+    });
+    return opening;
+  }
+
+  /** Opens `target`. `byAgent`: the user did not ask for it. */
+  async function go(target: string, from: string | null = d.project?.() ?? null, byAgent = false) {
     setPageProject(from);
-    if (onScreen(from)) d.showTab();
+    left = false;
+    if (onScreen(from)) d.showTab(byAgent);
     for (let i = 0; i < 20 && onScreen(from) && !host(); i++) await sleep(50);
     const box = bounds();
-    await listen();
+    setErrors(0);
     // Opened parked unless the tab shows it: the first sync() then places it over the tab.
-    await d.api.open(target, box && onScreen(from) ? box : parked(box ?? lastBox), d.settings().cookies);
+    await open(target, box && onScreen(from) ? box : parked(box ?? lastBox));
+    const first = !opened();
     setOpened(true);
     setUrl(target);
-    setAddress(target);
-    setErrors(0);
+    if (!byAgent || !editing()) setTyped(null);
+    if (first) void setup();
     await sync();
     await settle();
+  }
+
+  /** Adds the shortcuts to the webview once. macOS uses its menu. */
+  async function setup() {
+    const keys = d.keys?.() ?? [];
+    if (!keys.length) return;
+    const source = keysJs(keys);
+    try {
+      await d.api.cdp("Runtime.addBinding", { name: KEY_BINDING, executionContextName: KEY_WORLD });
+      await d.api.cdp("Page.addScriptToEvaluateOnNewDocument", { source, worldName: KEY_WORLD });
+      // The open page started without it.
+      const tree = (await d.api.cdp("Page.getFrameTree", {})) as { frameTree?: { frame?: { id?: string } } };
+      const frameId = tree.frameTree?.frame?.id;
+      if (!frameId) return;
+      const world = await d.api.cdp("Page.createIsolatedWorld", { frameId, worldName: KEY_WORLD });
+      await d.api.cdp("Runtime.evaluate", { expression: source, contextId: world.executionContextId });
+    } catch {
+      // Pages work without them.
+    }
+  }
+
+  /** Nothing is open. */
+  function reset() {
+    setOpened(false);
+    setUrl("");
+    setTitle("");
+    setTyped(null);
+    setConsole([]);
+    setErrors(0);
+    setBusy(false);
+    setDialog(null);
+    setFrozen(null);
+    loading = left = onTop = false;
+    failed = mainFrame = drawn = null;
+  }
+
+  async function closePage() {
+    reset();
+    await d.api.close().catch(() => {});
+  }
+
+  /** Closing the tab closes the page, or it would play on unseen. */
+  async function tabClosed() {
+    if (owner()) left = true;
+    else if (opened()) await closePage();
   }
 
   /** Waits for the page to finish loading (a few quiet polls), up to `ms`. */
@@ -388,7 +570,9 @@ export function createBrowser(d: BrowserDeps) {
     let quiet = 0;
     while (now() < end) {
       await sleep(200);
-      const r = await info();
+      if (dialog()) return false;
+      // A loading page answers late, so the wait has a limit.
+      const r = await Promise.race([info(), sleep(Math.max(0, end - now())).then(() => null)]);
       if (r?.ready === "complete" && !loading) {
         if (++quiet >= 2) return true;
       } else quiet = 0;
@@ -405,21 +589,28 @@ export function createBrowser(d: BrowserDeps) {
     await settle(4000);
   }
   async function reload() {
-    await d.api.cdp("Page.reload", {}).catch(() => {});
+    await cdp("Page.reload", {}).catch(() => {});
     setErrors(0);
     await settle(6000);
   }
+  async function stopLoad() {
+    await cdp("Page.stopLoading", {}).catch(() => evalJs("JSON.stringify(window.stop() ?? true)").catch(() => {}));
+    loading = false;
+    setBusy(false);
+  }
 
   async function mouseClick(x: number, y: number) {
+    // A page drawn smaller takes the pointer where it is drawn.
+    const k = sized ? 1 : (drawn?.scale ?? 1);
     for (const type of ["mouseMoved", "mousePressed", "mouseReleased"])
-      await d.api.cdp("Input.dispatchMouseEvent", { type, x, y, button: type === "mouseMoved" ? "none" : "left", clickCount: type === "mouseMoved" ? 0 : 1 });
+      await cdp("Input.dispatchMouseEvent", { type, x: x * k, y: y * k, button: type === "mouseMoved" ? "none" : "left", clickCount: type === "mouseMoved" ? 0 : 1 });
   }
 
   async function pressKey(key: string): Promise<boolean> {
     const ev = keyEvents(key);
     if (!ev) return false;
-    await d.api.cdp("Input.dispatchKeyEvent", { type: "keyDown", ...ev });
-    await d.api.cdp("Input.dispatchKeyEvent", { type: "keyUp", key: ev.key, code: ev.code, windowsVirtualKeyCode: ev.windowsVirtualKeyCode, modifiers: ev.modifiers });
+    await cdp("Input.dispatchKeyEvent", { type: "keyDown", ...ev });
+    await cdp("Input.dispatchKeyEvent", { type: "keyUp", key: ev.key, code: ev.code, windowsVirtualKeyCode: ev.windowsVirtualKeyCode, modifiers: ev.modifiers });
     return true;
   }
 
@@ -435,14 +626,14 @@ export function createBrowser(d: BrowserDeps) {
   const origin = () => originOf(url()) ?? "about:blank";
 
   /** A waiting state in the session's status line (a hold names its own wait). */
-  const hold = (sid: string, kind: "hold" | "approve" | "browse", target: string) => d.inject(sid, { t: "status", kind, target });
+  const say = (sid: string, kind: "hold" | "approve" | "browse", target: string) => d.inject(sid, { t: "status", kind, target });
 
-  /** Waits while the user has the browser; false if they stopped it meanwhile. */
-  async function waitHandBack(sid: string): Promise<boolean> {
-    if (takeover() && !stopped.has(sid)) hold(sid, "hold", t("Waiting for you to hand back the browser"));
-    while (takeover() && !stopped.has(sid)) await new Promise<void>((r) => resume.push(r));
-    return !stopped.has(sid);
+  /** Waits while the user has the browser. `over`: nobody waits any more. */
+  async function waitHandBack(sid: string, over: () => boolean): Promise<void> {
+    if (takeover() && !over()) say(sid, "hold", t("Waiting for you to hand back the browser"));
+    while (takeover() && !over()) await new Promise<void>((r) => resume.push(r));
   }
+  const wake = () => resume.splice(0).forEach((f) => f());
 
   /** How many runs of each session have ended: a call from an ended run must not take the browser. */
   const ended = new Map<string, number>();
@@ -454,7 +645,7 @@ export function createBrowser(d: BrowserDeps) {
   async function claim(sid: string): Promise<boolean> {
     const run = ended.get(sid) ?? 0;
     const until = now() + BUSY_WAIT_MS;
-    if (owner() && owner() !== sid) hold(sid, "hold", t("Browser busy with {session}", { session: d.titleOf?.(owner()!) ?? t("another session") }));
+    if (owner() && owner() !== sid) say(sid, "hold", t("Browser busy with {session}", { session: d.titleOf?.(owner()!) ?? t("another session") }));
     while (owner() && owner() !== sid) {
       if (now() >= until) return false;
       await sleep(250);
@@ -465,11 +656,16 @@ export function createBrowser(d: BrowserDeps) {
   }
   function release(sid: string) {
     if (owner() !== sid) return;
-    if (sized === sid) {
-      sized = null;
-      void d.api.cdp("Emulation.clearDeviceMetricsOverride", {}).catch(() => {});
-    }
+    if (sized === sid) void ownSize();
     setOwner(null);
+    if (left) void closePage();
+  }
+
+  /** Use the panel's width, or the one from the menu. */
+  async function ownSize() {
+    sized = drawn = null;
+    await d.api.cdp("Emulation.clearDeviceMetricsOverride", {}).catch(() => {});
+    await hold();
   }
 
   /** "in use by <session> · <project>" while a session drives the browser. */
@@ -479,22 +675,36 @@ export function createBrowser(d: BrowserDeps) {
     return t("in use by {session} · {project}", { session: d.titleOf?.(o) ?? t("another session"), project: folderName(d.projectOf?.(o) ?? null) });
   };
 
-  async function askSite(sid: string, o: string): Promise<"once" | "always" | "block"> {
+  /** Null: nobody waits any more. */
+  async function askSite(sid: string, o: string): Promise<SiteAnswer | null> {
     const id = `site-${now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
-    const p = new Promise<"once" | "always" | "block">((r) => siteWaits.set(id, r));
+    const p = new Promise<SiteAnswer | null>((done) => siteWaits.set(id, { sid, done }));
     d.inject(sid, { t: "site", id, origin: o });
-    hold(sid, "approve", o);
+    say(sid, "approve", o);
     const decision = await p;
+    if (!decision) {
+      d.inject(sid, { t: "site", id, origin: o, expired: true });
+      return null;
+    }
     d.inject(sid, { t: "site", id, origin: o, decision });
-    hold(sid, "browse", o);
+    say(sid, "browse", o);
     if (decision !== "once") d.setSettings({ ...d.settings(), sites: { ...d.settings().sites, [o]: decision === "always" ? "allow" : "block" } });
     return decision;
   }
 
   /** The user answered a site card. */
-  function decideSite(id: string, decision: "once" | "always" | "block") {
-    siteWaits.get(id)?.(decision);
+  function decideSite(id: string, decision: SiteAnswer) {
+    siteWaits.get(id)?.done(decision);
     siteWaits.delete(id);
+  }
+
+  /** The run is over, so its cards expire. */
+  function dropSites(sid: string) {
+    for (const [id, w] of siteWaits)
+      if (w.sid === sid) {
+        siteWaits.delete(id);
+        w.done(null);
+      }
   }
 
   /**
@@ -508,6 +718,7 @@ export function createBrowser(d: BrowserDeps) {
     if (v === "ask" && (onceAllowed.get(sid)?.has(o) || d.approvals?.(sid) === "full auto")) v = "allow";
     if (v === "ask") {
       const decision = await askSite(sid, o);
+      if (!decision) throw new Error(STOPPED);
       if (decision === "once") onceAllowed.set(sid, new Set([...(onceAllowed.get(sid) ?? []), o]));
       v = decision === "block" ? "block" : "allow";
     }
@@ -525,8 +736,11 @@ export function createBrowser(d: BrowserDeps) {
       case "dev_server_start": {
         // `check`: the engine asks before its approval card whether one is already up.
         if (a.check) {
-          const up = await runningFor(sid);
-          return up ? { ok: true, text: reuseText(up) } : { ok: false, text: "No dev server is running." };
+          const cfg = await d.devFor(sid);
+          const up = await runningFor(sid, cfg);
+          if (up) return { ok: true, text: reuseText(up) };
+          // A starting server needs no new approval.
+          return cfg && folderServer(sid, cfg.cwd) ? awaitAddress(sid, cfg) : { ok: false, text: "No dev server is running." };
         }
         return startDev(sid, true);
       }
@@ -536,11 +750,14 @@ export function createBrowser(d: BrowserDeps) {
         if (!o) return { ok: false, text: `${target} is not an http(s) address.` };
         const v = await gate(sid, target);
         if (v === "block") return { ok: false, text: `The user blocked ${o}. Do not open it again; tell the user what you wanted to check there.` };
-        loadError = null;
-        await go(target, d.projectOf?.(sid) ?? null);
+        failed = null;
+        await go(target, d.projectOf?.(sid) ?? null, true);
         const i = await info();
-        if (loadError) return { ok: false, text: `${target} did not load: ${loadError}. The browser still shows ${i?.url ?? "the page before it"}.` };
-        if (loading) return { ok: false, text: `${target} has not answered yet. The browser still shows ${i?.url ?? "the page before it"}. Wait with browser_wait_for or open it again.` };
+        const still = `The browser still shows ${i?.url ?? "the page before it"}.`;
+        if (dialog()) throw new DialogOpen();
+        const no = failure();
+        if (no) return { ok: false, text: `${target} did not load: ${no.why}.${no.page ? "" : ` ${still}`}` };
+        if (loading) return { ok: false, text: `${target} has not answered yet. ${still} Wait with browser_wait_for or open it again.` };
         // The title is the page's own text: it goes inside the untrusted fence.
         return { ok: true, text: `Opened ${i?.url ?? target}.`, page: { origin: originOf(i?.url ?? target) ?? o, text: `title: ${i?.title ?? ""}` } };
       }
@@ -615,15 +832,15 @@ export function createBrowser(d: BrowserDeps) {
         const width = Math.round(Number(a.width));
         if (!Number.isFinite(width)) return { ok: false, text: "Give the width in CSS px, e.g. 360 for a phone, or 0 to go back to the panel's size." };
         if (width === 0) {
-          sized = null;
-          await d.api.cdp("Emulation.clearDeviceMetricsOverride", {});
+          await ownSize();
           return { ok: true, text: "The page is back at the panel's size." };
         }
         const given = a.height === undefined || a.height === null ? (await metrics())?.cssVisualViewport?.clientHeight ?? 800 : Number(a.height);
         const w = clamp(width, RESIZE_W);
         const h = clamp(Math.round(Number.isFinite(given) ? given : 800), RESIZE_H);
         sized = sid;
-        await d.api.cdp("Emulation.setDeviceMetricsOverride", { width: w, height: h, deviceScaleFactor: 0, mobile: false });
+        drawn = null;
+        await cdp("Emulation.setDeviceMetricsOverride", { width: w, height: h, deviceScaleFactor: 0, mobile: false });
         return { ok: true, text: `The page is now ${w}×${h} CSS px. browser_resize with width 0 goes back to the panel size.` };
       }
       case "browser_wait_for": {
@@ -654,11 +871,50 @@ export function createBrowser(d: BrowserDeps) {
     return { ok: false, text: `Unknown browser tool ${op}.` };
   }
 
+  /** Dialog text goes into the page part. */
+  const dialogPage = (g: { type: string; message: string }) => ({ origin: origin(), text: `${g.type}: ${g.message.slice(0, 500)}` });
+  const dialogHelp = (g: { type: string }) =>
+    `The page shows a ${g.type} dialog, and nothing else works until it is answered: browser_press Enter accepts it, Escape dismisses it${g.type === "prompt" ? ", browser_type without a ref answers it with a text" : ""}. What it says is in the page part.`;
+  async function answerDialog(accept: boolean, promptText?: string) {
+    await d.api.cdp("Page.handleJavaScriptDialog", { accept, ...(promptText === undefined ? {} : { promptText }) }).catch(() => {});
+    setDialog(null);
+    await settle(3000);
+  }
+
+  /** An agent call while a dialog is open. Null: none is open. */
+  async function atDialog(op: BrowserOp, a: Record<string, unknown>): Promise<BrowserAnswer | null> {
+    const g = dialog();
+    if (!g || op === "dev_server_start") return null;
+    const key = op === "browser_press" ? String(a.key ?? "").toLowerCase() : "";
+    const text = op === "browser_type" && !a.ref && g.type === "prompt" ? String(a.text ?? "") : undefined;
+    if (key !== "enter" && key !== "escape" && text === undefined) return { ok: false, text: dialogHelp(g), page: dialogPage(g) };
+    await answerDialog(key !== "escape", text);
+    return { ok: true, text: `${key === "escape" ? "Dismissed" : "Accepted"} the ${g.type} dialog. The page is now ${url()}.` };
+  }
+
+  /** A dialog opened during an agent step. Alerts are closed, others go to the agent. */
+  async function cutShort(op: BrowserOp): Promise<BrowserAnswer> {
+    const g = dialog() ?? { type: "alert", message: "" };
+    const done = op === "browser_click" || op === "browser_press" || op === "browser_navigate";
+    if (g.type !== "alert") return { ok: done, text: `${done ? "Done. " : ""}${dialogHelp(g)}`, page: dialogPage(g) };
+    await answerDialog(true);
+    return { ok: done, text: `The page showed an alert${done ? "" : " before the step was done"}, and it was closed; what it said is in the page part. The page is now ${url()}.`, page: dialogPage(g) };
+  }
+
   /** One browser call from the agent: answered whatever happens. */
   async function handle(e: Envelope<Extract<AgentEvent, { t: "browser_call" }>>) {
     const sid = e.sid;
-    const attempt = () => run(sid, e.op, e.args).catch((err): BrowserAnswer => ({ ok: false, text: err instanceof Error ? err.message : String(err) }));
-    const off: BrowserAnswer = { ok: false, text: "The user stopped the browser for this run. Do not use the browser tools again in this run; carry on without them." };
+    const attempt = async (): Promise<BrowserAnswer> => {
+      try {
+        return (await atDialog(e.op, e.args)) ?? (await run(sid, e.op, e.args));
+      } catch (err) {
+        if (err instanceof DialogOpen) return cutShort(e.op);
+        return { ok: false, text: err instanceof Error ? err.message : String(err) };
+      }
+    };
+    const off: BrowserAnswer = { ok: false, text: STOPPED };
+    const run0 = ended.get(sid) ?? 0;
+    const over = () => stopped.has(sid) || (ended.get(sid) ?? 0) !== run0;
     let res: BrowserAnswer;
     if (!d.settings().enabled) res = { ok: false, text: "The browser is turned off in Settings › Browser." };
     else if (e.op === "dev_server_start") {
@@ -666,48 +922,53 @@ export function createBrowser(d: BrowserDeps) {
       if (e.args.check) res = await attempt();
       else if (stopped.has(sid)) res = off;
       else {
-        hold(sid, "browse", stepLabel(e.op, e.args));
+        say(sid, "browse", stepLabel(e.op, e.args));
         res = await attempt();
       }
     } else if (stopped.has(sid)) res = off;
     else if (!(await claim(sid))) res = { ok: false, text: "The browser is in use by another session and did not become free within a minute. Carry on without it and try again later, or tell the user what you could not check." };
-    else if (!(await waitHandBack(sid))) res = off;
+    else if ((await waitHandBack(sid, over), over())) res = off;
     else {
-      hold(sid, "browse", stepLabel(e.op, e.args));
+      say(sid, "browse", stepLabel(e.op, e.args));
       clearTimeout(agentTimer);
       setAgent({ sid, label: stepLabel(e.op, e.args) });
+      acting = true;
       res = await attempt();
+      acting = false;
       agentTimer = setTimeout(() => setAgent(null), 2500);
     }
     await d.answer(sid, e.id, res).catch(() => {});
   }
 
-  /** The agent's run ended: its stop and the banner are over. */
+  /** Cleans up after an agent's run. */
   function runEnded(sid: string) {
+    const drove = owner() === sid;
     ended.set(sid, (ended.get(sid) ?? 0) + 1);
     release(sid);
     stopped.delete(sid);
     onceAllowed.delete(sid);
-    if (agent()?.sid === sid) {
-      setAgent(null);
-      void evalJs(CURSOR_HIDE_JS).catch(() => {});
-    }
+    dropSites(sid);
+    if (takenFrom === sid) handBack();
+    else wake();
+    if (agent()?.sid === sid) setAgent(null);
+    if (drove && opened()) void evalJs(CURSOR_HIDE_JS).catch(() => {});
   }
 
   function takeOver() {
+    takenFrom = agent()?.sid ?? owner();
     setTakeover(true);
     void evalJs(CURSOR_HIDE_JS).catch(() => {});
   }
   function handBack() {
+    takenFrom = null;
     setTakeover(false);
-    const r = resume;
-    resume = [];
-    r.forEach((f) => f());
+    wake();
   }
   function stop() {
     const sid = agent()?.sid ?? owner();
     if (sid) {
       stopped.add(sid);
+      dropSites(sid);
       release(sid);
     }
     handBack();
@@ -849,22 +1110,33 @@ export function createBrowser(d: BrowserDeps) {
     patchDev(sid, (s) => ({ ...s, running: false, url: null }));
   }
 
-  const metrics = () => d.api.cdp("Page.getLayoutMetrics", {}).catch(() => null) as Promise<Metrics>;
+  const metrics = () => cdp("Page.getLayoutMetrics", {}).catch(() => null) as Promise<Metrics>;
+
+  /** A screenshot for the user, without the agent's cursor. Null on failure. */
+  async function userShot(clip: () => Promise<ReturnType<typeof shotClip>>) {
+    const sid = d.currentSid();
+    if (!sid || !opened()) return void d.toast(t("Open a page first"));
+    try {
+      await evalJs(CURSOR_HIDE_JS).catch(() => {});
+      return await d.api.screenshot(sid, await clip());
+    } catch (e) {
+      return void d.toast(errText(e));
+    }
+  }
 
   async function screenshotToChat() {
-    const sid = d.currentSid();
-    if (!sid || !opened()) return d.toast(t("Open a page first"));
     // The chip's picture goes to the model: scaled down like the agent's own screenshots.
-    const shot = await d.api.screenshot(sid, shotClip(await metrics()));
+    const shot = await userShot(async () => shotClip(await metrics()));
+    if (!shot) return;
     d.addExtra({ id: shot.file, label: t("screenshot · {site}", { site: (originOf(url()) ?? url()).replace(/^https?:\/\//, "") }), text: `A screenshot of ${url()} (“${title()}”), saved by NovaCode as ${shot.file}.`, image: shot.file });
     d.toast(t("Screenshot attached to your message"));
   }
 
   async function saveScreenshot() {
-    const sid = d.currentSid();
-    if (!sid || !opened()) return d.toast(t("Open a page first"));
-    const shot = await d.api.screenshot(sid, null);
-    d.toast(t("Screenshot saved in NovaCode's data folder: {path}", { path: `shots/${shot.file}` }));
+    const shot = await userShot(async () => null);
+    if (!shot) return;
+    const path = shot.path ?? `shots/${shot.file}`;
+    d.toast(t("Screenshot saved: {path}", { path }), shot.path && d.reveal ? { label: t("show in folder"), run: () => d.reveal!(path) } : undefined);
   }
 
   async function pick() {
@@ -902,12 +1174,7 @@ export function createBrowser(d: BrowserDeps) {
       await d.api.clearData();
     } finally {
       // The core closes the page first, so it is gone even when the data could not be deleted.
-      setOpened(false);
-      setUrl("");
-      setTitle("");
-      setAddress("");
-      setConsole([]);
-      setErrors(0);
+      reset();
     }
   }
 
@@ -915,8 +1182,18 @@ export function createBrowser(d: BrowserDeps) {
     opened,
     url,
     title,
+    here,
+    /** The project of the open page, when it is another one. */
+    pageOf: () => (opened() && !here() ? folderName(pageProject()) : null),
     address,
-    setAddress,
+    /** `editAddress` says whether the user types in the address bar. */
+    setAddress: (text: string) => void setTyped(text),
+    editAddress: setEditing,
+    resetAddress: () => void setTyped(null),
+    busy,
+    history,
+    dialog,
+    frozen,
     host,
     setHost: (b: Bounds | null) => {
       // The tab is measured every 500 ms: only a real move reaches the native webview.
@@ -942,13 +1219,18 @@ export function createBrowser(d: BrowserDeps) {
     dev,
     devOf,
     lightbox,
-    setLightbox,
+    setLightbox: (src: string | null) => {
+      setLightbox(src);
+      void sync();
+    },
     testExternal,
     go,
     startDevFromUser,
     back,
     forward,
     reload,
+    stopLoad,
+    tabClosed,
     handle,
     runEnded,
     decideSite,
