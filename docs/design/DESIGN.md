@@ -126,7 +126,7 @@ Each motion is tied to a trigger:
 - The sky band brightens and twinkles only while the agent works.
 - On the map, a comet runs from file to file with the agent, and a change spreads as a wave.
 
-Canvases draw only while something moves, cap at about 15 fps during long runs, and stop when the window is hidden. Reduced motion turns all of this off.
+Canvases draw only while something moves, cap at about 15 fps during long runs, and stop when the window is hidden. A fast screen asks for 320 frames a second: small motions take 80 of them at most (`CALM_MS`), and what runs in CSS for as long as the agent works moves in `steps()` unless it only changes transform or opacity. Reduced motion turns all of this off.
 
 ## Flows covered
 
