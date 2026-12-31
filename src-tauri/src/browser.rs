@@ -316,7 +316,7 @@ pub async fn browser_clear_data(app: AppHandle) -> Result<(), String> {
     let d = data(&app)?;
     // The browser process lets go of its files a moment after it closes.
     for dir in [profile_dir(&d, "always"), profile_dir(&d, "session")] {
-        for _ in 0..10 {
+        for _ in 0..25 {
             if !dir.exists() || std::fs::remove_dir_all(&dir).is_ok() {
                 break;
             }
@@ -370,6 +370,9 @@ pub fn browser_test_external() -> Option<String> {
         std::env::var("NOVA_TEST_EXTERNAL_ORIGIN").ok().filter(|s| s.starts_with("http://127.0.0.1:") || s.starts_with("http://localhost:"))
     } else {
         None
+        if dir.exists() {
+            return Err(format!("Some browsing data is still in use and was not deleted: {}. Try again in a moment.", dir.display()));
+        }
     }
 }
 
