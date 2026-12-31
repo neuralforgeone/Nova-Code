@@ -33,7 +33,11 @@ export default defineConfig({
   },
   test: {
     environment: "node",
-    include: ["src/**/*.test.ts", "sidecar/**/*.test.ts"],
     testTimeout: 20_000,
+    projects: [
+      { extends: true, test: { name: "unit", include: ["src/**/*.test.ts", "sidecar/**/*.test.ts"], exclude: ["**/node_modules/**", "**/*.real.test.ts"] } },
+      // Runs after the others, because browsers slow down the speed tests.
+      { extends: true, test: { name: "page", include: ["src/**/*.real.test.ts"], sequence: { groupOrder: 1 } } },
+    ],
   },
 });
