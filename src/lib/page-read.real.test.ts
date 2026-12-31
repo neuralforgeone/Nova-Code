@@ -83,4 +83,91 @@ describe.skipIf(!CHROMIUM)("the page snapshot on a real page", { timeout: 60_000
     expect(line.length).toBeLessThanOrEqual(300);
     expect(line.endsWith("…")).toBe(true);
   });
+
+  // States
+  it("checked, mixed, disabled, read-only, expanded and the other states show after the ref", async () => {
+    await p.show(`<input type="checkbox" aria-label="Email me" checked>
+      <input type="checkbox" aria-label="All" id="all"><script>all.indeterminate = true</script>
+      <fieldset disabled><button>Save</button></fieldset>
+      <input aria-label="ID" value="7" readonly>
+      <button aria-expanded="true" aria-label="Menu">M</button>
+      <details><summary>More info</summary>x</details>
+      <div role="option" aria-selected="true">Norway</div>
+      <button aria-pressed="true">Bold</button>
+      <a href="/a" aria-current="page">Home</a>
+      <input aria-label="Age" aria-invalid="true" value="x">`);
+    expect(await p.read()).toEqual([
+      'checkbox "Email me" [ref=e1] (checked)',
+      'checkbox "All" [ref=e2] (mixed)',
+      'button "Save" [ref=e3] (disabled)',
+      'textbox "ID" [ref=e4] (read-only) value="7"',
+      'button "Menu" [ref=e5] (expanded)',
+      'button "More info" [ref=e6] (collapsed)',
+      'option "Norway" [ref=e7] (selected)',
+      'button "Bold" [ref=e8] (pressed)',
+      'link "Home" [ref=e9] (current)',
+      'textbox "Age" [ref=e10] (invalid) value="x"',
+    ]);
+  });
+
+  it("the focused field is marked, and a password field shows no value", async () => {
+    await p.show(`<input aria-label="Pin" type="password" value="1234"><input aria-label="Name" id="f"><script>f.focus()</script>`);
+    expect(await p.read()).toEqual(['textbox "Pin" [ref=e1] (password)', 'textbox "Name" [ref=e2] [focused]']);
+  });
+
+  it("a field's value is listed up to 80 characters", async () => {
+    await p.show(`<input aria-label="Long" value="${"x".repeat(120)}">`);
+    const [line] = await p.read();
+    expect(line.match(/value="(x*)"/)?.[1].length).toBe(80);
+  });
+
+  it("a select lists its value and up to 20 options, then how many are left", async () => {
+    await p.show(`<label for="c">Country</label><select id="c"><option>Sweden</option><option selected>Norway</option><option>Denmark</option></select>
+      <select aria-label="Pick"><option>a</option>${Array.from({ length: 25 }, (_, i) => `<option>o${i + 1}</option>`).join("")}</select>`);
+    const [country, pick] = await p.read();
+    expect(country).toBe('combobox "Country" [ref=e1] value="Norway" options="Sweden | Norway | Denmark"');
+    expect(pick).toBe(`combobox "Pick" [ref=e2] value="a" options="a | ${Array.from({ length: 19 }, (_, i) => `o${i + 1}`).join(" | ")} | … 6 more"`);
+  });
+
+  it("a select without a label is named by its name attribute, never by its options", async () => {
+    await p.show(`<select name="country"><option>Sweden</option></select>`);
+    expect(await p.read()).toEqual(['combobox "country" [ref=e1] value="Sweden" options="Sweden"']);
+  });
+
+  it("range is a slider, number a spinbutton, file a file, the button types buttons, hidden is left out", async () => {
+    await p.show(`<input type="range" aria-label="Volume" min="0" max="10" value="4">
+      <input type="number" aria-label="Qty" value="2">
+      <input type="file" aria-label="Upload">
+      <input type="submit" value="Send"><input type="reset"><input type="image" alt="Search"><input type="button" value="Tap">
+      <input type="hidden" name="t" value="x"><input type="email" aria-label="Mail">`);
+    expect(await p.read()).toEqual([
+      'slider "Volume" [ref=e1] value="4"',
+      'spinbutton "Qty" [ref=e2] value="2"',
+      'file "Upload" [ref=e3]',
+      'button "Send" [ref=e4]',
+      'button "Reset" [ref=e5]',
+      'button "Search" [ref=e6]',
+      'button "Tap" [ref=e7]',
+      'textbox "Mail" [ref=e8]',
+    ]);
+  });
+
+  it("a field's name: aria-labelledby, aria-label, its label, placeholder, title, then the name attribute", async () => {
+    await p.show(`<span id="a" hidden>Your</span><span id="b" hidden>email</span><input aria-labelledby="a b">
+      <label for="l">Label text</label><input id="l" aria-label="Aria name">
+      <input placeholder="Search" title="Find">
+      <input name="q">`);
+    expect(await p.read()).toEqual(['textbox "Your email" [ref=e1]', 'textbox "Aria name" [ref=e2]', 'textbox "Search" [ref=e3]', 'textbox "q" [ref=e4]']);
+  });
+
+  it("a link named by the image in it, a button by its text not its title, an svg by its title", async () => {
+    await p.show(`<a href="/cart"><img alt="Cart"></a><button title="Save the file">Save</button><a href="/x"><svg><title>Close icon</title></svg></a><button><svg aria-label="Play"></svg></button><a href="/t" title="Tip" style="display:inline-block;width:12px;height:12px"></a>`);
+    expect(await p.read()).toEqual([
+      'link "Cart" [ref=e1]',
+      'button "Save" [ref=e2]',
+      'link "Close icon" [ref=e3]',
+      'button "Play" [ref=e4]',
+      'link "Tip" [ref=e5]',
+    ]);
+  });
 });

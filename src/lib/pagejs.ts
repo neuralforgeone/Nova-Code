@@ -29,7 +29,10 @@ const PAGE_TREE_JS = `
 export const SNAPSHOT_JS = `(() => {
   ${PAGE_TREE_JS}
   // Things to use get a ref; lines have no ref; any other role is a container, named ones get a line.
-  const THINGS = ["button", "link", "checkbox", "radio", "switch", "tab", "menuitem", "menuitemcheckbox", "menuitemradio", "option", "treeitem", "textbox", "searchbox", "combobox", "spinbutton", "slider"];
+  const THINGS = ["button", "link", "checkbox", "radio", "switch", "tab", "menuitem", "menuitemcheckbox", "menuitemradio", "option", "treeitem", "textbox", "searchbox", "combobox", "spinbutton", "slider", "file"];
+  const INPUT_ROLES = Object.assign(Object.create(null), { checkbox: "checkbox", radio: "radio", hidden: "", range: "slider", number: "spinbutton", file: "file", image: "button", submit: "button", button: "button", reset: "button" });
+  const CHECKABLE = ["checkbox", "radio", "switch", "menuitemcheckbox", "menuitemradio"];
+  const VALUE_ROLES = ["textbox", "searchbox", "spinbutton", "slider", "combobox"];
   const LINE_ROLES = ["heading", "img", "alert", "status"];
   const CONTAINER_TAGS = Object.assign(Object.create(null), { article: "article", aside: "complementary", details: "group", dialog: "dialog", fieldset: "group", figure: "figure", footer: "contentinfo", form: "form", header: "banner", li: "listitem", main: "main", menu: "list", nav: "navigation", ol: "list", section: "region", table: "table", ul: "list" });
   const out = []; let n = 0; let seen = 0; let cut = false;
@@ -45,11 +48,9 @@ export const SNAPSHOT_JS = `(() => {
     const ce = el.getAttribute("contenteditable");
     if ((el.isContentEditable || (ce !== null && ce !== "false")) && !(el.parentElement && el.parentElement.isContentEditable)) return "textbox";
     if (t === "a") return el.hasAttribute("href") ? "link" : "";
-    if (t === "button" || (t === "input" && ["submit", "button", "reset"].includes(ty))) return "button";
-    if (t === "input" && ty === "checkbox") return "checkbox";
-    if (t === "input" && ty === "radio") return "radio";
-    if (t === "input" && ty === "hidden") return "";
-    if (t === "input" || t === "textarea") return "textbox";
+    if (t === "button" || t === "summary") return "button";
+    if (t === "input") return INPUT_ROLES[ty] || "textbox";
+    if (t === "textarea") return "textbox";
     if (t === "select") return "combobox";
     if (/^h[1-6]$/.test(t)) return "heading";
     if (t === "img") return "img";
@@ -57,11 +58,45 @@ export const SNAPSHOT_JS = `(() => {
   };
   const isThing = (el) => THINGS.includes(roleOf(el));
   const hidden = (el) => { const s = getComputedStyle(el); return el.hasAttribute("hidden") || el.getAttribute("aria-hidden") === "true" || NO_TEXT.includes(el.tagName) || s.display === "none" || s.visibility === "hidden"; };
+  const svgName = (el) => el.getAttribute("aria-label") || ([...el.children].find((k) => k.tagName.toLowerCase() === "title") || { textContent: "" }).textContent;
+  /** What an element adds to a name: an image's alt, an svg's label or title, else its text. */
+  const textPart = (el) => (el.tagName === "IMG" ? el.getAttribute("alt") || "" : el.tagName.toLowerCase() === "svg" ? svgName(el) : visibleText(el));
   /** The text of an element without the text of the things inside it, which are listed on their own. */
-  const visibleText = (el) => { let s = ""; for (const c of el.childNodes) { if (c.nodeType === 3) s += c.textContent + " "; else if (c.nodeType === 1 && !isThing(c) && !hidden(c)) s += visibleText(c) + " "; } return s; };
-  const labelOf = (el) => { const ids = (el.getAttribute("aria-labelledby") || "").trim(); return clean(ids ? ids.split(/\\s+/).map((id) => { const t = (el.getRootNode ? el.getRootNode() : document).getElementById(id); return t ? visibleText(t) : ""; }).join(" ") : el.getAttribute("aria-label")); };
-  const name = (el) => clean(labelOf(el) || (el.labels && el.labels[0] && el.labels[0].textContent) || el.getAttribute("placeholder") || el.getAttribute("aria-placeholder") || el.getAttribute("data-placeholder") || el.getAttribute("title") || el.getAttribute("alt") || (el.tagName === "INPUT" ? "" : visibleText(el)) || el.getAttribute("name"));
-  const stateOf = (el, r) => { const s = el === focused ? " [focused]" : ""; if (el.type === "password") return s + " (password)"; return r === "textbox" && el.value ? s + ' value="' + clean(el.value).slice(0, 40) + '"' : s; };
+  const visibleText = (el) => { let s = ""; for (const c of el.childNodes) { if (c.nodeType === 3) s += c.textContent + " "; else if (c.nodeType === 1 && !isThing(c) && !hidden(c)) s += textPart(c) + " "; } return s; };
+  const labelOf = (el) => { const ids = (el.getAttribute("aria-labelledby") || "").trim(); return clean(ids ? ids.split(/\\s+/).map((id) => { const t = (el.getRootNode ? el.getRootNode() : document).getElementById(id); return t ? textPart(t) : ""; }).join(" ") : el.getAttribute("aria-label")); };
+  const placeholderOf = (el) => el.getAttribute("placeholder") || el.getAttribute("aria-placeholder") || el.getAttribute("data-placeholder") || "";
+  /** A field is named by its labels, then its placeholder, title and button text, then its name attribute; other things by their text. */
+  const name = (el) => {
+    if (["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName)) {
+      const ty = (el.getAttribute("type") || "").toLowerCase();
+      const labels = el.labels ? [...el.labels].map((l) => visibleText(l)).join(" ") : "";
+      const own = ty === "image" ? el.getAttribute("alt") : ["submit", "reset", "button"].includes(ty) ? el.getAttribute("value") || { submit: "Submit", reset: "Reset" }[ty] || "" : "";
+      return clean(labelOf(el) || labels || placeholderOf(el) || el.getAttribute("title") || own || el.getAttribute("name"));
+    }
+    return clean(labelOf(el) || textPart(el) || el.getAttribute("title") || placeholderOf(el));
+  };
+  const flag = (on, word) => (on ? " (" + word + ")" : "");
+  /** What follows a line's ref: focus, then the states in a fixed order, then the value and the options of a field. */
+  const stateOf = (el, r) => {
+    const at = (k) => el.getAttribute(k);
+    let s = el === focused ? " [focused]" : "";
+    s += flag(el.type === "password", "password");
+    if (CHECKABLE.includes(r)) s += flag(el.indeterminate || at("aria-checked") === "mixed", "mixed") || flag(el.checked === true || at("aria-checked") === "true", "checked");
+    s += flag(el.matches(":disabled") || at("aria-disabled") === "true", "disabled") + flag(el.readOnly === true || at("aria-readonly") === "true", "read-only");
+    const expanded = at("aria-expanded") ?? (el.tagName === "SUMMARY" && el.parentElement && el.parentElement.tagName === "DETAILS" ? String(el.parentElement.open) : null);
+    s += flag(expanded === "true", "expanded") || flag(expanded === "false", "collapsed");
+    s += flag(at("aria-selected") === "true", "selected") + flag(at("aria-pressed") === "true", "pressed");
+    s += flag(at("aria-current") !== null && at("aria-current") !== "false", "current") + flag(at("aria-invalid") === "true", "invalid");
+    if (VALUE_ROLES.includes(r) && el.type !== "password") {
+      if (el.tagName === "SELECT") {
+        const picked = el.options[el.selectedIndex];
+        if (picked) s += ' value="' + clean(picked.textContent) + '"';
+        const opts = [...el.options].map((o) => clean(o.textContent));
+        s += ' options="' + opts.slice(0, 20).join(" | ") + (opts.length > 20 ? " | … " + (opts.length - 20) + " more" : "") + '"';
+      } else if (el.value) s += ' value="' + clean(el.value) + '"';
+    }
+    return s;
+  };
   eachNode(document.documentElement, 0, 0, (el) => { if (el.removeAttribute) el.removeAttribute("data-nova-ref"); });
   // The text since the last line; inline elements continue it, a block, a thing or a line ends it.
   let run = "";
@@ -72,11 +107,12 @@ export const SNAPSHOT_JS = `(() => {
   const contentOf = (el) => { const d = frameDoc(el); return [...(el.shadowRoot ? el.shadowRoot.childNodes : []), ...(d && d.body ? [d.body] : []), ...el.childNodes]; };
   // only: inside a thing or a heading, where just the things to use are listed. quiet: the text is the name of a control.
   const walk = (el, depth, only, quiet) => {
-    const textOk = !only && !quiet && getComputedStyle(el).visibility !== "hidden";
+    const closed = el.tagName === "DETAILS" && !el.open;
+    const textOk = !only && !quiet && !closed && getComputedStyle(el).visibility !== "hidden";
     for (const c of contentOf(el)) {
       if (cut) return;
       if (c.nodeType === 3) { if (textOk) run += c.textContent + " "; continue; }
-      if (c.nodeType === 1) showNode(c, depth, only, quiet);
+      if (c.nodeType === 1 && (!closed || c.tagName === "SUMMARY")) showNode(c, depth, only, quiet);
     }
   };
   const showNode = (c, depth, only, quiet) => {

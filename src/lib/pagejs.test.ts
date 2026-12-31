@@ -47,6 +47,7 @@ class Node_ {
   setAttribute(n: string, v: string) { this.attrs[n] = String(v); }
   removeAttribute(n: string) { delete this.attrs[n]; }
   hasAttribute(n: string) { return n in this.attrs; }
+  matches(selector: string) { return selector === ":disabled" && this.hasAttribute("disabled"); }
   get isContentEditable() { const v = this.attrs.contenteditable; return v !== undefined && v !== "false"; }
   getBoundingClientRect(): Rect { return this.rect ?? { left: 0, top: 0, width: 0, height: 0 }; }
   scrollIntoView() {}
