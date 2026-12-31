@@ -400,16 +400,27 @@ export const PICK_START_JS = `(() => {
     }
     return parts.join(" > ");
   };
-  const move = (e) => { const r = e.target.getBoundingClientRect(); Object.assign(box.style, { left: r.left + "px", top: r.top + "px", width: r.width + "px", height: r.height + "px" }); };
-  const done = (pick) => { window.__novaPick = pick; window.__novaPicking = false; box.remove(); removeEventListener("mousemove", move, true); removeEventListener("click", click, true); removeEventListener("keydown", key, true); };
-  const click = (e) => { e.preventDefault(); e.stopPropagation(); const el = e.target; const r = el.getBoundingClientRect(); const html = el.outerHTML.replace(/\\s+/g, " "); done({ selector: sel(el), html: html.length > 600 ? html.slice(0, 600) + "…" : html, text: (el.innerText || "").trim().slice(0, 120), rect: { x: r.left, y: r.top, width: r.width, height: r.height }, url: location.href }); };
+  // The frames the picker listens in, each with the offset of its content in the top window.
+  const allDocs = (doc, out) => { out.push(doc); for (const f of doc.querySelectorAll("iframe")) { let d = null; try { d = f.contentDocument; } catch (e) { d = null; } if (d && d.body) allDocs(d, out); } return out; };
+  const docs = allDocs(document, []);
+  const offsetOf = (doc) => { let x = 0, y = 0; for (let w = doc.defaultView; w && w.frameElement; w = w.parent) { const f = w.frameElement; const r = f.getBoundingClientRect(); x += r.left + f.clientLeft; y += r.top + f.clientTop; } return { x, y }; };
+  // The element under the pointer is the one in the innermost shadow root (the event is retargeted to the host otherwise).
+  const under = (e) => e.composedPath()[0];
+  const boxOf = (el) => { const r = el.getBoundingClientRect(); const o = offsetOf(el.ownerDocument); return { x: r.left + o.x, y: r.top + o.y, width: r.width, height: r.height }; };
+  const move = (e) => { const el = under(e); if (!el || !el.getBoundingClientRect) return; const r = boxOf(el); Object.assign(box.style, { left: r.x + "px", top: r.y + "px", width: r.width + "px", height: r.height + "px" }); };
+  const done = (pick) => { window.__novaPick = pick; window.__novaPicking = false; window.__novaStopPick = null; box.remove(); for (const doc of docs) for (const [type, fn] of fns) doc.removeEventListener(type, fn, true); };
+  const click = (e) => { e.preventDefault(); e.stopPropagation(); const el = under(e); const r = boxOf(el); const html = el.outerHTML.replace(/\\s+/g, " "); done({ selector: sel(el), html: html.length > 600 ? html.slice(0, 600) + "…" : html, text: (el.innerText || "").trim().slice(0, 120), rect: r, url: location.href }); };
   const key = (e) => { if (e.key === "Escape") { e.preventDefault(); done({ cancelled: true }); } };
-  addEventListener("mousemove", move, true); addEventListener("click", click, true); addEventListener("keydown", key, true);
+  const fns = [["mousemove", move], ["click", click], ["keydown", key]];
+  for (const doc of docs) for (const [type, fn] of fns) doc.addEventListener(type, fn, true);
+  window.__novaStopPick = () => done({ cancelled: true });
   return JSON.stringify(true);
 })()`;
 
-export const PICK_POLL_JS = `(() => { const p = window.__novaPick; if (p) window.__novaPick = null; return JSON.stringify(p || null); })()`;
-export const PICK_CANCEL_JS = `(() => { if (window.__novaPicking) { const k = new KeyboardEvent("keydown", { key: "Escape" }); dispatchEvent(k); } window.__novaPick = null; return JSON.stringify(true); })()`;
+/** Whether the picker runs, and its last pick. */
+export const PICK_POLL_JS = `(() => { const p = window.__novaPick; if (p) window.__novaPick = null; return JSON.stringify({ there: !!window.__novaPicking, pick: p || null }); })()`;
+/** Stops the picker in every frame. */
+export const PICK_CANCEL_JS = `(() => { if (window.__novaStopPick) window.__novaStopPick(); window.__novaPick = null; return JSON.stringify(true); })()`;
 
 /** Whether a reader can see this text on the page. */
 export const hasTextJs = (text: string) => `(() => {

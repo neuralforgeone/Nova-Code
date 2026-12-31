@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { PARK_X, placement } from "./browser";
 import { harness, NOVA, OTHER, SNAP, tick } from "./browser-testkit";
 import { addressOf, DEFAULT_BROWSER, isLocalOrigin, sanitizeBrowser, siteVerdict } from "./browsercfg";
+import { CURSOR_HIDE_JS, PICK_CANCEL_JS, PICK_START_JS } from "./pagejs";
 
 describe("site rules", () => {
   it("allow this computer, ask or follow the user's rules elsewhere", () => {
@@ -503,6 +504,39 @@ describe("the agent's browser calls", () => {
     const h = harness();
     await tick();
     expect(h.b.dev().s9).toMatchObject({ running: true, url: "http://127.0.0.1:4330", cwd: "C:/w/s9" });
+  });
+
+  it("a picker that ends without a pick takes its listeners out of the page", async () => {
+    const h = harness();
+    await h.call("browser_navigate", { url: "http://127.0.0.1:4317/login" });
+    // The picker stops after two minutes.
+    await h.b.pick();
+    expect(h.b.picking()).toBe(false);
+    expect(h.cdp.some((c) => c.params.expression === PICK_CANCEL_JS)).toBe(true);
+  });
+
+  it("a picker in a page that navigated starts again in the new page", async () => {
+    const h = harness();
+    await h.call("browser_navigate", { url: "http://127.0.0.1:4317/login" });
+    const picking = h.b.pick();
+    await tick();
+    h.navigatePick();
+    for (let i = 0; i < 5; i++) await tick();
+    expect(h.cdp.filter((c) => c.params.expression === PICK_START_JS)).toHaveLength(2);
+    await h.b.pick();
+    await picking;
+    expect(h.b.picking()).toBe(false);
+  });
+
+  it("the agent's cursor is hidden before the picked element's picture is taken", async () => {
+    const h = harness({ pick: { selector: "#go", html: "<button id=\"go\">Go</button>", text: "Go", rect: { x: 10, y: 20, width: 30, height: 40 }, url: "http://127.0.0.1:4317/login" } });
+    await h.call("browser_navigate", { url: "http://127.0.0.1:4317/login" });
+    await h.b.pick();
+    const hide = h.cdp.findIndex((c) => c.params.expression === CURSOR_HIDE_JS);
+    const shot = h.cdp.findIndex((c) => c.method === "screenshot");
+    expect(hide).toBeGreaterThanOrEqual(0);
+    expect(hide).toBeLessThan(shot);
+    expect(h.extras.at(-1)?.text).toContain("selector: #go");
   });
 
   it("a picker that cannot start is not left pressed", async () => {

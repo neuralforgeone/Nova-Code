@@ -4,7 +4,7 @@ import { createRoot, createSignal } from "solid-js";
 import type { AgentEvent, Approvals, BrowserOp, Envelope } from "../../sidecar/protocol.ts";
 import { createBrowser, type BrowserAnswer, type BrowserApi, type Bounds, type Extra } from "./browser";
 import { DEFAULT_BROWSER, type BrowserSettings } from "./browsercfg";
-import { FIELD_AFTER_JS, FOCUSED_FIELD_JS, NEW_OVERLAYS_JS, PICK_START_JS } from "./pagejs";
+import { FIELD_AFTER_JS, FOCUSED_FIELD_JS, NEW_OVERLAYS_JS, PICK_CANCEL_JS, PICK_POLL_JS, PICK_START_JS } from "./pagejs";
 
 export const SNAP = { url: "http://127.0.0.1:4317/login", title: "Sign in", lines: ['textbox "Email" [ref=e1]', 'textbox "Password" [ref=e2] (password)', 'button "Sign in" [ref=e3]'] };
 
@@ -13,7 +13,7 @@ export const OTHER = "C:/w/other";
 
 type Focus = { type?: string; label?: string; id?: string; autocomplete?: string; labelText?: string } | { unreadable: true } | null;
 
-export function harness(o: { sessions?: Record<string, string>; folders?: Record<string, { cwd: string; project: string }>; url?: string; testExternal?: string | null; dev?: boolean; devFails?: string; failPick?: boolean; field?: { label?: string; id?: string; autocomplete?: string; labelText?: string; name?: string; placeholder?: string; title?: string }; focused?: Focus; covered?: () => boolean; approvals?: Approvals; now?: () => number; keys?: string[]; answerCdp?: (method: string, params: Record<string, unknown>) => Promise<Record<string, unknown>> | undefined } = {}) {
+export function harness(o: { sessions?: Record<string, string>; folders?: Record<string, { cwd: string; project: string }>; url?: string; testExternal?: string | null; dev?: boolean; devFails?: string; failPick?: boolean; pick?: Record<string, unknown>; field?: { label?: string; id?: string; autocomplete?: string; labelText?: string; name?: string; placeholder?: string; title?: string }; focused?: Focus; covered?: () => boolean; approvals?: Approvals; now?: () => number; keys?: string[]; answerCdp?: (method: string, params: Record<string, unknown>) => Promise<Record<string, unknown>> | undefined } = {}) {
   const places: boolean[] = [];
   /** Mute state of each move, and calls to the core in order. */
   const quiet: boolean[] = [];
@@ -33,6 +33,9 @@ export function harness(o: { sessions?: Record<string, string>; folders?: Record
   let passwordField = true;
   /** Dialog or menu that opens after a click. */
   let overlay: { kind: string; name: string } | null = null;
+  /** The picker in the page, and the next pick. */
+  let pickLive = false;
+  let pickResult: Record<string, unknown> | null = o.pick ?? null;
   let devCb: ((e: Record<string, unknown>) => void) | null = null;
   /** Events from the core. */
   let send: (e: Record<string, unknown>) => void = () => {};
@@ -68,6 +71,13 @@ export function harness(o: { sessions?: Record<string, string>; folders?: Record
       if (method !== "Runtime.evaluate") return {};
       const ex = String(params.expression);
       if (o.failPick && ex === PICK_START_JS) throw new Error("the page script failed");
+      if (ex === PICK_START_JS) pickLive = true;
+      if (ex === PICK_CANCEL_JS) pickLive = false;
+      if (ex === PICK_POLL_JS) {
+        const pick = pickResult;
+        pickResult = null;
+        return { result: { value: JSON.stringify({ there: pickLive, pick }) } };
+      }
       const v = (x: unknown) => ({ result: { value: JSON.stringify(x) } });
       if (ex === FOCUSED_FIELD_JS) return v(o.focused === undefined ? { type: "text", label: "Search" } : o.focused);
       if (ex === NEW_OVERLAYS_JS) return v(overlay ? [overlay] : []);
@@ -80,6 +90,7 @@ export function harness(o: { sessions?: Record<string, string>; folders?: Record
       return v(true);
     },
     screenshot: async (sid) => {
+      cdp.push({ method: "screenshot", params: {} });
       log.push("screenshot");
       if (shot) return shot();
       return { file: `${sid}/1.png`, url: "data:image/png;base64,AA==", path: `C:/data/shots/${sid}/1.png` };
@@ -138,7 +149,7 @@ export function harness(o: { sessions?: Record<string, string>; folders?: Record
     await b.handle({ sid, t: "browser_call", id, op, args } as Envelope<Extract<AgentEvent, { t: "browser_call" }>>);
     return answers.find((x) => x.id === id)!.a;
   };
-  return { b, places, quiet, log, pressed, revealed, tabsFor, actions, spots, opens, call, tabs: () => tabs, setProject,  cdp, answers, injected, extras, settings: () => settings, setPassword: (v: boolean) => (passwordField = v), setOverlay: (v: { kind: string; name: string } | null) => (overlay = v), devCb: () => devCb, devStops, starts, setPage: (u: string) => (page = u), toasts, send: (e: Record<string, unknown>) => send(e), setOnOpen: (f: ((url: string) => void) | null) => (onOpen = f), setShot: (f: (() => Promise<never>) | null) => (shot = f) };
+  return { b, places, quiet, log, pressed, revealed, tabsFor, actions, spots, opens, call, tabs: () => tabs, setProject,  cdp, answers, injected, extras, settings: () => settings, setPassword: (v: boolean) => (passwordField = v), setOverlay: (v: { kind: string; name: string } | null) => (overlay = v), devCb: () => devCb, devStops, starts, setPage: (u: string) => (page = u), toasts, send: (e: Record<string, unknown>) => send(e), setOnOpen: (f: ((url: string) => void) | null) => (onOpen = f), navigatePick: () => (pickLive = false), setShot: (f: (() => Promise<never>) | null) => (shot = f) };
 }
 
 export const tick = () => new Promise((r) => setTimeout(r, 0));

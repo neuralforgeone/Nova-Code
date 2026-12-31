@@ -186,6 +186,12 @@ interface FieldInfo {
 /** Input types that take a whole value. */
 const VALUE_TYPES = ["date", "time", "month", "week", "datetime-local", "color", "range"];
 
+/** Whether the picker runs, and what it picked. */
+interface PickState {
+  there: boolean;
+  pick: { cancelled?: boolean; selector: string; html: string; text: string; rect: { x: number; y: number; width: number; height: number }; url: string } | null;
+}
+
 /** Point to click on an element, with its fields (see centerJs). */
 type Aim = FieldInfo & { tag?: string; x: number; y: number; disabled?: boolean };
 /** Answer of centerJs. */
@@ -1239,13 +1245,22 @@ export function createBrowser(d: BrowserDeps) {
       return;
     }
     setPicking(true);
+    let ended = false;
     try {
       await evalJs(PICK_START_JS);
       for (let i = 0; i < 600 && picking(); i++) {
         await sleep(200);
-        const p = await evalJs<{ cancelled?: boolean; selector: string; html: string; text: string; rect: { x: number; y: number; width: number; height: number }; url: string }>(PICK_POLL_JS).catch(() => null);
-        if (!p) continue;
+        const st = await evalJs<PickState>(PICK_POLL_JS).catch(() => null);
+        const p = st?.pick;
+        if (!p) {
+          // A new page drops the picker, so start it again.
+          if (st && !st.there) await evalJs(PICK_START_JS).catch(() => {});
+          continue;
+        }
+        ended = true;
         if (p.cancelled) return;
+        // Hide the cursor for the picture.
+        await evalJs(CURSOR_HIDE_JS).catch(() => {});
         const shot = await d.api.screenshot(sid, elementClip(p.rect, await metrics())).catch(() => null);
         d.addExtra({
           id: `pick-${now()}`,
@@ -1256,6 +1271,8 @@ export function createBrowser(d: BrowserDeps) {
         return;
       }
     } finally {
+      // Ended without a pick: give the page its clicks back.
+      if (!ended) await evalJs(PICK_CANCEL_JS).catch(() => {});
       setPicking(false);
     }
   }

@@ -75,6 +75,58 @@ describe.skipIf(!CHROMIUM)("the agent's browser acting on a real page", { timeou
     });
   });
 
+  describe("the element picker", () => {
+    const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+    /** Middle of an element in the page. */
+    const centerOf = (find: string) => p.page<{ x: number; y: number }>(`(() => { const r = (${find}).getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+    const mouse = async (type: string, x: number, y: number) => void (await p.cdp("Input.dispatchMouseEvent", { type, x, y, button: type === "mouseMoved" ? "none" : "left", clickCount: type === "mouseMoved" ? 0 : 1 }));
+
+    it("picks the element a click lands on inside an open shadow root", async () => {
+      await p.show(`<div id="h"></div><script>document.getElementById("h").attachShadow({ mode: "open" }).innerHTML = '<button id="sb">Shadow button</button>';</script>`);
+      const at = await centerOf(`document.getElementById("h").shadowRoot.getElementById("sb")`);
+      const before = p.extras.length;
+      const picking = p.b.pick();
+      await wait(400);
+      await mouse("mouseMoved", at.x, at.y);
+      await mouse("mousePressed", at.x, at.y);
+      await mouse("mouseReleased", at.x, at.y);
+      await picking;
+      const got = p.extras.slice(before);
+      expect(got).toHaveLength(1);
+      expect(got[0].text).toContain("selector: #sb");
+      expect(got[0].text).toContain('outer HTML: <button id="sb">Shadow button</button>');
+    });
+
+    it("picks inside a same-origin frame, and the highlight sits on the element in the page", async () => {
+      await p.show(`<iframe id="f" srcdoc="<button id='fb'>In frame</button>" style="position:absolute;left:100px;top:120px;width:300px;height:100px;border:0"></iframe>`);
+      await wait(200);
+      // The frame's place plus the button's place in it.
+      const at = await p.page<{ x: number; y: number }>(`(() => { const f = document.getElementById("f").getBoundingClientRect(); const r = document.getElementById("f").contentDocument.getElementById("fb").getBoundingClientRect(); return { x: f.left + r.left + r.width / 2, y: f.top + r.top + r.height / 2 }; })()`);
+      const before = p.extras.length;
+      const picking = p.b.pick();
+      await wait(400);
+      await mouse("mouseMoved", at.x, at.y);
+      const hl = await p.page<{ box: { left: number; top: number }; expected: { left: number; top: number } }>(`(() => { const b = document.getElementById("__nova_pick"); const f = document.getElementById("f").getBoundingClientRect(); const r = document.getElementById("f").contentDocument.getElementById("fb").getBoundingClientRect(); return { box: { left: parseFloat(b.style.left), top: parseFloat(b.style.top) }, expected: { left: f.left + r.left, top: f.top + r.top } }; })()`);
+      expect(hl.box).toEqual(hl.expected);
+      await mouse("mousePressed", at.x, at.y);
+      await mouse("mouseReleased", at.x, at.y);
+      await picking;
+      expect(p.extras.slice(before)[0]?.text).toContain('outer HTML: <button id="fb">In frame</button>');
+    });
+
+    it("a picker that is cancelled leaves the page's clicks alone", async () => {
+      await p.show(`<button id="go" ${GO}>Go</button>`);
+      const picking = p.b.pick();
+      await wait(400);
+      await p.b.pick();
+      await picking;
+      const at = await centerOf(`document.getElementById("go")`);
+      await mouse("mousePressed", at.x, at.y);
+      await mouse("mouseReleased", at.x, at.y);
+      expect(await clicked()).toBe("yes");
+    });
+  });
+
   describe("browser_wait_for", () => {
     const FAST = 1500;
 
