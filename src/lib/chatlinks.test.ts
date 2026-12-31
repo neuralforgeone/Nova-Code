@@ -54,10 +54,11 @@ describe("a click on a path", () => {
 
 describe("a project file in the editor", () => {
   afterEach(() => vi.restoreAllMocks());
-  const click = async (refusal?: string) => {
+  const click = async (refusal?: string, open = ROOT) => {
     const did: string[] = [];
     vi.spyOn(pathApi, "reveal").mockImplementation(async (p) => void did.push(`folder ${p}`));
     const ws = {
+      project: () => ({ root: open }),
       openFile: async () => {
         if (refusal) throw new Error(refusal);
       },
@@ -71,6 +72,11 @@ describe("a project file in the editor", () => {
 
   it("opens, with an expanded chat out of the way", async () => {
     expect(await click()).toEqual(["chat back to its size", "docs/report.pdf:4"]);
+  });
+
+  it("is the file of its own folder, whatever project is open: a run in the compare view has another one", async () => {
+    expect(await click(undefined, "D:\\else")).toEqual(["folder C:\\work\\nova\\docs\\report.pdf"]);
+    expect(await click(undefined, "C:/work")).toEqual(["chat back to its size", "nova/docs/report.pdf:4"]);
   });
 
   it("is shown in its folder when the editor cannot show it", async () => {
