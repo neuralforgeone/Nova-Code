@@ -5,6 +5,7 @@ import type { MapData, MapNote } from "../../../sidecar/protocol.ts";
 import { envApi } from "../../lib/agentapi";
 import { errText } from "../../lib/errtext";
 import { t } from "../../lib/i18n";
+import { findNotes } from "../../lib/mapfind";
 import { toast } from "../../lib/toast";
 import { NoteForm } from "./NoteForm";
 
@@ -13,8 +14,7 @@ export function MapNotes(props: { data: MapData; project: string; query: string;
   const [adding, setAdding] = createSignal(false);
   const [armed, setArmed] = createSignal<string | null>(null);
   const byPath = createMemo(() => new Map(props.data.files.map((f, i) => [f.path, i])));
-  const q = () => props.query.trim().toLowerCase();
-  const shown = () => props.data.notes.filter((n) => !q() || (n.body || n.description).toLowerCase().includes(q()) || n.files.some((f) => f.toLowerCase().includes(q())));
+  const shown = createMemo(() => findNotes(props.data.notes, props.query));
   const whole = () => shown().filter((n) => !n.files.length);
   const onFiles = () => shown().filter((n) => n.files.length);
   const taken = () => props.data.notes.map((n) => n.file);
@@ -82,7 +82,7 @@ export function MapNotes(props: { data: MapData; project: string; query: string;
   return (
     <div class="mapnotes">
       <Show
-        when={!(q() && !shown().length)}
+        when={!props.query.trim() || shown().length}
         fallback={<div class="noresult">{t("No note matches \"{q}\".", { q: props.query.trim() })}</div>}
       >
         <h3 class="memgh">{t("Whole project")}</h3>
