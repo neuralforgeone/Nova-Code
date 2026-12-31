@@ -22,8 +22,8 @@ const found = [
 /** Browser on this computer, or null. CI skips these tests. */
 export const CHROMIUM: string | null = process.env.CI ? null : (found ?? null);
 
-/** The DevTools events the core passes on (browser.rs, listen). */
-const PASSED_ON = ["Runtime.consoleAPICalled", "Runtime.exceptionThrown", "Page.loadEventFired", "Page.frameNavigated"];
+/** DevTools events the core passes on. */
+const PASSED_ON = ["Runtime.consoleAPICalled", "Runtime.exceptionThrown", "Runtime.bindingCalled", "Log.entryAdded", "Page.loadEventFired", "Page.frameNavigated", "Page.navigatedWithinDocument", "Page.javascriptDialogOpening", "Page.javascriptDialogClosed"];
 
 type Json = Record<string, unknown>;
 
@@ -57,8 +57,7 @@ async function chromium() {
       waiting.set(++id, (m) => (m.error ? rej(new Error(m.error.message)) : res(m.result ?? {})));
       ws.send(JSON.stringify({ id, method, params }));
     });
-  await cdp("Page.enable");
-  await cdp("Runtime.enable");
+  for (const m of ["Runtime.enable", "Page.enable", "Log.enable"]) await cdp(m);
   const close = () => {
     ws.close();
     if (process.platform === "win32") spawnSync("taskkill", ["/T", "/F", "/PID", String(child.pid)], { stdio: "ignore", windowsHide: true });
@@ -75,7 +74,7 @@ async function chromium() {
 export type RealPage = Awaited<ReturnType<typeof realPage>>;
 
 /** The store on a real page. `far`: treat it as another computer. */
-export async function realPage(o: { far?: boolean; settings?: Partial<BrowserSettings> } = {}) {
+export async function realPage(o: { far?: boolean; settings?: Partial<BrowserSettings>; keys?: string[] } = {}) {
   const chrome = await chromium();
   const pages: Record<string, string> = {};
   const server = createServer((req, res) => {
@@ -90,8 +89,14 @@ export async function realPage(o: { far?: boolean; settings?: Partial<BrowserSet
   const injected: AgentEvent[] = [];
   const extras: Extra[] = [];
   const toasts: string[] = [];
+  const pressed: string[] = [];
+  let send: (e: Json) => void = () => {};
   const api: BrowserApi = {
-    open: async (url) => void (await chrome.cdp("Page.navigate", { url })),
+    // The core does not wait for the page either.
+    open: async (url) => {
+      send({ kind: "load", state: "started", url });
+      void chrome.cdp("Page.navigate", { url }).then((r) => r.errorText && send({ kind: "load", state: "failed", url, why: "nothing answers at this address", page: true }));
+    },
     place: async () => {},
     close: async () => {},
     cdp: chrome.cdp,
@@ -103,7 +108,10 @@ export async function realPage(o: { far?: boolean; settings?: Partial<BrowserSet
     openExternal: async () => {},
     clearData: async () => {},
     testExternal: async () => (o.far ? origin : null),
-    events: async (cb) => chrome.hear((method, params) => PASSED_ON.includes(method) && cb({ kind: "cdp", method, params })),
+    events: async (cb) => {
+      send = cb;
+      chrome.hear((method, params) => PASSED_ON.includes(method) && cb({ kind: "cdp", method, params }));
+    },
     devStart: async () => {},
     devStop: async () => {},
   };
@@ -121,6 +129,8 @@ export async function realPage(o: { far?: boolean; settings?: Partial<BrowserSet
       showDevLogs: () => {},
       toast: (s) => void toasts.push(s),
       covered: () => false,
+      keys: () => o.keys ?? [],
+      onKey: (e) => void pressed.push(e.key),
     }),
   );
   b.setHost({ x: 0, y: 0, w: 1000, h: 800 });
@@ -154,5 +164,10 @@ export async function realPage(o: { far?: boolean; settings?: Partial<BrowserSet
     chrome.close();
     server.close();
   };
-  return { b, call, show, read, refOf, page, origin, pages, injected, extras, toasts, settings: () => settings, cdp: chrome.cdp, close };
+  /** A key press by the user. */
+  const press = async (key: string, modifiers = 0) => {
+    for (const type of ["keyDown", "keyUp"]) await chrome.cdp("Input.dispatchKeyEvent", { type, key, code: `Key${key.toUpperCase()}`, windowsVirtualKeyCode: key.toUpperCase().charCodeAt(0), modifiers });
+    await new Promise((r) => setTimeout(r, 60));
+  };
+  return { b, call, show, read, refOf, page, press, pressed, origin, pages, injected, extras, toasts, settings: () => settings, cdp: chrome.cdp, close };
 }
