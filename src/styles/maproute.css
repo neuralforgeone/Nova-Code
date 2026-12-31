@@ -1,1 +1,21 @@
 /* The route under the map (see RouteBar.tsx). */
+/* One row, 28 px high. The stops scroll sideways. */
+.rtbar{flex:none;height:28px;overflow:hidden;display:flex;align-items:center;gap:10px;padding:0 14px;background:var(--s1);border-top:1px solid var(--line);color:var(--dim);font-size:11px;white-space:nowrap}
+.rtplay{flex:none;font:inherit;line-height:1;color:var(--mid);background:none;border:0;padding:0 2px;cursor:pointer}
+.rtplay:hover{color:var(--fg)}
+.rtstrip{position:relative;flex:1 1 0;min-width:0;display:flex;align-items:center;overflow-x:auto;overflow-y:hidden;scrollbar-width:none}
+.rtstrip::-webkit-scrollbar{display:none}
+.rtdash{flex:none;color:var(--faint)}
+.rtstop{flex:none;font:inherit;line-height:1;color:var(--mid);background:none;border:0;padding:3px 1px;cursor:pointer}
+.rtsign{display:inline-block;min-width:1ch;text-align:center}
+.rtread{color:var(--acc)}
+.rtsearch,.rtrun{color:var(--mid)}
+/* Edits are drawn in reverse. */
+.rtchange{color:var(--s1);background:var(--acc);padding:1px 2px}
+.rtfail{color:var(--del)}
+.rtchange.rtfail{color:var(--s1);background:var(--del)}
+/* Replay: later stops are quiet, the current one is bold. */
+.rtstop.rtlater{color:var(--dim);background:none}
+.rtstop.rtnow{font-weight:700;text-decoration:underline;text-underline-offset:4px}
+/* Cut long commands to leave room for the stops. */
+.rtnote{flex:0 0 auto;max-width:62%;overflow:hidden;text-overflow:ellipsis;color:var(--dim)}

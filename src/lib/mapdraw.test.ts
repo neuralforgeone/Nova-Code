@@ -10,7 +10,7 @@ let signs: Sign[] = [];
 let field: Sign[] = [];
 let boxes: { x: number; y: number; colour: string }[] = [];
 
-const TOKENS: Record<string, string> = { "--s1": "#000", "--faint": "#3b3a37", "--dim": "#8a8880", "--mid": "#aeaca4", "--fg": "#eceae4", "--acc": "#f2b45c", "--add": "#8ccb9b", "--del": "#ef8f83", "--ui": "mono" };
+const TOKENS: Record<string, string> = { "--s1": "#000", "--faint": "#3b3a37", "--dim": "#8a8880", "--mid": "#aeaca4", "--fg": "#eceae4", "--acc": "#f2b45c", "--add": "#8ccb9b", "--del": "#ef8f83", "--warn": "#d0a030", "--ui": "mono" };
 const css = (hex: string) => `rgb(${rgb(hex).join(",")})`;
 
 function canvas(out: () => Sign[]): HTMLCanvasElement {
@@ -44,6 +44,7 @@ function scene(over: Partial<Scene> = {}, files = FILES): Scene {
   return {
     l, v: HOME, uses: files.map((f) => f.uses), usedBy, degree,
     told: new Set(), opened: new Set(), changed: new Set(), noted: new Set(), notedFolders: new Set(), picked: new Set(),
+    going: new Set(), left: new Set(), reach: null, tests: new Set(), way: [], others: new Map(), meets: [],
     aim: -1, at: -1, here: -1, lit: null, over: -1, folders: folderNames(l, HOME, -1), names: fileNames(l, HOME, texts, new Map(), [], []), ...over,
   };
 }
@@ -90,6 +91,61 @@ describe("the drawing of the map", () => {
     expect(row[1].x).toBeGreaterThan(x);
     expect(signs.find(at(s.l, 1))?.colour).toBe(css("#eceae4"));
     expect(signs.find(at(s.l, 2))?.colour).not.toBe(css("#eceae4"));
+  });
+
+  /** Signs in a file's row, left to right. */
+  const row = (s: Scene, i: number, reach = 14) => {
+    const [x, y] = screen(s.l, HOME, i);
+    return signs.filter((z) => Math.abs(z.y - y) < 0.01 && Math.abs(z.x - x) < reach).sort((a, b) => a.x - b.x);
+  };
+
+  it("puts braces around what goes with the message, bright, and around what was left out, quiet", () => {
+    const s = paint(scene({ going: new Set([1]), left: new Set([2]), lit: new Set([1, 2]) }));
+    expect(row(s, 1).map((z) => z.text)).toEqual(["{", "•", "}"]);
+    expect(row(s, 2).map((z) => z.text)).toEqual(["{", "•", "}"]);
+    expect(row(s, 1)[0].colour).toBe(css("#f2b45c"));
+    expect(row(s, 2)[0].colour).not.toBe(css("#f2b45c"));
+  });
+
+  it("numbers what a change can reach by how far it is, and names the tests", () => {
+    // 5 uses 0. Made up: 1 is two steps away, 2 is far, 6 is a test.
+    const reach = new Map([[0, 0], [5, 1], [1, 2], [2, 12], [6, 1]]);
+    const s = paint(scene({ at: 0, reach, tests: new Set([6]), lit: new Set(reach.keys()) }));
+    const on = (i: number) => signs.filter(at(s.l, i)).map((x) => x.text);
+    expect([on(5), on(1), on(2), on(6), on(3)]).toEqual([["1"], ["2"], ["+"], ["T"], ["•"]]);
+    expect(signs.find(at(s.l, 6))?.colour).toBe(css("#8ccb9b"));
+    // The wave passed the first ones but not the next.
+    paint(s, { wave: 0 });
+    expect([on(5), on(1)]).toEqual([["•"], ["•"]]);
+    paint(s, { wave: 1 });
+    expect([on(5), on(1)]).toEqual([["1"], ["•"]]);
+  });
+
+  it("draws the agent's way as dots in the accent, from file to file", () => {
+    const amber = () => signs.filter((x) => x.text === "·" && x.colour.startsWith("rgb(") && Number(x.colour.slice(4).split(",")[0]) > Number(x.colour.split(",")[2].slice(0, -1)) * 1.8);
+    paint(scene());
+    expect(amber()).toEqual([]);
+    paint(scene({ way: [0, 4, 6] }));
+    const both = amber().length;
+    paint(scene({ way: [0, 4] }));
+    expect(amber().length).toBeGreaterThan(5);
+    expect(both).toBeGreaterThan(amber().length);
+  });
+
+  it("puts another session's letter beside its files, and joins the files where two sessions meet", () => {
+    const s = paint(scene({ others: new Map([[4, "A"], [2, "AC"]]), meets: [[0, 4]] }));
+    const [x, y] = screen(s.l, HOME, 4);
+    const a = signs.find((z) => z.text === "A")!;
+    expect(a.x).toBeLessThan(x);
+    expect(a.y).toBeLessThan(y);
+    expect(a.colour).toBe(css("#d0a030"));
+    expect(signs.find((z) => z.text === "AC")?.colour).toBe(css("#eceae4"));
+    expect(signs.filter((z) => z.text === "~").length).toBeGreaterThan(5);
+    // Both changed the same file, so the sign goes around it.
+    paint(scene({ others: new Map([[4, "A"]]), meets: [[4, 4]] }));
+    const around = signs.filter((z) => z.text === "~").map((z) => Math.hypot(z.x - x, z.y - y));
+    expect(around.length).toBeGreaterThan(5);
+    expect(Math.max(...around) - Math.min(...around)).toBeLessThan(0.01);
   });
 
   it("shows the agent's sign on the file it works on", () => {

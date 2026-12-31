@@ -16,8 +16,11 @@
 .maplg b{font-weight:600;color:var(--fg);margin-right:3px;white-space:pre}
 .maplg .a{color:var(--acc)}
 .maplg .m{color:var(--mid)}
+.maplg .t{color:var(--add)}
 .maplg .inv{background:var(--acc);color:var(--s1);padding:0 2px}
 .maplg .sp{flex:1}
+/* Where two sessions meet. */
+.mapv .ovl{flex:none;color:var(--warn);white-space:nowrap}
 @container mapv (max-width:560px){.mapv .edbar .cnt{display:none}}
 
 /* Card of a file, 320 px wide at most. */

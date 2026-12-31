@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isTest, reachOf, testsOf } from "./mapreach";
+import { breaksOf, isTest, reachOf, testsOf } from "./mapreach";
 
 describe("which files are tests", () => {
   it("knows a test by its name or by its folder, not by a word that contains test", () => {
@@ -56,5 +56,12 @@ describe("which tests a file has", () => {
     const usedBy = [[1, 2, 3], [], [], []];
     expect(testsOf(files, usedBy, 0)).toEqual([1, 3]);
     expect(testsOf(files, usedBy, 1)).toEqual([]);
+  });
+
+  it("counts what a change can break without the tests, however far away", () => {
+    // b uses a, c uses b. a and c have a test.
+    const files = [{ path: "src/a.ts" }, { path: "src/a.test.ts" }, { path: "src/b.ts" }, { path: "src/c.ts" }, { path: "src/c.test.ts" }];
+    expect(breaksOf(files, [[1, 2], [], [3], [4], []], 0)).toBe(2);
+    expect(breaksOf(files, [[1, 2], [], [3], [4], []], 3)).toBe(0);
   });
 });

@@ -21,6 +21,18 @@ export interface Scene {
   /** Folders with a note on many files. */
   notedFolders: ReadonlySet<number>;
   picked: ReadonlySet<number>;
+  /** Files that go with the message, and files left out. */
+  going: ReadonlySet<number>;
+  left: ReadonlySet<number>;
+  /** Steps from the changed file to each file (`at`), and its tests. Null: off. */
+  reach: ReadonlyMap<number, number> | null;
+  tests: ReadonlySet<number>;
+  /** The agent's route. */
+  way: readonly number[];
+  /** Letters of sessions that changed a file. */
+  others: ReadonlyMap<number, string>;
+  /** Files where two sessions meet. Twice the same when both changed it. */
+  meets: readonly (readonly [number, number])[];
   /** File under the pointer, file with the open card, and the agent's file. -1: none. */
   aim: number;
   at: number;
@@ -43,6 +55,8 @@ export interface Motion {
   trails: number;
   /** A pulse runs along the links twice. */
   flow: number;
+  /** Steps the change has gone. */
+  wave: number;
   /** The agent moves to the next file. */
   hop: { a: number; b: number; t: number } | null;
   /** The agent arrived. */
@@ -52,7 +66,7 @@ export interface Motion {
   /** The view is moving. */
   moving: boolean;
 }
-export const STILL: Motion = { type: 1, lock: 1, trails: 1, flow: 1, hop: null, rings: [], sign: "", moving: false };
+export const STILL: Motion = { type: 1, lock: 1, trails: 1, flow: 1, wave: Infinity, hop: null, rings: [], sign: "", moving: false };
 
 export type RGB = [number, number, number];
 const RAMP = " .·:-=+*#";
@@ -66,6 +80,8 @@ const LINKS_MAX = 20_000;
 const LINKS_MOVING = 5_000;
 /** Closer files are drawn as one disc. */
 const CROWD = 4.5;
+/** With more files only numbers show, no lines. */
+const WAVES_MAX = 160;
 
 /** Reads "#1c1c1a" or "#000". */
 export const rgb = (v: string): RGB => {
@@ -118,7 +134,7 @@ export function createMapPainter(canvas: HTMLCanvasElement) {
   const plate = document.createElement("canvas");
   const pen = plate.getContext("2d")!;
   let font = "monospace";
-  const C = { bg: [0, 0, 0] as RGB, faint: [0, 0, 0] as RGB, dim: [0, 0, 0] as RGB, mid: [0, 0, 0] as RGB, fg: [0, 0, 0] as RGB, acc: [0, 0, 0] as RGB, add: [0, 0, 0] as RGB, del: [0, 0, 0] as RGB };
+  const C = { bg: [0, 0, 0] as RGB, faint: [0, 0, 0] as RGB, dim: [0, 0, 0] as RGB, mid: [0, 0, 0] as RGB, fg: [0, 0, 0] as RGB, acc: [0, 0, 0] as RGB, add: [0, 0, 0] as RGB, del: [0, 0, 0] as RGB, warn: [0, 0, 0] as RGB };
   let scale = 1;
   let cw = 5;
   const ch = FIELD_PX * 1.12;
@@ -219,6 +235,13 @@ export function createMapPainter(canvas: HTMLCanvasElement) {
     }
   }
 
+  /** When the wave reaches a file, in steps. */
+  function comes(s: Scene, i: number, level: number): number {
+    const [x, y] = screen(s.l, s.v, i);
+    const [ax, ay] = screen(s.l, s.v, s.at);
+    return level - 1 + Math.min(1, Math.hypot(x - ax, y - ay) / (0.6 * Math.hypot(s.l.w, s.l.h)));
+  }
+
   function paint(s: Scene, m: Motion) {
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.globalAlpha = 1;
@@ -234,7 +257,10 @@ export function createMapPainter(canvas: HTMLCanvasElement) {
     ctx.textBaseline = "middle";
     ctx.lineJoin = "round";
     for (const f of s.l.folders) circle(s, f, m.type);
-    if (s.at >= 0) trails(s, m);
+    for (let k = 1; k < s.way.length; k++) dots(s, s.way[k - 1], s.way[k], 7, "·", mix(C.bg, C.acc, s.lit ? 0.22 : 0.5));
+    if (s.reach) waves(s, s.reach, m.wave);
+    else if (s.at >= 0) trails(s, m);
+    for (const [a, b] of s.meets) overlap(s, a, b);
     files(s, m);
     for (const r of m.rings) if (r.t >= 0) ring(s, r.i, r.t);
     if (m.hop) comet(s, m.hop.a, m.hop.b, m.hop.t);
@@ -266,7 +292,8 @@ export function createMapPainter(canvas: HTMLCanvasElement) {
     const packed = l.folders.map((f) => crowded(f, v));
     const room = l.folders.map((f) => spacing(f, v));
     const isLit = (i: number) => !s.lit || s.lit.has(i);
-    const isMarked = (i: number) => s.opened.has(i) || s.told.has(i) || s.noted.has(i) || i === s.aim || i === s.at || i === s.here || s.picked.has(i) || !!s.lit?.has(i);
+    const met = new Set(s.meets.flat());
+    const isMarked = (i: number) => s.going.has(i) || s.left.has(i) || s.others.has(i) || s.opened.has(i) || s.told.has(i) || s.noted.has(i) || i === s.aim || i === s.at || i === s.here || s.picked.has(i) || !!s.lit?.has(i);
     const inSight: number[] = [];
     l.spots.forEach((spot, i) => {
       const [x, y] = screen(l, v, i);
@@ -295,11 +322,20 @@ export function createMapPainter(canvas: HTMLCanvasElement) {
         ctx.fillText(noise(), x, y);
         continue;
       }
-      const lit = isLit(i) || i === s.aim;
+      const level = i === s.at ? undefined : s.reach?.get(i);
+      const wave = level === undefined ? 0 : comes(s, i, level);
+      const came = m.wave >= wave;
+      const lit = (isLit(i) && came) || i === s.aim;
       const amber = lit ? C.acc : mix(C.bg, C.acc, 0.55);
       if (i === s.here && m.sign) {
         ctx.fillStyle = css(C.acc);
         ctx.fillText(m.sign, x, y);
+      } else if (level !== undefined && came) {
+        // Noise from the wave, and the number of steps.
+        const fresh = m.wave < wave + 0.5;
+        ctx.font = `600 ${Math.max(size, 11.5 * g).toFixed(1)}px ${font}`;
+        ctx.fillStyle = css(fresh ? C.fg : s.tests.has(i) ? C.add : mix(C.bg, C.fg, level === 1 ? 1 : level === 2 ? 0.75 : 0.55));
+        ctx.fillText(fresh ? noise() : s.tests.has(i) ? "T" : level > 9 ? "+" : String(level), x, y);
       } else if (s.changed.has(i)) {
         // Changed files are drawn in reverse.
         ctx.fillStyle = css(amber);
@@ -310,11 +346,18 @@ export function createMapPainter(canvas: HTMLCanvasElement) {
         ctx.fillStyle = css(opened ? amber : !lit ? mix(C.bg, C.mid, 0.32) : s.lit || i === s.aim ? C.fg : mix(C.bg, C.mid, 0.92));
         ctx.fillText(final, x, y);
       }
-      if (s.told.has(i)) pair("(", ")", x, y, (reach + 3) * g, 13 * g, amber);
+      if (s.going.has(i) || s.left.has(i)) pair("{", "}", x, y, (reach + 3.6) * g, 13 * g, s.going.has(i) ? C.acc : mix(C.bg, C.acc, 0.4));
+      else if (s.told.has(i)) pair("(", ")", x, y, (reach + 3) * g, 13 * g, amber);
       if (s.picked.has(i)) pair("<", ">", x, y, (reach + 5) * g, 13 * g, C.fg);
+      // Leaves room for the brackets.
+      const off = i === (s.aim >= 0 ? s.aim : s.at) || s.picked.has(i) ? 5 : 0;
+      const who = s.others.get(i);
+      if (who) {
+        ctx.fillStyle = css(met.has(i) ? C.warn : lit ? C.fg : mix(C.bg, C.fg, 0.4));
+        ctx.font = `600 ${(9 * g).toFixed(1)}px ${font}`;
+        ctx.fillText(who, x - (reach + 3.4 + off + (who.length - 1) * 2.7) * g, y - (reach + 3.2 + off * 0.6) * g);
+      }
       if (s.noted.has(i)) {
-        // Leaves room for the brackets.
-        const off = i === (s.aim >= 0 ? s.aim : s.at) || s.picked.has(i) ? 5 : 0;
         ctx.fillStyle = css(lit ? C.fg : mix(C.bg, C.fg, 0.4));
         ctx.font = `${(8 * g).toFixed(1)}px ${font}`;
         ctx.fillText("◆", x + (reach + 2.4 + off) * g, y - (reach + 2.4 + off * 0.6) * g);
@@ -328,6 +371,30 @@ export function createMapPainter(canvas: HTMLCanvasElement) {
     ctx.font = `600 ${size.toFixed(1)}px ${font}`;
     ctx.fillText(left, x - gap, y);
     ctx.fillText(right, x + gap, y);
+  }
+
+  /** A row of signs along the way between two files. */
+  function dots(s: Scene, a: number, b: number, px: number, sign: string, c: RGB) {
+    ctx.fillStyle = css(c);
+    ctx.font = `600 ${RING_PX}px ${font}`;
+    walk(s.l, s.v, a, b, px, (x, y) => ctx.fillText(sign, x, y));
+  }
+
+  /** Wavy line where two sessions meet. */
+  function overlap(s: Scene, a: number, b: number) {
+    if (a !== b) return dots(s, a, b, 8, "~", C.warn);
+    ctx.fillStyle = css(C.warn);
+    ctx.font = `600 ${RING_PX}px ${font}`;
+    around(s, a, 13 * grow(s.v.k), 9, "~");
+  }
+
+  /** Lines of a change, from file to file. */
+  function waves(s: Scene, reach: ReadonlyMap<number, number>, wave: number) {
+    if (reach.size > WAVES_MAX) return;
+    for (const [i, level] of reach) {
+      const from = level && wave >= comes(s, i, level) ? s.uses[i].find((j) => reach.get(j) === level - 1) : undefined;
+      if (from !== undefined) dots(s, from, i, 6.5, "·", mix(C.bg, s.tests.has(i) ? C.add : C.fg, level === 1 ? 0.55 : 0.34));
+    }
   }
 
   /** Links of the open file. What it uses is brighter. */
@@ -346,13 +413,17 @@ export function createMapPainter(canvas: HTMLCanvasElement) {
     }
   }
 
-  function ring(s: Scene, i: number, t: number) {
+  /** Signs in a circle around a file. */
+  function around(s: Scene, i: number, r: number, n: number, sign: string) {
     const [x, y] = screen(s.l, s.v, i);
+    for (let k = 0; k < n; k++) ctx.fillText(sign, x + r * Math.cos((k / n) * 2 * Math.PI), y + r * Math.sin((k / n) * 2 * Math.PI));
+  }
+
+  function ring(s: Scene, i: number, t: number) {
     const r = 8 + 26 * ease(t);
-    const dots = Math.round((2 * Math.PI * r) / 7);
     ctx.fillStyle = css(mix(C.bg, C.acc, 1 - t));
     ctx.font = `600 ${RING_PX}px ${font}`;
-    for (let k = 0; k < dots; k++) ctx.fillText("·", x + r * Math.cos((k / dots) * 6.2832), y + r * Math.sin((k / dots) * 6.2832));
+    around(s, i, r, Math.round((2 * Math.PI * r) / 7), "·");
   }
 
   /** The agent's comet with its tail. */

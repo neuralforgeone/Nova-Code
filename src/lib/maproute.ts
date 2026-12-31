@@ -21,6 +21,8 @@ export interface Route {
   stops: Stop[];
   /** File states before this route. */
   before: SessionFiles;
+  /** Whether it is the newest turn. */
+  newest: boolean;
 }
 
 /** A tool step of the agent or a subagent. */
@@ -74,14 +76,14 @@ export function routeOf(items: readonly Item[], root: string): Route {
   const isFile = (s: Done) => FILE_KINDS.includes(s.kind) && rel(s.target) !== null;
   let k = turns.length - 1;
   while (k >= 0 && !turns[k].steps.some(isFile)) k--;
-  if (k < 0) return { stops: [], before: sessionFiles(items, root) };
+  if (k < 0) return { stops: [], before: sessionFiles(items, root), newest: false };
 
   const from = turns[k].at;
   const to = k + 1 < turns.length ? turns[k + 1].at : items.length;
   const before = sessionFiles(items.slice(0, from), root);
   // Files from the map count as told before the first stop.
   for (const p of sessionFiles(items.slice(from, to), root).told) before.told.add(p);
-  return { stops: stopsOf(turns[k].steps, rel), before };
+  return { stops: stopsOf(turns[k].steps, rel), before, newest: k === turns.length - 1 };
 }
 
 /** File states after the first `n` stops. */

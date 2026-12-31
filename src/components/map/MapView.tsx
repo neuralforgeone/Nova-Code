@@ -1,14 +1,18 @@
 // The Map tab: data, pointer, wheel, keys, card and notes. mapdraw.ts draws, mapgeo.ts places.
 
 import { Match, Show, Switch, batch, createEffect, createMemo, createSignal, on, onCleanup, onMount, untrack, type JSX } from "solid-js";
-import type { MapData } from "../../../sidecar/protocol.ts";
+import type { MapData, StatusKind } from "../../../sidecar/protocol.ts";
 import { errText } from "../../lib/errtext";
 import { fmtNumber, t, tn } from "../../lib/i18n";
 import { createMapPainter, letterOf, type Scene } from "../../lib/mapdraw";
 import { findFiles } from "../../lib/mapfind";
-import { HOME, bringIn, cardSpot, carry, closer, fileAt, fileNames, folderNames, grow, held, layout, linksOf, nearby, screen, step, toFolder, zoomAt, type Box, type FolderName, type GeoFile, type MapLayout, type View } from "../../lib/mapgeo";
+import { HOME, bringIn, cardSpot, carry, closer, fileAt, fileNames, folderNames, grow, held, layout, linksOf, nearby, sameFiles, screen, step, toFolder, zoomAt, type Box, type FolderName, type GeoFile, type MapLayout, type View } from "../../lib/mapgeo";
 import { noteMarks } from "../../lib/mapnote";
-import { sessionFiles, type SessionFiles } from "../../lib/mapsession";
+import { meetings } from "../../lib/mapothers";
+import { reachOf, testsOf } from "../../lib/mapreach";
+import { createReplay } from "../../lib/mapreplay";
+import { filesAfter, routeOf, walked } from "../../lib/maproute";
+import { aboutFiles, sameItems, sessionFiles, type SessionFiles } from "../../lib/mapsession";
 import { createTicker, reducedMotion } from "../../lib/motion";
 import { basename } from "../../lib/paths";
 import { inTauri } from "../../lib/platform";
@@ -17,7 +21,11 @@ import type { AppState } from "../../state";
 import { GLY, VERB, verbOf } from "../chat/StatusLine";
 import { MapCard } from "./MapCard";
 import { MapNotes } from "./MapNotes";
+import { MeetCard, pathList } from "./MeetCard";
 import { writing } from "./NoteForm";
+import { followSessions } from "./others";
+import { ReachCard } from "./ReachCard";
+import { RouteBar } from "./RouteBar";
 
 const TYPE_MS = 900;
 const LOCK_MS = 160;
@@ -25,6 +33,8 @@ const TRAIL_MS = 260;
 const FLOW_MS = 1800;
 const HOP_MS = 520;
 const RING_MS = 750;
+/** Time for one step of a change. */
+const WAVE_MS = 380;
 const FLY_MS = 460;
 /** How long the pointer rests before a card opens. */
 const REST_MS = 280;
@@ -32,18 +42,19 @@ const REST_MS = 280;
 const AGAIN_MS = 1200;
 /** With more files on screen there is no room for names. */
 const NAMED_MAX = 1200;
+/** Limits for the route and the meeting lines on the map. */
+const WAY_MAX = 25;
+const MEETS_MAX = 12;
 const WAYS: Record<string, [number, number]> = { ArrowRight: [1, 0], ArrowLeft: [-1, 0], ArrowDown: [0, 1], ArrowUp: [0, -1] };
 
 /** What the tab showed when it was closed. */
 let kept: { project: string; data: MapData; l: MapLayout | null; view: View; pinned: number } | null = null;
 
+const NONE: ReadonlySet<number> = new Set();
 const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
 const sameSet = (a: ReadonlySet<string>, b: ReadonlySet<string>) => a.size === b.size && [...a].every((x) => b.has(x));
 const sameDone = (a: SessionFiles, b: SessionFiles) =>
   a.last === b.last && sameSet(a.told, b.told) && sameSet(a.opened, b.opened) && a.changed.size === b.changed.size && [...a.changed].every(([p, [x, y]]) => b.changed.get(p)?.[0] === x && b.changed.get(p)?.[1] === y);
-/** The same files with the same links: the map keeps its shape. */
-const sameFiles = (a: readonly GeoFile[], b: readonly GeoFile[]) =>
-  a.length === b.length && a.every((f, i) => f.path === b[i].path && f.uses.length === b[i].uses.length && f.uses.every((u, k) => u === b[i].uses[k]));
 
 export function MapView(props: { app: AppState }): JSX.Element {
   const app = props.app;
@@ -52,7 +63,8 @@ export function MapView(props: { app: AppState }): JSX.Element {
   const project = () => app.projectRoot() ?? root() ?? "";
   const old = untrack(() => (root() && kept?.project === project() ? kept : null));
 
-  const [data, setData] = createSignal<MapData | null>(old?.data ?? null);
+  // The sky may have read it already.
+  const [data, setData] = createSignal<MapData | null>(old?.data ?? untrack(() => app.map.latest(root() ?? "") ?? null));
   const [fresh, setFresh] = createSignal(false);
   const [error, setError] = createSignal("");
   const [slow, setSlow] = createSignal(false);
@@ -68,6 +80,10 @@ export function MapView(props: { app: AppState }): JSX.Element {
   const [over, setOver] = createSignal(-1);
   const [dragging, setDragging] = createSignal(false);
   const [shift, setShift] = createSignal(false);
+  /** The card follows a change through the files that use it. */
+  const [reaching, setReaching] = createSignal(false);
+  /** Which of the places where two sessions meet is open. -1: none. */
+  const [meeting, setMeeting] = createSignal(-1);
   const at = () => (cur() >= 0 ? cur() : pinned());
   /** The file in brackets. */
   const inHand = () => (aim() >= 0 ? aim() : at());
@@ -170,23 +186,64 @@ export function MapView(props: { app: AppState }): JSX.Element {
   const busiest = createMemo(() => links().degree.map((_, i) => i).sort((a, b) => links().degree[b] - links().degree[a] || a - b));
   const geo = createMemo(() => (size().w && files().length ? layout(files(), size().w, size().h) : null));
 
-  const done = createMemo(() => sessionFiles(chat()?.thread().items ?? [], root() ?? ""), undefined, { equals: sameDone });
+  const items = createMemo(() => aboutFiles(chat()?.thread().items ?? []), [], { equals: sameItems });
+  const sofar = createMemo(() => sessionFiles(items(), root() ?? ""), undefined, { equals: sameDone });
+  const route = createMemo(() => routeOf(items(), root() ?? ""));
+  const replay = createReplay(() => route().stops);
+  /** Stops of the route up to now or the replay. */
+  const gone = createMemo(() => (replay.at() === null ? route().stops : route().stops.slice(0, replay.at()! + 1)));
+  const done = createMemo(() => (replay.at() === null ? sofar() : filesAfter(route(), gone().length)), undefined, { equals: sameDone });
+  const numbers = (paths: Iterable<string>) => new Set([...paths].flatMap((p) => byPath().get(p) ?? []));
   const marks = createMemo(() => {
-    const numbers = (paths: Iterable<string>) => new Set([...paths].flatMap((p) => byPath().get(p) ?? []));
     const opened = numbers(done().opened);
     return { told: new Set([...numbers(done().told)].filter((i) => !opened.has(i))), opened, changed: numbers(done().changed.keys()) };
   });
   const noted = createMemo(() => noteMarks(data()?.notes ?? [], (i) => geo()?.spots[i]?.folder ?? -1));
-  const last = () => (running() ? done().last : null);
+  /** The file the agent works on now, or at this stop of the replay. */
+  const last = () => (replay.at() !== null ? (walked(gone()).at(-1) ?? null) : running() ? sofar().last : null);
   const here = createMemo(() => byPath().get(last() ?? "") ?? -1);
+  /** A message with the map is being typed. */
+  const typing = () => !!chat()?.mapPick() && !chat()!.mapEdit().off;
+  /** Files the message sends, and files left out. Null: nothing. */
+  const draft = createMemo(() => {
+    const c = chat();
+    if (!c || !typing() || replay.at() !== null) return null;
+    const [going, left] = [numbers(c.mapFiles()), numbers(c.mapEdit().without)];
+    return going.size || left.size ? { going, left } : null;
+  });
+
+  const reach = createMemo(() => (reaching() && pinned() >= 0 ? reachOf(links().usedBy, pinned()) : null));
+  const tests = createMemo(() => new Set(reach() ? testsOf(files(), links().usedBy, pinned()) : []));
+
+  const work = followSessions(app);
+  const others = createMemo(() => {
+    const letters = new Map<number, string>();
+    for (const o of work().others) for (const i of numbers(o.files)) letters.set(i, (letters.get(i) ?? "") + o.letter);
+    return letters;
+  });
+  /** Files this session changed, from git and the chat. */
+  const mine = createMemo(() => {
+    const steps = [...sofar().changed.keys()];
+    if (work().mine) return new Set([...work().mine!, ...steps]);
+    const open = new Set(ws.status()?.files.map((x) => x.path));
+    return new Set(steps.filter((p) => open.has(p)));
+  });
+  const meets = createMemo(() => meetings(files(), mine(), work().others));
+  const met = () => meets()[meeting()];
+
   const hits = createMemo(() => (data() ? findFiles(data()!, links().degree, query()) : null));
   /** Files that share a note with this one. */
   const kin = (i: number) => data()!.notes.flatMap((n) => (n.on.length <= 12 && n.on.includes(i) ? n.on : []));
   const lit = createMemo<ReadonlySet<number> | null>(() => {
     const i = at();
+    if (met()) return new Set([met()!.mine, ...met()!.theirs]);
+    if (reach()) return new Set(reach()!.keys());
     if (i >= 0) return new Set([i, ...links().uses[i], ...links().usedBy[i], ...kin(i)]);
-    return hits() ? new Set(hits()) : null;
+    if (hits()) return new Set(hits());
+    return draft() && new Set([...draft()!.going, ...draft()!.left]);
   });
+  /** The route, while nothing else is open. */
+  const way = createMemo(() => (lit() && replay.at() === null ? [] : walked(gone()).flatMap((p) => byPath().get(p) ?? []).slice(-WAY_MAX)));
 
   const texts = createMemo(() =>
     files().map((f) => {
@@ -200,18 +257,25 @@ export function MapView(props: { app: AppState }): JSX.Element {
     const { uses, usedBy, degree } = links();
     const want = new Map<number, number>();
     const ask = (i: number, weight: number) => want.set(i, Math.max(weight, want.get(i) ?? 0));
-    const i = at();
-    if (i >= 0) {
+    const i = met()?.mine ?? at();
+    const byLinks = (ids: Iterable<number>) => [...ids].sort((a, b) => degree[b] - degree[a]);
+    if (met()) [i, ...met()!.theirs].forEach((j, k) => ask(j, 1000 - k));
+    else if (reach()) {
+      ask(i, 1000);
+      byLinks(tests()).forEach((j, k) => ask(j, 800 - k));
+      byLinks([...reach()!].flatMap(([j, far]) => (far === 1 ? [j] : []))).slice(0, 14).forEach((j, k) => ask(j, 700 - k));
+    } else if (i >= 0) {
       ask(i, 1000);
       [...uses[i], ...usedBy[i]].sort((a, b) => degree[b] - degree[a]).slice(0, 16).forEach((j, k) => ask(j, 700 - k));
       kin(i).forEach((j) => ask(j, 600));
       nearby(l, v, i).forEach((j, k) => ask(j, 400 - k));
     } else if (hits()) hits()!.slice(0, 48).forEach((j, k) => ask(j, 500 - k));
+    else if (draft()) [...draft()!.going, ...draft()!.left].forEach((j, k) => ask(j, 900 - k));
     else marks().opened.forEach((j) => ask(j, marks().changed.has(j) ? 901 : 900));
     if (here() >= 0) ask(here(), 2000);
     if (aim() >= 0) ask(aim(), 3000);
     let fill: number[] = [];
-    if (i < 0 && !hits()) {
+    if (i < 0 && !hits() && !draft()) {
       if (v.k <= 1.05) fill = [...marks().told, ...busiest().slice(0, 12)];
       else {
         const inside = busiest().filter((j) => {
@@ -226,7 +290,8 @@ export function MapView(props: { app: AppState }): JSX.Element {
     const need = (j: number, px: number) => j >= 0 && wide.set(j, Math.max((letterOf(degree[j])[2] + px) * grow(v.k), wide.get(j) ?? 0));
     want.forEach((_, j) => need(j, 1.5));
     noted().files.forEach((j) => need(j, 4));
-    marks().told.forEach((j) => need(j, 5));
+    [...marks().told, ...(draft()?.going ?? []), ...(draft()?.left ?? [])].forEach((j) => need(j, 5.5));
+    others().forEach((who, j) => need(j, 4 + who.length * 3));
     [...picked(), inHand()].forEach((j) => need(j, 7.5));
     const taken = over.map((f) => f.box);
     if (inHand() >= 0) {
@@ -244,12 +309,15 @@ export function MapView(props: { app: AppState }): JSX.Element {
   let shown: Scene | null = null;
   let raf = 0;
   let flight: { from: View; to: View; at: number; ms: number } | null = null;
-  let hop: { a: number; b: number; at: number } | null = null;
+  let hop: { a: number; b: number; at: number; ms: number } | null = null;
   let rings: { i: number; at: number }[] = [];
   /** Start time of each motion. Null: next frame. */
   let typeAt: number | null = -Infinity;
   let lockAt = -Infinity;
   let trailAt = -Infinity;
+  let waveAt = -Infinity;
+  /** How many steps the change has gone. */
+  const furthest = createMemo(() => [...(reach()?.values() ?? [])].reduce((a, b) => Math.max(a, b), 0));
   const begin = () => (reducedMotion() ? -Infinity : performance.now());
   /** The view, or where it is flying to. */
   const goal = () => flight?.to ?? view();
@@ -267,17 +335,22 @@ export function MapView(props: { app: AppState }): JSX.Element {
       if (p >= 1) flight = null;
       setView(p >= 1 ? to : { k: from.k + (to.k - from.k) * e, x: from.x + (to.x - from.x) * e, y: from.y + (to.y - from.y) * e });
     }
-    if (hop && now - hop.at >= HOP_MS) hop = null;
+    if (hop && now - hop.at >= hop.ms) hop = null;
     rings = rings.filter((r) => now - r.at < RING_MS);
-    const m = { type: part(typeAt, TYPE_MS), lock: part(lockAt, LOCK_MS), trails: part(trailAt, TRAIL_MS), flow: part(trailAt + TRAIL_MS, FLOW_MS) };
-    painter.paint(shown, { ...m, hop: hop && { ...hop, t: part(hop.at, HOP_MS) }, rings: rings.map((r) => ({ i: r.i, t: (now - r.at) / RING_MS })), sign: sign(), moving: !!flight || dragging() });
-    if (flight || hop || rings.length || m.type < 1 || m.lock < 1 || (at() >= 0 && m.flow < 1)) wake();
+    const m = { type: part(typeAt, TYPE_MS), lock: part(lockAt, LOCK_MS), trails: part(trailAt, TRAIL_MS), flow: part(trailAt + TRAIL_MS, FLOW_MS), wave: (now - waveAt) / WAVE_MS };
+    painter.paint(shown, { ...m, hop: hop && { ...hop, t: part(hop.at, hop.ms) }, rings: rings.map((r) => ({ i: r.i, t: (now - r.at) / RING_MS })), sign: sign(), moving: !!flight || dragging() });
+    if (flight || hop || rings.length || m.type < 1 || m.lock < 1 || (at() >= 0 && m.flow < 1) || (reach() && m.wave < furthest() + 1)) wake();
   }
+  /** Lines between files where sessions meet. */
+  const lines = (): [number, number][] => {
+    if (met()) return met()!.theirs.slice(0, WAY_MAX).map((j) => [met()!.mine, j]);
+    return lit() || replay.at() !== null ? [] : meets().slice(0, MEETS_MAX).map((m) => [m.mine, m.theirs[0]]);
+  };
   // Draw once more at the end of a drag.
   createEffect(on(dragging, wake, { defer: true }));
   createEffect(() => {
     const l = geo();
-    shown = l && { l, v: view(), ...links(), ...marks(), noted: noted().files, notedFolders: noted().folders, picked: picked(), aim: aim(), at: at(), here: here(), lit: lit(), over: over(), folders: folders(), names: names() };
+    shown = l && { l, v: view(), ...links(), ...marks(), noted: noted().files, notedFolders: noted().folders, picked: picked(), going: draft()?.going ?? NONE, left: draft()?.left ?? NONE, reach: reach(), tests: tests(), way: way(), others: others(), meets: lines(), aim: aim(), at: at(), here: here(), lit: lit(), over: over(), folders: folders(), names: names() };
     if (!list()) wake();
   });
 
@@ -314,6 +387,7 @@ export function MapView(props: { app: AppState }): JSX.Element {
     }),
   );
 
+  createEffect(on(reach, (r) => r && (waveAt = begin())));
   createEffect(on(inHand, (i) => i >= 0 && (lockAt = begin())));
   createEffect(on(at, (i) => i >= 0 && (trailAt = begin())));
 
@@ -321,7 +395,9 @@ export function MapView(props: { app: AppState }): JSX.Element {
   const tick = createTicker(110, () => here() >= 0 && !list() && !reducedMotion());
   const sign = () => {
     if (here() < 0 || reducedMotion()) return "";
-    const signs = GLY[VERB[chat()?.thread().status?.kind ?? "think"][0]];
+    const played = replay.at() === null ? undefined : route().stops[replay.at()!];
+    const kind: StatusKind = !played ? (chat()?.thread().status?.kind ?? "think") : played.kind === "grep" || played.kind === "glob" ? "search" : (played.kind as StatusKind);
+    const signs = GLY[VERB[kind][0]];
     return signs[tick() % signs.length];
   };
   createEffect(on(tick, wake, { defer: true }));
@@ -333,8 +409,9 @@ export function MapView(props: { app: AppState }): JSX.Element {
         if (!was || was[0] !== id || path === was[1] || to === undefined || reducedMotion()) return;
         const from = byPath().get(was[1] ?? "");
         const now = performance.now();
-        if (from !== undefined) hop = { a: from, b: to, at: now };
-        rings.push({ i: to, at: from === undefined ? now : now + HOP_MS });
+        const ms = HOP_MS * (replay.at() === null ? 1 : replay.pace());
+        if (from !== undefined) hop = { a: from, b: to, at: now, ms };
+        rings.push({ i: to, at: from === undefined ? now : now + ms });
         wake();
       },
     ),
@@ -403,6 +480,7 @@ export function MapView(props: { app: AppState }): JSX.Element {
   });
   onCleanup(() => {
     asked++;
+    replay.stop();
     clearTimeout(again);
     clearTimeout(rest);
     cancelAnimationFrame(raf);
@@ -447,6 +525,9 @@ export function MapView(props: { app: AppState }): JSX.Element {
       setCur(-1);
       setAim(-1);
       setPicked(several);
+      setReaching(false);
+      setMeeting(-1);
+      if (i >= 0) replay.stop();
     });
   }
   /** Pins a file's card, and zooms in where files are close. */
@@ -460,6 +541,55 @@ export function MapView(props: { app: AppState }): JSX.Element {
   const close = () => {
     show(-1);
     pane.focus({ preventScroll: true });
+  };
+  /** Opens one of the places where two sessions meet, on the whole map: their files can lie far apart. */
+  function meet(n: number) {
+    if (!pin(-1)) return;
+    setList(false);
+    setQuery("");
+    setMeeting(n);
+    fly(HOME);
+  }
+  /** Shows what a change to the open file can break, and goes back. */
+  let before = HOME;
+  function follow(on: boolean) {
+    if (on && writing() === "words") return void pin(-1);
+    if (on) before = goal();
+    setReaching(on);
+    fly(on ? HOME : before);
+  }
+  /** Plays the route again on the whole map. */
+  function play() {
+    if (replay.at() !== null) return replay.stop();
+    if (!pin(-1)) return;
+    setList(false);
+    setQuery("");
+    fly(HOME, 260);
+    replay.play();
+    // From here Escape ends it.
+    pane.focus({ preventScroll: true });
+  }
+  // The agent went on or the session changed.
+  createEffect(on([running, app.sessions.currentId], replay.stop, { defer: true }));
+  /** Adds text to the message box without sending it. */
+  function ask(words: string) {
+    const c = chat();
+    if (!c) return;
+    c.setDraft([c.draft().trimEnd(), words].filter(Boolean).join("\n"));
+    app.actions.show("chat", true);
+    requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>(".composer textarea")?.focus());
+  }
+  const askForTests = (i: number) => ask(t("Run the tests for {file}: {tests}", { file: files()[i].path, tests: testsOf(files(), links().usedBy, i).map((j) => files()[j].path).join(", ") }));
+  const tellMeeting = () => {
+    const m = met()!;
+    const what = { title: m.other.title, a: files()[m.mine].path, b: pathList(m.theirs.map((j) => files()[j].path)) };
+    ask(
+      m.how === "same"
+        ? t("Another session, “{title}”, changed {b} too. Check that both changes fit together.", what)
+        : m.how === "uses"
+          ? t("Another session, “{title}”, changed {b}, which {a} uses. Check that your change still fits.", what)
+          : t("Another session, “{title}”, changed {b}, which uses {a}. Check that your change still fits.", what),
+    );
   };
 
   let grip: { x: number; y: number; v: View } | null = null;
@@ -517,9 +647,11 @@ export function MapView(props: { app: AppState }): JSX.Element {
 
   const onKey = (e: KeyboardEvent) => {
     const l = geo();
-    if (!l || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (!l || list() || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return;
     if (e.key === "Escape") {
-      if (at() >= 0) pin(-1);
+      if (replay.at() !== null) replay.stop();
+      else if (reaching()) follow(false);
+      else if (at() >= 0 || met()) pin(-1);
       else if (goal().k > 1.01) fly(HOME);
       else return;
       // Stops the key here, so it does not stop the agent.
@@ -568,21 +700,23 @@ export function MapView(props: { app: AppState }): JSX.Element {
 
   function place() {
     const l = geo();
-    const i = at();
+    const i = met()?.mine ?? at();
     if (!card || !l || i < 0) return;
     // On its way to another view, the card already goes where the file will be.
     const v = goal();
     const near = flight ? namesAt(l, v, folderNames(l, v, aim())) : names();
-    const dot = (j: number): Box => {
-      const [x, y] = screen(l, v, j);
+    /** Mixes the way to another file, 0 to 1. */
+    const dot = (j: number, way = 1): Box => {
+      const [a, b] = screen(l, v, i);
+      const [x, y] = screen(l, v, j).map((to, k) => [a, b][k] + (to - [a, b][k]) * way);
       return [x - 6, y - 6, x + 6, y + 6];
     };
-    const avoid = [...near.filter((n) => n.strong).map((n) => ({ box: n.box, cost: n.i === i ? 1000 : 30 })), ...[...links().uses[i], ...links().usedBy[i]].map((j) => ({ box: dot(j), cost: 12 }))];
+    const avoid = [...near.filter((n) => n.strong).map((n) => ({ box: n.box, cost: n.i === i ? 1000 : 30 })), ...(met() ? met()!.theirs.flatMap((j) => [0.3, 0.5, 0.7, 1].map((t) => ({ box: dot(j, t), cost: 40 }))) : [...links().uses[i], ...links().usedBy[i]].map((j) => ({ box: dot(j), cost: 12 })))];
     const p = cardSpot(l, v, i, card.offsetWidth, card.offsetHeight, avoid);
     card.style.left = `${p.left}px`;
     card.style.top = `${p.top}px`;
   }
-  createEffect(on([at, geo, picked, data], place));
+  createEffect(on([at, geo, picked, data, met, reaching], place));
   createEffect(on(view, () => flight || place()));
   const cardRef = (el: HTMLDivElement) => {
     card = el;
@@ -602,6 +736,13 @@ export function MapView(props: { app: AppState }): JSX.Element {
     const n = files().length;
     return `${tn(n, "{n} file", "{n} files", { n: fmtNumber(n) + (data()?.cut ? "+" : "") })} · ${tn(count(), "{n} link", "{n} links", { n: fmtNumber(count()) })}`;
   };
+  /** Text under the map while a message is typed. */
+  const going = () => {
+    const c = chat();
+    if (!draft() || !c) return "";
+    const notes = c.mapPick()?.notes ?? 0;
+    return t("with this message: {what}", { what: [tn(c.mapFiles().length, "{n} file", "{n} files"), ...(notes ? [tn(notes, "{n} note", "{n} notes")] : [])].join(", ") });
+  };
   const empty = () => (!root() ? t("Open a folder to see its map.") : !inTauri() ? t("The map runs in the desktop app.") : data() && !files().length ? t("No files here yet.") : "");
   const loading = createTicker(110, () => slow() && !data() && !reducedMotion());
   const described = (i: number) => {
@@ -610,7 +751,7 @@ export function MapView(props: { app: AppState }): JSX.Element {
   };
 
   return (
-    <div class="mapv" role="region" aria-label={t("Project map")}>
+    <div class="mapv" role="region" aria-label={t("Project map")} onKeyDown={onKey}>
       <Show when={files().length}>
         <div class="edbar">
           <div class="seg" role="group" aria-label={t("view")}>
@@ -633,12 +774,17 @@ export function MapView(props: { app: AppState }): JSX.Element {
             onKeyDown={onFind}
           />
           <span class="sp" />
+          <Show when={meets().length}>
+            <button class="mlk ovl" onClick={() => meet((meeting() + 1) % meets().length)}>
+              ~ {tn(meets().length, "{n} overlap", "{n} overlaps")}
+            </button>
+          </Show>
           <span class="cnt" aria-live="polite">
             {summary()}
           </span>
         </div>
       </Show>
-      <div class="mapbox" ref={box} hidden={list()} classList={{ picking: shift() && pinned() >= 0 }} onKeyDown={onKey}>
+      <div class="mapbox" ref={box} hidden={list()} classList={{ picking: shift() && pinned() >= 0 }}>
         <div
           class="mappane"
           ref={pane}
@@ -666,7 +812,10 @@ export function MapView(props: { app: AppState }): JSX.Element {
             {t("whole map")}
           </button>
         </Show>
-        <Show when={data() && at() >= 0}>
+        <Show when={data() && reach()}>
+          <ReachCard ref={cardRef} files={files()} usedBy={links().usedBy} i={pinned()} tests={tests().size} dock={size().w < 520} onBack={() => follow(false)} onTests={() => askForTests(pinned())} onClose={close} />
+        </Show>
+        <Show when={data() && at() >= 0 && !reach()}>
           <MapCard
             ref={cardRef}
             data={data()!}
@@ -677,14 +826,36 @@ export function MapView(props: { app: AppState }): JSX.Element {
             told={marks().told.has(at())}
             opened={marks().opened.has(at())}
             changed={done().changed.get(files()[at()].path) ?? null}
+            others={work().others.filter((o) => o.files.includes(files()[at()].path))}
+            message={typing() ? (chat()!.mapFiles().includes(files()[at()].path) ? "goes" : "stays") : null}
             project={project()}
             dock={size().w < 520}
+            onReach={() => follow(true)}
+            onMessage={() => chat()?.toggleMapFile(files()[at()].path)}
             onAim={setAim}
             onGo={go}
             onOpen={open}
             onClose={close}
             onNotes={() => void load()}
           />
+        </Show>
+        <Show when={data() && met()}>
+          {(m) => (
+            <MeetCard
+              ref={cardRef}
+              files={files()}
+              m={m()}
+              i={meeting()}
+              n={meets().length}
+              dock={size().w < 520}
+              onAim={setAim}
+              onGo={go}
+              onNext={() => meet((meeting() + 1) % meets().length)}
+              onTell={tellMeeting}
+              onOther={() => void app.sessions.open(m().other.id)}
+              onClose={close}
+            />
+          )}
         </Show>
         <Switch>
           <Match when={empty()}>
@@ -718,7 +889,39 @@ export function MapView(props: { app: AppState }): JSX.Element {
         <MapNotes data={data()!} project={project()} query={query()} onGo={go} onNotes={() => void load()} />
       </Show>
       <Show when={files().length && !list()}>
+        <RouteBar
+          stops={route().stops}
+          at={replay.at()}
+          live={running() && route().newest}
+          note={going()}
+          onPlay={running() ? undefined : play}
+          onPick={(i) => {
+            const n = byPath().get(route().stops[i].path ?? "");
+            if (n !== undefined) go(n);
+          }}
+        />
         <div class="maplg">
+          <Show when={reach()}>
+            <span>
+              <b>1</b> {t("uses it")}
+            </span>
+            <span>
+              <b class="m">2 3 …</b> {t("further away")}
+            </span>
+            <span>
+              <b class="t">T</b> {t("a test of it")}
+            </span>
+          </Show>
+          <Show when={draft()}>
+            <span>
+              <b class="a">{"{ }"}</b> {t("goes with your message")}
+            </span>
+          </Show>
+          <Show when={others().size}>
+            <span>
+              <b>{work().others[0].letter}</b> {t("another session changed it")}
+            </span>
+          </Show>
           <span>
             <b class="a">o</b> {t("opened")}
           </span>

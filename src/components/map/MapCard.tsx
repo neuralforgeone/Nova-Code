@@ -1,18 +1,15 @@
-// The card of a file on the project map: what it is, what it uses and what uses it, its
-// notes, and what this session did with it. A click keeps it open (pinned) with buttons;
-// a hover shows it without them. Reads the same way as the app's own trees.
+// The map's card for a file: links, notes and what the sessions did. Hover shows it, a click keeps it open.
 
-import { For, Show, createEffect, createSignal, on, type JSX } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal, on, type JSX } from "solid-js";
 import type { MapData, MapNote } from "../../../sidecar/protocol.ts";
 import { envApi } from "../../lib/agentapi";
 import { errText } from "../../lib/errtext";
 import { t, tn } from "../../lib/i18n";
+import type { Other } from "../../lib/mapothers";
+import { breaksOf, isTest } from "../../lib/mapreach";
 import { basename, dirname } from "../../lib/paths";
 import { toast } from "../../lib/toast";
 import { NoteForm } from "./NoteForm";
-
-/** Test files by name or folder: one that uses this file stands in the row "tests", not in "used by". */
-const isTest = (p: string): boolean => /\.(test|spec)\.|(^|\/)tests\/|_test\./.test(p);
 
 export function MapCard(props: {
   data: MapData;
@@ -25,6 +22,10 @@ export function MapCard(props: {
   told: boolean;
   opened: boolean;
   changed: [added: number, removed: number] | null;
+  /** Other sessions that changed it. */
+  others: Other[];
+  /** Whether it goes with the message. Null: no message. */
+  message: "goes" | "stays" | null;
   project: string;
   /** Narrow map: the card takes the full width. */
   dock: boolean;
@@ -32,6 +33,10 @@ export function MapCard(props: {
   onAim: (i: number) => void;
   onGo: (i: number) => void;
   onOpen: (i: number) => void;
+  /** Shows what a change to it can break. */
+  onReach: () => void;
+  /** Adds it to the message or leaves it out. */
+  onMessage: () => void;
   onClose: () => void;
   /** A note changed, so read the map again. */
   onNotes: () => void;
@@ -65,6 +70,7 @@ export function MapCard(props: {
   const tests = () => props.usedBy[props.i].filter((j) => isTest(props.data.files[j].path));
   const users = () => props.usedBy[props.i].filter((j) => !isTest(props.data.files[j].path));
   const uses = () => file()?.uses ?? [];
+  const breaks = createMemo(() => breaksOf(props.data.files, props.usedBy, props.i));
   const rows = (): { label: string; ids: number[] }[] =>
     [
       { label: t("uses {n}", { n: uses().length }), ids: byDegree(uses()) },
@@ -176,7 +182,7 @@ export function MapCard(props: {
           <For each={rows()}>
             {(r, k) => (
               <div class="row">
-                <span class="g" aria-hidden="true">{k() === rows().length - 1 ? "└" : "├"}</span>
+                <span class="g" aria-hidden="true">{k() === rows().length - 1 && !breaks() ? "└" : "├"}</span>
                 <span class="k">{r.label}</span>
                 <span class="v">
                   <For each={r.ids.slice(0, shownMax())}>
@@ -197,7 +203,24 @@ export function MapCard(props: {
               </div>
             )}
           </For>
+          <Show when={breaks()}>
+            <div class="row">
+              <span class="g" aria-hidden="true">└</span>
+              <span class="k">{t("can break")}</span>
+              <span class="v">
+                {tn(breaks(), "{n} file", "{n} files")}
+                <Show when={props.pinned}>
+                  {" · "}
+                  <button onClick={() => props.onReach()}>{t("show")}</button>
+                </Show>
+              </span>
+            </div>
+          </Show>
         </div>
+      </Show>
+
+      <Show when={!many()}>
+        <For each={props.others}>{(o) => <div class="did">{t("{letter} “{title}” changed it too", { letter: o.letter, title: o.title })}</div>}</For>
       </Show>
 
       <Show when={!many() && status()}>
@@ -228,6 +251,11 @@ export function MapCard(props: {
                     <button class="btn" data-tip={t("For several files at once: shift click them on the map")} onClick={() => setAdding(true)}>
                       {t("add note")}
                     </button>
+                    <Show when={props.message}>
+                      <button class="btn" onClick={() => props.onMessage()}>
+                        {props.message === "goes" ? t("leave out") : t("send along")}
+                      </button>
+                    </Show>
                   </>
                 }
               >

@@ -72,6 +72,8 @@ export const TR_MAP: Record<string, string> = {
   "{n} changed": "{n} değişti",
   "{n} overlap": "{n} çakışma",
   "{n} overlaps": "{n} çakışma",
+  "{letter} “{title}” changed it too": "{letter} “{title}” da değiştirdi",
+  "here": "burada",
   "another session changed it": "başka bir oturum değiştirdi",
   "Every star is a file of the project. Click for the map.": "Her yıldız projenin bir dosyası. Harita için tıkla.",
   "Two sessions meet here": "İki oturum burada buluşuyor",
