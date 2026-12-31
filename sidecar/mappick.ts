@@ -202,6 +202,6 @@ export function forMessage(view: MapView, about: string, attached: readonly stri
   const picked = pickFiles(view, rest, known);
   // Left out after the picking, or other files would drop out too.
   const ours = new Set([...edit.with, ...edit.without]);
-  const files = [...edit.with.filter((p) => view.files.has(p)), ...picked.files.filter((p) => !ours.has(p))];
+  const files = [...edit.with, ...picked.files.filter((p) => !ours.has(p))];
   return mapText(view, files, rest, picked.more.filter((p) => !ours.has(p) && !mapped.has(p) && !attached.includes(p)));
 }
