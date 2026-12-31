@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { setLang } from "./i18n";
-import { stepMeta, stepTarget } from "./stepmeta";
+import { isPicture, stepMeta, stepTarget } from "./stepmeta";
 
 afterEach(() => setLang("en"));
 
@@ -21,6 +21,8 @@ const CASES: [string, string, string][] = [
   ["14 files", "14 files", "14 dosya"],
   ["about 370 tokens", "about 370 tokens", "yaklaşık 370 token"],
   ["1200 lines", "1,200 lines", "1.200 satır"],
+  ["picture", "picture", "resim"],
+  ["3 pictures", "3 pictures", "3 resim"],
   ["timed out after 30 s", "timed out after 30 s", "30 sn sonra zaman aşımı"],
   ["timed out", "timed out", "zaman aşımı"],
   ["done", "done", "tamam"],
@@ -113,5 +115,19 @@ describe("setup step targets", () => {
     setLang("tr");
     expect(stepTarget("run", "fetch origin/main")).toBe("fetch origin/main");
     expect(stepTarget("read", "done")).toBe("done");
+  });
+});
+
+describe("a step that read a picture", () => {
+  const read = (path: string, lines: string[] = []) => isPicture({ kind: "read", path, start: 1, lines, total: lines.length });
+  it("is known by its file, also in chats from before pictures were kept", () => {
+    expect(read("docs/a.png")).toBe(true);
+    expect(read("C:/shots/B 1.JPG")).toBe(true);
+  });
+  it("is not an empty file, nor a picture that is text", () => {
+    expect(read("a.txt")).toBe(false);
+    expect(read("logo.svg", ["<svg/>"])).toBe(false);
+    expect(isPicture({ kind: "text", text: "a.png" })).toBe(false);
+    expect(isPicture(undefined)).toBe(false);
   });
 });

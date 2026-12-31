@@ -121,8 +121,8 @@ export class McpClient {
     return out;
   }
 
-  /** Calls a tool; resolves with its text and whether the server marked it an error. */
-  async callTool(name: string, args: Record<string, unknown>, signal?: AbortSignal, timeoutMs = 300_000): Promise<{ text: string; isError: boolean }> {
+  /** Calls a tool. Returns its text, pictures (base64) and error flag. */
+  async callTool(name: string, args: Record<string, unknown>, signal?: AbortSignal, timeoutMs = 300_000): Promise<{ text: string; pictures: string[]; isError: boolean }> {
     if (this.dead && !this.closed) {
       try {
         await this.connect(this.env, this.cwd);
@@ -132,13 +132,14 @@ export class McpClient {
         throw e;
       }
     }
-    const p = this.request("tools/call", { name, arguments: args }, timeoutMs) as Promise<{ content?: { type: string; text?: string }[]; isError?: boolean; structuredContent?: unknown }>;
+    const p = this.request("tools/call", { name, arguments: args }, timeoutMs) as Promise<{ content?: { type: string; text?: string; data?: string }[]; isError?: boolean; structuredContent?: unknown }>;
     const r = await (signal ? Promise.race([p, new Promise<never>((_, rej) => signal.addEventListener("abort", () => rej(new Error("Stopped by the user.")), { once: true }))]) : p);
     const text = (r.content ?? [])
       .map((c) => (c.type === "text" ? (c.text ?? "") : `[${c.type} content]`))
       .join("\n")
       .trim();
-    return { text: scrub(text || (r.structuredContent ? JSON.stringify(r.structuredContent) : ""), this.spec.secretValues), isError: r.isError === true };
+    const pictures = (r.content ?? []).flatMap((c) => (c.type === "image" && c.data ? [c.data] : []));
+    return { text: scrub(text || (r.structuredContent ? JSON.stringify(r.structuredContent) : ""), this.spec.secretValues), pictures, isError: r.isError === true };
   }
 
   close() {

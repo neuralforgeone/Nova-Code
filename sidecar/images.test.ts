@@ -4,17 +4,17 @@
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createServer, type Server } from "node:http";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { OllamaModel, OpenAIModel, toOllama, toOpenAI, type Fetch } from "./adapters.ts";
 import { withAttachments } from "./engine.ts";
-import { anthropicContent, imageNote, readImage } from "./images.ts";
-import { NativeEngine } from "./native.ts";
+import { anthropicContent, imageNote, keepPicture, readImage } from "./images.ts";
+import { NativeEngine, type ChatModel } from "./native.ts";
 import type { AgentEvent, Attachment, ImageRef } from "./protocol.ts";
 import { ScriptedModel } from "./scripted.ts";
 import { sdkUserMessage } from "./sdk.ts";
-import { takesImages } from "./vision.ts";
+import { IMAGE_MAX, takesImages } from "./vision.ts";
 
 // A 1x1 PNG.
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
@@ -181,5 +181,66 @@ describe("scripted demo", () => {
     const text = events.filter((x) => x.t === "text").map((x) => (x as { delta: string }).delta).join("");
     expect(text).toContain("one image");
     expect(text).toContain("shot.png (image/png)");
+  });
+});
+
+describe("pictures that tools return", () => {
+  const folder = (sid: string) => path.join(tmp, "chats", "images", sid);
+
+  it("are kept beside the session's images, when they are pictures", () => {
+    const f = keepPicture("s2", B64)!;
+    expect(f).toMatch(/^s2\/\d{17}\.png$/);
+    expect(readFileSync(path.join(tmp, "chats", "images", f))).toEqual(PNG);
+    expect(keepPicture("s2", Buffer.from("<svg/>").toString("base64"))).toBeNull();
+    expect(keepPicture("s2", Buffer.concat([PNG, Buffer.alloc(IMAGE_MAX)]).toString("base64"))).toBeNull();
+    for (const sid of ["", "../s2", "a/b"]) expect(keepPicture(sid, B64), sid).toBeNull();
+  });
+
+  it("make room for newer ones, and never at the cost of one the user attached", () => {
+    mkdirSync(folder("s3"), { recursive: true });
+    // Attached images have 16 digits.
+    writeFileSync(path.join(folder("s3"), "1700000000000001.png"), PNG);
+    const all = Array.from({ length: 35 }, () => keepPicture("s3", B64)!);
+    expect(new Set(all).size).toBe(35);
+    expect(readdirSync(folder("s3")).sort()).toEqual(["1700000000000001.png", ...all.slice(-30).map((f) => f.slice(3))].sort());
+  });
+
+  it("are on the step of the tool that returned them, in the native engine too", async () => {
+    const srv = createServer((req, res) => {
+      let body = "";
+      req.on("data", (d) => (body += d));
+      req.on("end", () => {
+        const m = JSON.parse(body || "{}");
+        if (req.method !== "POST") return void res.writeHead(405).end();
+        if (m.id === undefined) return void res.writeHead(202).end();
+        const result =
+          m.method === "initialize"
+            ? { protocolVersion: "2025-06-18", capabilities: {}, serverInfo: { name: "cam", version: "1" } }
+            : m.method === "tools/list"
+              ? { tools: [{ name: "shoot", description: "", inputSchema: { type: "object" } }] }
+              : { content: [{ type: "image", data: B64, mimeType: "image/png" }] };
+        res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ jsonrpc: "2.0", id: m.id, result }));
+      });
+    });
+    await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
+    const url = `http://127.0.0.1:${(srv.address() as { port: number }).port}/mcp`;
+    let asked = false;
+    const model: ChatModel = {
+      async *stream() {
+        if (asked) return void (yield { type: "text", delta: "Done." });
+        asked = true;
+        yield { type: "tool_call", call: { id: "c1", name: "mcp__cam__shoot", args: {} } };
+      },
+    };
+    const events: AgentEvent[] = [];
+    const eng = new NativeEngine(model, { model: "m", window: 100_000, effort: "high", approvals: "full auto", root: tmp, compactAt: 0.85, env: process.env, sessionId: "s4", mcp: [{ id: "cam", name: "cam", type: "http", url, env: {}, secrets: [], tools: {} }] }, (e) => events.push(e));
+    try {
+      await eng.send("take a picture", []);
+      const end = events.find((e) => e.t === "step_end" && e.detail?.kind === "text" && e.detail.pics);
+      expect(end).toMatchObject({ ok: true, meta: "picture", detail: { pics: [expect.stringMatching(/^s4\/\d{17}\.png$/)] } });
+    } finally {
+      srv.closeAllConnections();
+      srv.close();
+    }
   });
 });

@@ -288,11 +288,12 @@ describe("fork", () => {
     const h = harness({ snap: f.api, env: "local" });
     await h.s.load();
     const m = h.s.create("C:/w/nova", "local", { title: "With a picture", last: "done" });
-    h.files[chatKey(m.id)] = JSON.stringify({ v: 2, sid: m.id, items: [{ k: "user", id: "u1", text: "look", atts: [], imgs: [{ file: `${m.id}/1700000000000001.png`, name: "shot.png" }] }] });
+    h.files[chatKey(m.id)] = JSON.stringify({ v: 2, sid: m.id, items: [{ k: "user", id: "u1", text: "look", atts: [], imgs: [{ file: `${m.id}/1700000000000001.png`, name: "shot.png" }] }, { k: "step", id: "s1", kind: "read", target: "a.png", state: "ok", meta: "picture", detail: { kind: "read", path: "a.png", start: 1, lines: [], total: 0, pics: [`${m.id}/17000000000000002.png`] } }] });
     const fk = (await h.s.fork(m.id))!;
     expect(f.calls).toContain(`images ${m.id} ${fk.id}`);
     const items = JSON.parse(h.files[chatKey(fk.id)]).items;
     expect(items[0].imgs[0].file).toBe(`${fk.id}/1700000000000001.png`);
+    expect(items[1].detail.pics).toEqual([`${fk.id}/17000000000000002.png`]);
     h.answers.push("delete");
     expect(await h.s.remove(m.id)).toBe(true);
     expect(f.calls).toContain(`drop images ${m.id}`);

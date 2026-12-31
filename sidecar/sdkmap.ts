@@ -3,6 +3,7 @@
 
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import { estTokens, isNarration, newId } from "./engine.ts";
+import { PICTURES, picturesMeta } from "./images.ts";
 import type { AgentEvent, StatusKind, StepDetail, StepKind, SubLine } from "./protocol.ts";
 import { diffDetail } from "./tools.ts";
 
@@ -41,6 +42,8 @@ export interface MapperDeps {
   /** Text of a project file as it is now, or "" when it does not exist. */
   readNow(rel: string): string;
   window: number;
+  /** Saves a picture (base64) and returns its file name. */
+  keep?(data64: string): string | null;
 }
 
 type Block = { type: string; [k: string]: unknown };
@@ -61,6 +64,10 @@ function resultText(content: unknown): string {
   if (Array.isArray(content)) return content.map((c) => (c && typeof c === "object" && "text" in c ? String((c as { text: unknown }).text) : "")).join("");
   return "";
 }
+
+/** Pictures in a tool result, as base64. */
+const picturesIn = (content: unknown): string[] =>
+  Array.isArray(content) ? (content as { type?: string; source?: { data?: unknown } }[]).flatMap((c) => (c?.type === "image" && typeof c.source?.data === "string" ? [c.source.data] : [])) : [];
 
 export class SdkMapper {
   private deps: MapperDeps;
@@ -300,7 +307,10 @@ export class SdkMapper {
         this.steps.delete(id);
         const text = resultText(b.content);
         const ok = !b.is_error;
-        const { meta, detail } = this.describe(s, text, ok);
+        const pictures = picturesIn(b.content);
+        // Subagent steps have no card, and browser screenshots already have one.
+        const pics = s.sub || !ok || s.name.startsWith("mcp__nova__") ? [] : pictures.slice(0, PICTURES).flatMap((p) => this.deps.keep?.(p) ?? []);
+        const { meta, detail } = this.describe(s, text, ok, pictures.length, pics);
         if (s.sub) {
           out.push(this.subLine(s.sub.parent, { id, k: "step", kind: s.sub.kind, target: s.sub.target, state: ok ? "ok" : "fail", meta }));
           out.push({ t: "status", kind: "agent", target: this.agentName(s.sub.parent) });
@@ -343,7 +353,8 @@ export class SdkMapper {
     return out;
   }
 
-  private describe(s: { name: string; input: Record<string, unknown>; before?: string; path?: string }, text: string, ok: boolean): { meta: string; detail?: StepDetail } {
+  private describe(s: { name: string; input: Record<string, unknown>; before?: string; path?: string }, text: string, ok: boolean, pictures = 0, pics: string[] = []): { meta: string; detail?: StepDetail } {
+    const shown = pics.length ? { pics } : {};
     const kind = SDK_TOOLS[s.name]?.kind;
     const refused = ok ? null : /Refused by NovaCode: The (.+?) role cannot /.exec(text);
     if (refused) return { meta: `not allowed in ${refused[1]}`, detail: { kind: "text", text } };
@@ -362,8 +373,10 @@ export class SdkMapper {
         if (!start) start = +m[1];
         lines.push(m[2]);
       }
+      // PDFs and notebooks have no numbered lines.
+      if (!lines.length && !pictures && text.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, "").trim()) return { meta: "done", detail: { kind: "text", text: text.slice(0, 8000) } };
       const p = rel(this.deps.root, String(s.input.file_path ?? ""));
-      return { meta: `${lines.length} lines`, detail: { kind: "read", path: p, start: start || 1, lines, total: lines.length } };
+      return { meta: pictures && !lines.length ? picturesMeta(pictures) : `${lines.length} lines`, detail: { kind: "read", path: p, start: start || 1, lines, total: lines.length, ...shown } };
     }
     if (kind === "edit" || kind === "write") {
       const p = s.path ?? rel(this.deps.root, String(s.input.file_path ?? s.input.notebook_path ?? ""));
@@ -393,6 +406,6 @@ export class SdkMapper {
       const paths = text.split("\n").filter(Boolean).map((p) => rel(this.deps.root, p));
       return { meta: `${paths.length} files`, detail: { kind: "glob", pattern: String(s.input.pattern ?? ""), paths, truncated: false } };
     }
-    return { meta: "done", detail: { kind: "text", text: text.slice(0, 4000) } };
+    return { meta: pics.length ? picturesMeta(pics.length) : "done", detail: { kind: "text", text: text.slice(0, 4000), ...shown } };
   }
 }

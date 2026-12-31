@@ -46,7 +46,8 @@ export interface Match {
 
 /** What a finished step carries, so its row can expand. */
 export type StepDetail =
-  | { kind: "read"; path: string; start: number; lines: string[]; total: number }
+  /** `pics`: picture files under app data `chats/images/`. */
+  | { kind: "read"; path: string; start: number; lines: string[]; total: number; pics?: string[] }
   | { kind: "grep"; pattern: string; matches: Match[]; truncated: boolean }
   | { kind: "glob"; pattern: string; paths: string[]; truncated: boolean }
   | {
@@ -60,7 +61,7 @@ export type StepDetail =
       replaces?: { bytes: number; why: "binary" | "large" | "encoding" | "unreadable" };
     }
   | { kind: "run"; command: string; output: string; code: number | null }
-  | { kind: "text"; text: string };
+  | { kind: "text"; text: string; pics?: string[] };
 
 /** One line of a subagent's own work: its text, or a tool step and its result. A line with a known id replaces it. */
 export type SubLine =

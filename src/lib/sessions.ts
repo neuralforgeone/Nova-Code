@@ -4,7 +4,7 @@
 
 import { batch, createMemo, createSignal } from "solid-js";
 import { APPROVALS, isWaiting } from "../../sidecar/protocol.ts";
-import type { AgentEvent, Approvals, Attachment, Effort, Envelope, EnvSpec, MapAsk, MapPick } from "../../sidecar/protocol.ts";
+import type { AgentEvent, Approvals, Attachment, Effort, Envelope, EnvSpec, MapAsk, MapPick, StepDetail } from "../../sidecar/protocol.ts";
 import { memoryFor, type AgentSettings, type ModelRef } from "./agentcfg";
 import type { Power } from "./power";
 import { effectiveRole, roleSpec } from "./powercfg";
@@ -13,6 +13,7 @@ import { chatKey, createChat, type Chat, type ChatDeps } from "./chat";
 import type { EnvConfig } from "./envcfg";
 import type { Providers } from "./providers";
 import { titleOf, type Item } from "./thread";
+import { picsOf } from "./stepmeta";
 import { t as tr, tn } from "./i18n";
 import { shortCommand } from "./runlabel";
 import { errText } from "./errtext";
@@ -934,14 +935,20 @@ export function createSessions(d: SessionsDeps) {
       note: kept.some(isTurn) ? "forked" : "",
       ...place,
     });
-    // Attached images get copies of their own, so deleting the source keeps the fork's thread whole.
+    // The fork gets its own picture files.
     let items2 = kept;
-    if (kept.some((i) => i.k === "user" && i.imgs?.length)) {
+    const own = (file: string) => (file.startsWith(`${id}/`) ? `${s.id}/${file.slice(id.length + 1)}` : file);
+    if (kept.some((i) => (i.k === "user" && i.imgs?.length) || (i.k === "step" && picsOf(i.detail)))) {
       const copied = await snapOf()
         ?.copyImages?.(id, s.id)
         .then(() => true)
         .catch(() => false);
-      if (copied) items2 = kept.map((i) => (i.k === "user" && i.imgs ? { ...i, imgs: i.imgs.map((g) => (g.file.startsWith(`${id}/`) ? { ...g, file: `${s.id}/${g.file.slice(id.length + 1)}` } : g)) } : i));
+      if (copied)
+        items2 = kept.map((i) => {
+          if (i.k === "user" && i.imgs) return { ...i, imgs: i.imgs.map((g) => ({ ...g, file: own(g.file) })) };
+          if (i.k === "step" && picsOf(i.detail)) return { ...i, detail: { ...i.detail, pics: picsOf(i.detail)!.map(own) } as StepDetail };
+          return i;
+        });
     }
     // The new thread starts its own engine from the copied text (no shared resume state).
     await d.api.chatSave(chatKey(s.id), JSON.stringify({ v: 2, sid: s.id, items: items2, usage: null, wasRunning: false, interrupted: false, draft: "", queue: [] })).catch(() => {});

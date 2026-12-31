@@ -19,7 +19,7 @@ import { errText } from "../../lib/errtext";
 import { toast } from "../../lib/toast";
 import { goalLabel, threadNote } from "../../lib/notes";
 import { onLinkClick, onLinkMenu, onNameOver, type LinkHost } from "../../lib/chatlinks";
-import { stepLabel, stepMeta } from "../../lib/stepmeta";
+import { isPicture, stepLabel, stepMeta } from "../../lib/stepmeta";
 
 /** t under another name, for blocks where a callback names its item t. */
 const tr = t;
@@ -76,7 +76,7 @@ const ERR_TITLE: Record<string, string> = {
 
 function Meta(props: { it: Extract<Item, { k: "step" }>; frame: number }): JSX.Element {
   // The stored result is English (the key); the class tests read it, the text shows translated.
-  const m = () => props.it.meta;
+  const m = () => (props.it.meta === "0 lines" && isPicture(props.it.detail) ? "picture" : props.it.meta);
   return (
     <Switch fallback={<span>{stepMeta(m())}</span>}>
       <Match when={props.it.state === "run"}>
@@ -256,7 +256,7 @@ export function Thread(props: {
           <SubLogCard name={rp.it.target} log={rp.it.log ?? []} running={rp.it.state === "run"} prompt={rp.it.prompt} />
         </Show>
         <Show when={open() && rp.it.state !== "run" && rp.it.detail}>
-          {(d) => <DetailCard d={d()} kind={rp.it.kind} jump={props.jump} openMap={props.openMap} />}
+          {(d) => <DetailCard d={d()} kind={rp.it.kind} jump={props.jump} links={props.links} openMap={props.openMap} />}
         </Show>
       </>
     );

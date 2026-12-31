@@ -2,6 +2,7 @@
 // and the thread keeps that English, since it also goes back to the model. Unknown text
 // goes through t() as is: a known word is translated, model or tool text is not.
 
+import type { StepDetail } from "../../sidecar/protocol.ts";
 import { t, tn } from "./i18n";
 import { runLabel } from "./runlabel";
 
@@ -15,6 +16,7 @@ const META: Rule[] = [
   [/^(\d+) failed$/, (m) => t("{n} failed", { n: num(m[1]) })],
   [/^exit (-?\d+|null|none|\?)$/, (m) => t("exit {code}", { code: m[1] })],
   [/^(\d+) lines?$/, (m) => tn(num(m[1]), "{n} line", "{n} lines")],
+  [/^(\d+) pictures$/, (m) => tn(num(m[1]), "{n} picture", "{n} pictures")],
   [/^(\d+)\+ match(?:es)?$/, (m) => t("{n}+ matches", { n: num(m[1]) })],
   [/^(\d+) match(?:es)?$/, (m) => tn(num(m[1]), "{n} match", "{n} matches")],
   [/^(\d+) files?$/, (m) => tn(num(m[1]), "{n} file", "{n} files")],
@@ -47,6 +49,11 @@ export function stepMeta(meta: string): string {
   }
   return t(WORD[meta] ?? meta);
 }
+
+/** A step that read a picture. Old chats say "0 lines". */
+export const isPicture = (d: StepDetail | undefined): boolean => d?.kind === "read" && !d.lines.length && /\.(?:png|jpe?g|gif|webp)$/i.test(d.path);
+/** Picture files of a step. */
+export const picsOf = (d: StepDetail | undefined): string[] | undefined => (d?.kind === "read" || d?.kind === "text" ? d.pics : undefined);
 
 const TARGET: Rule[] = [
   [/^worktree (\S+) from (\S+)$/, (m) => t("worktree {branch} from {base}", { branch: m[1], base: m[2] })],

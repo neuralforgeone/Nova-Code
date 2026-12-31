@@ -12,7 +12,7 @@ import { MEMORY_TOOL, memoryPrompt, type MemoryStore } from "./memory.ts";
 import { noteFiles, notesRow, type Guide } from "./guide.ts";
 import { MAP_TOOL } from "./maptool.ts";
 import { BROWSER_PROMPT, BROWSER_TOOLS, BROWSER_TOOL_NAMES, BrowserBridge, stepLabel, toolText, type BrowserAnswer } from "./browsertools.ts";
-import { imagesOf } from "./images.ts";
+import { PICTURES, imagesOf, keepPicture, picturesMeta } from "./images.ts";
 import { answerText, asAnswer, type Answer, type Approvals, type Attachment, type Decision, type Effort, type HookSpec, type ImageRef, type Instructions, type McpServerSpec, type ProjectAllow, type RoleSpec, type SkillRef, type StatusKind, type StepDetail, type StepKind } from "./protocol.ts";
 import { runHooks, withHookContext } from "./hooks.ts";
 import { McpHub } from "./mcp.ts";
@@ -872,7 +872,8 @@ export class NativeEngine implements Engine {
     }
     try {
       const r = await t.client.callTool(t.tool.name, args, signal);
-      this.emit({ t: "step_end", id, ok: !r.isError, meta: (r.text.split("\n")[0] ?? "").slice(0, 60) || (r.isError ? "error" : "ok"), detail: { kind: "text", text: r.text.slice(0, 8000) } });
+      const pics = r.isError ? [] : r.pictures.slice(0, PICTURES).flatMap((p) => keepPicture(this.o.sessionId ?? "", p) ?? []);
+      this.emit({ t: "step_end", id, ok: !r.isError, meta: pics.length ? picturesMeta(pics.length) : (r.text.split("\n")[0] ?? "").slice(0, 60) || (r.isError ? "error" : "ok"), detail: { kind: "text", text: r.text.slice(0, 8000), ...(pics.length ? { pics } : {}) } });
       return r.isError ? `Error from the MCP tool: ${r.text}` : r.text || "(no output)";
     } catch (e) {
       if (signal.aborted) {

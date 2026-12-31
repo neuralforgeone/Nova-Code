@@ -8,7 +8,11 @@ import type { Decision } from "../../lib/thread";
 import { esc, renderMarkdown } from "../../lib/markdown";
 import { copyFrom } from "../../lib/copycode";
 import { t } from "../../lib/i18n";
-import { stepMeta, stepTarget } from "../../lib/stepmeta";
+import type { LinkHost } from "../../lib/chatlinks";
+import { imageApi, imageUrl } from "../../lib/images";
+import { absOf, isAbsPath } from "../../lib/pathmenu";
+import { isPicture, stepMeta, stepTarget } from "../../lib/stepmeta";
+import { StepPicture } from "./Images";
 import { toldIn } from "../../lib/mapsession";
 
 /** Light syntax colors for code in cards: keywords, strings, comments. */
@@ -40,7 +44,7 @@ function firstChange(lines: DiffLine[]): number {
 
 type Jump = (path: string, line: number) => void;
 
-function Card(props: { head: JSX.Element; lines: number; children: JSX.Element; copy?: { text: string; label: string } }): JSX.Element {
+function Card(props: { head: JSX.Element; lines: number; children?: JSX.Element; /** Pictures above the text. */ pics?: JSX.Element; copy?: { text: string; label: string } }): JSX.Element {
   const [full, setFull] = createSignal(false);
   // A few long lines (a subagent's text, a long result) pass the height cap as surely as many
   // short ones, so the rendered height counts too.
@@ -62,6 +66,7 @@ function Card(props: { head: JSX.Element; lines: number; children: JSX.Element; 
           <CopyButton text={props.copy!.text} label={props.copy!.label} />
         </Show>
       </div>
+      {props.pics}
       <div class="db" ref={body} classList={{ long: long() }}>
         {props.children}
       </div>
@@ -148,9 +153,34 @@ export function DiffCard(props: { d: Extract<StepDetail, { kind: "diff" }>; verb
   );
 }
 
-export function DetailCard(props: { d: StepDetail; kind: string; jump: Jump; /** Opens the map at a file. */ openMap?: (path: string) => void }): JSX.Element {
+/** Pictures from a tool. */
+const Pictures = (p: { pics?: string[]; name: string; links?: LinkHost }) => <For each={p.pics}>{(f) => <StepPicture name={p.name} load={() => imageUrl(f)} open={p.links?.large} />}</For>;
+
+/** A picture the agent read: as it saw it, or, when that is not kept, the file as it is now. */
+function PictureCard(props: { d: Extract<StepDetail, { kind: "read" }>; links?: LinkHost }): JSX.Element {
+  const path = () => props.d.path;
+  const root = () => props.links?.root();
+  const load = async () => (props.d.pics?.[0] && (await imageUrl(props.d.pics[0]))) || (isAbsPath(path()) ? imageApi.show(path()) : root() ? imageApi.show(absOf(root()!, path())) : "");
+  return (
+    <Card
+      lines={0}
+      pics={<StepPicture name={path().split("/").pop()!} load={load} open={props.links?.large} />}
+      head={
+        <>
+          <b>{t("Picture")}</b>
+          <button type="button" class="plk" data-tip={path()} onClick={() => props.links?.reveal(isAbsPath(path()) ? path() : absOf(root() ?? "", path()))}>
+            {path()}
+          </button>
+        </>
+      }
+    />
+  );
+}
+
+export function DetailCard(props: { d: StepDetail; kind: string; jump: Jump; links?: LinkHost; /** Opens the map at a file. */ openMap?: (path: string) => void }): JSX.Element {
   return (
     <Switch>
+      <Match when={isPicture(props.d) && (props.d as Extract<StepDetail, { kind: "read" }>)}>{(d) => <PictureCard d={d()} links={props.links} />}</Match>
       <Match when={props.d.kind === "diff" && (props.d as Extract<StepDetail, { kind: "diff" }>)}>
         {(d) => <DiffCard d={d()} verb={props.kind === "write" || d().created ? t("Write") : t("Edit")} jump={props.jump} />}
       </Match>
@@ -292,6 +322,7 @@ export function DetailCard(props: { d: StepDetail; kind: string; jump: Jump; /**
         {(d) => (
           <Card
             lines={1}
+            pics={<Pictures pics={d().pics} name={t("picture")} links={props.links} />}
             head={
               <>
                 <b>{t(props.kind === "agent" ? "Subagent" : props.kind === "skill" ? "Skill" : props.kind === "map" ? "Project map" : "Result")}</b>
@@ -311,12 +342,14 @@ export function DetailCard(props: { d: StepDetail; kind: string; jump: Jump; /**
               </>
             }
           >
-            <div class="txt">
-              {d().text || t("Done.")}
-              <Show when={d().text}>
-                <CopyButton text={d().text} label={t("Copy output")} />
-              </Show>
-            </div>
+            <Show when={d().text || !d().pics}>
+              <div class="txt">
+                {d().text || t("Done.")}
+                <Show when={d().text}>
+                  <CopyButton text={d().text} label={t("Copy output")} />
+                </Show>
+              </div>
+            </Show>
           </Card>
         )}
       </Match>

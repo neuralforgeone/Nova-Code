@@ -50,3 +50,35 @@ describe("usage", () => {
     expect(m.map(call as never)).toContainEqual({ t: "usage", usage: expect.objectContaining({ context: 800, cached: 700 }) });
   });
 });
+
+describe("a picture in a tool's result", () => {
+  const image = { type: "image", source: { type: "base64", media_type: "image/png", data: "AAAA" } };
+  const run = (name: string, input: Record<string, unknown>, content: unknown, parent: string | null = null) => {
+    const kept: string[] = [];
+    const m = new SdkMapper({ root: "C:/p", readNow: () => "", window: 1000, keep: (d) => (kept.push(d), `s1/${kept.length}.png`) });
+    m.map({ type: "assistant", parent_tool_use_id: parent, message: { content: [{ type: "tool_use", id: "t1", name, input }] } } as never);
+    const out = m.map({ type: "user", parent_tool_use_id: parent, message: { content: [{ type: "tool_result", tool_use_id: "t1", content }] } } as never);
+    return { end: out.find((e) => e.t === "step_end"), out, kept };
+  };
+
+  it("is on the step that read it", () => {
+    expect(run("Read", { file_path: "C:\\p\\docs\\a.png" }, [image]).end).toMatchObject({ ok: true, meta: "picture", detail: { kind: "read", path: "docs/a.png", lines: [], pics: ["s1/1.png"] } });
+  });
+
+  it("is on the step of the server that sent it, with its words", () => {
+    const { end } = run("mcp__windows__Screenshot", {}, [{ type: "text", text: "Cursor: 1,2" }, image, image]);
+    expect(end).toMatchObject({ ok: true, meta: "2 pictures", detail: { kind: "text", text: "Cursor: 1,2", pics: ["s1/1.png", "s1/2.png"] } });
+  });
+
+  it("is not kept twice: NovaCode's own screenshot has a card, a subagent's step has none to show it in", () => {
+    expect(run("mcp__nova__browser_screenshot", {}, [{ type: "text", text: "ok" }, image]).kept).toEqual([]);
+    const sub = run("Read", { file_path: "C:/p/a.png" }, [image], "ag");
+    expect(sub.kept).toEqual([]);
+    expect(sub.out).toContainEqual({ t: "sub", parent: "ag", line: expect.objectContaining({ kind: "read", state: "ok", meta: "picture" }) });
+  });
+
+  it("does not turn other files without numbered lines into empty ones", () => {
+    expect(run("Read", { file_path: "C:/p/a.pdf" }, "PDF file read: C:/p/a.pdf (12KB)").end).toMatchObject({ meta: "done", detail: { kind: "text", text: "PDF file read: C:/p/a.pdf (12KB)" } });
+    expect(run("Read", { file_path: "C:/p/a.txt" }, "<system-reminder>Warning: the file exists but the contents are empty.</system-reminder>").end).toMatchObject({ meta: "0 lines", detail: { kind: "read", path: "a.txt" } });
+  });
+});

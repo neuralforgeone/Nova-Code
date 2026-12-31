@@ -11,7 +11,7 @@ import { redactSecrets } from "./redact.ts";
 import { estimateCost, type CallUsage } from "./price.ts";
 import { Policy, type ToolClass } from "./policy.ts";
 import { answerText, asAnswer, type Answer, type Approvals, type Attachment, type ContextPart, type Decision, type Effort, type ImageRef, type StartOptions, type StepDetail } from "./protocol.ts";
-import { anthropicContent, imageNote, imagesOf, readImage, type ImageLoader } from "./images.ts";
+import { anthropicContent, imageNote, imagesOf, keepPicture, readImage, type ImageLoader } from "./images.ts";
 import { SdkMapper } from "./sdkmap.ts";
 import { commandEnv, envVars, makeEnvironment } from "./env.ts";
 import { MEMORY_TOOL, MEMORY_TYPES, memoryFor, memoryPrompt } from "./memory.ts";
@@ -228,6 +228,7 @@ export class SdkEngine implements Engine {
     this.mapper = new SdkMapper({
       root: o.root,
       window: o.window,
+      keep: (data64) => keepPicture(sessionId, data64),
       readNow: (rel) => {
         try {
           // An absolute path is a file outside the project (full auto with Settings › Agent allowing it).
