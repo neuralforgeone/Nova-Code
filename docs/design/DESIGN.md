@@ -83,6 +83,8 @@ The editor's **Map** tab shows the project's files and what the agent does with 
 | `A` to `H` | another session changed it; `~` in the warning colour joins files where two sessions meet |
 
 - **Moving around:** hold and drag at any zoom, scroll to zoom, double click on empty space for the whole map. Ctrl, shift and alt with the wheel or a click do more; "? controls" under the map lists it all and stays open while it is tried.
+- **The card of a file** keeps its place beside the file while the map moves. It steps aside, by the shortest way, only when the file comes under it.
+- **Speed:** a frame of a 320 Hz screen lasts 3 ms, and moving the map has to fit into it. So the field moves with the map as a picture and is typed again when the map rests, and what moves by itself has a canvas of its own.
 - **Ways in:** the map button at the right end of the tab bar, alt m, the start screen, the sky above the chat.
 - **Under the map:** the agent's steps as signs, with a replay.
 - **Above the chat:** the same files as a night sky. The session's files are stars in amber, joined in the order the agent went through them.
