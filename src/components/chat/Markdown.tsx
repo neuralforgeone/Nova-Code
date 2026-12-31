@@ -4,15 +4,16 @@
 
 import { For, createMemo, untrack, type JSX } from "solid-js";
 import { imageApi } from "../../lib/images";
+import { t } from "../../lib/i18n";
 import { createRenderer } from "../../lib/markdown";
 import { absOf, isAbsPath } from "../../lib/pathmenu";
 
 /** DOM nodes for one block. The HTML is already escaped. */
 function nodes(html: string, root: string | null): Node[] {
-  const t = document.createElement("template");
-  t.innerHTML = html;
-  for (const el of t.content.querySelectorAll<HTMLElement>(".mdimg")) void picture(el, root);
-  return [...t.content.childNodes];
+  const box = document.createElement("template");
+  box.innerHTML = html;
+  for (const el of box.content.querySelectorAll<HTMLElement>(".mdimg")) void picture(el, root);
+  return [...box.content.childNodes];
 }
 
 /** Loads a local picture. Its name stays as a link when that fails. */
@@ -30,6 +31,8 @@ async function picture(el: HTMLElement, root: string | null) {
   }
   el.dataset.abs = abs;
   el.classList.add("on");
+  // Enter opens it, like a click.
+  Object.assign(el, { tabIndex: 0, role: "link", ariaLabel: t("open {name}", { name: img.alt || path }) });
   const words = document.createElement("span");
   words.textContent = img.alt;
   el.replaceChildren(img, ...(img.alt ? [words] : []));
