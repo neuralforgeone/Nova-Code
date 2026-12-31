@@ -6,7 +6,7 @@ import { CHROMIUM, realPage, type RealPage } from "./realpage-testkit";
 describe.skipIf(!CHROMIUM)("the agent's browser acting on a real page", { timeout: 30_000 }, () => {
   let p: RealPage;
   beforeAll(async () => void (p = await realPage()), 40_000);
-  afterAll(() => p?.close());
+  afterAll(() => p?.close(), 40_000);
   /** Set by a click on "Go". */
   const clicked = () => p.page<string | undefined>("document.body.dataset.clicked");
   const GO = `onclick="document.body.dataset.clicked='yes'"`;

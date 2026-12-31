@@ -6,7 +6,7 @@ import { CHROMIUM, realPage, type RealPage } from "./realpage-testkit";
 describe.skipIf(!CHROMIUM)("the agent's browser on a real page", { timeout: 30_000 }, () => {
   let p: RealPage;
   beforeAll(async () => void (p = await realPage({ keys: ["ctrl+k", "alt+m"] })), 40_000);
-  afterAll(() => p?.close());
+  afterAll(() => p?.close(), 40_000);
 
   it("opens, reads, types, clicks and waits", async () => {
     const opened = await p.show(`<h1>Sign in</h1><label>Email <input id="m"></label><button onclick="document.body.append('Signed in as ' + m.value)">Go</button>`);

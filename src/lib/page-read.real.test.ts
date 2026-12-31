@@ -6,7 +6,7 @@ import { CHROMIUM, realPage, type RealPage } from "./realpage-testkit";
 describe.skipIf(!CHROMIUM)("the page snapshot on a real page", { timeout: 60_000 }, () => {
   let p: RealPage;
   beforeAll(async () => void (p = await realPage()), 40_000);
-  afterAll(() => p?.close());
+  afterAll(() => p?.close(), 40_000);
 
   // Roles
   it("a dialog's heading and buttons are listed, not lost inside the dialog", async () => {
