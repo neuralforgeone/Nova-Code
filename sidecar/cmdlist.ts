@@ -199,6 +199,9 @@ export function wholeDiskScan(command: string): string | null {
 const GUI_PROGRAMS = new Set(["explorer", "code", "cursor", "notepad", "notepad++", "open", "xdg-open"]);
 const HEADLESS_PROGRAMS = new Set(["node", "npm", "pnpm", "npx", "python", "cargo", "git", "vite"]);
 const START_VALUE_FLAG = /^-(filepath|argumentlist|args|verb|workingdirectory|windowstyle|credential|redirectstandard\w*)$/i;
+const SHELLS = new Set(["sh", "bash", "zsh", "pwsh", "powershell"]);
+/** Shell flags that take a command line as text. */
+const RUN_FLAG = /^-([a-z]*c|command|commandwithargs)$/i;
 
 function opensIn(words: string[]): string | null {
   const [prog, ...args] = words;
@@ -209,7 +212,12 @@ function opensIn(words: string[]): string | null {
     const k = args.findIndex((a) => /^\/[ck]$/i.test(a));
     const inner = args.slice(k + 1);
     if (inner[0]?.toLowerCase() === "start") return text;
-    return inner.length ? opensIn(inner) : null;
+    return inner.length ? opensAt(inner.join(" ")) : null;
+  }
+  if (SHELLS.has(name)) {
+    // The text given to a shell is checked as a command too.
+    const k = args.findIndex((a) => RUN_FLAG.test(a));
+    return k < 0 ? null : opensAt(args.slice(k + 1).join(" "));
   }
   if (name !== "start-process" && name !== "saps" && name !== "start") return null;
   let file: string | undefined;
@@ -235,12 +243,135 @@ function opensIn(words: string[]): string | null {
  * an editor, open, xdg-open), or null. Each chained part is checked.
  */
 export function opensDesktopApp(command: string): string | null {
+  return opensAt(command);
+}
+
+/** Index of the `)` that closes a `$(`, or the text's length. */
+function closeParen(s: string, i: number): number {
+  let depth = 1;
+  for (let j = i; j < s.length; j++) {
+    if (s[j] === "(") depth++;
+    else if (s[j] === ")" && --depth === 0) return j;
+  }
+  return s.length;
+}
+
+/** Shells expand $( ) inside double quotes and unquoted heredocs too. */
+function substitutions(s: string): string[] {
+  const out: string[] = [];
+  for (let k = s.indexOf("$("); k >= 0; k = s.indexOf("$(", k + 2)) out.push(s.slice(k + 2, closeParen(s, k + 2)));
+  return out;
+}
+
+/** Splits into words and keeps quotes together; text given to a shell comes back as nested. */
+function scan(cmd: string): { segs: Seg[]; nested: string[] } {
+  const s = lines(cmd);
+  const segs: Seg[] = [{ words: [], before: "" }];
+  const nested: string[] = [];
+  const heredocs: { delim: string; dash: boolean; quoted: boolean; seg: Seg }[] = [];
+  let w = "";
+  const flush = () => {
+    if (w) segs[segs.length - 1].words.push(w);
+    w = "";
+  };
+  const split = (before: string) => {
+    flush();
+    segs.push({ words: [], before });
+  };
+  let i = 0;
+  while (i < s.length) {
+    const c = s[i];
+    // Only matched outside quotes.
+    const here = c === "@" ? /^@(['"])[ \t]*\n/.exec(s.slice(i)) : null;
+    const doc = c === "<" ? /^<<(?!<)(-?)[ \t]*(['"]?)([^\s'"<>|;&()]+)\2/.exec(s.slice(i)) : null;
+    if (here) {
+      const start = i + here[0].length;
+      const close = s.indexOf("\n" + here[1] + "@", start - 1);
+      if (here[1] === '"') nested.push(...substitutions(s.slice(start, close < 0 ? s.length : close)));
+      i = close < 0 ? s.length : close + 3;
+    } else if (doc) {
+      flush();
+      heredocs.push({ delim: doc[3], dash: doc[1] === "-", quoted: doc[2] !== "", seg: segs[segs.length - 1] });
+      i += doc[0].length;
+    } else if (c === "'") {
+      const end = s.indexOf("'", i + 1);
+      w += s.slice(i + 1, end < 0 ? s.length : end);
+      i = end < 0 ? s.length : end + 1;
+    } else if (c === '"') {
+      i++;
+      while (i < s.length && s[i] !== '"') {
+        const tick = s[i] === "`" ? s.indexOf("`", i + 1) : -1;
+        if (s[i] === "\\") {
+          w += s.slice(i, i + 2);
+          i += 2;
+        } else if (s.startsWith("$(", i)) {
+          const end = closeParen(s, i + 2);
+          nested.push(s.slice(i + 2, end));
+          i = end + 1;
+        } else if (tick > 0) {
+          nested.push(s.slice(i + 1, tick));
+          i = tick + 1;
+        } else w += s[i++];
+      }
+      i++;
+    } else if (c === "\\") {
+      // A backslash at a line end joins the lines.
+      if (s[i + 1] === "\n") i += 2;
+      else {
+        w += s.slice(i, i + 2);
+        i += 2;
+      }
+    } else if (c === "\n") {
+      split(";");
+      i++;
+      for (const h of heredocs.splice(0)) {
+        const body: string[] = [];
+        while (i < s.length) {
+          const eol = s.indexOf("\n", i);
+          const line = s.slice(i, eol < 0 ? s.length : eol);
+          i = eol < 0 ? s.length : eol + 1;
+          if ((h.dash ? line.replace(/^\t+/, "") : line) === h.delim) break;
+          body.push(line);
+        }
+        const next = segs[segs.indexOf(h.seg) + 1];
+        const toShell = SHELLS.has(bare(h.seg.words[0] ?? "").toLowerCase()) || (next?.before === "|" && SHELLS.has(bare(next.words[0] ?? "").toLowerCase()));
+        if (toShell) nested.push(body.join("\n"));
+        else if (!h.quoted) nested.push(...substitutions(body.join("\n")));
+      }
+    } else if (s.startsWith("$(", i)) {
+      const end = closeParen(s, i + 2);
+      nested.push(s.slice(i + 2, end));
+      i = end + 1;
+    } else {
+      const op = OPS.find((o) => s.startsWith(o, i));
+      if (op) {
+        split(OP_OF[op] ?? op);
+        i += op.length;
+      } else {
+        if (/\s/.test(c)) flush();
+        else w += c;
+        i++;
+      }
+    }
+  }
+  flush();
+  return { segs, nested };
+}
+
+/** The part of a command that opens an app or file, or null. */
+function opensAt(command: string): string | null {
   // `open(` is a function call in an inline script (python3 -c "json.load(open(f))"): no shell runs the program that way.
-  const c = command.replace(/\\(?=[()])/g, "").replace(/\bopen(?=\()/g, "open_call");
-  for (const text of new Set([c, dropEscapes(c)])) {
-    for (const seg of segments(tokens(text))) {
-      if (!seg.words.length) continue;
-      const hit = opensIn(seg.words);
+  const c = command.replace(/\bopen(?=\()/g, "open_call");
+  // Drops escapes before letters, digits and dashes, keeps them before operators.
+  const unescaped = c.replace(/(?<=\S)[\\^`](?=[^\s()|;&<>])/g, "");
+  for (const text of new Set([c, unescaped])) {
+    const { segs, nested } = scan(text);
+    for (const seg of segs) {
+      const hit = seg.words.length ? opensIn(seg.words) : null;
+      if (hit) return hit;
+    }
+    for (const body of nested) {
+      const hit = opensAt(body);
       if (hit) return hit;
     }
   }
