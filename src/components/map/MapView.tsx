@@ -1,6 +1,6 @@
 // The Map tab: data, pointer, wheel, keys, card and notes. mapdraw.ts draws, mapgeo.ts places.
 
-import { Match, Show, Switch, batch, createEffect, createMemo, createSignal, on, onCleanup, onMount, untrack, type JSX } from "solid-js";
+import { For, Match, Show, Switch, batch, createEffect, createMemo, createSignal, on, onCleanup, onMount, untrack, type JSX } from "solid-js";
 import type { MapData, StatusKind } from "../../../sidecar/protocol.ts";
 import { errText } from "../../lib/errtext";
 import { fmtNumber, t, tn } from "../../lib/i18n";
@@ -924,9 +924,17 @@ export function MapView(props: { app: AppState }): JSX.Element {
               <b class="a">{"{ }"}</b> {t("goes with your message")}
             </span>
           </Show>
-          <Show when={others().size}>
+          {/* Letters of the sessions, the first two with names. */}
+          <For each={work().others.slice(0, 2)}>
+            {(o) => (
+              <span class="ses" data-tip={t("“{title}” changed the files with this letter", { title: o.title })}>
+                <b>{o.letter}</b> {o.title}
+              </span>
+            )}
+          </For>
+          <Show when={work().others.length > 2}>
             <span>
-              <b>{work().others[0].letter}</b> {t("another session changed it")}
+              <b>{work().others.slice(2).map((o) => o.letter).join(" ")}</b> {t("other sessions")}
             </span>
           </Show>
           <span>
