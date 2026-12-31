@@ -3,7 +3,7 @@
 // data folder, never in the repo, and never hold secrets.
 
 import { For, Show, createResource, createSignal, type JSX } from "solid-js";
-import { MEMORY_TYPES, fileList, findSecret, format, parse, shortTitle, slugName, type Memory, type MemoryType } from "../../sidecar/memfmt.ts";
+import { MEMORY_TYPES, fileList, findSecret, format, oneLine, parse, shortTitle, slugName, type Memory, type MemoryType } from "../../sidecar/memfmt.ts";
 import { envApi } from "../lib/agentapi";
 import { folderName as basename } from "../lib/paths";
 import { inTauri } from "../lib/platform";
@@ -12,7 +12,7 @@ import { t } from "../lib/i18n";
 import { errText } from "../lib/errtext";
 import type { AppState } from "../state";
 
-function MemoryCard(props: { m: Memory; project: string | null; onChange: () => void }): JSX.Element {
+function MemoryCard(props: { m: Memory; project: string | null; /** File names in use. */ taken: string[]; onChange: () => void }): JSX.Element {
   const [edit, setEdit] = createSignal(false);
   const [armed, setArmed] = createSignal(false);
   const [name, setName] = createSignal(props.m.name);
@@ -27,7 +27,8 @@ function MemoryCard(props: { m: Memory; project: string | null; onChange: () => 
     const secret = findSecret(`${name()}\n${desc()}\n${body()}\n${files()}`);
     if (secret) return setMsg(t("Not saved: it looks like it contains {what}. Memories never hold secrets.", { what: t(secret) }));
     if (!name().trim()) return setMsg(t("A memory needs a name"));
-    const file = `${slugName(name())}.md`;
+    const file = oneLine(name()) === props.m.name ? props.m.file : `${slugName(name())}.md`;
+    if (file !== props.m.file && props.taken.includes(file)) return setMsg(t("Another memory has this name"));
     // Global memories keep their files. For project memories an empty field removes them.
     const keep = props.m.scope === "project" ? fileList(files()) : (props.m.files ?? []);
     try {
@@ -198,12 +199,12 @@ export function MemorySettings(props: { app: AppState }): JSX.Element {
       <Show when={project()}>
         <h3 class="memgh">{t("Project memories · {project}", { project: basename(project()!) })}</h3>
         <For each={list()?.project ?? []} fallback={<div class="noresult">{t("No memories for this project yet. The agent saves them when you tell it something worth keeping, or use /remember.")}</div>}>
-          {(m) => <MemoryCard m={m} project={project()} onChange={() => void refetch()} />}
+          {(m) => <MemoryCard m={m} project={project()} taken={list()!.project.map((x) => x.file)} onChange={() => void refetch()} />}
         </For>
       </Show>
       <h3 class="memgh">{t("Global memories")}</h3>
       <For each={list()?.global ?? []} fallback={<div class="noresult">{t("No global memories yet.")}</div>}>
-        {(m) => <MemoryCard m={m} project={null} onChange={() => void refetch()} />}
+        {(m) => <MemoryCard m={m} project={null} taken={list()!.global.map((x) => x.file)} onChange={() => void refetch()} />}
       </For>
     </>
   );

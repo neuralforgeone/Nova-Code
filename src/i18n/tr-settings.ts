@@ -237,6 +237,7 @@ export const TR_SETTINGS: Record<string, string> = {
   "Each message brings short descriptions of the project files that fit it, and the memories about them, so the agent needs less searching to find its way. The map is made on this computer without a model, and nothing is written into the project.": "Her mesajla birlikte, mesaja uyan proje dosyalarının kısa açıklamaları ve bunlarla ilgili bellekler gider; agent yolunu bulmak için daha az arama yapar. Harita bu bilgisayarda, model kullanmadan hazırlanır ve projeye hiçbir şey yazılmaz.",
   "send the project map with messages": "proje haritasını mesajlarla gönder",
   "open the map": "haritayı aç",
+  "Another memory has this name": "Bu adda başka bir bellek var",
   "inherit": "devral",
   "on": "açık",
   "off": "kapalı",
