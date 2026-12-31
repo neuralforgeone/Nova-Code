@@ -1,14 +1,25 @@
-// The ⠿ grip on each of the three columns. Dragging it moves the column: the others slide
-// into the new order while the drag goes on, so there is never an empty slot; with the grip
-// focused, the left and right arrow keys move it one place. The order is saved on drop.
+// The ⠿ grip of a column. Drag it, or use the left and right arrow keys.
 
-import { type JSX } from "solid-js";
+import { createSignal, type JSX } from "solid-js";
 import { t } from "../lib/i18n";
 import { dropIndex, type Col } from "../lib/layout";
 import { reducedMotion } from "../lib/motion";
 import type { AppState } from "../state";
 
 const NAMES: Record<Col, string> = { sessions: "sidebar", bench: "editor", convo: "chat" };
+const SLIDE_MS = 320;
+
+let landing: ReturnType<typeof setTimeout> | undefined;
+/** True until the columns stop sliding. */
+function moving(app: AppState, on: boolean) {
+  clearTimeout(landing);
+  const set = () => {
+    document.querySelector(".grid")?.classList.toggle("open", on);
+    app.setMoving(on);
+  };
+  if (on || reducedMotion()) set();
+  else landing = setTimeout(set, SLIDE_MS);
+}
 
 /** The column elements on screen, by name. */
 function columns(): Partial<Record<Col, HTMLElement>> {
@@ -33,7 +44,7 @@ function slide(change: () => void, after?: () => void, skip?: HTMLElement) {
     for (const [k, el] of Object.entries(els)) {
       if (el === skip) continue;
       const dx = (before.get(k) ?? 0) - el!.getBoundingClientRect().left;
-      if (Math.abs(dx) > 1) el!.animate([{ transform: `translateX(${dx}px)` }, { transform: "none" }], { duration: 320, easing: "cubic-bezier(.22,1,.36,1)" });
+      if (Math.abs(dx) > 1) el!.animate([{ transform: `translateX(${dx}px)` }, { transform: "none" }], { duration: SLIDE_MS, easing: "cubic-bezier(.22,1,.36,1)" });
     }
   requestAnimationFrame(() => app?.classList.remove("noanim"));
 }
@@ -42,7 +53,12 @@ export function Grip(props: { app: AppState; col: Col }): JSX.Element {
   const app = props.app;
   const name = () => t(NAMES[props.col]);
   const order = () => app.layout().order;
-  const move = (to: number) => slide(() => app.actions.moveCol(props.col, to));
+  const [lifted, setLifted] = createSignal(false);
+  const move = (to: number) => {
+    moving(app, true);
+    slide(() => app.actions.moveCol(props.col, to));
+    moving(app, false);
+  };
 
   const onKeyDown = (e: KeyboardEvent) => {
     if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
@@ -71,7 +87,18 @@ export function Grip(props: { app: AppState; col: Col }): JSX.Element {
     let to = from;
     self?.classList.add("lifted");
     document.body.classList.add("moving");
-    const box = self?.parentElement?.getBoundingClientRect();
+    setLifted(true);
+    moving(app, true);
+    const grid = self?.parentElement;
+    const box = grid?.getBoundingClientRect();
+    /** Marks the drop place. */
+    const mark = () => {
+      if (!self || !grid) return;
+      grid.dataset.slot = `[ ${name()} ]`;
+      grid.style.setProperty("--slotx", `${self.offsetLeft}px`);
+      grid.style.setProperty("--slotw", `${self.offsetWidth}px`);
+    };
+    mark();
     // The lifted column stays under the pointer, wherever its slot is now, and inside the grid.
     const follow = () => {
       if (!self) return;
@@ -85,6 +112,7 @@ export function Grip(props: { app: AppState; col: Col }): JSX.Element {
       if (i === to) return;
       to = i;
       slide(() => app.actions.moveCol(props.col, i, false), follow, self);
+      mark();
     };
     const onMove = (ev: PointerEvent) => {
       x = ev.clientX;
@@ -98,9 +126,12 @@ export function Grip(props: { app: AppState; col: Col }): JSX.Element {
       window.removeEventListener("keydown", onEsc, true);
       self?.classList.remove("lifted");
       document.body.classList.remove("moving");
+      setLifted(false);
       if (!commit) place(from);
       // Saves the order, and the column settles into its slot from where it was let go.
       slide(() => app.actions.moveCol(props.col, to), () => self && (self.style.transform = ""));
+      delete grid?.dataset.slot;
+      moving(app, false);
     };
     const onUp = () => done(true);
     const onCancel = () => done(false);
@@ -121,7 +152,7 @@ export function Grip(props: { app: AppState; col: Col }): JSX.Element {
       class="grip"
       type="button"
       aria-label={t("move the {pane} pane, drag or use the arrow keys", { pane: name() })}
-      data-tip={t("drag to move the {pane}; arrow keys move it too", { pane: name() })}
+      data-tip={lifted() ? "" : t("drag to move the {pane}; arrow keys move it too", { pane: name() })}
       onPointerDown={onPointerDown}
       onKeyDown={onKeyDown}
     >
