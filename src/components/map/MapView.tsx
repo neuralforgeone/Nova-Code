@@ -8,7 +8,7 @@ import { createMapPainter, letterOf, type Scene } from "../../lib/mapdraw";
 import { findFiles } from "../../lib/mapfind";
 import { HOME, bringIn, cardSpot, carry, closer, fileAt, fileNames, folderNames, grow, held, layout, linksOf, nearby, sameFiles, screen, step, toFolder, zoomAt, type Box, type FolderName, type GeoFile, type MapLayout, type View } from "../../lib/mapgeo";
 import { noteMarks } from "../../lib/mapnote";
-import { meetings } from "../../lib/mapothers";
+import { meetings, type Meeting } from "../../lib/mapothers";
 import { reachOf, testsOf } from "../../lib/mapreach";
 import { createReplay } from "../../lib/mapreplay";
 import { filesAfter, routeOf, walked } from "../../lib/maproute";
@@ -82,8 +82,8 @@ export function MapView(props: { app: AppState }): JSX.Element {
   const [shift, setShift] = createSignal(false);
   /** The card follows a change through the files that use it. */
   const [reaching, setReaching] = createSignal(false);
-  /** Which of the places where two sessions meet is open. -1: none. */
-  const [meeting, setMeeting] = createSignal(-1);
+  /** The open meeting, kept by session and file. */
+  const [meeting, setMeeting] = createSignal<string | null>(null);
   const at = () => (cur() >= 0 ? cur() : pinned());
   /** The file in brackets. */
   const inHand = () => (aim() >= 0 ? aim() : at());
@@ -229,7 +229,9 @@ export function MapView(props: { app: AppState }): JSX.Element {
     return new Set(steps.filter((p) => open.has(p)));
   });
   const meets = createMemo(() => meetings(files(), mine(), work().others));
-  const met = () => meets()[meeting()];
+  const keyOf = (m: Meeting) => `${m.other.id}\n${files()[m.mine].path}`;
+  const nth = createMemo(() => (meeting() === null ? -1 : meets().findIndex((m) => keyOf(m) === meeting())));
+  const met = () => meets()[nth()];
 
   const hits = createMemo(() => (data() ? findFiles(data()!, links().degree, query()) : null));
   /** Files that share a note with this one. */
@@ -526,28 +528,33 @@ export function MapView(props: { app: AppState }): JSX.Element {
       setAim(-1);
       setPicked(several);
       setReaching(false);
-      setMeeting(-1);
+      setMeeting(null);
       if (i >= 0) replay.stop();
     });
   }
+  /** Gives the map the focus, or Escape would stop the agent. */
+  const focus = () => pane.focus({ preventScroll: true });
   /** Pins a file's card, and zooms in where files are close. */
   function go(i: number) {
     if (!pin(i)) return;
     setList(false);
+    focus();
     const l = geo();
     const to = l && (closer(l, goal(), i) ?? bringIn(l, goal(), i));
     if (to) fly(to);
   }
   const close = () => {
     show(-1);
-    pane.focus({ preventScroll: true });
+    focus();
   };
-  /** Opens one of the places where two sessions meet, on the whole map: their files can lie far apart. */
-  function meet(n: number) {
+  /** Opens the next meeting on the whole map. */
+  function meet() {
+    const m = meets()[(nth() + 1) % meets().length];
     if (!pin(-1)) return;
     setList(false);
     setQuery("");
-    setMeeting(n);
+    setMeeting(keyOf(m));
+    focus();
     fly(HOME);
   }
   /** Shows what a change to the open file can break, and goes back. */
@@ -556,6 +563,7 @@ export function MapView(props: { app: AppState }): JSX.Element {
     if (on && writing() === "words") return void pin(-1);
     if (on) before = goal();
     setReaching(on);
+    focus();
     fly(on ? HOME : before);
   }
   /** Plays the route again on the whole map. */
@@ -565,9 +573,8 @@ export function MapView(props: { app: AppState }): JSX.Element {
     setList(false);
     setQuery("");
     fly(HOME, 260);
+    focus();
     replay.play();
-    // From here Escape ends it.
-    pane.focus({ preventScroll: true });
   }
   // The agent went on or the session changed.
   createEffect(on([running, app.sessions.currentId], replay.stop, { defer: true }));
@@ -676,7 +683,6 @@ export function MapView(props: { app: AppState }): JSX.Element {
   const onFind = (e: KeyboardEvent) => {
     if (e.key === "Enter" && hits()?.length && !list()) {
       go(hits()![0]);
-      pane.focus({ preventScroll: true });
     } else if (e.key === "Escape" && query()) setQuery("");
     else return;
     e.preventDefault();
@@ -724,7 +730,8 @@ export function MapView(props: { app: AppState }): JSX.Element {
     sized.observe(el);
     onCleanup(() => {
       sized.disconnect();
-      card = undefined;
+      // The next card may be open already.
+      if (card === el) card = undefined;
     });
   };
 
@@ -775,7 +782,7 @@ export function MapView(props: { app: AppState }): JSX.Element {
           />
           <span class="sp" />
           <Show when={meets().length}>
-            <button class="mlk ovl" onClick={() => meet((meeting() + 1) % meets().length)}>
+            <button class="mlk ovl" onClick={meet}>
               ~ {tn(meets().length, "{n} overlap", "{n} overlaps")}
             </button>
           </Show>
@@ -845,12 +852,12 @@ export function MapView(props: { app: AppState }): JSX.Element {
               ref={cardRef}
               files={files()}
               m={m()}
-              i={meeting()}
+              i={nth()}
               n={meets().length}
               dock={size().w < 520}
               onAim={setAim}
               onGo={go}
-              onNext={() => meet((meeting() + 1) % meets().length)}
+              onNext={meet}
               onTell={tellMeeting}
               onOther={() => void app.sessions.open(m().other.id)}
               onClose={close}
