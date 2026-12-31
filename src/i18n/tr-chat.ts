@@ -265,6 +265,9 @@ export const TR_CHAT: Record<string, string> = {
   "show all {n} lines": "{n} satırın hepsini göster",
   "show all": "hepsini göster",
 
+  "preview": "önizleme",
+  "No preview for this one.": "Bunun önizlemesi yok.",
+
   // Pictures in step cards
   "Picture": "Resim",
   "The picture is no longer there.": "Resim artık yok.",

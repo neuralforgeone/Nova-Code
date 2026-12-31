@@ -10,6 +10,7 @@ import { copyFrom } from "../../lib/copycode";
 import { t } from "../../lib/i18n";
 import type { LinkHost } from "../../lib/chatlinks";
 import { imageApi, imageUrl } from "../../lib/images";
+import { isRecommended, optionName, previewHtml } from "../../lib/question";
 import { absOf, isAbsPath } from "../../lib/pathmenu";
 import { isPicture, stepMeta, stepTarget } from "../../lib/stepmeta";
 import { StepPicture } from "./Images";
@@ -451,10 +452,12 @@ export function localTitle(title: string): string {
   }
   return title;
 }
+/** One line of agent text with code and bold, without links. */
+const inline = (s: string) => esc(s).replace(/`([^`]+)`|\*\*([^*]+)\*\*/g, (_, code?: string, bold?: string) => (code ? `<code>${code}</code>` : `<b>${bold}</b>`));
 const titleHtml = (s: string) => {
   const l = localTitle(s);
   // Placeholders are marked so the file or command shows as code in any language.
-  return l === s ? esc(s).replace(/`([^`]+)`/g, "<code>$1</code>") : esc(l).replace(/\u0000([^\u0001]*)\u0001/g, "<code>$1</code>");
+  return l === s ? inline(s) : esc(l).replace(/\u0000([^\u0001]*)\u0001/g, "<code>$1</code>");
 };
 
 export function ApprovalCard(props: { title: string; tool: "edit" | "command" | "mcp"; detail?: StepDetail; jump: Jump; onDecide: (d: Decision) => void }): JSX.Element {
@@ -504,8 +507,11 @@ export function QuestionCard(props: { question: string; options: QuestionOption[
   const [text, setText] = createSignal("");
   const [picked, setPicked] = createSignal<string[]>([]);
   const toggle = (label: string) => setPicked((p) => (p.includes(label) ? p.filter((l) => l !== label) : [...p, label]));
+  // The option whose preview shows.
+  const [at, setAt] = createSignal(0);
+  const previews = () => props.options.some((o) => o.preview);
   // A new question starts with nothing ticked.
-  createEffect(on(() => props.question, () => setPicked([]), { defer: true }));
+  createEffect(on(() => props.question, () => (setPicked([]), setAt(0)), { defer: true }));
   // In the options' order, whatever order they were clicked in.
   const picks = () => props.options.map((o) => o.label).filter((l) => picked().includes(l));
   const sendPicked = () => props.onAnswer({ picks: picks(), text: "" });
@@ -521,10 +527,8 @@ export function QuestionCard(props: { question: string; options: QuestionOption[
     props.onAnswer({ picks: props.multi ? picks() : [], text: v });
   };
   return (
-    <div class="ask" classList={{ expired: !!props.expired }} data-wait={props.done ? undefined : ""} role="group" aria-label={t("question from the agent")}>
-      <div class="q" style={props.done ? { "margin-bottom": "4px" } : undefined}>
-        {props.question}
-      </div>
+    <div class="ask" classList={{ expired: !!props.expired, wide: previews() && !props.done }} data-wait={props.done ? undefined : ""} role="group" aria-label={t("question from the agent")}>
+      <div class="q md" style={props.done ? { "margin-bottom": "4px" } : undefined} innerHTML={renderMarkdown(props.question)} />
       <Show
         when={!props.done}
         fallback={
@@ -541,34 +545,50 @@ export function QuestionCard(props: { question: string; options: QuestionOption[
           </div>
         }
       >
-        <div class="opts">
-          <For each={props.options}>
-            {(o) => (
-              <button
-                class="opt2"
-                aria-pressed={props.multi ? picked().includes(o.label) : undefined}
-                onClick={() => (props.multi ? toggle(o.label) : props.onAnswer({ picks: [o.label], text: "" }))}
-                data-tip={o.description}
-              >
-                {o.label}
-                <Show when={o.recommended}>
-                  <span class="k">{t("recommended")}</span>
-                </Show>
-                <Show when={o.description}>
-                  <span class="od">{o.description}</span>
-                </Show>
-              </button>
-            )}
-          </For>
-          <button
-            class="opt2"
-            onClick={() => {
-              setOwn(true);
-              queueMicrotask(() => input?.focus());
-            }}
-          >
-            {t("Write my own answer")}
-          </button>
+        <div class="askb" classList={{ two: previews() }}>
+          <div class="opts">
+            <For each={props.options}>
+              {(o, i) => (
+                <button
+                  class="opt2"
+                  classList={{ at: previews() && at() === i() }}
+                  aria-pressed={props.multi ? picked().includes(o.label) : undefined}
+                  onMouseEnter={() => setAt(i())}
+                  onFocus={() => setAt(i())}
+                  onClick={() => (props.multi ? toggle(o.label) : props.onAnswer({ picks: [o.label], text: "" }))}
+                >
+                  <span innerHTML={inline(optionName(o))} />
+                  <Show when={isRecommended(o)}>
+                    <span class="k">{t("recommended")}</span>
+                  </Show>
+                  <Show when={o.description}>
+                    <span class="od" innerHTML={inline(o.description!)} />
+                  </Show>
+                </button>
+              )}
+            </For>
+            <button
+              class="opt2"
+              onClick={() => {
+                setOwn(true);
+                queueMicrotask(() => input?.focus());
+              }}
+            >
+              {t("Write my own answer")}
+            </button>
+          </div>
+          <Show when={previews()}>
+            {/* All previews share one place, so the card keeps its height. */}
+            <div class="pvs" role="group" aria-label={t("preview")}>
+              <For each={props.options}>
+                {(o, i) => (
+                  <Show when={o.preview} fallback={<div class="pv none" classList={{ on: at() === i() }}>{t("No preview for this one.")}</div>}>
+                    <div class="pv md" classList={{ on: at() === i() }} innerHTML={previewHtml(o.preview!)} />
+                  </Show>
+                )}
+              </For>
+            </div>
+          </Show>
         </div>
         <Show when={props.multi}>
           <div class="pick">

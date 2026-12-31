@@ -10,7 +10,7 @@ import { CONTINUE_OVERFLOW, Interrupted, Waiters, carryIntro, compactPct, errorK
 import { redactSecrets } from "./redact.ts";
 import { estimateCost, type CallUsage } from "./price.ts";
 import { Policy, type ToolClass } from "./policy.ts";
-import { answerText, asAnswer, type Answer, type Approvals, type Attachment, type ContextPart, type Decision, type Effort, type ImageRef, type StartOptions, type StepDetail } from "./protocol.ts";
+import { answerText, asAnswer, previewOf, type Answer, type Approvals, type Attachment, type ContextPart, type Decision, type Effort, type ImageRef, type StartOptions, type StepDetail } from "./protocol.ts";
 import { anthropicContent, imageNote, imagesOf, keepPicture, readImage, type ImageLoader } from "./images.ts";
 import { SdkMapper } from "./sdkmap.ts";
 import { commandEnv, envVars, makeEnvironment } from "./env.ts";
@@ -453,12 +453,12 @@ export class SdkEngine implements Engine {
   };
 
   private async askQuestions(input: Record<string, unknown>, signal: AbortSignal) {
-    const qs = Array.isArray(input.questions) ? (input.questions as { question: string; options?: { label: string; description?: string }[]; multiSelect?: boolean }[]) : [];
+    const qs = Array.isArray(input.questions) ? (input.questions as { question: string; options?: { label: string; description?: string; preview?: string }[]; multiSelect?: boolean }[]) : [];
     const answers: Record<string, string> = {};
     for (const q of qs) {
       const id = newId("q");
       this.emit({ t: "status", kind: "ask", target: q.question });
-      this.emit({ t: "question", id, question: q.question, options: (q.options ?? []).map((o, i) => ({ label: o.label, description: o.description, recommended: i === 0 && /recommend/i.test(o.description ?? o.label) })), ...(q.multiSelect ? { multi: true } : {}) });
+      this.emit({ t: "question", id, question: q.question, options: (q.options ?? []).map((o, i) => ({ label: o.label, description: o.description, recommended: i === 0 && /recommend/i.test(o.description ?? o.label), preview: previewOf(o.preview) })), ...(q.multiSelect ? { multi: true } : {}) });
       let a: Answer | null;
       try {
         a = await this.answers.wait(id, signal);
@@ -604,6 +604,8 @@ export class SdkEngine implements Engine {
       cwd: this.o.root,
       permissionMode: "default",
       tools: plan.tools,
+      // The SDK offers previews only when this is set.
+      toolConfig: { askUserQuestion: { previewFormat: "markdown" } },
       ...(plan.disallowed.length ? { disallowedTools: plan.disallowed } : {}),
       settingSources: [],
       // The engine compacts between steps of a long turn, at NovaCode's compactAt. The percentage

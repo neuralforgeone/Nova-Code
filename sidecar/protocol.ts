@@ -72,7 +72,12 @@ export interface QuestionOption {
   label: string;
   description?: string;
   recommended?: boolean;
+  /** Preview of the option: ASCII art, or Markdown with a code block. */
+  preview?: string;
 }
+
+/** A preview without empty lines around it. */
+export const previewOf = (v: unknown): string | undefined => (typeof v === "string" && v.trim() ? v.replace(/\r\n/g, "\n").replace(/^(?:[ \t]*\n)+|\s+$/g, "").slice(0, 20_000) : undefined);
 
 /** A question's answer: the options ticked (a list, labels may hold commas) and the user's own words. */
 export interface Answer {

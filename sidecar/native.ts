@@ -13,7 +13,7 @@ import { noteFiles, notesRow, type Guide } from "./guide.ts";
 import { MAP_TOOL } from "./maptool.ts";
 import { BROWSER_PROMPT, BROWSER_TOOLS, BROWSER_TOOL_NAMES, BrowserBridge, stepLabel, toolText, type BrowserAnswer } from "./browsertools.ts";
 import { PICTURES, imagesOf, keepPicture, picturesMeta } from "./images.ts";
-import { answerText, asAnswer, type Answer, type Approvals, type Attachment, type Decision, type Effort, type HookSpec, type ImageRef, type Instructions, type McpServerSpec, type ProjectAllow, type RoleSpec, type SkillRef, type StatusKind, type StepDetail, type StepKind } from "./protocol.ts";
+import { answerText, asAnswer, previewOf, type Answer, type Approvals, type Attachment, type Decision, type Effort, type HookSpec, type ImageRef, type Instructions, type McpServerSpec, type ProjectAllow, type RoleSpec, type SkillRef, type StatusKind, type StepDetail, type StepKind } from "./protocol.ts";
 import { runHooks, withHookContext } from "./hooks.ts";
 import { McpHub } from "./mcp.ts";
 import { SKILL_TOOL, loadSkill, skillCommand, skillsPrompt } from "./skills.ts";
@@ -1010,7 +1010,7 @@ export class NativeEngine implements Engine {
     const question = str(a.question) || "Which way should I go?";
     const options = Array.isArray(a.options)
       ? (a.options as unknown[]).slice(0, 6).map((o) =>
-          typeof o === "string" ? { label: o } : { label: str((o as Record<string, unknown>).label), description: str((o as Record<string, unknown>).description) || undefined, recommended: !!(o as Record<string, unknown>).recommended },
+          typeof o === "string" ? { label: o } : { label: str((o as Record<string, unknown>).label), description: str((o as Record<string, unknown>).description) || undefined, recommended: !!(o as Record<string, unknown>).recommended, preview: previewOf((o as Record<string, unknown>).preview) },
         )
       : [];
     this.emit({ t: "status", kind: "ask", target: question });

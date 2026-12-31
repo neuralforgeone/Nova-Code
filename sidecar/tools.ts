@@ -754,7 +754,7 @@ export const TOOL_SPECS = [
   },
   {
     name: "ask_user",
-    description: "Ask the user a question when a choice is theirs to make. Give 2-4 short options; mark the one you recommend.",
+    description: "Ask the user a question when a choice is theirs to make. Give 2-4 short options; mark the one you recommend. When they have to compare things by eye (a layout, a snippet, a diagram), give each option a preview: ASCII art, or Markdown with a code block, shown beside the options.",
     parameters: {
       type: "object",
       properties: {
@@ -763,7 +763,7 @@ export const TOOL_SPECS = [
           type: "array",
           items: {
             type: "object",
-            properties: { label: { type: "string" }, description: { type: "string" }, recommended: { type: "boolean" } },
+            properties: { label: { type: "string" }, description: { type: "string" }, recommended: { type: "boolean" }, preview: { type: "string" } },
             required: ["label"],
           },
         },
