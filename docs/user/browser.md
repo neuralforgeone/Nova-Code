@@ -10,19 +10,27 @@ Open it with the globe at the right end of the tab bar, or with **ctrl shift b**
 
 The toolbar has:
 
-- back, forward, reload and the address bar;
-- a viewport menu: Responsive, Mobile 375, Tablet 768 and Desktop 1280;
+- back, forward, reload (stop while a page loads) and the address bar;
+- a viewport menu: Responsive, Mobile 375, Tablet 768 and Desktop 1280. A width the panel does not have is laid out at that width and drawn smaller, so you see the whole page;
 - **pick an element** and **screenshot to chat** (icon buttons);
-- a count of console errors;
+- a count of console errors, which opens the console;
 - a settings menu and a button to stop the dev server.
 
-The settings menu offers: open in your default browser, copy link, attach screenshot, save screenshot, show dev-server logs, keep cookies, clear browsing data, and Browser settings.
+The settings menu offers: open in your default browser, copy link, attach screenshot, save screenshot, show the console, show dev-server logs, keep cookies, clear browsing data, and Browser settings.
 
 The browser cannot open NovaCode's own pages, and pages inside it cannot reach NovaCode.
 
+Good to know:
+
+- NovaCode's shortcuts work while the page has the keyboard. The page gets each key first, so an app that uses **ctrl k** itself keeps it.
+- Closing the tab closes the page. Sign-ins stay until you quit NovaCode, as **keep cookies** says. While the agent uses the page, it stays open until the run ends.
+- On Windows a page is silent while its tab is not on screen.
+- While a menu lies over the page or you move a pane, you see a picture of the page. The page itself goes on.
+
 ## What the agent may do
 
-- Open pages, read them, click, type, press keys, scroll and wait for text.
+- Open pages, read them, click, type, choose from lists, press keys, scroll and wait for text.
+- Answer a question the page asks in a dialog. A message with only an OK is closed, and the agent reads what it said.
 - Take screenshots and read the console.
 - Start the session's dev server. This counts as a command, so it asks for approval like any other command.
 
@@ -67,7 +75,7 @@ There is one browser. While one session uses it, another session that needs it w
 
 ## Dev server
 
-Each session can run one dev server, in its own worktree.
+Each session can run one dev server, in its own worktree. Sessions that work in the same folder share one: all of them show it, and each can stop it.
 
 - Set the command in **Settings › Environments**. **Detect from repo** fills it from your project's dev script. Without a command, NovaCode tries to detect one from the session's folder.
 - The server's output appears in the **Dev server** tab of the bottom panel. Secret values are hidden in that output.
