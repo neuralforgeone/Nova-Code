@@ -10,7 +10,7 @@ import { StringDecoder } from "node:string_decoder";
 import { CONTINUE_OVERFLOW, Interrupted, Waiters, carryIntro, fitCarry, isContextError, newId, withAttachments, type Emit, type Engine } from "./engine.ts";
 import { commandEnv } from "./env.ts";
 import { Policy, type ToolClass } from "./policy.ts";
-import { DESKTOP_PROMPT, instructionsPrompt } from "./instructions.ts";
+import { DESKTOP_PROMPT, SHOW_PROMPT, instructionsPrompt } from "./instructions.ts";
 import { rolePrompt } from "./power.ts";
 import { narrows, readTold, roleNote, setupNote, toldOf, type Setup, type Told } from "./told.ts";
 import { answerText, asAnswer, type Answer, type Approvals, type Attachment, type Decision, type Effort, type ImageRef, type ModelInfo, type RoleSpec, type StartOptions, type StepKind } from "./protocol.ts";
@@ -204,7 +204,7 @@ export class MuseEngine implements Engine {
 
   /** Muse takes no system prompt: a new Muse session gets the instructions with its first message, and the carried thread. */
   private primeNewSession() {
-    this.instructions = [DESKTOP_PROMPT, rolePrompt(this.o.role), this.setup.instructions].filter(Boolean).join("\n\n");
+    this.instructions = [SHOW_PROMPT, DESKTOP_PROMPT, rolePrompt(this.o.role), this.setup.instructions].filter(Boolean).join("\n\n");
     if (this.o.carry) this.carry = this.o.carry;
   }
 

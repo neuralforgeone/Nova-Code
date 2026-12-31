@@ -6,7 +6,7 @@ import { CONTINUE_OVERFLOW, Interrupted, Waiters, carryIntro, errorKind, errorTe
 import { redactSecrets } from "./redact.ts";
 import { Policy, type ToolClass } from "./policy.ts";
 import type { CommandLists } from "./cmdlist.ts";
-import { DESKTOP_PROMPT, instructionsPrompt } from "./instructions.ts";
+import { DESKTOP_PROMPT, SHOW_PROMPT, instructionsPrompt } from "./instructions.ts";
 import { makeEnvironment, type Environment } from "./env.ts";
 import { MEMORY_TOOL, memoryPrompt, type MemoryStore } from "./memory.ts";
 import { noteFiles, notesRow, type Guide } from "./guide.ts";
@@ -161,6 +161,7 @@ export const SYSTEM_PROMPT = (root: string) =>
     "Work in small steps: read before you edit, keep edits minimal, and run the project's tests after changing code.",
     "Before each group of tool calls, write one short sentence saying what you are about to do.",
     "Use ask_user only when a decision is genuinely the user's. Finish with a short summary of what changed.",
+    SHOW_PROMPT,
     DESKTOP_PROMPT,
   ].join("\n");
 

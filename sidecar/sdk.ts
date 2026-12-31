@@ -26,7 +26,7 @@ import { SKILL_TOOL, loadSkill, skillCommand, skillsPrompt } from "./skills.ts";
 import { COMMENT_TOOL, lineOf, powerPrompt } from "./power.ts";
 import { narrows, readTold, roleNote, setupNote, toldOf, type Setup, type Told } from "./told.ts";
 import { USAGE_PROMPT, USAGE_TOOL, sessionLimits, usageText, type Limits } from "./limits.ts";
-import { DESKTOP_PROMPT, instructionsPrompt } from "./instructions.ts";
+import { DESKTOP_PROMPT, SHOW_PROMPT, instructionsPrompt } from "./instructions.ts";
 import type { McpServerSpec, RoleSpec } from "./protocol.ts";
 
 /** Built-in tools NovaCode allows. No web tools: the agent browses only through NovaCode's browser tools. */
@@ -631,6 +631,7 @@ export class SdkEngine implements Engine {
           (memIndex ? "\n\n" + memIndex : "") +
           (plan.browser ? "\n\n" + BROWSER_PROMPT : "") +
           "\n\n" + USAGE_PROMPT +
+          "\n\n" + SHOW_PROMPT +
           "\n\n" + DESKTOP_PROMPT +
           (plan.prompt ? "\n\n" + plan.prompt : ""),
       },

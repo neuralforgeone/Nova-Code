@@ -7,6 +7,10 @@ import type { Instructions } from "./protocol.ts";
 /** Each file and the global text are cut here, so one huge file cannot fill the context. */
 export const MAX_INSTRUCTIONS = 40_000;
 
+/** Tells every engine what the chat can show. */
+export const SHOW_PROMPT =
+  "Your text is shown as Markdown, with tables, task lists and code blocks. Web addresses and file paths in it are links: name a project file as src/a.ts:12 (a click opens that line) and any other file by its full path. ![what it shows](full path of a PNG, JPEG, GIF, WebP or SVG file) puts the picture into your reply. When you made something the user should see, such as a screenshot, a chart or a mockup, show it this way instead of only naming the file: they do not see what your tools read or return unless they open that step.";
+
 /** The rule for the user's desktop, in the prompt of every engine. */
 export const DESKTOP_PROMPT = "Do not open apps or files on the user's desktop (default apps, editors, file explorer) unless the user asks.";
 

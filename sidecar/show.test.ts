@@ -20,6 +20,8 @@ vi.mock("@anthropic-ai/claude-agent-sdk", () => ({
   },
 }));
 
+const { SHOW_PROMPT } = await import("./instructions.ts");
+const { MuseEngine } = await import("./muse.ts");
 const { NativeEngine } = await import("./native.ts");
 const { SdkEngine } = await import("./sdk.ts");
 type ChatModel = import("./native.ts").ChatModel;
@@ -62,6 +64,15 @@ async function claude(options: unknown[]): Promise<QuestionOption[]> {
   await ask("AskUserQuestion", { questions: [{ question: "Which one?", options }] }, { signal: new AbortController().signal, toolUseID: "t1" });
   return got;
 }
+
+it("tells every engine what the chat shows", async () => {
+  expect(SHOW_PROMPT).toMatch(/!\[/);
+  await new SdkEngine(start, () => {}).send("go", []);
+  expect(sdk.options!.systemPrompt!.append).toContain(SHOW_PROMPT);
+  expect((await native([{ label: "A" }])).system).toContain(SHOW_PROMPT);
+  const muse = new MuseEngine({ ...start, provider: { id: "muse", kind: "muse" } } as StartOptions, () => {});
+  expect((muse as unknown as { instructions: string }).instructions).toContain(SHOW_PROMPT);
+});
 
 it("asks Claude for previews in Markdown: its SDK offers none by itself", async () => {
   await new SdkEngine(start, () => {}).send("go", []);
