@@ -76,6 +76,12 @@ export function slugName(name: string): string {
   return s || "memory";
 }
 
+/** Same memory when only case, spaces or punctuation differ. */
+export function sameName(a: string, b: string): boolean {
+  const plain = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+  return plain(a) === plain(b);
+}
+
 const clean = (s: string) => s.replace(/\r\n/g, "\n").replace(/^\s+|\s+$/g, "");
 export const oneLine = (s: string) => clean(s).replace(/\s+/g, " ");
 

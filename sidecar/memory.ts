@@ -8,7 +8,7 @@ import path from "node:path";
 import type { StartOptions } from "./protocol.ts";
 
 export * from "./memfmt.ts";
-import { MEMORY_TYPES, aboutText, fileList, findSecret, format, parse, slugName, fnv64, oneLine, projectKey, type Memory, type MemoryType, type Scope } from "./memfmt.ts";
+import { MEMORY_TYPES, aboutText, fileList, findSecret, format, parse, slugName, fnv64, oneLine, projectKey, sameName, type Memory, type MemoryType, type Scope } from "./memfmt.ts";
 
 export function memoryDirs(dataDir: string, projectRoot: string | null) {
   const base = path.join(dataDir, "memory");
@@ -104,14 +104,19 @@ export class MemoryStore {
     const description = String(m.description ?? "");
     const secret = findSecret(`${name}\n${description}\n${body}\n${(given ?? []).join("\n")}`);
     if (secret) throw new Error(`not saved: it looks like it contains ${secret}. Memories never hold secrets.`);
-    const file = `${slugName(name)}.md`;
-    const p = path.join(dir, file);
-    return inTurn(p, async () => {
-      const old = await readText(p);
-      const files = given ?? (old === null ? undefined : parse(file, old, scope)?.files);
-      await this.write(p, format({ name, description, type, body, files }));
-      return { file, updated: old !== null, scope };
-    });
+    // File names use only a to z, so two names can clash. The second gets a number.
+    for (let n = 1; ; n++) {
+      const file = `${slugName(name)}${n > 1 ? `-${n}` : ""}.md`;
+      const p = path.join(dir, file);
+      const saved = await inTurn(p, async () => {
+        const old = await readText(p);
+        const was = old === null ? null : parse(file, old, scope);
+        if (was && !sameName(was.name, name)) return null;
+        await this.write(p, format({ name, description, type, body, files: given ?? was?.files }));
+        return { file, updated: old !== null, scope };
+      });
+      if (saved) return saved;
+    }
   }
 
   /** Updates a note's files and ids, unless it changed meanwhile. */

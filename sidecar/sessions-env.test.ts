@@ -64,6 +64,17 @@ describe("memory store", () => {
     expect(idx).toContain("- Prefers pnpm (feedback, project): use pnpm (updated)");
     expect(idx).toContain("colour, not color");
   });
+  it("keeps two memories whose names make the same file name, and still updates each by its name", async () => {
+    const s = new MemoryStore(tmp(), null);
+    const save = (name: string, body: string) => s.save("global", { name, description: "d", type: "user", body });
+    expect((await save("Ağ", "one")).file).toBe("a.md");
+    expect(await save("Aş", "two")).toMatchObject({ file: "a-2.md", updated: false });
+    expect(await save("aş!", "two, again")).toMatchObject({ file: "a-2.md", updated: true });
+    expect(await save("Ağ", "one, again")).toMatchObject({ file: "a.md", updated: true });
+    expect((await s.list()).map((m) => m.body)).toEqual(["two, again", "one, again"]);
+    expect((await save("памятка", "x")).file).toBe("memory.md");
+    expect((await save("заметка", "y")).file).toBe("memory-2.md");
+  });
   it("refuses secrets and malformed entries", async () => {
     const s = new MemoryStore(tmp(), null);
     await expect(s.save("global", { name: "deploy", description: "x", type: "reference", body: "token: ghp_abcdefghijklmnopqrstuvwxyz0123" })).rejects.toThrow(/secret/);
