@@ -62,9 +62,10 @@ A status line above the composer says what the agent is doing in the open sessio
 
 The editor's **Browser** tab is the same browser the agent uses.
 
-- **Toolbar:** back, forward, reload, address bar, viewport (Responsive / Mobile 375 / Tablet 768 / Desktop 1280), pick element, screenshot to chat, settings menu, stop dev server.
+- **Toolbar:** back, forward, reload (stop while a page loads, with the reading sign at the end of the address), address bar, viewport (Responsive / Mobile 375 / Tablet 768 / Desktop 1280), pick element, screenshot to chat, settings menu, stop dev server.
 - **While the agent drives:** an amber banner says what it is doing and offers **take over** and **stop**. A visible cursor shows its clicks and typing. Console errors are counted. Its screenshots land in the chat as cards.
 - **New sites:** the agent asks first (allow once / always allow / block). localhost is always allowed.
+- **Behind a menu or on a moving pane** a picture of the page stands in for it, so the tab never goes blank.
 
 ## Project map
 
@@ -81,6 +82,8 @@ The editor's **Map** tab shows the project's files and what the agent does with 
 | `1` `2` `3` | a change to the file in hand reaches it in so many steps; `T` is a test |
 | `A` to `H` | another session changed it; `~` in the warning colour joins files where two sessions meet |
 
+- **Moving around:** hold and drag at any zoom, scroll to zoom, double click on empty space for the whole map. Ctrl, shift and alt with the wheel or a click do more; "? controls" under the map lists it all and stays open while it is tried.
+- **Ways in:** the map button at the right end of the tab bar, alt m, the start screen, the sky above the chat.
 - **Under the map:** the agent's steps as signs, with a replay.
 - **Above the chat:** the same files as a night sky. The session's files are stars in amber, joined in the order the agent went through them.
 
