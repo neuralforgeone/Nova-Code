@@ -468,8 +468,11 @@ export function ApprovalCard(props: { title: string; tool: "edit" | "command" | 
     const typing = active instanceof HTMLElement && (active.isContentEditable || active.matches("input, textarea, select"));
     if (!typing) first?.focus({ preventScroll: true });
   });
+  const since = performance.now();
+  /** A key held down, or meant for what was there just before the card, allows nothing. */
+  const notMeant = (e: KeyboardEvent) => (e.key === "Enter" || e.key === " ") && (e.repeat || performance.now() - since < 700) && e.preventDefault();
   return (
-    <div class="approve" data-wait="" role="group" aria-label={t("approval needed")}>
+    <div class="approve" data-wait="" role="group" aria-label={t("approval needed")} onKeyDown={notMeant}>
       <div class="q" innerHTML={titleHtml(props.title)} />
       <Show when={props.detail && props.detail.kind === "diff"}>
         <div class="apdiff">
