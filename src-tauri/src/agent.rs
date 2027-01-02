@@ -16,7 +16,7 @@ use crate::secrets::{account, env_account, Keychain, SecretStore};
 use crate::util::quiet_command;
 
 /// Commands the sidecar understands; anything else is refused here.
-const COMMANDS: &[&str] = &["start", "send", "steer", "unsteer", "interrupt", "approve", "answer", "set", "compact", "clear", "close", "listModels", "remember", "draft", "browser_result", "mcp_probe", "map", "map_pick"];
+const COMMANDS: &[&str] = &["start", "send", "steer", "unsteer", "interrupt", "approve", "answer", "set", "compact", "clear", "close", "listModels", "remember", "draft", "browser_result", "mcp_probe", "mcp_reconnect", "map", "map_pick", "limits"];
 
 /// Provider kinds that take an API key.
 fn needs_key(kind: &str) -> bool {
@@ -441,7 +441,10 @@ mod tests {
 
     #[test]
     fn every_sidecar_command_is_allowed() {
-        for c in ["start", "send", "steer", "unsteer", "interrupt", "approve", "answer", "set", "compact", "clear", "close", "listModels", "remember", "draft", "browser_result", "map", "map_pick"] {
+        // The names come from the protocol itself, so a new command cannot be forgotten here.
+        let names: Vec<&str> = include_str!("../../sidecar/protocol.ts").split("{ c: \"").skip(1).filter_map(|s| s.split('"').next()).collect();
+        assert!(names.len() >= 20, "{names:?}");
+        for c in names {
             let cmd = json!({"sid": "a", "c": c, "provider": {"id": "ollama", "kind": "ollama"}});
             assert!(prepare(cmd, &store()).is_ok(), "{c}");
         }
