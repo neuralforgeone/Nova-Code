@@ -207,7 +207,11 @@ mod tests {
         // Windows would sign in with the user's name.
         for p in [r"\\server\share\a.png", "//server/share/a.png", r"\\?\UNC\server\share\a.png", "  //server/a.png", r"\/server/share/a.png"] {
             let t = std::time::Instant::now();
-            assert_eq!(show(p).unwrap_err(), "on another computer", "{p}");
+            let why = show(p).unwrap_err();
+            // Elsewhere these are names of local files that do not exist.
+            if cfg!(windows) {
+                assert_eq!(why, "on another computer", "{p}");
+            }
             assert!(t.elapsed().as_millis() < 50, "{p}");
         }
     }
