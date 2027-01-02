@@ -1,16 +1,18 @@
 // Sidecar pieces: memory store and redaction, environments (with fake
 // exec for containers and SSH), project approvals, and /remember.
 
-import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { envVars, exportScript, makeEnvironment, q, sshFs, type Exec } from "./env.ts";
+import { envVars, exportScript, makeEnvironment, q, realExec, sshFs, type Exec } from "./env.ts";
 import { findSecret, fnv64, format, fromRemember, memoryFor, MemoryStore, parse, projectKey, slugName } from "./memory.ts";
 import { NativeEngine, type ChatModel, type Chunk } from "./native.ts";
 import { Policy } from "./policy.ts";
 import type { AgentEvent, EnvSpec } from "./protocol.ts";
 import { Session } from "./session.ts";
+import { grepTool } from "./tools.ts";
 
 let dirs: string[] = [];
 const tmp = () => {
@@ -123,7 +125,7 @@ describe("environments", () => {
     const files: Record<string, string> = { "/srv/nova/src/a.rs": "fn a() {}\n" };
     const { exec, calls } = fakeExec((args, input) => {
       const cmd = args[args.length - 1];
-      let m = /^cat -- '(.+)'$/.exec(cmd);
+      let m = /; cat -- '(.+)'$/.exec(cmd);
       if (m) return files[m[1]] !== undefined ? { code: 0, out: files[m[1]] } : { code: 1, err: "cat: No such file or directory" };
       m = /^mkdir -p '.+' && cat > '(.+)'$/.exec(cmd);
       if (m) {
@@ -150,6 +152,28 @@ describe("environments", () => {
     expect(how.args.at(-1)).toBe("cd '/srv/nova' && { set -a; . /dev/stdin; set +a; } && cargo test");
     expect(() => makeEnvironment("/x", spec({ type: "ssh", ssh: { host: "evil; rm -rf /", folder: "/x" } }), {}, exec)).toThrow(/host/);
   });
+
+  it("SSH output keeps letters whole, wherever the chunks end", async () => {
+    const code = `const b = Buffer.from("ğ".repeat(9) + "\\n"); for (let i = 0; i < b.length; i++) await new Promise((r) => process.stdout.write(b.subarray(i, i + 1), () => setTimeout(r, 3)));`;
+    expect((await realExec(process.execPath, ["--input-type=module", "-e", code], {})).out).toBe("ğ".repeat(9) + "\n");
+  });
+
+  it.skipIf(spawnSync("sh", ["-c", "exit 0"]).status !== 0)("SSH: a search reads all files over a few connections, through a real shell", async () => {
+    const root = tmp();
+    for (let i = 0; i < 230; i++) writeFileSync(path.join(root, `f${i}.txt`), i % 100 === 7 ? `first\nthe ğüş needle ${i}\n` : "hay\n");
+    writeFileSync(path.join(root, "a b'c.txt"), "a needle without a last line break");
+    writeFileSync(path.join(root, "big.txt"), "needle\n".repeat(400_000));
+    writeFileSync(path.join(root, "bin.dat"), "needle\0");
+    let calls = 0;
+    const exec: Exec = (_exe, args, o) => (calls++, realExec("sh", ["-c", args.at(-1)!], o));
+    const fs = sshFs("devbox", root.replaceAll("\\", "/"), exec);
+    const r = await grepTool(root, { pattern: "needle" }, fs);
+    expect(r.content.split("\n").sort()).toEqual(["a b'c.txt:1: a needle without a last line break", "f107.txt:2: the ğüş needle 107", "f207.txt:2: the ğüş needle 207", "f7.txt:2: the ğüş needle 7"]);
+    expect(calls).toBeLessThan(6);
+    await expect(fs.read("big.txt")).rejects.toThrow("larger than 2 MB");
+    await expect(fs.read("gone.txt")).rejects.toThrow("file not found");
+    await expect(grepTool(root, { pattern: "x" }, { ...fs, list: async () => ["a"], readMany: sshFs("devbox", "/no/such/folder", exec).readMany })).rejects.toThrow("could not read over SSH");
+  }, 60_000);
 
   it("SSH setup shows the connect step in the trace", async () => {
     const { exec } = fakeExec(() => ({ code: 0, out: "ok\n" }));

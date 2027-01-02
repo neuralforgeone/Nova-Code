@@ -236,6 +236,20 @@ describe("long command output", () => {
 });
 
 describe("big projects, big files and long lines", () => {
+  it("searches a minified file in no time and shows the text around a match", async () => {
+    const root = tmp("nova-min-");
+    writeFileSync(path.join(root, "vendor.min.js"), "function a(b){return b+1};var c=a(2);".repeat(20_000) + "module.exports=lastOne;" + "x=1;".repeat(20_000));
+    const t = performance.now();
+    expect((await grepTool(root, { pattern: "function.*missing" })).meta).toBe("0 matches");
+    const r = await grepTool(root, { pattern: "module\\.exports=(\\w+)" });
+    expect(performance.now() - t).toBeLessThan(5000);
+    expect(r.content).toMatch(/^vendor\.min\.js:1: ….*module\.exports=lastOne;/);
+    expect(r.content.length).toBeLessThan(400);
+    // A match that lies over the border of two stretches is found too.
+    writeFileSync(path.join(root, "b.js"), "x".repeat(9_995) + "needle in the middle" + "y".repeat(20_000));
+    expect((await grepTool(root, { pattern: "needle in the middle" })).meta).toBe("1 match");
+  });
+
   it("over the list cap, a repo's own files come before node_modules, and grep and glob say the list was cut", async () => {
     const root = tmp("nova-cap-");
     const nm = path.join(root, "node_modules", "pkg");

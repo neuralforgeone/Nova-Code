@@ -3,12 +3,13 @@
 // `ssh` with keys from the user's ssh agent (NovaCode never stores SSH keys).
 
 import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import type { Emit } from "./engine.ts";
 import { newId } from "./engine.ts";
 import type { EnvSpec } from "./protocol.ts";
-import { NOT_UTF8, localFs, runTool, ToolError, type Fs, type ReadOpts } from "./tools.ts";
+import { MAX_FILE, NOT_UTF8, localFs, runTool, ToolError, tooLarge, type Fs, type ReadOpts } from "./tools.ts";
 
 export interface ExecResult {
   code: number | null;
@@ -22,8 +23,9 @@ export const realExec: Exec = (exe, args, o) =>
     const child = spawn(exe, args, { cwd: o.cwd, env: o.env, windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
     let out = "";
     let err = "";
-    child.stdout.on("data", (b: Buffer) => (out += b.toString("utf8")));
-    child.stderr.on("data", (b: Buffer) => (err += b.toString("utf8")));
+    // As strings, so a character split across two chunks is joined first.
+    child.stdout.setEncoding("utf8").on("data", (s: string) => (out += s));
+    child.stderr.setEncoding("utf8").on("data", (s: string) => (err += s));
     const stop = () => child.kill();
     o.signal?.addEventListener("abort", stop, { once: true });
     child.on("error", (e) => resolve({ code: null, out, err: err + e.message }));
@@ -75,7 +77,10 @@ export function sshFs(host: string, folder: string, exec: Exec = realExec): Fs {
   const ssh = (cmd: string, input?: string) => exec("ssh", ["-o", "BatchMode=yes", "-o", "ConnectTimeout=15", host, cmd], { input });
   const abs = (rel: string) => path.posix.join(folder, rel);
   const read = async (rel: string, o?: ReadOpts) => {
-    const r = await ssh(`cat -- ${q(abs(rel))}`);
+    const f = q(abs(rel));
+    const max = o?.maxBytes ?? MAX_FILE;
+    const r = await ssh(`test "$(wc -c < ${f} || echo 0)" -le ${max} || exit 27; cat -- ${f}`);
+    if (r.code === 27) throw new ToolError(tooLarge(max));
     if (r.code !== 0) throw new ToolError(/No such file/i.test(r.err) ? "file not found" : `could not read over SSH: ${r.err.trim() || `exit ${r.code}`}`);
     if (r.out.slice(0, 8000).includes("\0")) throw new ToolError("binary file");
     // The output arrives decoded already: a replacement character means bytes that were not UTF-8.
@@ -100,6 +105,21 @@ export function sshFs(host: string, folder: string, exec: Exec = realExec): Fs {
       const p = abs(rel);
       const r = await ssh(`mkdir -p ${q(path.posix.dirname(p))} && cat > ${q(p)}`, raw);
       if (r.code !== 0) throw new ToolError(`could not write over SSH: ${r.err.trim() || `exit ${r.code}`}`);
+    },
+    readMany: async (rels) => {
+      const mark = `nova-${randomUUID()}`;
+      const r = await ssh(
+        `cd ${q(folder)} || exit 1; while IFS= read -r f; do if test "$(wc -c < "$f" 2>/dev/null || echo ${MAX_FILE + 1})" -le ${MAX_FILE}; then printf '\\n%s %s\\n' ${mark} "$f"; cat -- "$f"; fi; done; exit 0`,
+        rels.map((f) => `${f}\n`).join(""),
+      );
+      if (r.code !== 0) throw new ToolError(`could not read over SSH: ${r.err.trim() || `exit ${r.code}`}`);
+      const found = new Map(
+        r.out
+          .split(`\n${mark} `)
+          .slice(1)
+          .map((s) => [s.slice(0, s.indexOf("\n")), s.slice(s.indexOf("\n") + 1)] as const),
+      );
+      return rels.map((f) => found.get(f) ?? null).map((s) => (s?.slice(0, 8000).includes("\0") ? null : s));
     },
     list: async () => {
       const r = await ssh(`cd ${q(folder)} && (git ls-files -co --exclude-standard 2>/dev/null || find . -type f -not -path './.git/*' | sed 's|^\\./||')`);

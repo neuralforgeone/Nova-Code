@@ -48,7 +48,8 @@ export function projectPath(root: string, p: string): { rel: string; abs: string
 }
 
 const SKIP_DIRS = new Set([".git", "node_modules", "target", "dist", ".vite", ".next", "build", "__pycache__", ".venv"]);
-const MAX_FILE = 2 * 1024 * 1024;
+export const MAX_FILE = 2 * 1024 * 1024;
+export const tooLarge = (max: number) => (max === MAX_FILE ? "file is larger than 2 MB" : `file is larger than ${sizeText(max)}`);
 
 const within = (realRoot: string, real: string) => !leaves(path.relative(realRoot, real));
 
@@ -200,6 +201,8 @@ export interface Fs {
   /** Raw text, or null when the file does not exist. */
   tryRead(rel: string, o?: ReadOpts): Promise<string | null>;
   write(rel: string, raw: string): Promise<void>;
+  /** Many files at once, null for one that cannot be shown. Where each read costs a connection. */
+  readMany?(rels: string[]): Promise<(string | null)[]>;
   /** Project files, relative and forward-slash. */
   list(): Promise<string[]>;
   /** Size in bytes, or null when there is no such file. */
@@ -225,7 +228,7 @@ export function localFs(root: string): Fs {
     if (!within(realRoot, real)) throw new ToolError(`${rel} is outside the project folder`);
     if (s.isDirectory()) throw new ToolError("that is a folder, not a file");
     const max = o?.maxBytes ?? MAX_FILE;
-    if (s.size > max) throw new ToolError(max === MAX_FILE ? "file is larger than 2 MB" : `file is larger than ${sizeText(max)}`);
+    if (s.size > max) throw new ToolError(tooLarge(max));
     const buf = await readFile(abs);
     // PowerShell 5.1 writes UTF-16 with a BOM for `>` and Out-File; its zero bytes are not a binary file.
     const wide = buf[0] === 0xff && buf[1] === 0xfe ? "utf-16le" : buf[0] === 0xfe && buf[1] === 0xff ? "utf-16be" : null;
@@ -413,6 +416,19 @@ export function editResult(rel: string, d: StepDetail, verb: string): ToolResult
   return { content: `${verb} ${rel}`, ok: true, meta: diffMeta(d), detail: d };
 }
 
+/** Longest stretch of a line a pattern is tried on: on a minified file `a.*b` can take a minute. */
+const STRETCH = 10_000;
+
+/** Where the pattern matches in a line, or -1. Long lines are searched in stretches that overlap. */
+function findIn(re: RegExp, line: string): number {
+  if (line.length <= STRETCH) return line.search(re);
+  for (let at = 0; at < line.length; at += STRETCH - 1000) {
+    const i = line.slice(at, at + STRETCH).search(re);
+    if (i >= 0) return at + i;
+  }
+  return -1;
+}
+
 export async function grepTool(root: string, a: { pattern: string; path?: string; glob?: string; ignore_case?: boolean }, fs: Fs = localFs(root)): Promise<ToolResult> {
   let re: RegExp;
   try {
@@ -427,24 +443,23 @@ export async function grepTool(root: string, a: { pattern: string; path?: string
   const matches: Match[] = [];
   const LIMIT = 200;
   let truncated = false;
-  for (const f of files) {
-    let text: string;
-    try {
-      text = stripBom(await fs.read(f));
-    } catch {
-      continue;
-    }
-    const lines = splitLines(text);
-    for (let i = 0; i < lines.length; i++) {
-      if (re.test(lines[i])) {
+  const step = fs.readMany ? 200 : 32;
+  const readAll = fs.readMany ?? ((some: string[]) => Promise.all(some.map((f) => fs.read(f).catch(() => null))));
+  for (let from = 0; from < files.length && !truncated; from += step) {
+    const some = files.slice(from, from + step);
+    const texts = await readAll(some);
+    for (let k = 0; k < some.length && !truncated; k++) {
+      const lines = splitLines(stripBom(texts[k] ?? ""));
+      for (let i = 0; i < lines.length; i++) {
+        const at = findIn(re, lines[i]);
+        if (at < 0) continue;
         if (matches.length >= LIMIT) {
           truncated = true;
           break;
         }
-        matches.push({ path: f, line: i + 1, text: lines[i].slice(0, 300) });
+        matches.push({ path: some[k], line: i + 1, text: at < 250 ? lines[i].slice(0, 300) : `…${lines[i].slice(at - 100, at + 200)}` });
       }
     }
-    if (truncated) break;
   }
   return {
     content: (matches.length ? matches.map((m) => `${m.path}:${m.line}: ${m.text}`).join("\n") + (truncated ? "\n(more matches not shown)" : "") : "no matches") + listNote(listed, "searched"),
