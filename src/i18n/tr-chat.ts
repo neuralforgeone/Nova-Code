@@ -286,6 +286,7 @@ export const TR_CHAT: Record<string, string> = {
   "Open in TextEdit": "TextEdit'te aç",
   "Path copied": "Yol kopyalandı",
   "That file or folder does not exist.": "Bu dosya ya da klasör yok.",
+  "{name} takes no text after it, so nothing ran. Your text is still in the box.": "{name} arkasından metin almaz, bu yüzden bir şey çalışmadı. Metnin hâlâ kutuda.",
   "That is on another computer, so NovaCode does not open it.": "Bu başka bir bilgisayarda, bu yüzden NovaCode açmıyor.",
   "VS Code was not found on this computer.": "Bu bilgisayarda VS Code bulunamadı.",
   "That is a folder, not a file.": "Bu bir klasör, dosya değil.",

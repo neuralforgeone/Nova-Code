@@ -11,7 +11,7 @@ import { providerRef, resolveModel, windowOf, type AgentSettings, type ModelEntr
 import type { AgentApi } from "./agentapi";
 import { widens } from "./powercfg";
 import { NOTHING, carries, enqueue, editQueued, removeQueued, restoreQueued, takeNext, type Carried, type Queued } from "./queue";
-import { mentionedFiles, parseSlash } from "./slash";
+import { mentionedFiles, parseSlash, takesText } from "./slash";
 import { imageApi, imageAttachment, rememberImage, shotRef, type PendingImage } from "./images";
 import { addNote, cacheHitPct, cacheRebuilt, canResume, carryOver, emptyThread, persistable, quietSends, reduce, restore, userSends, type ThreadState } from "./thread";
 
@@ -511,8 +511,8 @@ export function createChat(d: ChatDeps) {
     d.hooks?.onActivity?.(e);
   }
 
-  /** Sends, queues or runs a slash command. `carry`: files of a queued message. `about`: words for the map. */
-  async function send(text: string, opts: { quiet?: string; later?: boolean; behind?: boolean; carry?: Carried; about?: string } = {}): Promise<boolean> {
+  /** Sends, queues or runs a slash command. `box`: typed in the message box, where it goes back to when it cannot start. `carry`: files of a queued message. `about`: words for the map. */
+  async function send(text: string, opts: { quiet?: string; later?: boolean; behind?: boolean; box?: boolean; carry?: Carried; about?: string } = {}): Promise<boolean> {
     const t = text.trim();
     if (!t) return false;
     // Never race the chat file: a send before it loaded would be overwritten.
@@ -521,6 +521,10 @@ export function createChat(d: ChatDeps) {
       return false;
     }
     const slash = parseSlash(t);
+    if (slash?.arg && !takesText(slash.name)) {
+      d.toast(tr("{name} takes no text after it, so nothing ran. Your text is still in the box.", { name: slash.name }));
+      return false;
+    }
     if (slash) return runSlash(slash.name, slash.arg);
     if (thread().running || sending) {
       // Images steer the running agent on the Claude engine; files, and images on the other engines, wait for the next turn.
@@ -573,16 +577,21 @@ export function createChat(d: ChatDeps) {
    * Puts a message in the thread and starts its turn. "refused": it never went in (no folder or
    * model). "changed": its queue chip was edited or removed while it was being prepared.
    */
-  async function deliver(t: string, opts: { quiet?: string; carry?: Carried; queued?: Queued; about?: string }): Promise<"sent" | "refused" | "failed" | "changed"> {
+  async function deliver(t: string, opts: { quiet?: string; box?: boolean; carry?: Carried; queued?: Queued; about?: string }): Promise<"sent" | "refused" | "failed" | "changed"> {
     if (!canSend()) return "refused";
     sending = true;
     let added: string | undefined;
+    const box = { files: attached(), extras: extras(), images: images() };
     const fail = (): "failed" => {
-      // A queued message whose turn could not start goes back to the front of the queue, out of the thread.
-      if (opts.queued && added) {
-        const q = opts.queued;
+      // A message whose turn could not start goes back where it came from, out of the thread: to the queue or the box.
+      if (added && (opts.queued || opts.box)) {
         setThread({ ...thread(), items: thread().items.filter((i) => i.id !== added) });
-        setQueue([q, ...queue()]);
+        if (opts.queued) setQueue([opts.queued, ...queue()]);
+        else {
+          setAttached([...new Set([...box.files, ...attached()])]);
+          setExtras([...box.extras, ...extras()]);
+          setImages([...box.images, ...images()]);
+        }
       }
       return failed();
     };
@@ -695,9 +704,15 @@ export function createChat(d: ChatDeps) {
     }
   }
 
+  /** Stops the run and waits for its last event, at most five seconds. */
+  async function ended() {
+    await interrupt();
+    for (let i = 0; i < 100 && thread().running; i++) await new Promise((r) => setTimeout(r, 50));
+  }
+
   /** Empties the thread; the session (and its worktree) stays. */
   async function clear() {
-    if (thread().running) await interrupt();
+    if (thread().running) await ended();
     if (started) await d.api.send({ sid, c: "clear" }).catch(() => {});
     started = "";
     cachePct = null;

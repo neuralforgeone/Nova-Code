@@ -8,6 +8,8 @@ export interface SlashCommand {
   desc: string;
   /** Picking it from the menu fills "/name " and waits for the argument instead of running. */
   arg?: boolean;
+  /** Takes text after its name. */
+  text?: boolean;
 }
 
 export const SLASH: readonly SlashCommand[] = [
@@ -15,22 +17,22 @@ export const SLASH: readonly SlashCommand[] = [
   { name: "/clear", desc: "start a fresh conversation" },
   { name: "/fork", desc: "copy this session and continue separately" },
   { name: "/rewind", desc: "undo the last turn and its file changes" },
-  { name: "/goal", desc: "set a finish line: /goal all tests pass" },
+  { name: "/goal", desc: "set a finish line: /goal all tests pass", text: true },
   { name: "/model", desc: "pick a model" },
-  { name: "/effort", desc: "set thinking effort: low, medium, high, xhigh, max", arg: true },
+  { name: "/effort", desc: "set thinking effort: low, medium, high, xhigh, max", arg: true, text: true },
   { name: "/approvals", desc: "ask, auto edits or full auto" },
   { name: "/review", desc: "walk through the changes, step by step" },
   { name: "/init", desc: "write starter instructions for this project" },
-  { name: "/remember", desc: "save a memory: /remember we deploy on Fridays" },
+  { name: "/remember", desc: "save a memory: /remember we deploy on Fridays", text: true },
   { name: "/export", desc: "save this session as Markdown" },
   { name: "/usage", desc: "show usage by model" },
   { name: "/status", desc: "show connections and engine status" },
-  { name: "/rename", desc: "rename this session: /rename new name" },
+  { name: "/rename", desc: "rename this session: /rename new name", text: true },
   { name: "/memory", desc: "see and edit saved memories" },
   { name: "/skills", desc: "manage skills" },
   { name: "/mcp", desc: "manage MCP servers" },
   { name: "/permissions", desc: "change what the agent may do without asking" },
-  { name: "/browse", desc: "open a page in the Browser tab: /browse localhost:3000", arg: true },
+  { name: "/browse", desc: "open a page in the Browser tab: /browse localhost:3000", arg: true, text: true },
   { name: "/bug", desc: "write a bug report to fill in; nothing is sent" },
   { name: "/stop", desc: "interrupt the current run" },
   { name: "/help", desc: "list commands and shortcuts" },
@@ -63,12 +65,15 @@ export function skillMatches(q: string, skills: readonly { name: string; descrip
 
 /** A typed command with its argument: "/effort max" → { name: "/effort", arg: "max" }. */
 export function parseSlash(text: string): { name: string; arg: string } | null {
-  const m = /^(\/[a-z]+)(?:\s+(.*))?$/i.exec(text.trim());
+  const m = /^(\/[a-z]+)(?:\s+([\s\S]*))?$/i.exec(text.trim());
   if (!m) return null;
   const name = m[1].toLowerCase();
   if (!SLASH.some((c) => c.name === name)) return null;
   return { name, arg: (m[2] ?? "").trim() };
 }
+
+/** May text follow this command? */
+export const takesText = (name: string) => SLASH.some((c) => c.name === name && c.text);
 
 /** The @ mention under the caret: its start offset and the query after "@". */
 export function mentionAt(text: string, caret: number): { start: number; query: string } | null {

@@ -237,11 +237,12 @@ export function Composer(props: { app: AppState; chat: Chat }): JSX.Element {
     autosize();
     // Several models picked: the message starts one run per model instead.
     const many = runModels();
-    const ok = many.length >= 2 && !msg.startsWith("/") && !running() ? await app.multi.start(chat.sid, msg, many).then((r) => (r && setRunModels([]), r)) : await chat.send(msg, { later, behind: later });
-    if (!ok && !msg.startsWith("/")) {
-      // Keep what was typed when it could not go out.
-      setText(msg);
-      ta.value = msg;
+    const ok = many.length >= 2 && !msg.startsWith("/") && !running() ? await app.multi.start(chat.sid, msg, many).then((r) => (r && setRunModels([]), r)) : await chat.send(msg, { later, behind: later, box: true });
+    if (!ok) {
+      // It could not go out: back into the box, before anything typed since.
+      const back = [msg, text().trim()].filter(Boolean).join("\n\n");
+      setText(back);
+      ta.value = back;
       autosize();
     }
   }

@@ -238,6 +238,11 @@ export class Session {
         return;
       }
       case "clear":
+        // A running turn still writes into the conversation: it ends first.
+        if (this.busy) {
+          this.engine?.interrupt();
+          await this.busy.catch(() => {});
+        }
         this.forget();
         return this.engine?.clear();
       case "close":

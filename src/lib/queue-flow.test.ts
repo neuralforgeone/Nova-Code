@@ -58,6 +58,51 @@ async function harness(o: { saved?: string; sids?: string[] } = {}) {
 /** Alt+Enter in the composer. */
 const altEnter = { later: true, behind: true };
 
+describe("nothing typed gets lost or doubled", () => {
+  it("text after a command that takes none runs nothing and stays in the box", async () => {
+    const h = await harness();
+    await h.chat.send("first");
+    h.event({ t: "done", reason: "end" });
+    for (const t of ["/clear the old logs are stale, rerun the build", "/model is too slow", "/compact\nand go on"]) expect(await h.chat.send(t)).toBe(false);
+    expect(h.chat.thread().items.some((i) => i.k === "user")).toBe(true);
+    expect(h.sent.some((c) => c.c === "clear" || c.c === "compact")).toBe(false);
+    expect(h.toasts.at(-1)).toBe("/compact takes no text after it, so nothing ran. Your text is still in the box.");
+    expect(await h.chat.send("/goal all tests pass\nand lint is clean")).toBe(true);
+    expect(h.chat.goal()?.text).toBe("all tests pass\nand lint is clean");
+  });
+
+  it("a message from the box that could not start goes back to the box with its files", async () => {
+    const h = await harness();
+    h.chat.attach("src/a.ts");
+    h.fx.failSends = 1;
+    expect(await h.chat.send("do it", { box: true })).toBe(false);
+    expect(h.chat.thread().items.filter((i) => i.k === "user")).toEqual([]);
+    expect(h.chat.attached()).toEqual(["src/a.ts"]);
+    expect(await h.chat.send("do it", { box: true })).toBe(true);
+    expect(h.chat.thread().items.filter((i) => i.k === "user")).toHaveLength(1);
+    // A button's message has no box to go back to: it stays in the thread.
+    h.event({ t: "done", reason: "end" });
+    h.fx.failSends = 1;
+    expect(await h.chat.send("from a button", { later: true })).toBe(false);
+    expect(h.chat.thread().items.filter((i) => i.k === "user")).toHaveLength(2);
+  });
+
+  it("clear during a run waits for its last word, so nothing of it lands in the new conversation", async () => {
+    const h = await harness();
+    await h.chat.send("first");
+    const cleared = h.chat.clear();
+    await wait(60);
+    expect(h.sent.at(-1)!.c).toBe("interrupt");
+    h.event({ t: "text", id: "t1", delta: "late words" });
+    h.event({ t: "checkpoint", state: { native: ["old history"] } });
+    h.event({ t: "done", reason: "interrupted" });
+    await cleared;
+    expect(h.sent.at(-1)!.c).toBe("clear");
+    expect(h.chat.thread().items).toEqual([]);
+    expect(h.chat.thread().resume).toBeUndefined();
+  });
+});
+
 describe("the queue after a finished turn", () => {
   it("sends queued messages one at a time, in the order typed, each after the turn before ends", async () => {
     const h = await harness();
