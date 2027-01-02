@@ -108,6 +108,12 @@ pub async fn project_branch(ws: State<'_, Workspace>) -> Result<Option<String>, 
     blocking(move || Ok(git::branch(&root))).await
 }
 
+/// What a repository would start by itself (see `git::programs`), to ask before it is opened.
+#[tauri::command]
+pub async fn repo_programs(path: String) -> Result<Vec<String>, String> {
+    blocking(move || Ok(git::programs(std::path::Path::new(&path)))).await
+}
+
 /// The project's identity for moved folders (see `git::fingerprint`).
 #[tauri::command]
 pub async fn project_print(path: String) -> Result<Option<String>, String> {

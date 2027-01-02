@@ -100,7 +100,7 @@ export function Onboarding(props: { app: AppState; onDone: () => void }): JSX.El
       const dest = await app.power.api.projectClone(url().trim(), parent);
       setBusy(false);
       setMsg("");
-      if (await app.actions.openProjectPath(dest)) go(1);
+      if (await app.actions.openProjectPath(dest, true)) go(1);
     } catch (e) {
       setBusy(false);
       setMsg(errText(e));

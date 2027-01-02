@@ -39,6 +39,8 @@ export interface Settings {
   bottomTab: BottomTab;
   /** Absolute folder paths, most recent first. The first one reopens on launch. */
   recentProjects: string[];
+  /** Folders the user opened although their repository starts programs (lib/repogate.ts). */
+  trustedRepos: string[];
   /** Fingerprint (origin URL and root commits) per recent project, so a moved folder keeps its settings. */
   projectPrints: Record<string, string>;
   terminal: TerminalSettings;
@@ -65,6 +67,7 @@ export const DEFAULT_SETTINGS: Readonly<Settings> = Object.freeze({
   sidebarView: "sessions",
   bottomTab: "terminal",
   recentProjects: [],
+  trustedRepos: [],
   projectPrints: {},
   terminal: { scrollback: SCROLLBACK.default, shell: null, fontFamily: "" },
   diffLayout: "unified",
@@ -126,6 +129,7 @@ export function sanitizeSettings(raw: unknown): Settings {
     sidebarView: oneOf(SIDEBAR_VIEWS, r.sidebarView, DEFAULT_SETTINGS.sidebarView),
     bottomTab: oneOf(BOTTOM_TABS, r.bottomTab, DEFAULT_SETTINGS.bottomTab),
     recentProjects,
+    trustedRepos: (Array.isArray(r.trustedRepos) ? r.trustedRepos : []).filter((p): p is string => typeof p === "string" && !!p).slice(-200),
     projectPrints: sanitizePrints(r.projectPrints, recentProjects),
     terminal: sanitizeTerminal(r.terminal),
     diffLayout: oneOf(DIFF_LAYOUTS, r.diffLayout, DEFAULT_SETTINGS.diffLayout),

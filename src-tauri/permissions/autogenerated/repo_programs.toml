@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-repo-programs"
+description = "Enables the repo_programs command without any pre-configured scope."
+commands.allow = ["repo_programs"]
+
+[[permission]]
+identifier = "deny-repo-programs"
+description = "Denies the repo_programs command without any pre-configured scope."
+commands.deny = ["repo_programs"]

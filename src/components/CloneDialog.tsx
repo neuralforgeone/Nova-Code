@@ -68,7 +68,7 @@ export function CloneDialog(props: { app: AppState }): JSX.Element {
       setBusy(false);
       return setErr(errText(e));
     }
-    if (await app.actions.openProjectPath(dest)) app.setCloneOpen(false);
+    if (await app.actions.openProjectPath(dest, true)) app.setCloneOpen(false);
     else {
       setBusy(false);
       setErr(t("Cloned into {path}, but it did not open. Use Open folder.", { path: dest }));

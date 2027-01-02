@@ -40,6 +40,7 @@ permissions = [
   "allow-data-wipe",
   "allow-project-branch",
   "allow-project-print",
+  "allow-repo-programs",
   "allow-list-dir",
   "allow-read-file",
   "allow-write-file",

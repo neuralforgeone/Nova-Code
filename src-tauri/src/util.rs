@@ -54,6 +54,16 @@ pub fn quiet_command(program: impl AsRef<std::ffi::OsStr>) -> Command {
     c
 }
 
+/// A path as git reads it: without the `\\?\` that Windows puts before a resolved one.
+pub fn plain_path(p: std::path::PathBuf) -> std::path::PathBuf {
+    let s = p.to_string_lossy();
+    match (s.strip_prefix(r"\\?\UNC\"), s.strip_prefix(r"\\?\")) {
+        (Some(share), _) => format!(r"\\{share}").into(),
+        (_, Some(rest)) => rest.into(),
+        _ => p,
+    }
+}
+
 /// A command line the user typed, run by cmd on Windows and by sh elsewhere.
 pub fn shell_command(line: &str) -> Command {
     #[cfg(windows)]
@@ -134,6 +144,13 @@ pub async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T, String> +
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn paths_for_git_have_no_windows_prefix() {
+        for (from, to) in [(r"\\?\C:\a b", r"C:\a b"), (r"\\?\UNC\nas\x", r"\\nas\x"), ("/home/a", "/home/a")] {
+            assert_eq!(plain_path(from.into()), std::path::PathBuf::from(to));
+        }
+    }
 
     #[test]
     fn strips_terminal_escapes() {

@@ -70,6 +70,7 @@ import {
 } from "./lib/layout";
 import { carryProject, fingerprintOf } from "./lib/projectmove";
 import { missingPaths } from "./lib/recent";
+import { mayOpen, repoPrograms } from "./lib/repogate";
 import {
   pushRecent,
   type BottomTab,
@@ -594,7 +595,16 @@ export function createAppState(store: SettingsStore) {
   }
   createEffect(on(ws.tabs, saveSession, { defer: true }));
 
-  async function openProjectPath(path: string): Promise<boolean> {
+  const gate = {
+    known: () => [...settings().recentProjects, ...settings().trustedRepos],
+    programs: repoPrograms,
+    ask: async (title: string, body: string) => (await ask({ title, body, cancelId: "cancel", options: [{ id: "cancel", label: tx("cancel"), primary: true }, { id: "open", label: tx("open it"), danger: true }] })) === "open",
+    trust: (path: string) => update({ trustedRepos: [...settings().trustedRepos, path] }),
+  };
+
+  /** `mine`: NovaCode made the folder just now, as a clone. */
+  async function openProjectPath(path: string, mine = false): Promise<boolean> {
+    if (!(await mayOpen(gate, path, mine))) return false;
     if (ws.project() && !(await settleDirty(ws.dirtyPaths(), "Switching projects"))) return false;
     saveSession();
     saveTabs = false;

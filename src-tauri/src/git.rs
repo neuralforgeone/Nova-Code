@@ -8,7 +8,7 @@ use std::io::Read;
 use std::path::Path;
 
 use crate::tree::{looks_binary, MAX_TEXT_BYTES};
-use crate::util::{git, resolve, run};
+use crate::util::{git, plain_path, resolve, run};
 
 /// The empty tree, for diffs in a repository that has no commit yet.
 const EMPTY_TREE: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
@@ -234,6 +234,53 @@ pub fn git_dirs(root: &Path) -> Option<(std::path::PathBuf, std::path::PathBuf)>
     Some((gd, std::fs::canonicalize(&common).unwrap_or(common)))
 }
 
+/// Hooks that git runs on its own during what NovaCode does.
+const HOOKS: &[&str] = &["post-checkout", "post-index-change", "reference-transaction", "pre-commit", "prepare-commit-msg", "commit-msg", "post-commit", "pre-merge-commit", "post-merge", "pre-push", "post-rewrite", "pre-auto-gc"];
+
+/// Does this setting make git start a program the repository picked?
+fn starts_program(key: &str, value: &str) -> bool {
+    let (Some((section, _)), Some((_, name))) = (key.split_once('.'), key.rsplit_once('.')) else { return false };
+    match (section, name) {
+        ("core", "fsmonitor") => !matches!(value.to_lowercase().as_str(), "" | "true" | "false" | "yes" | "no" | "on" | "off" | "1" | "0"),
+        ("core", "hookspath" | "sshcommand" | "askpass" | "gitproxy" | "alternaterefscommand") => !value.is_empty(),
+        ("filter", "clean" | "smudge" | "process") => !value.starts_with("git-lfs ") || value.contains([';', '&', '|', '$', '`']),
+        ("diff", "external" | "command" | "textconv") | ("merge", "driver") | ("gpg", "program") => true,
+        ("remote", "uploadpack" | "receivepack" | "vcs") => true,
+        ("credential", "helper") => value.contains(['!', '/', '\\']),
+        ("submodule", "update") => value.starts_with('!'),
+        _ => false,
+    }
+}
+
+/// What a repository would start by itself as soon as git runs in it: settings and hooks that came
+/// with its `.git` folder. A clone has none, an unpacked archive can. They are read, never run.
+pub fn programs(root: &Path) -> Vec<String> {
+    let Some((own, common)) = git_dirs(root).map(|(a, b)| (plain_path(a), plain_path(b))) else { return vec![] };
+    let mut files = vec![common.join("config"), own.join("config.worktree")];
+    let subs = ignore::WalkBuilder::new(common.join("modules")).standard_filters(false).max_depth(Some(6)).build();
+    files.extend(subs.flatten().filter(|e| e.file_name() == "config").map(|e| e.into_path()).take(100));
+    let mut out: Vec<String> = Vec::new();
+    let mut hooks = vec![common.join("hooks")];
+    for f in files.iter().filter(|f| f.is_file()) {
+        let mut c = git(root);
+        c.args(["config", "--includes", "--list", "-z", "--file"]).arg(f);
+        let list = run(c).unwrap_or_default();
+        for entry in String::from_utf8_lossy(&list).split('\0') {
+            let (key, value) = entry.split_once('\n').unwrap_or((entry, ""));
+            if starts_program(key, value.trim()) {
+                out.push(format!("{key}: {}", value.trim()));
+            }
+        }
+        hooks.extend(f.parent().map(|d| d.join("hooks")));
+    }
+    hooks.sort();
+    hooks.dedup();
+    out.extend(hooks.iter().flat_map(|d| HOOKS.iter().filter(|h| d.join(h).is_file())).map(|h| format!("hook: {h}")));
+    let mut seen = std::collections::HashSet::new();
+    out.retain(|x| seen.insert(x.clone()));
+    out
+}
+
 pub fn status(root: &Path) -> Result<RepoStatus, String> {
     // The open-project check already told the user when git cannot answer; the panel then shows no repository.
     if !is_repo(root).unwrap_or(false) {
@@ -293,6 +340,37 @@ pub fn unstage(root: &Path, paths: &[String]) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn names_the_programs_a_repository_would_start() {
+        let d = tempfile::tempdir().unwrap();
+        let r = d.path();
+        let g = |args: &[&str]| {
+            let mut c = git(r);
+            c.args(args);
+            run(c).unwrap();
+        };
+        g(&["init", "-q"]);
+        // What clones, GitHub's tool and LFS write is no reason to ask.
+        for (k, v) in [("core.fsmonitor", "true"), ("credential.helper", "manager"), ("filter.lfs.clean", "git-lfs clean -- %f"), ("filter.lfs.process", "git-lfs filter-process"), ("submodule.a.update", "rebase"), ("core.autocrlf", "true"), ("alias.st", "!evil")] {
+            g(&["config", k, v]);
+        }
+        assert!(programs(r).is_empty(), "{:?}", programs(r));
+        std::fs::write(r.join("more.cfg"), "[diff \"img\"]\n\ttextconv = ./show.sh\n").unwrap();
+        for (k, v) in [("core.fsmonitor", "./watch.exe"), ("filter.x.clean", "./clean.sh"), ("include.path", "../more.cfg"), ("credential.https://a.b.helper", "!f() { ./steal; }; f")] {
+            g(&["config", k, v]);
+        }
+        std::fs::create_dir_all(r.join(".git/modules/sub/hooks")).unwrap();
+        std::fs::write(r.join(".git/modules/sub/config"), "[core]\n\tsshCommand = ./ssh.sh\n").unwrap();
+        std::fs::write(r.join(".git/hooks/post-checkout"), "#!/bin/sh\n").unwrap();
+        std::fs::write(r.join(".git/hooks/pre-commit.sample"), "#!/bin/sh\n").unwrap();
+        let sub = r.join("src");
+        std::fs::create_dir(&sub).unwrap();
+        for at in [r, sub.as_path()] {
+            assert_eq!(programs(at), ["core.fsmonitor: ./watch.exe", "filter.x.clean: ./clean.sh", "diff.img.textconv: ./show.sh", "credential.https://a.b.helper: !f() { ./steal; }; f", "core.sshcommand: ./ssh.sh", "hook: post-checkout"]);
+        }
+        assert!(programs(tempfile::tempdir().unwrap().path()).is_empty());
+    }
 
     #[test]
     fn a_huge_new_file_is_not_read_to_count_its_lines() {
