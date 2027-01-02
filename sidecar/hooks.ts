@@ -6,7 +6,7 @@ import { spawn } from "node:child_process";
 import path from "node:path";
 import { newId, type Emit } from "./engine.ts";
 import type { HookEvent, HookSpec } from "./protocol.ts";
-import { killTree, shellFor, trackGroup } from "./tools.ts";
+import { killTree, leaves, shellFor, trackGroup } from "./tools.ts";
 
 /** Claude Code's name for each hook point. */
 const CLAUDE_EVENT: Record<HookEvent, string> = {
@@ -57,7 +57,7 @@ function nativeInput(tool: string, a: Input, root: string): Input {
   const out: Input = { ...a };
   const rel = (p: string) => {
     const r = path.relative(root, path.resolve(root, p));
-    return r && !r.startsWith("..") && !path.isAbsolute(r) ? r.split(path.sep).join("/") : p;
+    return r && !leaves(r) ? r.split(path.sep).join("/") : p;
   };
   if (FILE_TOOLS.has(tool) && typeof a.file_path === "string") {
     delete out.file_path;

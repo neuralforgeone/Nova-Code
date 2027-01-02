@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import path from "node:path";
 import { OllamaModel, OpenAIModel, listModels, toOllama, toOpenAI, type Fetch } from "./adapters.ts";
-import { unified, firstChangedLine } from "./diff.ts";
+import { diffOps, unified, firstChangedLine } from "./diff.ts";
 import { errorKind, isNarration, withAttachments, Waiters, Interrupted } from "./engine.ts";
 import { NativeEngine, type ChatModel, type Chunk, type Msg } from "./native.ts";
 import { Policy } from "./policy.ts";
@@ -78,6 +78,7 @@ describe("policy", () => {
 describe("tools", () => {
   it("keeps paths inside the project", () => {
     expect(projectPath("/p", "src/a.rs").rel).toBe("src/a.rs");
+    expect(projectPath("/p", "..cache/x.ts").rel).toBe("..cache/x.ts");
     expect(() => projectPath("/p", "../etc/passwd")).toThrow(/outside/);
     expect(() => projectPath("/p", "src/../../x")).toThrow(/outside/);
     // An absolute path outside the project, in this OS's own form.
@@ -115,6 +116,27 @@ describe("diff", () => {
     expect(d.added).toBe(2);
     expect(d.lines.filter((l) => l[0] === "+").map((l) => l[3])).toEqual(["x", "y"]);
     expect(unified("same\n", "same\n").lines).toEqual([]);
+  });
+  it("stays quick and exact on long files", () => {
+    const old = Array.from({ length: 20_000 }, (_, i) => `line ${i}`);
+    const next = old.flatMap((l, i) => (i % 4 === 0 ? [`changed ${i}`] : i % 9 === 0 ? [] : [l]));
+    const removed = old.filter((_, i) => i % 4 === 0 || i % 9 === 0).length;
+    const t = performance.now();
+    expect(unified(old.join("\n"), next.join("\n"))).toMatchObject({ added: 5000, removed });
+    expect(unified("", old.join("\n").repeat(10))).toMatchObject({ added: 199_991, removed: 0 });
+    expect(unified(old.join("\n"), old.map((l) => `new ${l}`).join("\n"))).toMatchObject({ added: 20_000, removed: 20_000 });
+    expect(performance.now() - t).toBeLessThan(3000);
+  });
+  it("gives back both sides, whatever changed", () => {
+    for (let seed = 1; seed < 40; seed++) {
+      let x = seed;
+      const rnd = (n: number) => (x = (x * 48271) % 2147483647) % n;
+      const a = Array.from({ length: 3000 }, () => `w${rnd(seed % 2 ? 9000 : 300)}`);
+      const b = a.flatMap((l) => (rnd(2) ? [l] : [`n${rnd(900)}`, l].slice(rnd(2))));
+      const ops = diffOps(a, b);
+      expect(ops.filter((o) => o[0] !== "+").map((o) => o[1])).toEqual(a);
+      expect(ops.filter((o) => o[0] !== "-").map((o) => o[1])).toEqual(b);
+    }
   });
 });
 

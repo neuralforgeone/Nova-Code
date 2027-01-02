@@ -12,13 +12,16 @@ import type { Match, StepDetail } from "./protocol.ts";
 
 export class ToolError extends Error {}
 
+/** Does this relative path lead out of its folder? "..cache/a.ts" does not. */
+export const leaves = (rel: string) => rel === ".." || /^\.\.[\\/]/.test(rel) || path.isAbsolute(rel);
+
 /** Forward-slash path relative to `root`, or a ToolError if it leaves the root. */
 export function projectPath(root: string, p: string): { rel: string; abs: string } {
   if (typeof p !== "string" || !p.trim()) throw new ToolError("path is empty");
   const rootAbs = path.resolve(root);
   const abs = path.resolve(rootAbs, p.trim());
   const rel = path.relative(rootAbs, abs);
-  if (rel.startsWith("..") || path.isAbsolute(rel)) throw new ToolError(`${p} is outside the project folder`);
+  if (leaves(rel)) throw new ToolError(`${p} is outside the project folder`);
   // A symlink on the way to the path must not lead outside the project either. A dangling one cannot be checked, so it is refused.
   let probe = abs;
   while (!existsSync(probe) && probe !== rootAbs) probe = path.dirname(probe);
@@ -37,7 +40,7 @@ export function projectPath(root: string, p: string): { rel: string; abs: string
     }
     const real = realpathSync(probe);
     const r2 = path.relative(realRoot, real);
-    if (r2.startsWith("..") || path.isAbsolute(r2)) throw new ToolError(`${p} is outside the project folder`);
+    if (leaves(r2)) throw new ToolError(`${p} is outside the project folder`);
   } catch (e) {
     if (e instanceof ToolError) throw e;
   }
@@ -47,10 +50,7 @@ export function projectPath(root: string, p: string): { rel: string; abs: string
 const SKIP_DIRS = new Set([".git", "node_modules", "target", "dist", ".vite", ".next", "build", "__pycache__", ".venv"]);
 const MAX_FILE = 2 * 1024 * 1024;
 
-const within = (realRoot: string, real: string) => {
-  const r = path.relative(realRoot, real);
-  return !r.startsWith("..") && !path.isAbsolute(r);
-};
+const within = (realRoot: string, real: string) => !leaves(path.relative(realRoot, real));
 
 /** The files whose real path (links resolved) is inside `root`. Folders are resolved once each. */
 async function keepInside(root: string, files: string[]): Promise<string[]> {

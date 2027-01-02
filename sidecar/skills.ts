@@ -6,6 +6,7 @@
 import { open, readdir, readFile, realpath, stat } from "node:fs/promises";
 import path from "node:path";
 import type { SkillRef } from "./protocol.ts";
+import { leaves } from "./tools.ts";
 
 export const SKILL_TOOL = {
   name: "load_skill",
@@ -157,7 +158,7 @@ export async function loadSkill(
 
 const inside = (root: string, p: string) => {
   const r = path.relative(root, p);
-  return r !== "" && !r.startsWith("..") && !path.isAbsolute(r);
+  return r !== "" && !leaves(r);
 };
 
 /** One file from a skill's folder: text only, at most 200 KB, never outside the folder. */
