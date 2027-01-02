@@ -12,6 +12,7 @@ export function PathMenu(props: { app: AppState }): JSX.Element {
   const app = props.app;
   let el: HTMLDivElement | undefined;
   const attempt = (p: Promise<unknown>) => void p.catch((e) => toast(pathError(e)));
+  const root = () => app.ws.project()?.root ?? null;
   const copy = (text: string, done: string) =>
     void navigator.clipboard?.writeText(text).then(
       () => toast(done),
@@ -30,10 +31,10 @@ export function PathMenu(props: { app: AppState }): JSX.Element {
           { label: t("Copy address"), run: () => copy(m.url, t("Address copied")) },
         ]
       : [
-          { label: isMac() ? t("Show in Finder") : t("Show in folder"), run: () => attempt(pathApi.reveal(m.abs)) },
+          { label: isMac() ? t("Show in Finder") : t("Show in folder"), run: () => attempt(pathApi.reveal(m.abs, root())) },
           ...(m.rel ? [{ label: t("Open in the editor"), run: () => edit(m.rel!, m.line) }] : []),
-          { label: t("Open in VS Code"), run: () => attempt(pathApi.openIn(m.abs, "vscode")) },
-          ...(isMac() || navigator.userAgent.includes("Windows") ? [{ label: isMac() ? t("Open in TextEdit") : t("Open in Notepad"), run: () => attempt(pathApi.openIn(m.abs, "notepad")) }] : []),
+          { label: t("Open in VS Code"), run: () => attempt(pathApi.openIn(m.abs, "vscode", root())) },
+          ...(isMac() || navigator.userAgent.includes("Windows") ? [{ label: isMac() ? t("Open in TextEdit") : t("Open in Notepad"), run: () => attempt(pathApi.openIn(m.abs, "notepad", root())) }] : []),
           { label: t("Copy path"), run: () => copy(m.abs, t("Path copied")) },
         ];
   const away = (e: Event) => {

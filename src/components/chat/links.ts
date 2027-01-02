@@ -20,7 +20,7 @@ export const textEvents = (h: LinkHost) => ({
 export const sessionLinks = (app: AppState): LinkHost => linkHost(app, () => app.chat()?.root() ?? app.ws.project()?.root ?? null, () => app.chat()?.files() ?? []);
 
 export function linkHost(app: AppState, root: () => string | null, files: () => readonly string[]): LinkHost {
-  const reveal = (path: string) => void pathApi.reveal(path).catch((e) => toast(pathError(e)));
+  const reveal = (path: string) => void pathApi.reveal(path, root()).catch((e) => toast(pathError(e)));
   return {
     root,
     files,

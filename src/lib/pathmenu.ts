@@ -58,15 +58,17 @@ async function invoke<T>(cmd: string, args: Record<string, unknown>): Promise<T>
   return invoke<T>(cmd, args);
 }
 
+/** `root`: the open project. Paths on other computers open only inside it. */
 export const pathApi = {
-  reveal: (path: string) => invoke<void>("path_reveal", { path }),
-  openIn: (path: string, app: "vscode" | "notepad") => invoke<void>("path_open_in", { path, app }),
+  reveal: (path: string, root: string | null = null) => invoke<void>("path_reveal", { path, root }),
+  openIn: (path: string, app: "vscode" | "notepad", root: string | null = null) => invoke<void>("path_open_in", { path, app, root }),
 };
 
 /** The core's refusal in the UI language. */
 export function pathError(e: unknown): string {
   const m = String((e as Error)?.message ?? e);
   if (/does not exist$/.test(m)) return t("That file or folder does not exist.");
+  if (m === "on another computer") return t("That is on another computer, so NovaCode does not open it.");
   if (m === "VS Code was not found on this computer") return t("VS Code was not found on this computer.");
   if (m === "that is a folder, not a file") return t("That is a folder, not a file.");
   return t("Could not open it: {err}", { err: m });

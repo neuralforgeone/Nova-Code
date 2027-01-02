@@ -138,12 +138,9 @@ fn is_svg(b: &[u8]) -> bool {
     s.starts_with("<svg")
 }
 
-/// A local picture as a data URL. Network shares are refused: Windows would sign in to them.
+/// A local picture as a data URL.
 fn show(path: &str) -> Result<String, String> {
-    if path.trim().starts_with(['\\', '/']) && path.trim()[1..].starts_with(['\\', '/']) {
-        return Err("only pictures on this computer are shown".into());
-    }
-    let p = crate::reveal::checked(path)?;
+    let p = crate::reveal::checked(path, None)?;
     let about = std::fs::metadata(&p).map_err(|e| e.to_string())?;
     if !about.is_file() || about.len() > SHOW_MAX {
         return Err("not a picture, or larger than 20 MB".into());
@@ -210,7 +207,7 @@ mod tests {
         // Windows would sign in with the user's name.
         for p in [r"\\server\share\a.png", "//server/share/a.png", r"\\?\UNC\server\share\a.png", "  //server/a.png", r"\/server/share/a.png"] {
             let t = std::time::Instant::now();
-            assert_eq!(show(p).unwrap_err(), "only pictures on this computer are shown", "{p}");
+            assert_eq!(show(p).unwrap_err(), "on another computer", "{p}");
             assert!(t.elapsed().as_millis() < 50, "{p}");
         }
     }
