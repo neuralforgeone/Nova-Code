@@ -8,6 +8,7 @@ import { envApi } from "../lib/agentapi";
 import { browserApi } from "../lib/browserapi";
 import { folderName } from "../lib/paths";
 import { trustText } from "../lib/power";
+import { looksSecret } from "../lib/envcfg";
 import { bearerValue, newCfgId, repoServerId, tokenPage, type McpCfg, type RepoMcp } from "../lib/powercfg";
 import { toast } from "../lib/toast";
 import { t, tn } from "../lib/i18n";
@@ -70,6 +71,13 @@ function ServerForm(props: { app: AppState; server?: McpCfg; have?: Record<strin
     const id = s?.id ?? newCfgId(name(), p.mcp);
     // New secret values go straight to the keychain; only their names are kept.
     const fresh = vars(secretNew());
+    // A key typed among the plain ones goes there too. ${NAME} only points to one.
+    const plain = vars(env());
+    for (const [k, v] of Object.entries(plain)) {
+      if (!v || v.includes("${") || !(looksSecret(k) || /^authorization$/i.test(k))) continue;
+      fresh[k] ??= v;
+      delete plain[k];
+    }
     if (type() === "http" && token().trim()) fresh.Authorization = bearerValue(token());
     const bad = Object.keys(fresh).find((k) => !/^[A-Za-z_][\w-]{0,127}$/.test(k));
     if (bad) return toast(t("{name} is not a valid variable or header name", { name: bad }));
@@ -85,7 +93,7 @@ function ServerForm(props: { app: AppState; server?: McpCfg; have?: Record<strin
       command: words[0] ?? "",
       args: words.slice(1),
       url: url().trim(),
-      env: vars(env()),
+      env: plain,
       secrets: [...new Set([...secretNames(), ...Object.keys(fresh)])],
       enabled: s?.enabled ?? true,
       everySession: everySession(),

@@ -67,10 +67,11 @@ function EnvForm(props: { app: AppState; env: EnvConfig; isNew: boolean; tools: 
     if (type() === "ssh" && !/^[A-Za-z0-9_.@-]+$/.test(host().trim())) return setMsg(t("Name an SSH host from your ssh config, like devbox or user@host"));
     const all = app.settings().environments;
     const id = props.isNew ? newEnvId(n, all) : e0.id;
-    // All or nothing: a secret that fails takes back the new ones saved before it.
+    // All or nothing: a secret that fails takes back the new ones saved before it. New ones go
+    // first, because the old value of a changed one cannot be put back.
     const added: string[] = [];
     try {
-      for (const [k, v] of pending) {
+      for (const [k, v] of [...pending].sort(([a], [b]) => +e0.secrets.includes(a) - +e0.secrets.includes(b))) {
         await envApi.secretSet(id, k, v);
         if (!e0.secrets.includes(k)) added.push(k);
       }
