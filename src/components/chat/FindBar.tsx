@@ -2,8 +2,9 @@
 // focus). The editor's own ctrl f and Find in Files (ctrl shift f) are not touched.
 
 import { createEffect, createSignal, on, onCleanup, onMount, type JSX } from "solid-js";
-import { findCount, matchItems, stepMatch, textSpans } from "../../lib/findchat";
+import { findCount, stepMatch, textSpans } from "../../lib/findchat";
 import { t } from "../../lib/i18n";
+import type { ThreadView } from "./view";
 
 /** CSS Custom Highlight API, when the webview has it (WebView2 and WebKit do). */
 const HL = () => (typeof CSS !== "undefined" && "highlights" in CSS ? (CSS as unknown as { highlights: Map<string, unknown> }).highlights : null);
@@ -23,65 +24,67 @@ export interface FindApi {
   focus(): void;
 }
 
-export function FindBar(props: { root: () => HTMLElement | null; watch: () => unknown; onClose: () => void; api?: (a: FindApi) => void }): JSX.Element {
+export function FindBar(props: {
+  /** The items with the query in them. */
+  find: (q: string) => number[];
+  watch: () => unknown;
+  view: ThreadView;
+  goTo: (item: number) => void;
+  onClose: () => void;
+  api?: (a: FindApi) => void;
+}): JSX.Element {
   const [q, setQ] = createSignal("");
-  const [hits, setHits] = createSignal<HTMLElement[]>([]);
+  const [hits, setHits] = createSignal<number[]>([]);
   const [cur, setCur] = createSignal(0);
   let input!: HTMLInputElement;
+  let marked: Element[] = [];
 
   const clear = () => {
-    for (const h of hits()) h.classList.remove("hitm", "hcur");
+    for (const h of marked) h.classList.remove("hitm", "hcur");
+    marked = [];
     HL()?.delete("nova-find");
     HL()?.delete("nova-find-cur");
   };
 
-  /** Text highlights inside the matching items (the current one stronger). */
+  /** Marks the matches that are on the page and their words (the current one stronger). */
   const paint = () => {
-    const hl = HL();
-    if (!hl || !Highlight) return;
-    const all: Range[] = [];
-    const now: Range[] = [];
-    hits().forEach((el, i) => {
-      for (const n of readText(el)) {
+    clear();
+    const on = new Set(props.view.rows());
+    const now = hits()[cur()];
+    const words: Record<"all" | "now", Range[]> = { all: [], now: [] };
+    for (const i of hits()) {
+      const row = on.has(i) ? props.view.row(i) : null;
+      const box = row?.firstElementChild;
+      if (!row || !box) continue;
+      box.classList.add("hitm");
+      box.classList.toggle("hcur", i === now);
+      marked.push(box);
+      if (!Highlight) continue;
+      for (const n of readText(row)) {
         for (const [a, b] of textSpans(n.nodeValue ?? "", q())) {
           const r = document.createRange();
           r.setStart(n, a);
           r.setEnd(n, b);
-          (i === cur() ? now : all).push(r);
+          words[i === now ? "now" : "all"].push(r);
         }
       }
-    });
-    hl.set("nova-find", new Highlight(...all));
-    hl.set("nova-find-cur", new Highlight(...now));
+    }
+    if (!Highlight) return;
+    HL()?.set("nova-find", new Highlight(...words.all));
+    HL()?.set("nova-find-cur", new Highlight(...words.now));
   };
 
   const show = (scroll: boolean) => {
-    hits().forEach((h, i) => h.classList.toggle("hcur", i === cur()));
+    if (scroll && hits().length) props.goTo(hits()[cur()]);
     paint();
-    const el = hits()[cur()];
-    // An instant jump: off-screen items in a long thread have estimated heights, so a smooth
-    // scroll aims at a guess and stops short.
-    if (scroll && el) el.scrollIntoView({ block: "center", behavior: "auto" });
   };
 
-  /** Searches the thread's items again; `keep` holds the place (the thread changed under it). */
+  /** Searches the items again; `keep` holds the place (the thread changed under it). */
   const run = (keep: boolean) => {
-    clear();
-    const root = props.root();
-    if (!root || !q().trim()) {
-      setHits([]);
-      setCur(0);
-      return;
-    }
-    const items = [...root.children].filter((el) => !el.classList.contains("empty")) as HTMLElement[];
-    const found = matchItems(
-      items.map((el) => readText(el).map((n) => n.nodeValue ?? "").join("")),
-      q(),
-    ).map((i) => items[i]);
-    found.forEach((h) => h.classList.add("hitm"));
+    const found = props.find(q());
     const prev = hits()[cur()];
     setHits(found);
-    // Same element if it is still there, else the same place in the list.
+    // The same item if it still matches, else the same place in the list.
     const at = found.indexOf(prev);
     setCur(!keep ? 0 : at >= 0 ? at : Math.min(cur(), Math.max(0, found.length - 1)));
     show(!keep);
@@ -105,6 +108,9 @@ export function FindBar(props: { root: () => HTMLElement | null; watch: () => un
       { defer: true },
     ),
   );
+
+  // Scrolling brings other rows.
+  createEffect(on(() => props.view.rows(), paint, { defer: true }));
 
   const close = () => {
     clear();

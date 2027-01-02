@@ -2,12 +2,14 @@
 // narration between them, thinking, approvals, questions, compaction
 // dividers, errors and notes.
 
-import { Index, Match, Show, Switch, createEffect, createMemo, createResource, createSignal, type JSX } from "solid-js";
+import { For, Match, Show, Switch, createEffect, createMemo, createResource, createSignal, type JSX } from "solid-js";
 import type { Chat } from "../../lib/chat";
 import { renderMarkdown, withLinks } from "../../lib/markdown";
 import { Markdown } from "./Markdown";
 import { createTicker } from "../../lib/motion";
 import type { Item } from "../../lib/thread";
+import { posAt, samePos } from "../../lib/threadview";
+import type { ThreadView } from "./view";
 import { lastTurnIndex } from "../../lib/sessions";
 import { ApprovalCard, DetailCard, ProposalCard, QuestionCard, SubLogCard } from "./Cards";
 import { decideInit } from "../../lib/instructions";
@@ -29,37 +31,8 @@ export function fill(text: string, el: Record<string, JSX.Element>): (string | J
   return text.split(/\{(\w+)\}/).map((part, i) => (i % 2 ? (el[part] ?? `{${part}}`) : part));
 }
 
-/** Where an item sits: steps and narration lines form a trace block. */
-export interface Pos {
-  trace: boolean;
-  /** Last step of its block (draws └ instead of ├). */
-  lastStep: boolean;
-  /** Last item of its block (adds the block's bottom margin). */
-  end: boolean;
-}
-
-// A narration line sits in the trace block from its first delta, so it never moves when it ends.
-const inTrace = (it: Item) => it.k === "step" || (it.k === "text" && it.narration);
 /** The item as its kind, or false: rows are kept by position, so a streamed item updates its row in place. */
 const is = <K extends Item["k"]>(it: Item, k: K) => (it.k === k ? (it as Extract<Item, { k: K }>) : false);
-
-export function layout(items: Item[]): Map<string, Pos> {
-  const out = new Map<string, Pos>();
-  for (let i = 0; i < items.length; i++) {
-    const it = items[i];
-    const tr = inTrace(it);
-    let lastStep = false;
-    let end = false;
-    if (tr) {
-      let j = i + 1;
-      while (j < items.length && inTrace(items[j]) && items[j].k !== "step") j++;
-      lastStep = it.k === "step" && !(j < items.length && items[j].k === "step");
-      end = !(i + 1 < items.length && inTrace(items[i + 1]));
-    }
-    out.set(it.id, { trace: tr, lastStep, end });
-  }
-  return out;
-}
 
 const SPIN = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏";
 const ENV_FAIL = "Setting up the environment failed:";
@@ -180,6 +153,8 @@ function MsgActions(props: { chat: Chat; id: string; text: string; last: boolean
 
 export function Thread(props: {
   chat: Chat;
+  /** Which rows are on the page. */
+  view: ThreadView;
   jump: (p: string, line: number) => void;
   links: LinkHost;
   openProviders: () => void;
@@ -199,9 +174,7 @@ export function Thread(props: {
     if (wasRunning && !th.running && th.items.at(-1)?.k === "text") setFinished({});
     wasRunning = th.running;
   });
-  const pos = createMemo(() => layout(chat.thread().items));
-  const P = (id: string): Pos => pos().get(id) ?? { trace: false, lastStep: false, end: false };
-  const anyRunning = () => chat.thread().items.some((i) => i.k === "step" && i.state === "run");
+  const anyRunning = createMemo(() => chat.thread().items.some((i) => i.k === "step" && i.state === "run"));
   const frame = createTicker(80, anyRunning);
   /** The last turn's message: only it can be edited or sent again (that rewinds the turn). */
   const lastTurn = createMemo(() => {
@@ -259,6 +232,182 @@ export function Thread(props: {
     );
   };
 
+  /** The row of item `at`. A streamed item updates its row in place. */
+  const ItemRow = (r: { at: number }) => {
+    // A rewind can take the item away just before its row goes.
+    const item = createMemo<Item>((was) => chat.thread().items[r.at] ?? was!);
+    const pos = createMemo(() => posAt(chat.thread().items, r.at), undefined, { equals: samePos });
+    return (
+      <div data-i={r.at}>
+        <Switch>
+          <Match when={is(item(), "step")}>
+            {(st) => (
+              <div class="ti" classList={{ tend: pos().end }}>
+                <Row it={st()} last={pos().lastStep} />
+              </div>
+            )}
+          </Match>
+          <Match when={is(item(), "text") && pos().trace ? is(item(), "text") : false}>
+            {(t) => (
+              // One box for the text: the line is a flex row (dot, text), and loose text and code would each be an item.
+              <div class="ti tsay" classList={{ tend: pos().end, live: t().open }}>
+                <div class="tsx" innerHTML={renderMarkdown(t().text).replace(/^<p>|<\/p>$/g, "")} />
+              </div>
+            )}
+          </Match>
+          <Match when={is(item(), "user")}>
+            {(u) => (
+              <div class="msg user" classList={{ steered: !!u().steered }}>
+                <MsgActions chat={chat} id={u().id} text={u().text} last={lastTurn() === u().id} />
+                <Show when={u().steered}>
+                  <div class="sentw">{tr("sent while working")}</div>
+                </Show>
+                <span innerHTML={withLinks(u().text)} />
+                <Show when={u().atts.length}>
+                  <div class="atts">{u().atts.map((a) => "@" + a).join("  ")}</div>
+                </Show>
+                <Show when={u().imgs?.length}>
+                  <UserImages imgs={u().imgs!} open={props.openShot} />
+                </Show>
+              </div>
+            )}
+          </Match>
+          <Match when={is(item(), "text")}>
+            {(t) => (
+              <div class="msg agent" classList={{ settle: !!t().settled }}>
+                <Show when={!t().open}>
+                  <MsgActions chat={chat} id={t().id} text={t().text} last={false} />
+                </Show>
+                <div class="who">
+                  <span class="dot">◇</span>novacode
+                </div>
+                <Markdown class="md" text={t().text} root={chat.root()} />
+                <Show when={t().open}>
+                  <span class="cur" />
+                </Show>
+              </div>
+            )}
+          </Match>
+          <Match when={is(item(), "think")}>
+            {(t) => (
+              <>
+                <div
+                  class="think"
+                  classList={{ exp: !!t().summary }}
+                  role={t().summary ? "button" : undefined}
+                  tabIndex={t().summary ? 0 : undefined}
+                  data-tip={t().summary ? tr("show the plan") : undefined}
+                  onClick={() => t().summary && chat.toggle(t().id, false)}
+                  onKeyDown={(e) => e.key === "Enter" && t().summary && chat.toggle(t().id, false)}
+                >
+                  {tr("thought for {n}s", { n: Math.max(1, Math.round(t().ms / 1000)) })}
+                </div>
+                <Show when={chat.isOpen(t().id, false)}>
+                  <div class="tdet think-plan">
+                    <div class="txt md" innerHTML={renderMarkdown(t().summary)} />
+                  </div>
+                </Show>
+              </>
+            )}
+          </Match>
+          <Match when={is(item(), "approval")}>
+            {(a) => <ApprovalCard title={a().title} tool={a().tool} detail={a().detail} jump={props.jump} onDecide={(d) => chat.approve(a().id, d)} />}
+          </Match>
+          <Match when={is(item(), "propose")}>
+            {(p) => <ProposalCard path={p().path} detail={p().detail} state={p().state} error={p().error} jump={props.jump} onDecide={(ok) => void decideInit(chat, p().id, ok)} />}
+          </Match>
+          <Match when={is(item(), "question")}>
+            {(q) => <QuestionCard question={q().question} options={q().options} multi={q().multi} done={q().done} answer={q().answer} expired={q().expired} onAnswer={(v) => chat.answer(q().id, v)} />}
+          </Match>
+          <Match when={is(item(), "divider")}>
+            {(c) => (
+              <div class="cdiv" role="separator">
+                <span>
+                  {t(c().auto ? "auto-compacted older turns · {before} → {after}" : "compacted older turns · {before} → {after}", { before: fmtTokens(c().before), after: fmtTokens(c().after) })}
+                </span>
+              </div>
+            )}
+          </Match>
+          <Match when={is(item(), "error")}>
+            {(e) => (
+              <div class="errc" role="alert">
+                <b>{t(e().message.startsWith(ENV_FAIL) ? "Setting up the environment failed" : (ERR_TITLE[e().kind] ?? ERR_TITLE.internal))}</b>
+                <p
+                  innerHTML={withLinks(
+                    e().message.startsWith(ENV_FAIL)
+                      ? e().message.slice(ENV_FAIL.length).trim()
+                      : e().message.startsWith(WT_FAIL)
+                        ? t("Could not create the worktree: {err}", { err: errText(e().message.slice(WT_FAIL.length)) })
+                        : e().kind === "internal"
+                          ? errText(e().message)
+                          : e().message,
+                  )}
+                />
+                <Show when={e().kind === "auth" || e().kind === "model"}>
+                  <div class="acts">
+                    <button class="btn" onClick={props.openProviders}>
+                      {t("open Providers")}
+                    </button>
+                  </div>
+                </Show>
+              </div>
+            )}
+          </Match>
+          <Match when={is(item(), "note")}>
+            {(n) => (
+              <div class="note">
+                <div class="md" innerHTML={renderMarkdown(threadNote(n().text))} />
+                <Show when={chat.thread().interrupted && chat.thread().items.at(-1) === n()}>
+                  <div class="acts">
+                    <button class="btn pri" onClick={() => void chat.continueRun()}>
+                      {t("continue")}
+                    </button>
+                  </div>
+                </Show>
+              </div>
+            )}
+          </Match>
+          <Match when={is(item(), "shot")}>
+            {(s) => <ShotCard file={s().file} caption={s().caption} url={s().url} read={props.readShot ?? (async () => "")} open={props.openShot ?? (() => {})} />}
+          </Match>
+          <Match when={is(item(), "site")}>
+            {(s) => <SiteCard id={s().id} origin={s().origin} decision={s().decision} expired={s().expired} decide={props.decideSite} />}
+          </Match>
+          <Match when={is(item(), "goalturn")}>
+            {(g) => {
+              const label = () => goalLabel(g().text);
+              return (
+                <div class="gturn" role="note">
+                  <b>{label().split(" · ")[0]}</b>
+                  <span>{label().split(" · ").slice(1).join(" · ")}</span>
+                </div>
+              );
+            }}
+          </Match>
+          <Match when={is(item(), "comment")}>
+            {(c) => (
+              <div class="cmtc" role="note" aria-label={t("review comment on {path} line {line}", { path: c().path, line: String(c().line) })}>
+                <button class="lnk2 cmtloc" data-tip={t("open this line")} onClick={() => props.jump(c().path, c().line)}>
+                  {c().path}:{c().line}
+                </button>
+                <div class="md" innerHTML={renderMarkdown(c().body)} />
+              </div>
+            )}
+          </Match>
+          <Match when={is(item(), "memory")}>
+            {(m) => (
+              <div class="memchip" role="status">
+                <span class="chip mem">
+                  ◇ {m().updated ? t("memory updated") : t("memory saved")} · {m().name} <span class="k">{t(m().scope)}</span>
+                </span>
+              </div>
+            )}
+          </Match>
+        </Switch>
+      </div>
+    );
+  };
+
   return (
     <div class="thread" {...textEvents(props.links)}>
       <Show when={!chat.thread().items.length}>
@@ -274,175 +423,9 @@ export function Thread(props: {
           </Show>
         </div>
       </Show>
-      <Index each={chat.thread().items}>
-        {(item) => (
-          <Switch>
-            <Match when={is(item(), "step")}>
-              {(st) => (
-                <div class="ti" classList={{ tend: P(st().id).end }}>
-                  <Row it={st()} last={P(st().id).lastStep} />
-                </div>
-              )}
-            </Match>
-            <Match when={is(item(), "text") && P(item().id).trace ? is(item(), "text") : false}>
-              {(t) => (
-                // One box for the text: the line is a flex row (dot, text), and loose text and code would each be an item.
-                <div class="ti tsay" classList={{ tend: P(t().id).end, live: t().open }}>
-                  <div class="tsx" innerHTML={renderMarkdown(t().text).replace(/^<p>|<\/p>$/g, "")} />
-                </div>
-              )}
-            </Match>
-            <Match when={is(item(), "user")}>
-              {(u) => (
-                <div class="msg user" classList={{ steered: !!u().steered }}>
-                  <MsgActions chat={chat} id={u().id} text={u().text} last={lastTurn() === u().id} />
-                  <Show when={u().steered}>
-                    <div class="sentw">{tr("sent while working")}</div>
-                  </Show>
-                  <span innerHTML={withLinks(u().text)} />
-                  <Show when={u().atts.length}>
-                    <div class="atts">{u().atts.map((a) => "@" + a).join("  ")}</div>
-                  </Show>
-                  <Show when={u().imgs?.length}>
-                    <UserImages imgs={u().imgs!} open={props.openShot} />
-                  </Show>
-                </div>
-              )}
-            </Match>
-            <Match when={is(item(), "text")}>
-              {(t) => (
-                <div class="msg agent" classList={{ settle: !!t().settled }}>
-                  <Show when={!t().open}>
-                    <MsgActions chat={chat} id={t().id} text={t().text} last={false} />
-                  </Show>
-                  <div class="who">
-                    <span class="dot">◇</span>novacode
-                  </div>
-                  <Markdown class="md" text={t().text} root={chat.root()} />
-                  <Show when={t().open}>
-                    <span class="cur" />
-                  </Show>
-                </div>
-              )}
-            </Match>
-            <Match when={is(item(), "think")}>
-              {(t) => (
-                <>
-                  <div
-                    class="think"
-                    classList={{ exp: !!t().summary }}
-                    role={t().summary ? "button" : undefined}
-                    tabIndex={t().summary ? 0 : undefined}
-                    data-tip={t().summary ? tr("show the plan") : undefined}
-                    onClick={() => t().summary && chat.toggle(t().id, false)}
-                    onKeyDown={(e) => e.key === "Enter" && t().summary && chat.toggle(t().id, false)}
-                  >
-                    {tr("thought for {n}s", { n: Math.max(1, Math.round(t().ms / 1000)) })}
-                  </div>
-                  <Show when={chat.isOpen(t().id, false)}>
-                    <div class="tdet think-plan">
-                      <div class="txt md" innerHTML={renderMarkdown(t().summary)} />
-                    </div>
-                  </Show>
-                </>
-              )}
-            </Match>
-            <Match when={is(item(), "approval")}>
-              {(a) => <ApprovalCard title={a().title} tool={a().tool} detail={a().detail} jump={props.jump} onDecide={(d) => chat.approve(a().id, d)} />}
-            </Match>
-            <Match when={is(item(), "propose")}>
-              {(p) => <ProposalCard path={p().path} detail={p().detail} state={p().state} error={p().error} jump={props.jump} onDecide={(ok) => void decideInit(chat, p().id, ok)} />}
-            </Match>
-            <Match when={is(item(), "question")}>
-              {(q) => <QuestionCard question={q().question} options={q().options} multi={q().multi} done={q().done} answer={q().answer} expired={q().expired} onAnswer={(v) => chat.answer(q().id, v)} />}
-            </Match>
-            <Match when={is(item(), "divider")}>
-              {(c) => (
-                <div class="cdiv" role="separator">
-                  <span>
-                    {t(c().auto ? "auto-compacted older turns · {before} → {after}" : "compacted older turns · {before} → {after}", { before: fmtTokens(c().before), after: fmtTokens(c().after) })}
-                  </span>
-                </div>
-              )}
-            </Match>
-            <Match when={is(item(), "error")}>
-              {(e) => (
-                <div class="errc" role="alert">
-                  <b>{t(e().message.startsWith(ENV_FAIL) ? "Setting up the environment failed" : (ERR_TITLE[e().kind] ?? ERR_TITLE.internal))}</b>
-                  <p
-                    innerHTML={withLinks(
-                      e().message.startsWith(ENV_FAIL)
-                        ? e().message.slice(ENV_FAIL.length).trim()
-                        : e().message.startsWith(WT_FAIL)
-                          ? t("Could not create the worktree: {err}", { err: errText(e().message.slice(WT_FAIL.length)) })
-                          : e().kind === "internal"
-                            ? errText(e().message)
-                            : e().message,
-                    )}
-                  />
-                  <Show when={e().kind === "auth" || e().kind === "model"}>
-                    <div class="acts">
-                      <button class="btn" onClick={props.openProviders}>
-                        {t("open Providers")}
-                      </button>
-                    </div>
-                  </Show>
-                </div>
-              )}
-            </Match>
-            <Match when={is(item(), "note")}>
-              {(n) => (
-                <div class="note">
-                  <div class="md" innerHTML={renderMarkdown(threadNote(n().text))} />
-                  <Show when={chat.thread().interrupted && chat.thread().items.at(-1) === n()}>
-                    <div class="acts">
-                      <button class="btn pri" onClick={() => void chat.continueRun()}>
-                        {t("continue")}
-                      </button>
-                    </div>
-                  </Show>
-                </div>
-              )}
-            </Match>
-            <Match when={is(item(), "shot")}>
-              {(s) => <ShotCard file={s().file} caption={s().caption} url={s().url} read={props.readShot ?? (async () => "")} open={props.openShot ?? (() => {})} />}
-            </Match>
-            <Match when={is(item(), "site")}>
-              {(s) => <SiteCard id={s().id} origin={s().origin} decision={s().decision} expired={s().expired} decide={props.decideSite} />}
-            </Match>
-            <Match when={is(item(), "goalturn")}>
-              {(g) => {
-                const label = () => goalLabel(g().text);
-                return (
-                  <div class="gturn" role="note">
-                    <b>{label().split(" · ")[0]}</b>
-                    <span>{label().split(" · ").slice(1).join(" · ")}</span>
-                  </div>
-                );
-              }}
-            </Match>
-            <Match when={is(item(), "comment")}>
-              {(c) => (
-                <div class="cmtc" role="note" aria-label={t("review comment on {path} line {line}", { path: c().path, line: String(c().line) })}>
-                  <button class="lnk2 cmtloc" data-tip={t("open this line")} onClick={() => props.jump(c().path, c().line)}>
-                    {c().path}:{c().line}
-                  </button>
-                  <div class="md" innerHTML={renderMarkdown(c().body)} />
-                </div>
-              )}
-            </Match>
-            <Match when={is(item(), "memory")}>
-              {(m) => (
-                <div class="memchip" role="status">
-                  <span class="chip mem">
-                    ◇ {m().updated ? t("memory updated") : t("memory saved")} · {m().name} <span class="k">{t(m().scope)}</span>
-                  </span>
-                </div>
-              )}
-            </Match>
-          </Switch>
-        )}
-      </Index>
+      <div class="tgap" aria-hidden="true" style={{ height: `${props.view.above()}px` }} />
+      <For each={props.view.rows()}>{(i) => <ItemRow at={i} />}</For>
+      <div class="tgap" aria-hidden="true" style={{ height: `${props.view.below()}px` }} />
       <div class="srlive" role="status">
         <Show when={finished()} keyed>
           {(_done) => <p>{t("reply finished")}</p>}

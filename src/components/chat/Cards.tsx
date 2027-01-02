@@ -2,7 +2,7 @@
 // plus the approval and question cards. Clicking a diff line, read line, match or card
 // path opens the real file at that line.
 
-import { For, Match, Show, Switch, createEffect, createMemo, createSignal, on, onCleanup, onMount, type JSX } from "solid-js";
+import { For, Match, Show, Switch, createEffect, createMemo, createSignal, on, onCleanup, onMount, type JSX, type Signal } from "solid-js";
 import type { Answer, DiffLine, QuestionOption, StepDetail, SubLine } from "../../../sidecar/protocol.ts";
 import type { Decision } from "../../lib/thread";
 import { esc, renderMarkdown, withLinks } from "../../lib/markdown";
@@ -45,8 +45,18 @@ function firstChange(lines: DiffLine[]): number {
 
 type Jump = (path: string, line: number) => void;
 
-function Card(props: { head: JSX.Element; lines: number; children?: JSX.Element; /** Pictures above the text. */ pics?: JSX.Element; copy?: { text: string; label: string } }): JSX.Element {
-  const [full, setFull] = createSignal(false);
+/** Whether a result is shown in full. Kept by result, because a row that is scrolled far away leaves the page. */
+const fulls = new WeakMap<object, Signal<boolean>>();
+function fullOf(of: object): Signal<boolean> {
+  const s = fulls.get(of) ?? createSignal(false);
+  fulls.set(of, s);
+  return s;
+}
+/** A closed card shows about 11 lines, so it draws the first 40 and not all of a long file. */
+const drawn = <T,>(of: object, list: T[]): T[] => (list.length > 40 && !fullOf(of)[0]() ? list.slice(0, 40) : list);
+
+function Card(props: { head: JSX.Element; lines: number; children?: JSX.Element; /** Pictures above the text. */ pics?: JSX.Element; copy?: { text: string; label: string }; /** The result it shows. */ of?: object }): JSX.Element {
+  const [full, setFull] = props.of ? fullOf(props.of) : createSignal(false);
   // A few long lines (a subagent's text, a long result) pass the height cap as surely as many
   // short ones, so the rendered height counts too.
   const [clipped, setClipped] = createSignal(false);
@@ -110,6 +120,7 @@ export function DiffCard(props: { d: Extract<StepDetail, { kind: "diff" }>; verb
   const d = () => props.d;
   return (
     <Card
+      of={props.d}
       lines={d().lines.length}
       head={
         <>
@@ -129,7 +140,7 @@ export function DiffCard(props: { d: Extract<StepDetail, { kind: "diff" }>; verb
       }
     >
       <Show when={d().replaces}>{(r) => <div class="dl2 h">{replacesText(r())}</div>}</Show>
-      <For each={d().lines}>
+      <For each={drawn(d(), d().lines)}>
         {(l, i) => {
           const ln = lineFor(d().lines, i());
           return (
@@ -188,6 +199,7 @@ export function DetailCard(props: { d: StepDetail; kind: string; jump: Jump; lin
       <Match when={props.d.kind === "read" && (props.d as Extract<StepDetail, { kind: "read" }>)}>
         {(d) => (
           <Card
+            of={props.d}
             lines={d().lines.length}
             copy={{ text: d().lines.join("\n"), label: t("Copy output") }}
             head={
@@ -198,7 +210,7 @@ export function DetailCard(props: { d: StepDetail; kind: string; jump: Jump; lin
               </>
             }
           >
-            <For each={d().lines}>
+            <For each={drawn(d(), d().lines)}>
               {(x, i) => (
                 <div
                   class="dl2 go"
@@ -220,6 +232,7 @@ export function DetailCard(props: { d: StepDetail; kind: string; jump: Jump; lin
       <Match when={props.d.kind === "grep" && (props.d as Extract<StepDetail, { kind: "grep" }>)}>
         {(d) => (
           <Card
+            of={props.d}
             lines={d().matches.length}
             copy={{ text: d().matches.map((m) => `${m.path}:${m.line}: ${m.text}`).join("\n"), label: t("Copy output") }}
             head={
@@ -231,7 +244,7 @@ export function DetailCard(props: { d: StepDetail; kind: string; jump: Jump; lin
             }
           >
             <Show when={d().matches.length} fallback={<div class="txt">{t("No matches in the project.")}</div>}>
-              <For each={d().matches}>
+              <For each={drawn(d(), d().matches)}>
                 {(m) => (
                   <div
                     class="dl2 go"
@@ -258,6 +271,7 @@ export function DetailCard(props: { d: StepDetail; kind: string; jump: Jump; lin
       <Match when={props.d.kind === "glob" && (props.d as Extract<StepDetail, { kind: "glob" }>)}>
         {(d) => (
           <Card
+            of={props.d}
             lines={d().paths.length}
             copy={{ text: d().paths.join("\n"), label: t("Copy output") }}
             head={
@@ -268,7 +282,7 @@ export function DetailCard(props: { d: StepDetail; kind: string; jump: Jump; lin
               </>
             }
           >
-            <For each={d().paths}>
+            <For each={drawn(d(), d().paths)}>
               {(p) => (
                 <div
                   class="dl2 go"
@@ -289,6 +303,7 @@ export function DetailCard(props: { d: StepDetail; kind: string; jump: Jump; lin
       <Match when={props.d.kind === "run" && (props.d as Extract<StepDetail, { kind: "run" }>)}>
         {(d) => (
           <Card
+            of={props.d}
             lines={Math.max(1, d().output.split("\n").length)}
             head={
               <>
@@ -322,6 +337,7 @@ export function DetailCard(props: { d: StepDetail; kind: string; jump: Jump; lin
       <Match when={props.d.kind === "text" && (props.d as Extract<StepDetail, { kind: "text" }>)}>
         {(d) => (
           <Card
+            of={props.d}
             lines={1}
             pics={<Pictures pics={d().pics} name={t("picture")} links={props.links} />}
             head={

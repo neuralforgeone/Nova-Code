@@ -15,6 +15,7 @@ import { Sky } from "./Sky";
 import { Composer } from "./chat/Composer";
 import { StatusLine } from "./chat/StatusLine";
 import { Thread } from "./chat/Thread";
+import { createThreadView } from "./chat/view";
 import { FindBar, type FindApi } from "./chat/FindBar";
 import { Icon } from "./Icon";
 import { fill } from "./chat/Thread";
@@ -22,7 +23,9 @@ import { linkHost } from "./chat/links";
 import { titleText } from "../lib/sessions";
 import { t } from "../lib/i18n";
 import { layer } from "../lib/layers";
+import { createFinder } from "../lib/findchat";
 import { placeAbove } from "../lib/menupos";
+import { waitingAt } from "../lib/threadview";
 import { displayCombo } from "../lib/keybindings";
 import { isMac } from "../lib/os";
 import { startLine } from "../lib/startline";
@@ -63,6 +66,8 @@ function ChatView(props: { app: AppState; chat: ChatStore }): JSX.Element {
   const meta = () => app.sessions.meta(chat.sid);
   let host!: HTMLDivElement;
   const thread = () => host?.querySelector(".thread") as HTMLElement | null;
+  /** The rows near what is in view; the others are not on the page. */
+  const view = createThreadView({ items: () => chat.thread().items, open: chat.isOpen, el: thread });
 
   const jump = (p: string, line: number) => {
     if (app.chatFocus()) app.setChatFocus(false);
@@ -83,6 +88,7 @@ function ChatView(props: { app: AppState; chat: ChatStore }): JSX.Element {
     if (t.scrollTop < lastTop - 0.5) stick = t.scrollHeight - t.scrollTop - t.clientHeight < 2;
     else if (atBottom(t)) stick = true;
     lastTop = t.scrollTop;
+    fit(t);
   };
   /**
    * A wheel turned up stops following at once, before the scroll it causes. Not a zoom
@@ -102,36 +108,48 @@ function ChatView(props: { app: AppState; chat: ChatStore }): JSX.Element {
     t.scrollTop = t.scrollHeight;
     lastTop = t.scrollTop;
   };
+  /** Brings the rows near the view onto the page: what is in view now, the rest over the next frames. */
+  let fitting = 0;
+  const fit = (t: HTMLElement) => {
+    for (let i = 0; i < 4; i++) {
+      const did = view.settle();
+      if (did && stick) follow(t);
+      // Real heights differ from the guess: at the end, and after a jump, look again.
+      if (!did || (did === "step" && !stick)) break;
+    }
+    if (view.more()) fitting ||= requestAnimationFrame(() => ((fitting = 0), t.isConnected && fit(t)));
+  };
   // A card that waits on the user (approval, question, site) is always brought fully
   // into view, even when the user had scrolled up, and kept there while the thread
   // shrinks (the wait line appearing, the window narrowing).
-  let shown: Element | null = null;
-  const reveal = (force: boolean) => {
+  // `shown`: the id of its item.
+  let shown: string | null = null;
+  const reveal = () => {
     const t = thread();
-    // Only cards still waiting: an answered question or decided site stays in the thread,
-    // and jumping back to it when the run ends would leave the user far from the reply.
-    const cards = t?.querySelectorAll("[data-wait]");
-    const card = cards && cards.length ? cards[cards.length - 1] : null;
-    if (!t || !card) return (shown = null), false;
-    if (!force && card === shown && !stick) return true;
-    shown = card;
-    const tr = t.getBoundingClientRect();
-    const cr = card.getBoundingClientRect();
+    const items = chat.thread().items;
+    const at = waitingAt(items);
+    shown = at < 0 ? null : items[at].id;
+    const card = at < 0 ? null : view.reach(at)?.querySelector<HTMLElement>("[data-wait]");
+    if (!t || !card) return;
+    // Offsets, not getBoundingClientRect: the compact look is zoomed, and that gives other pixels.
+    const top = card.offsetTop;
+    const end = top + card.offsetHeight;
+    const high = t.clientHeight;
     const pad = 8;
     // Taller than the view: show its top (the question); otherwise its bottom (the buttons).
-    if (cr.height > tr.height - pad * 2) t.scrollTop += cr.top - tr.top - pad;
-    else if (cr.bottom > tr.bottom - pad) t.scrollTop += cr.bottom - tr.bottom + pad;
-    else if (cr.top < tr.top) t.scrollTop += cr.top - tr.top - pad;
+    if (end - top > high - pad * 2 || top < t.scrollTop) t.scrollTop = top - pad;
+    else if (end > t.scrollTop + high - pad) t.scrollTop = end - high + pad;
     lastTop = t.scrollTop;
-    stick = atBottom(t);
-    return true;
+    stick = atBottom(t) && !view.below();
   };
   // The thread shrinks when the wait line shows or the window narrows: keep a waiting card visible.
   const shrink = new ResizeObserver(() => {
     const t = thread();
     if (!t) return;
-    if (shown && shown.isConnected && shown.hasAttribute("data-wait")) reveal(true);
+    const at = shown ? waitingAt(chat.thread().items) : -1;
+    if (at >= 0 && view.row(at)) reveal();
     else if (stick) follow(t);
+    fit(t);
   });
   /**
    * Listens on the thread on screen. It can mount after this view (a multi-run opens on its
@@ -150,6 +168,9 @@ function ChatView(props: { app: AppState; chat: ChatStore }): JSX.Element {
     lastTop = t.scrollTop;
   };
   let watched: Element | null = null;
+  let count = -1;
+  /** A hidden window draws no frames, and a long run would fill the page with rows. */
+  const soon = (f: () => void) => void (document.hidden ? setTimeout(f) : requestAnimationFrame(f));
   const grow = new ResizeObserver(() => {
     const t = thread();
     if (t && stick && !shown) follow(t);
@@ -159,18 +180,20 @@ function ChatView(props: { app: AppState; chat: ChatStore }): JSX.Element {
     on(
       () => chat.thread().items,
       () => {
-        requestAnimationFrame(() => {
+        soon(() => {
           const t = thread();
           if (!t) return;
           bind(t);
-          const card = t.querySelectorAll("[data-wait]");
-          const last = card.length ? card[card.length - 1] : null;
-          if (last && last !== shown) return void reveal(true);
+          const items = chat.thread().items;
+          if (items.length !== count) fit(t);
+          count = items.length;
+          const at = waitingAt(items);
+          if (at >= 0 && items[at].id !== shown) return reveal();
           // The card was answered: following is no longer held for it.
-          if (!last) shown = null;
+          if (at < 0) shown = null;
           if (stick) follow(t);
           // The last item can still grow after this (its layout settling, an image loading).
-          const end = t.querySelector(":scope > :nth-last-child(1 of :not(.srlive))");
+          const end = view.last();
           if (end && end !== watched) {
             grow.disconnect();
             grow.observe(end);
@@ -196,8 +219,9 @@ function ChatView(props: { app: AppState; chat: ChatStore }): JSX.Element {
       if (t) {
         bind(t);
         follow(t);
+        fit(t);
       }
-      reveal(true);
+      reveal();
     });
   });
   onCleanup(() => {
@@ -225,16 +249,34 @@ function ChatView(props: { app: AppState; chat: ChatStore }): JSX.Element {
     if (finding()) findApi?.focus();
     else setFinding(true);
   };
+  const finder = createFinder((it) => chat.isOpen(it.id, it.k === "step" && (it.kind === "edit" || it.kind === "write")));
+  /** Shows an item in the middle of the view, wherever it is in the chat. */
+  const goTo = (item: number) => {
+    const t = thread();
+    const row = view.reach(item)?.firstElementChild;
+    if (!t || !row) return;
+    row.scrollIntoView({ block: "center", behavior: "auto" });
+    lastTop = t.scrollTop;
+    stick = atBottom(t) && !view.below();
+  };
+  // "Select all" in the conversation means all of it, also what is not on the page.
+  const onSelectAll = (e: KeyboardEvent) => {
+    const el = e.target as HTMLElement | null;
+    if (e.defaultPrevented || !(isMac() ? e.metaKey : e.ctrlKey) || e.altKey || e.shiftKey || e.key.toLowerCase() !== "a") return;
+    if (lastIn && !el?.closest?.("input, textarea, [contenteditable], .cm-editor, .xterm, [role=dialog]")) view.all();
+  };
   const closeFind = () => {
     setFinding(false);
     (host?.querySelector("#q") as HTMLElement | null)?.focus();
   };
   onMount(() => {
     document.addEventListener("keydown", onFindKey);
+    document.addEventListener("keydown", onSelectAll);
     document.addEventListener("pointerdown", onDownAny, true);
   });
   onCleanup(() => {
     document.removeEventListener("keydown", onFindKey);
+    document.removeEventListener("keydown", onSelectAll);
     document.removeEventListener("pointerdown", onDownAny, true);
   });
 
@@ -365,10 +407,11 @@ function ChatView(props: { app: AppState; chat: ChatStore }): JSX.Element {
       </Show>
       <Show when={!comparing()}>
       <Show when={finding()}>
-        <FindBar root={thread} watch={() => chat.thread().items} onClose={closeFind} api={(a) => (findApi = a)} />
+        <FindBar find={(q) => finder(chat.thread().items, q)} watch={() => chat.thread().items} view={view} goTo={goTo} onClose={closeFind} api={(a) => (findApi = a)} />
       </Show>
       <Thread
         chat={chat}
+        view={view}
         jump={jump}
         links={links}
         openProviders={() => app.actions.openSettings("providers")}
