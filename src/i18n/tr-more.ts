@@ -5,6 +5,8 @@ export const TR_MORE: Record<string, string> = {
   "NovaCode wants to edit {x}": "NovaCode {x} dosyasını düzenlemek istiyor",
   "NovaCode wants to create {x}": "NovaCode {x} dosyasını oluşturmak istiyor",
   "NovaCode wants to run {x}": "NovaCode {x} komutunu çalıştırmak istiyor",
+  "NovaCode wants to read {x}": "NovaCode {x} dosyasını okumak istiyor",
+  "NovaCode wants to connect to {x}": "NovaCode {x} adresine bağlanmak istiyor",
   "NovaCode wants to use {x} from the {y} MCP server": "NovaCode {y} MCP sunucusundaki {x} aracını kullanmak istiyor",
   "NovaCode wants to start the dev server: {x}": "NovaCode dev sunucusunu başlatmak istiyor: {x}",
   "NovaCode wants to use {x}": "NovaCode {x} kullanmak istiyor",

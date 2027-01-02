@@ -51,7 +51,7 @@ export function makeEngine(o: StartOptions, emit: (e: AgentEvent) => void, sessi
       return native(new OllamaModel(o.provider.baseUrl ?? "http://localhost:11434", o.window));
     case "muse":
       if (remote) throw new Error(REMOTE_ONLY_NATIVE);
-      return new MuseEngine(o, emit);
+      return new MuseEngine(o, emit, guide);
     case "anthropic":
       if (remote) throw new Error(REMOTE_ONLY_NATIVE);
       // Loaded only when used: the SDK is large.

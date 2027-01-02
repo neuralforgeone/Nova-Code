@@ -8,13 +8,17 @@ import { existsSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { CONTINUE_OVERFLOW, Interrupted, Waiters, carryIntro, fitCarry, isContextError, newId, withAttachments, type Emit, type Engine } from "./engine.ts";
+import { notesRow, type Guide } from "./guide.ts";
 import { commandEnv } from "./env.ts";
+import { memoryFor, memoryPrompt } from "./memory.ts";
+import { callOf, diffOf, endOf, inRoot, type MuseCall, type MuseItem } from "./musecalls.ts";
+import { novaServer } from "./novatools.ts";
 import { Policy, type ToolClass } from "./policy.ts";
 import { DESKTOP_PROMPT, SHOW_PROMPT, instructionsPrompt } from "./instructions.ts";
 import { rolePrompt } from "./power.ts";
 import { narrows, readTold, roleNote, setupNote, toldOf, type Setup, type Told } from "./told.ts";
-import { answerText, asAnswer, type Answer, type Approvals, type Attachment, type Decision, type Effort, type ImageRef, type ModelInfo, type RoleSpec, type StartOptions, type StepKind } from "./protocol.ts";
-import { killTree } from "./tools.ts";
+import { answerText, asAnswer, type Answer, type Approvals, type Attachment, type Decision, type Effort, type ImageRef, type ModelInfo, type RoleSpec, type StartOptions } from "./protocol.ts";
+import { killTree, leaves } from "./tools.ts";
 import { knownWindow, takesMax } from "./modelinfo.ts";
 import { imagesOf, museContent } from "./images.ts";
 import { takesImages } from "./vision.ts";
@@ -127,8 +131,12 @@ export class MspClient {
     this.write({ jsonrpc: "2.0", id, result });
   }
 
+  /** What Muse granted of `requestedCapabilities`. */
+  granted: string[] = [];
+
   async initialize() {
-    await this.request("initialize", { clientInfo: { name: "novacode", title: "NovaCode", version: "0.1.0" }, capabilities: { userInputDialogs: true } }, 20_000);
+    const r = await this.request<{ grantedCapabilities?: string[] } | undefined>("initialize", { clientInfo: { name: "novacode", title: "NovaCode", version: "0.1.0" }, capabilities: { userInputDialogs: true, requestedCapabilities: ["sessionMcp"] } }, 20_000);
+    this.granted = r?.grantedCapabilities ?? [];
     this.notify("initialized");
   }
 
@@ -154,14 +162,38 @@ export async function listMuseModels(): Promise<ModelInfo[]> {
   }
 }
 
-const TOOL_KIND = (tool: string): { kind: StepKind; status: "read" | "search" | "edit" | "write" | "run" } => {
-  const t = tool.toLowerCase();
-  if (/read|view|open|cat/.test(t)) return { kind: "read", status: "read" };
-  if (/grep|search|find|glob|list/.test(t)) return { kind: "grep", status: "search" };
-  if (/write|create/.test(t)) return { kind: "write", status: "write" };
-  if (/edit|patch|apply|replace/.test(t)) return { kind: "edit", status: "edit" };
-  return { kind: "run", status: "run" };
-};
+/** One of the answers Muse offers for an approval. */
+interface Choice {
+  choiceId: string;
+  decision: string;
+  scope?: string;
+  acceptsFeedback?: boolean;
+}
+
+/** `approval/request`: what Muse wants to do and may not without an answer. */
+interface Ask {
+  approvalId?: string;
+  availableChoices?: Choice[];
+  /** Names the part that is asked about; goes back with the answer. */
+  currentRequirementId?: unknown;
+  protectedWrite?: boolean;
+  rawArgs?: string;
+  toolName?: string;
+  subject?: { kind: string; command?: string; path?: string; access?: string; host?: string; port?: number; target?: string };
+}
+
+interface MuseQuestion {
+  id: string;
+  question: string;
+  options?: { label: string; description?: string; preview?: { content: string } }[];
+  selection?: { mode?: string };
+}
+
+/** A card's end without an answer: Muse settled the request by itself. */
+const GONE = Symbol("gone");
+
+/** NovaCode's own tools, which change nothing outside its data. */
+const OWN_TOOL = /^mcp__nova__(project_map|memory_save)$/;
 
 const APPROVAL_MODE: Record<Approvals, string> = { ask: "promptUnmatched", "auto edits": "promptUnmatched", "full auto": "allowAll" };
 
@@ -184,9 +216,12 @@ export class MuseEngine implements Engine {
   /** Approval and question cards waiting for an answer, by id. */
   private open = new Set<string>();
 
-  constructor(o: StartOptions, emit: Emit) {
+  private guide: Guide | undefined;
+
+  constructor(o: StartOptions, emit: Emit, guide?: Guide) {
     this.o = o;
     this.emit = emit;
+    this.guide = guide;
     this.policy = new Policy(o.approvals, undefined, o.role, o.commands);
     const r = o.resume as { muse?: string; told?: unknown } | undefined;
     this.sessionId = r?.muse ?? null;
@@ -204,8 +239,21 @@ export class MuseEngine implements Engine {
 
   /** Muse takes no system prompt: a new Muse session gets the instructions with its first message, and the carried thread. */
   private primeNewSession() {
-    this.instructions = [SHOW_PROMPT, DESKTOP_PROMPT, rolePrompt(this.o.role), this.setup.instructions].filter(Boolean).join("\n\n");
+    this.instructions = [this.setup.memory, SHOW_PROMPT, DESKTOP_PROMPT, rolePrompt(this.o.role), this.setup.instructions].filter(Boolean).join("\n\n");
     if (this.o.carry) this.carry = this.o.carry;
+  }
+
+  private remembered = false;
+  /** Reads the memories once, before the first message of this engine. */
+  private async remember(canSave: boolean) {
+    if (this.remembered) return;
+    this.remembered = true;
+    const mem = memoryFor(this.o);
+    if (!mem) return;
+    const index = mem.read ? await mem.store.index(undefined, { files: !this.guide }).catch(() => "") : "";
+    this.setup.memory = memoryPrompt(index, mem.write && canSave);
+    if (!this.sessionId) this.primeNewSession();
+    else this.instructions = setupNote(this.setup, this.told) || null;
   }
 
   /**
@@ -233,7 +281,9 @@ export class MuseEngine implements Engine {
       await c.initialize();
       // Not waited for: until Muse lists the efforts, museEffort goes by the documented ids.
       void this.loadEfforts(c);
-      const base = { permissionProfile: ":ask-me", config: { mcpServers: {} }, modelId: this.o.model };
+      const own = c.granted.includes("sessionMcp") ? novaServer(this.o) : null;
+      await this.remember(!!own);
+      const base = { permissionProfile: ":ask-me", config: { mcpServers: own ? { nova: own } : {} }, modelId: this.o.model };
       if (this.sessionId) {
         r = await c.request<typeof r>("session/resume", { commandId: uuidv7(), sessionId: this.sessionId, excludeItems: true, ...base }).catch((e) => {
           // A new session starts instead: said, so the lost history is not a silent surprise.
@@ -241,6 +291,8 @@ export class MuseEngine implements Engine {
           this.primeNewSession();
           return undefined;
         });
+        // A resumed session keeps the mode it had, which may let Muse run everything.
+        if (r?.session) await c.request("session/setApprovalMode", { commandId: uuidv7(), sessionId: this.sessionId, mode: this.museMode(this.policy.mode) });
       }
       if (!r?.session) r = await c.request<typeof r>("session/start", { commandId: uuidv7(), workspaceRoot: this.o.root, approvalMode: this.museMode(this.policy.mode), ...base });
       if (!r?.session?.sessionId) throw new Error("Muse did not start a session.");
@@ -256,25 +308,21 @@ export class MuseEngine implements Engine {
   }
 
   private onMessage(method: string, p: Record<string, unknown>, id?: number | string) {
-    const item = (p.item ?? {}) as { itemId?: string; kind?: string; text?: string; tool?: string; args?: unknown; visibleOutput?: string; statusLine?: string; failureReason?: string };
+    const item = (p.item ?? {}) as MuseItem;
     if (method === "item/started" || method === "item/updated" || method === "item/completed") {
       const iid = item.itemId ?? "";
       const done = method === "item/completed";
       if (item.kind === "toolCall" || item.kind === "userShell") {
-        const tk = TOOL_KIND(item.tool ?? "");
-        const target = item.statusLine ?? (typeof item.args === "object" ? JSON.stringify(item.args).slice(0, 120) : String(item.args ?? item.tool ?? ""));
+        const call = callOf(item, this.o.root);
         if (method === "item/started") {
-          this.emit({ t: "status", kind: tk.status, target });
-          this.emit({ t: "step", id: iid, kind: tk.kind, target });
+          this.emit({ t: "status", kind: call.status, target: call.target });
+          this.emit({ t: "step", id: iid, kind: call.kind, target: call.target });
         }
-        if (done)
-          this.emit({
-            t: "step_end",
-            id: iid,
-            ok: !item.failureReason,
-            meta: item.failureReason ? "failed" : "done",
-            detail: tk.kind === "run" ? { kind: "run", command: target, output: item.visibleOutput ?? "", code: item.failureReason ? 1 : 0 } : { kind: "text", text: item.visibleOutput ?? item.failureReason ?? "" },
-          });
+        if (done) {
+          const end = endOf(call, item, this.o.root);
+          this.emit({ t: "step_end", id: iid, ...end });
+          if (end.ok) this.after(item.tool ?? "", call, item.visibleOutput ?? "");
+        }
       } else if (item.kind === "subagent") {
         if (method === "item/started") {
           this.emit({ t: "status", kind: "agent", target: item.statusLine ?? "subagent" });
@@ -337,7 +385,18 @@ export class MuseEngine implements Engine {
     }
     if (method === "approval/request" && id !== undefined) {
       this.c?.reply(id, {});
-      void this.decide(p);
+      void this.decide(p as Ask);
+      return;
+    }
+    // Decided or answered without NovaCode, or timed out: the card closes.
+    if (method === "approval/resolved" || method === "userInput/settled") {
+      const key = String(p.approvalId ?? p.userInputId ?? "");
+      const card = this.cards.get(key);
+      if (card) {
+        this.settled.add(key);
+        this.approvals.resolve(card, "deny");
+        this.answers.resolve(card, null);
+      }
       return;
     }
     if (method === "userInput/request" && id !== undefined) {
@@ -346,62 +405,111 @@ export class MuseEngine implements Engine {
     }
   }
 
-  /** Muse asks; NovaCode's policy and approval card decide. */
-  private async decide(p: Record<string, unknown>) {
-    const choices = (Array.isArray(p.choices) ? p.choices : []) as { choiceId?: string; id?: string; label?: string }[];
-    const idOf = (c: { choiceId?: string; id?: string }) => c.choiceId ?? c.id ?? "";
-    const allow = choices.find((c) => /allow|approve|yes|once/i.test(idOf(c) + " " + (c.label ?? ""))) ?? choices[0];
-    const deny = choices.find((c) => /deny|reject|no|decline/i.test(idOf(c) + " " + (c.label ?? ""))) ?? choices[choices.length - 1];
-    const title = String(p.title ?? p.summary ?? p.description ?? "NovaCode wants to run a step");
-    // The command, when Muse sends one; else the title stands in for it.
-    const args = (p.args && typeof p.args === "object" ? p.args : {}) as Record<string, unknown>;
-    const command = typeof p.command === "string" ? p.command : typeof args.command === "string" ? args.command : "";
-    let d: Decision = "once";
-    // Never-allowed commands: denied whatever the mode; checked on the title too, to err wide.
-    const no = (command && this.policy.blocked(command)) || this.policy.blocked(title);
-    // Muse does not always name the tool it asks for; then a role without either right refuses.
-    const kind = typeof p.tool === "string" ? TOOL_KIND(p.tool).kind : null;
-    const may: ToolClass[] = command ? ["command"] : kind === "edit" || kind === "write" ? ["edit"] : kind === "read" || kind === "grep" ? ["read"] : ["edit", "command"];
-    const cls = may.find((c) => this.policy.limit(c));
-    const refusing = cls && this.policy.refusing(cls);
-    if (cls && refusing) {
-      const id = newId("st");
-      this.emit({ t: "step", id, kind: cls === "edit" ? "edit" : "run", target: command || title });
-      this.emit({ t: "step_end", id, ok: false, meta: `not allowed in ${refusing.name}`, detail: { kind: "text", text: this.policy.limit(cls) ?? "" } });
-      d = "deny";
-    } else if (no) {
-      const id = newId("st");
-      this.emit({ t: "step", id, kind: "run", target: command || title });
-      this.emit({ t: "step_end", id, ok: false, meta: "never allowed", detail: { kind: "text", text: no } });
-      d = "deny";
-    } else if (this.policy.needsApproval("command", command || title)) {
-      const id = newId("ap");
-      this.emit({ t: "status", kind: "approve", target: title });
-      this.emit({ t: "approval", id, tool: "command", title });
-      this.open.add(id);
-      d = await this.approvals.wait(id, this.ctl?.signal ?? new AbortController().signal).catch(() => "deny" as Decision);
-      this.open.delete(id);
-      this.emit({ t: "approval_end", id, decision: d });
-      this.policy.remember(d, "command", command || title);
+  /** After a step: what NovaCode shows or adds for it. */
+  private after(tool: string, call: MuseCall, output: string) {
+    if (tool === "mcp__nova__memory_save") {
+      const scope = call.args.scope === "project" ? "project" : "global";
+      this.emit({ t: "memory", name: String(call.args.name ?? ""), scope, updated: output.includes("Updated") });
     }
-    await this.c
-      ?.request("approval/decide", { sessionId: this.sessionId, approvalId: p.approvalId, requirementId: p.requirementId, choiceId: idOf((d === "deny" ? deny : allow) ?? {}) })
-      .catch((e) => this.emit({ t: "log", level: "warn", message: `Muse approval: ${e}` }));
+    // Notes about a file it opened go to the running turn, as for the other engines.
+    if (call.file && this.guide)
+      void this.guide.opened(call.file).then((n) => {
+        if (!n.count || !this.turnDone) return;
+        for (const e of notesRow(n)) this.emit(e);
+        this.steerNote(n.text);
+      });
   }
 
-  private async userInput(p: Record<string, unknown>) {
-    const id = newId("q");
-    const question = String(p.prompt ?? p.question ?? p.title ?? "Muse has a question");
-    const options = (Array.isArray(p.options) ? p.options : []).map((o: unknown) => ({ label: typeof o === "string" ? o : String((o as { label?: string }).label ?? "") }));
-    this.emit({ t: "status", kind: "ask", target: question });
-    this.emit({ t: "question", id, question, options });
+  /** The card that waits for this approval or question, and those settled without it. */
+  private cards = new Map<string, string>();
+  private settled = new Set<string>();
+  /** Approvals allowed once. Muse asks again for each part of a command line. */
+  private allowed = new Set<string>();
+
+  /** Shows a card and waits for its answer. GONE: settled without NovaCode. */
+  private async ask<T>(key: string, id: string, answers: Waiters<T>, no: T): Promise<T | typeof GONE> {
+    this.cards.set(key, id);
     this.open.add(id);
-    const a = await this.answers.wait(id, this.ctl?.signal ?? new AbortController().signal).catch(() => null);
+    const a = await answers.wait(id, this.ctl?.signal ?? new AbortController().signal).catch(() => no);
     this.open.delete(id);
-    const text = a === null ? null : answerText(a);
-    this.emit({ t: "question_end", id, answer: text });
-    if (text === null) await this.c?.request("userInput/cancel", { sessionId: this.sessionId, requestId: p.requestId }).catch(() => {});
-    else await this.c?.request("userInput/answer", { sessionId: this.sessionId, requestId: p.requestId, answer: text }).catch(() => {});
+    this.cards.delete(key);
+    return this.settled.delete(key) ? GONE : a;
+  }
+
+  /** Muse asks; NovaCode's policy and approval card decide. */
+  private async decide(p: Ask) {
+    const key = String(p.approvalId ?? "");
+    const subject = p.subject ?? { kind: "tool" };
+    const call = callOf({ tool: p.toolName, args: p.rawArgs }, this.o.root);
+    const command = subject.kind === "shell" ? (subject.command ?? call.command ?? "") : subject.kind === "tool" ? (call.command ?? "") : "";
+    const file = subject.kind === "fileAccess" && subject.path ? inRoot(this.o.root, subject.path) : subject.kind === "tool" ? call.file : undefined;
+    const reads = subject.kind === "fileAccess" ? subject.access === "read" : call.kind === "read" || call.kind === "grep";
+    const cls: ToolClass = command || subject.kind === "shell" ? "command" : file !== undefined ? (reads ? "read" : "edit") : "command";
+    const where = subject.host ? `${subject.host}${subject.port ? `:${subject.port}` : ""}` : "";
+    const title = command ? `NovaCode wants to run \`${command}\`` : file ? `NovaCode wants to ${reads ? "read" : "edit"} \`${file}\`` : where ? `NovaCode wants to connect to \`${where}\`` : `NovaCode wants to use ${p.toolName || subject.target || subject.kind}`;
+    const full = this.policy.mode === "full auto";
+    const outside = !!file && leaves(path.relative(this.o.root, path.resolve(this.o.root, file)));
+    const known = subject.kind === "shell" || subject.kind === "network" || file !== undefined || OWN_TOOL.test(p.toolName ?? "");
+
+    // What NovaCode refuses by itself, and the reason the model hears.
+    let why: string | null = this.policy.limit(cls);
+    let meta = why ? `not allowed in ${this.policy.refusing(cls)?.name ?? "this role"}` : "";
+    if (!why && (why = (command && this.policy.blocked(command)) || null)) meta = "never allowed";
+    if (!why && outside && full && !this.o.outside) {
+      why = `${file} is outside the project folder. The user can allow this with Settings › Agent › "Files outside the project in full auto"; tell them if you need it.`;
+      meta = "outside the project";
+    }
+    let d: Decision = "once";
+    if (OWN_TOOL.test(p.toolName ?? "") || this.allowed.has(key)) why = null;
+    else if (why) {
+      const id = newId("st");
+      this.emit({ t: "step", id, kind: cls === "command" ? "run" : reads ? "read" : "edit", target: command || file || title });
+      this.emit({ t: "step_end", id, ok: false, meta, detail: { kind: "text", text: why } });
+      d = "deny";
+    } else if (p.protectedWrite || !known || (outside && !full) || this.policy.needsApproval(cls, command || title)) {
+      const id = newId("ap");
+      const diff = cls === "edit" ? diffOf(call, this.o.root) : null;
+      this.emit({ t: "status", kind: "approve", target: title });
+      this.emit({ t: "approval", id, tool: cls === "command" ? "command" : "edit", title, ...(diff ? { detail: diff } : {}) });
+      const a = await this.ask(key, id, this.approvals, "deny" as Decision);
+      this.emit({ t: "approval_end", id, decision: a === GONE ? "deny" : a });
+      if (a === GONE) return;
+      d = a;
+      if (d === "deny") why = "The user denied this. Do not retry it; carry on without it or ask what they want instead.";
+      // "Always" stays with NovaCode, so Muse goes on asking and the never-allowed list goes on counting.
+      else if (!outside && !p.protectedWrite) this.policy.remember(d, cls, command || title);
+    }
+    const choices = p.availableChoices ?? [];
+    const yes = d === "deny" ? undefined : (choices.find((c) => c.decision === "approved" && c.scope === "once") ?? choices.find((c) => c.decision === "approved"));
+    const pick = yes ?? choices.find((c) => c.decision === "denied" && c.scope === "once") ?? choices.find((c) => /^(denied|abort)/.test(c.decision));
+    if (yes) this.allowed.add(key);
+    try {
+      await this.c?.request("approval/decide", { commandId: uuidv7(), sessionId: this.sessionId, approvalId: p.approvalId, requirementId: p.currentRequirementId, choiceId: pick?.choiceId, ...(!yes && why && pick?.acceptsFeedback ? { feedback: why.slice(0, 2000) } : {}) });
+    } catch (e) {
+      // Muse still waits for an answer it does not take: the turn would never end.
+      this.emit({ t: "error", kind: "provider", message: `Muse did not take the answer to its approval (${(e as Error).message}), so the run was stopped.` });
+      this.interrupt();
+    }
+  }
+
+  /** Muse's questions, one card after the other; the answers go back together. */
+  private async userInput(p: { userInputId?: string; questions?: MuseQuestion[] }) {
+    const key = String(p.userInputId ?? "");
+    const to = { commandId: uuidv7(), sessionId: this.sessionId, userInputId: p.userInputId };
+    const answers: object[] = [];
+    for (const q of p.questions ?? []) {
+      const id = newId("q");
+      const multi = q.selection?.mode === "multiple";
+      this.emit({ t: "status", kind: "ask", target: q.question });
+      this.emit({ t: "question", id, question: q.question, options: (q.options ?? []).map((o) => ({ label: o.label, ...(o.description ? { description: o.description } : {}), ...(o.preview?.content ? { preview: o.preview.content } : {}) })), ...(multi ? { multi: true } : {}) });
+      const a = await this.ask<Answer | null>(key, id, this.answers, null);
+      this.emit({ t: "question_end", id, answer: a === GONE || a === null ? null : answerText(a) });
+      if (a === GONE) return;
+      if (a === null) return void (await this.c?.request("userInput/cancel", to).catch(() => {}));
+      answers.push({ questionId: q.id, ...(a.picks.length ? (multi ? { selectedLabels: a.picks } : { selectedLabel: a.picks[0] }) : {}), ...(a.text ? { freeText: a.text.slice(0, 500) } : {}) });
+    }
+    this.emit({ t: "status", kind: "think" });
+    await this.c?.request("userInput/answer", { ...to, answers }).catch((e) => this.emit({ t: "log", level: "warn", message: `Muse question: ${(e as Error).message}` }));
   }
 
   /** The other engine's thread, sent with the first message (then dropped). */
@@ -619,11 +727,12 @@ export class MuseEngine implements Engine {
     if (o.effort) this.o.effort = o.effort;
     if (o.compactAt) this.o.compactAt = o.compactAt;
     if (o.approvals) this.policy.mode = o.approvals;
-    if (o.approvals || o.role) void this.c?.request("session/setApprovalMode", { sessionId: this.sessionId, mode: this.museMode(this.policy.mode) }).catch(() => {});
+    // Not taken: the next message starts Muse again, with the right mode.
+    if (o.approvals || o.role) void this.c?.request("session/setApprovalMode", { commandId: uuidv7(), sessionId: this.sessionId, mode: this.museMode(this.policy.mode) }).catch(() => (this.reopen = true));
     if (o.model) {
       this.o.model = o.model;
       // Not switched in place: the next send starts Muse again, resuming the session on this model.
-      void this.c?.request("session/setModel", { sessionId: this.sessionId, model: { modelId: o.model } }).catch(() => (this.reopen = true));
+      void this.c?.request("session/setModel", { commandId: uuidv7(), sessionId: this.sessionId, model: { modelId: o.model } }).catch(() => (this.reopen = true));
       this.efforts = null;
       if (this.c) void this.loadEfforts(this.c);
     }

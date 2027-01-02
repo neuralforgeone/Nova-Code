@@ -145,8 +145,8 @@ describe("Muse exit with cards open", () => {
     const inner = eng as unknown as { c: unknown; ctl: AbortController | null; onMessage(m: string, p: Record<string, unknown>, id?: number): void; exited(why: string): void };
     inner.c = { request: async () => ({}), reply: () => {}, notify: () => {}, kill: () => {} };
     inner.ctl = new AbortController();
-    inner.onMessage("approval/request", { approvalId: "a1", requirementId: "r1", command: "make deploy", title: "make deploy", choices: [{ choiceId: "allow" }, { choiceId: "deny" }] }, 7);
-    inner.onMessage("userInput/request", { requestId: "q1", prompt: "Which target?" }, 8);
+    inner.onMessage("approval/request", { approvalId: "a1", currentRequirementId: { approvalId: "a1", sourceIndex: 0 }, subject: { kind: "shell", command: "make deploy" }, toolName: "bash", rawArgs: "{}", availableChoices: [{ choiceId: "y", decision: "approved", scope: "once" }, { choiceId: "n", decision: "denied", scope: "once" }] }, 7);
+    inner.onMessage("userInput/request", { userInputId: "q1", questions: [{ id: "t", question: "Which target?", options: [], selection: { mode: "single" } }] }, 8);
     expect(events.filter((e) => e.t === "approval")).toHaveLength(1);
     expect(events.filter((e) => e.t === "question")).toHaveLength(1);
     inner.exited("The Muse engine stopped unexpectedly (exit code 2).");

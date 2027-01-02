@@ -102,10 +102,14 @@ The UI reads AGENTS.md, NOVA.md and CLAUDE.md from the project root (each at mos
 
 The Muse engine speaks MSP: newline-delimited JSON-RPC 2.0 over the stdio of `muse serve`, which NovaCode spawns itself. NovaCode does binary discovery, the handshake, `model/list`, session start and resume, `turn/start`, `turn/interrupt`, and maps item notifications, approvals and user input to steps and cards.
 
-- Muse runs its own tools; MSP cannot take NovaCode's tool set, so steps show Muse's tool names and no diff cards.
-- There is no published schema; approval choice ids are matched by words such as allow, deny and approve.
-- Usage is not reported per turn, so the context ring stays empty; `/compact` is not available.
-- Instructions go in front of the first message of a new Muse session; the never-allowed list applies in its approval step.
+- The installed Muse writes its own types: `muse schema generate-ts --out <folder>`. Check a new version against `sidecar/muse-asks.test.ts` and `sidecar/musecalls.ts`, which use those names.
+- Every command that changes something carries a `commandId` (UUID v7). Muse refuses it otherwise.
+- Muse runs its own tools. `musecalls.ts` turns a call into a step with the file, the command and a diff. Paths are relative to the project.
+- Approvals: NovaCode always answers with the "once" choice and keeps "always" itself, so the never-allowed list and role limits count for every call. Muse asks again for each part of a command line; one answer covers them all. Files outside the project are always asked about, and refused in full auto unless the setting allows them.
+- A resumed session gets the approval mode again before the first message, because Muse keeps the mode it had.
+- Instructions and the saved memories go in front of the first message of a new Muse session.
+- `project_map` and `memory_save` come from a small MCP server (`novatools.ts`) that Muse starts: the sidecar's own script with the argument `tools`. It needs the `sessionMcp` capability; without it Muse gets the memories but cannot save one.
+- Notes about a file go to the running turn with `turn/steer` after Muse opened it.
 
 ## Scripted demo provider
 

@@ -472,10 +472,10 @@ describe("Muse", () => {
     const calls: { choiceId: string }[] = [];
     (eng as unknown as { c: unknown }).c = { request: async (_m: string, p: { choiceId: string }) => void calls.push(p) };
     const decide = (p: Record<string, unknown>) => (eng as unknown as { decide(p: Record<string, unknown>): Promise<void> }).decide(p);
-    const choices = [{ choiceId: "allow_once" }, { choiceId: "deny" }];
-    await decide({ title: "Run `rm -rf build`", choices });
-    await decide({ title: "Run a step", args: { command: "sudo rm -fr /" }, choices });
-    await decide({ title: "Run `cargo test`", choices });
+    const availableChoices = [{ choiceId: "allow_once", decision: "approved", scope: "once" }, { choiceId: "deny", decision: "denied", scope: "once" }];
+    await decide({ subject: { kind: "shell", command: "rm -rf build" }, availableChoices });
+    await decide({ subject: { kind: "tool" }, toolName: "bash", rawArgs: JSON.stringify({ command: "sudo rm -fr /" }), availableChoices });
+    await decide({ subject: { kind: "shell", command: "cargo test" }, availableChoices });
     expect(calls.map((c) => c.choiceId)).toEqual(["deny", "deny", "allow_once"]);
     expect(events.filter((e) => e.t === "step_end").map((e) => (e as { meta: string }).meta)).toEqual(["never allowed", "never allowed"]);
     expect(events.some((e) => e.t === "approval")).toBe(false);

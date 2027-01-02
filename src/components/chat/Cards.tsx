@@ -441,6 +441,8 @@ const TITLE_SHAPES: [RegExp, string][] = [
   [/^NovaCode wants to edit `([^`]+)`$/, "NovaCode wants to edit {x}"],
   [/^NovaCode wants to create `([^`]+)`$/, "NovaCode wants to create {x}"],
   [/^NovaCode wants to run `([^`]+)`$/, "NovaCode wants to run {x}"],
+  [/^NovaCode wants to read `([^`]+)`$/, "NovaCode wants to read {x}"],
+  [/^NovaCode wants to connect to `([^`]+)`$/, "NovaCode wants to connect to {x}"],
   [/^NovaCode wants to use `([^`]+)` from the (.+) MCP server$/, "NovaCode wants to use {x} from the {y} MCP server"],
   [/^NovaCode wants to start the dev server: `([^`]+)`$/, "NovaCode wants to start the dev server: {x}"],
   [/^NovaCode wants to use (.+)$/, "NovaCode wants to use {x}"],
