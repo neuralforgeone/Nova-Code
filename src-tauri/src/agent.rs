@@ -102,6 +102,18 @@ fn fill_server(s: &mut serde_json::Map<String, Value>, fill: bool, secrets: &dyn
     Ok(())
 }
 
+/// Adds secrets to the list `scrub` looks for, as typed and as they look inside JSON.
+fn remember(keys: &mut Vec<String>, used: Vec<String>) {
+    for k in used {
+        let json = serde_json::to_string(&k).map(|j| j[1..j.len() - 1].to_string()).unwrap_or_default();
+        for form in [k, json] {
+            if !keys.contains(&form) {
+                keys.push(form);
+            }
+        }
+    }
+}
+
 /// Replaces every known key in `s`.
 pub fn scrub(s: &str, keys: &[String]) -> String {
     let mut out = s.to_string();
@@ -227,14 +239,7 @@ impl Agent {
     /// Writes one command, starting (or restarting) the sidecar when needed.
     pub fn send(&self, app: &AppHandle, cmd: Value) -> Result<(), String> {
         let (line, used) = prepare(cmd, &Keychain)?;
-        {
-            let mut ks = self.keys.lock().unwrap();
-            for k in used {
-                if !ks.contains(&k) {
-                    ks.push(k);
-                }
-            }
-        }
+        remember(&mut self.keys.lock().unwrap(), used);
         let mut guard = self.proc.lock().unwrap();
         for attempt in 0..2 {
             let alive = guard.as_mut().map(|p| matches!(p.child.try_wait(), Ok(None))).unwrap_or(false);
@@ -464,6 +469,20 @@ mod tests {
         let s = scrub(line, &keys);
         assert!(!s.contains("sentinel"));
         assert!(s.contains("[redacted]"));
+    }
+
+    #[test]
+    fn a_secret_with_quotes_and_line_breaks_is_scrubbed_too() {
+        let secret = "{\"private_key\":\"sentinel\\nkey\"}\nsecond line";
+        let mut keys = Vec::new();
+        remember(&mut keys, vec![secret.to_string(), "plain-sentinel".to_string()]);
+        remember(&mut keys, vec![secret.to_string()]);
+        assert_eq!(keys.len(), 3, "each form once");
+        // The sidecar writes JSON, so the output holds the secret with its escapes.
+        let line = json!({"sid": "a", "t": "step_end", "output": format!("SA={secret} plain-sentinel")}).to_string();
+        let s = scrub(&line, &keys);
+        assert!(!s.contains("sentinel") && !s.contains("second line"), "{s}");
+        assert_eq!(serde_json::from_str::<Value>(&s).unwrap()["output"], "SA=[redacted] [redacted]");
     }
 
     /// A sidecar replaced or dropped takes its own children (shell commands) with it.
