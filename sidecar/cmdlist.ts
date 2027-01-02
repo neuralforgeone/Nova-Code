@@ -61,6 +61,8 @@ function segments(toks: Tok[]): Seg[] {
 const bare = (w: string) => w.replace(/^.*[\\/]/, "").replace(/\.(exe|cmd|bat|com|ps1)$/, "");
 
 const FLAGS = /^-[a-z0-9]+$/;
+/** The letters a flag stands for. GNU also takes --recursive and --force, and any short form of them. */
+const letters = (w: string) => (FLAGS.test(w) ? [...w.slice(1)] : w.length > 2 ? ["--recursive", "--force"].filter((long) => long.startsWith(w)).map((long) => long[2]) : []);
 
 /**
  * Do the entry's words appear in order in this part? Short flags may be split or
@@ -70,8 +72,8 @@ function inSegment(entry: string[], seg: string[]): boolean {
   let i = 0;
   for (const e of entry) {
     if (FLAGS.test(e)) {
-      // Every letter of the flag group in the single-dash words after the last match.
-      const have = new Set(seg.slice(i).filter((x) => FLAGS.test(x)).flatMap((x) => [...x.slice(1)]));
+      // Every letter of the flag group in the flags after the last match.
+      const have = new Set(seg.slice(i).flatMap(letters));
       if (![...e.slice(1)].every((ch) => have.has(ch))) return false;
       continue;
     }
@@ -406,6 +408,9 @@ const RISKY = /\$\(|`|[<>]|(^|[^&])&($|[^&])|\(|\)/;
 
 const words = (s: string) => s.trim().split(/\s+/).filter(Boolean);
 
+/** What makes find delete files or run programs: it has to be in the allowed entry itself. */
+const ACTS = /^-(exec|execdir|ok|okdir|delete)$/;
+
 /** True when every chained part of the command starts with an allowed entry, word by word. */
 export function allowedBy(command: string, allow: readonly string[]): boolean {
   const c = lines(command).trim();
@@ -419,7 +424,7 @@ export function allowedBy(command: string, allow: readonly string[]): boolean {
   const parts = c.split(/&&|\|\||[|;\n]/).map(words).filter((p) => p.length);
   if (!parts.length) return false;
   const entries = allow.map(words).filter((e) => e.length);
-  return parts.every((p) => entries.some((e) => e.length <= p.length && e.every((w, i) => p[i] === w)));
+  return parts.every((p) => entries.some((e) => e.length <= p.length && e.every((w, i) => p[i] === w) && !p.slice(e.length).some((w) => ACTS.test(w))));
 }
 
 /** Cleans a stored list: trimmed, no empties or repeats, at most 200 entries of 300 characters. */

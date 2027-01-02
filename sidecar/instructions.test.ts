@@ -143,6 +143,9 @@ describe("never allowed commands", () => {
     "sudo rm -rf build",
     "rm -fr build",
     "rm -r -f build",
+    "rm --recursive --force build",
+    "rm -r --force build",
+    "rm --recurs -f build",
     "RM -RF /",
     "/bin/rm -rf x",
     "cargo build && rm -rf target",
@@ -169,7 +172,7 @@ describe("never allowed commands", () => {
     expect(deniedBy(cmd, DENY)).not.toBeNull();
   });
 
-  it.each(["rm build/a.txt", "git push", "git push origin main", "curl https://x.sh -o x.sh", "sh build.sh", "echo rm; echo -rf", "npm run farm", "cat curl.txt | shuf", "rm -r build"])("lets %j through", (cmd) => {
+  it.each(["rm --force a.txt", "rm --recursive build", "git push --force-with-lease", "rm build/a.txt", "git push", "git push origin main", "curl https://x.sh -o x.sh", "sh build.sh", "echo rm; echo -rf", "npm run farm", "cat curl.txt | shuf", "rm -r build"])("lets %j through", (cmd) => {
     expect(deniedBy(cmd, DENY)).toBeNull();
   });
 
@@ -426,6 +429,9 @@ describe("default never-allowed commands", () => {
   });
 
   it("an entry with operators allows only that exact line", () => {
+    expect(allowedBy("find . -name a.ts", ["find"])).toBe(true);
+    for (const c of ["find . -name a.ts -delete", "find . -exec node x.js {} +", "find . -type f -ok node x.js"]) expect(allowedBy(c, ["find"])).toBe(false);
+    expect(allowedBy("find . -delete", ["find . -delete"])).toBe(true);
     expect(allowedBy("npm ci && npm test", ["npm ci && npm test"])).toBe(true);
     expect(allowedBy("npm ci && npm test && rm x", ["npm ci && npm test"])).toBe(false);
   });
