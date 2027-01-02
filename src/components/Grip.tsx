@@ -3,6 +3,7 @@
 import { createSignal, type JSX } from "solid-js";
 import { t } from "../lib/i18n";
 import { dropIndex, type Col } from "../lib/layout";
+import { zoomOf } from "../lib/menupos";
 import { reducedMotion } from "../lib/motion";
 import type { AppState } from "../state";
 
@@ -43,7 +44,7 @@ function slide(change: () => void, after?: () => void, skip?: HTMLElement) {
   if (!reducedMotion())
     for (const [k, el] of Object.entries(els)) {
       if (el === skip) continue;
-      const dx = (before.get(k) ?? 0) - el!.getBoundingClientRect().left;
+      const dx = ((before.get(k) ?? 0) - el!.getBoundingClientRect().left) / zoomOf(el!);
       if (Math.abs(dx) > 1) el!.animate([{ transform: `translateX(${dx}px)` }, { transform: "none" }], { duration: SLIDE_MS, easing: "cubic-bezier(.22,1,.36,1)" });
     }
   requestAnimationFrame(() => app?.classList.remove("noanim"));
@@ -100,13 +101,14 @@ export function Grip(props: { app: AppState; col: Col }): JSX.Element {
     };
     mark();
     // The lifted column stays under the pointer, wherever its slot is now, and inside the grid.
+    const zoom = zoomOf(g);
     const follow = () => {
       if (!self) return;
-      const shift = self.offsetLeft - left0;
+      const shift = (self.offsetLeft - left0) * zoom;
       const slot = rects[props.col].left + shift;
       let tx = x - x0 - shift;
       if (box) tx = Math.min(Math.max(tx, box.left - slot), box.right - rects[props.col].width - slot);
-      self.style.transform = `translateX(${tx}px)`;
+      self.style.transform = `translateX(${tx / zoom}px)`;
     };
     const place = (i: number) => {
       if (i === to) return;

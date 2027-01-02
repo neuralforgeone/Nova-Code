@@ -6,6 +6,7 @@ import { displayCombo } from "../lib/keybindings";
 import { folderName } from "../lib/paths";
 import { inTauri, isMac, windowControls } from "../lib/platform";
 import { t } from "../lib/i18n";
+import { zoomOf } from "../lib/menupos";
 import { layer } from "../lib/layers";
 import type { AppState } from "../state";
 import { resizeEdge } from "../lib/layout";
@@ -53,8 +54,10 @@ export function TitleBar(props: { app: AppState }): JSX.Element {
   });
 
   const projPos = () => {
-    const r = projBtn?.getBoundingClientRect();
-    return r ? { left: `${r.left}px`, top: `${r.bottom + 6}px` } : {};
+    if (!projBtn) return {};
+    const r = projBtn.getBoundingClientRect();
+    const zoom = zoomOf(projBtn);
+    return { left: `${r.left / zoom}px`, top: `${(r.bottom + 6) / zoom}px` };
   };
 
   // Double-click on an empty stretch maximizes or restores (Windows convention).

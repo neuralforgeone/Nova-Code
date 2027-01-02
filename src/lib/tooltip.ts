@@ -6,7 +6,7 @@
 // Esc and window blur. A native `title` that still reaches the page (set by a
 // library, say) is moved to data-tip the moment it is hovered, so it never shows.
 
-import { placeTip } from "./menupos";
+import { placeTip, zoomOf } from "./menupos";
 
 const DELAY = 400;
 /** Moving straight from one tooltip to the next shows the next one at once. */
@@ -85,7 +85,7 @@ export function mountTooltips(): () => void {
     // A tall anchor (a divider, the boot screen) under the mouse: the tip goes by the pointer, not its far end.
     if (!viaFocus && r.height > TALL && pointer) r = { left: pointer.x, right: pointer.x, top: pointer.y - 8, bottom: pointer.y + 16, width: 0, height: 24 };
     // CSS pixels in the body are zoomed (compact density), as in the session menu.
-    const zoom = (tip as HTMLElement & { currentCSSZoom?: number }).currentCSSZoom ?? (parseFloat(getComputedStyle(document.body).zoom) || 1);
+    const zoom = zoomOf(tip);
     const p = placeTip({ w: tip.offsetWidth * zoom, h: tip.offsetHeight * zoom }, r, { w: innerWidth, h: innerHeight }, zoom);
     tip.style.left = `${p.left}px`;
     tip.style.top = `${p.top}px`;

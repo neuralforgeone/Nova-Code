@@ -5,7 +5,7 @@
 import { For, Show, createEffect, createSignal, createUniqueId, on, onCleanup, type JSX } from "solid-js";
 import { Portal } from "solid-js/web";
 import { Icon } from "./Icon";
-import { placeMenu } from "../lib/menupos";
+import { placeMenu, zoomOf } from "../lib/menupos";
 import { edgeIndex, stepIndex, typeAhead } from "../lib/selectnav";
 import { locale } from "../lib/i18n";
 import { layer } from "../lib/layers";
@@ -65,7 +65,7 @@ export function Select(props: {
     if (!list || !open()) return;
     const r = trigger.getBoundingClientRect();
     // Compact density zooms the body: offset sizes are in CSS pixels, rects in viewport pixels.
-    const zoom = (list as HTMLElement & { currentCSSZoom?: number }).currentCSSZoom ?? (parseFloat(getComputedStyle(document.body).zoom) || 1);
+    const zoom = zoomOf(list);
     list.style.minWidth = `${r.width / zoom}px`;
     list.style.maxHeight = `${Math.max(120, Math.min(320, innerHeight - 16)) / zoom}px`;
     const p = placeMenu({ w: list.offsetWidth * zoom, h: list.offsetHeight * zoom }, { x: r.left, right: false, below: r.bottom + 4, above: r.top - 4 }, { w: innerWidth, h: innerHeight }, zoom);

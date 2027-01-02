@@ -1,8 +1,9 @@
 // Right-click menu for paths and addresses in the chat.
 
-import { For, Show, onCleanup, onMount, type JSX } from "solid-js";
+import { For, Show, createEffect, on, onCleanup, onMount, type JSX } from "solid-js";
 import { t } from "../lib/i18n";
 import { layer } from "../lib/layers";
+import { placeAt } from "../lib/menupos";
 import { closePathMenu, pathApi, pathError, pathMenu, type PathMenuState } from "../lib/pathmenu";
 import { isMac } from "../lib/platform";
 import { toast } from "../lib/toast";
@@ -65,15 +66,9 @@ export function PathMenu(props: { app: AppState }): JSX.Element {
     <Show when={pathMenu()}>
       {(m) => {
         const items = () => itemsFor(m());
-        // Kept on screen: flipped left or up near the right and bottom edges.
-        const W = 220;
-        const left = () => Math.max(8, Math.min(m().x, window.innerWidth - W - 8));
-        const top = () => {
-          const h = items().length * 30 + 10;
-          return Math.max(8, m().y + h > window.innerHeight - 8 ? m().y - h : m().y);
-        };
+        createEffect(on(m, (at) => requestAnimationFrame(() => el?.isConnected && placeAt(el, at.x, at.y))));
         return (
-          <div class="pop menu textmenu" ref={(x) => ((el = x), layer())} role="menu" aria-label={t("path actions")} style={{ left: `${left()}px`, top: `${top()}px`, width: `${W}px` }}>
+          <div class="pop menu textmenu" ref={(x) => ((el = x), layer())} role="menu" aria-label={t("path actions")} style={{ left: "0px", top: "0px", width: "220px", visibility: "hidden" }}>
             <For each={items()}>
               {(i) => (
                 <button

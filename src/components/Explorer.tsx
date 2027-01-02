@@ -2,9 +2,10 @@
 // (├ │ └ guides), loaded folder by folder from Rust, with git markers
 // ("new", "M"). Arrow keys move, Enter opens, F2 renames, Delete trashes.
 
-import { For, Show, createMemo, createSignal, onCleanup, type JSX } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal, on, onCleanup, type JSX } from "solid-js";
 import { t } from "../lib/i18n";
 import { layer } from "../lib/layers";
+import { placeAt } from "../lib/menupos";
 import { errText } from "../lib/errtext";
 import type { Entry } from "../lib/ipc";
 import { dirname, join } from "../lib/paths";
@@ -317,7 +318,15 @@ export function Explorer(props: { app: AppState }): JSX.Element {
       </div>
       <Show when={menu()}>
         {(m) => (
-          <div class="pop menu ctxmenu" ref={(el) => layer(el)} role="menu" style={{ left: `${m().x}px`, top: `${m().y}px` }}>
+          <div
+            class="pop menu ctxmenu"
+            ref={(el) => {
+              layer(el);
+              createEffect(on(m, (at) => requestAnimationFrame(() => el.isConnected && placeAt(el, at.x, at.y))));
+            }}
+            role="menu"
+            style={{ left: "0px", top: "0px", visibility: "hidden" }}
+          >
             <button class="it2" role="menuitem" onClick={menuAct(() => void startNew(false, m().entry ? (m().entry!.dir ? m().entry!.path : dirname(m().entry!.path)) : ""))}>
               {t("New file")}
             </button>

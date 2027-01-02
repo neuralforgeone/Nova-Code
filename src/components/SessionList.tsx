@@ -10,7 +10,7 @@ import type { SessionMeta } from "../lib/sessions";
 import type { AppState } from "../state";
 import { t } from "../lib/i18n";
 import { layer } from "../lib/layers";
-import { placeMenu, type MenuAnchor } from "../lib/menupos";
+import { placeMenu, zoomOf, type MenuAnchor } from "../lib/menupos";
 
 type Group = "pinned" | "today" | "earlier" | "archived";
 /** English group names (i18n keys), shown with t(). */
@@ -102,7 +102,7 @@ export function SessionList(props: { app: AppState }): JSX.Element {
     if (!popEl || !at) return;
     // CSS pixels in here are zoomed (compact density zooms the body); offset sizes
     // ignore the opening animation's scale, rects would not.
-    const zoom = (popEl as HTMLElement & { currentCSSZoom?: number }).currentCSSZoom ?? (parseFloat(getComputedStyle(document.body).zoom) || 1);
+    const zoom = zoomOf(popEl);
     const p = placeMenu({ w: popEl.offsetWidth * zoom, h: popEl.offsetHeight * zoom }, at, { w: innerWidth, h: innerHeight }, zoom);
     popEl.style.left = `${p.left}px`;
     popEl.style.top = `${p.top}px`;

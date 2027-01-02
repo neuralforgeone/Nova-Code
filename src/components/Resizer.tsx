@@ -5,6 +5,7 @@
 import type { JSX } from "solid-js";
 import { t } from "../lib/i18n";
 import { LIMITS } from "../lib/layout";
+import { zoomOf } from "../lib/menupos";
 
 interface Props {
   /** Which edge of the pane the handle sits on. */
@@ -39,12 +40,13 @@ export function Resizer(props: Props): JSX.Element {
     document.body.classList.add(vertical() ? "resizing-v" : "resizing");
     // Read the size before onDragging: it can change the size on screen (the idle chat).
     const start = vertical() ? e.clientY : e.clientX;
+    const zoom = zoomOf(el);
     const s0 = props.size();
     props.onDragging(true);
     let last = s0;
     let moved = false;
     const move = (ev: PointerEvent) => {
-      last = s0 + sign() * ((vertical() ? ev.clientY : ev.clientX) - start);
+      last = s0 + (sign() * ((vertical() ? ev.clientY : ev.clientX) - start)) / zoom;
       moved = true;
       props.onResize(last, false);
     };

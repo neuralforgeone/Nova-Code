@@ -4,6 +4,7 @@
 
 import { For, Match, Show, Switch, createEffect, createSignal, on, onCleanup, onMount, type JSX } from "solid-js";
 import { t } from "../lib/i18n";
+import { zoomOf } from "../lib/menupos";
 import { layer } from "../lib/layers";
 import { stepMeta } from "../lib/stepmeta";
 import { displayCombo } from "../lib/keybindings";
@@ -50,8 +51,10 @@ function TerminalTabs(props: { app: AppState }): JSX.Element {
   document.addEventListener("mousedown", close);
   onCleanup(() => document.removeEventListener("mousedown", close));
   const pos = () => {
-    const r = btn?.getBoundingClientRect();
-    return r ? { right: `${innerWidth - r.right}px`, bottom: `${innerHeight - r.top + 6}px` } : {};
+    if (!btn) return {};
+    const r = btn.getBoundingClientRect();
+    const zoom = zoomOf(btn);
+    return { right: `${(innerWidth - r.right) / zoom}px`, bottom: `${(innerHeight - r.top + 6) / zoom}px` };
   };
   return (
     <div class="ttabs">

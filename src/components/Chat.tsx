@@ -22,6 +22,7 @@ import { linkHost } from "./chat/links";
 import { titleText } from "../lib/sessions";
 import { t } from "../lib/i18n";
 import { layer } from "../lib/layers";
+import { placeAbove } from "../lib/menupos";
 import { displayCombo } from "../lib/keybindings";
 import { isMac } from "../lib/os";
 import { startLine } from "../lib/startline";
@@ -440,11 +441,6 @@ function EnvBar(props: { app: AppState; meta: SessionMeta }): JSX.Element {
         .catch(() => setBranches({ branches: [], current: null, default: null })),
     );
   });
-  const place = (pop: HTMLElement, anchor: HTMLElement) => {
-    const r = anchor.getBoundingClientRect();
-    pop.style.left = `${Math.max(8, Math.min(innerWidth - 340, r.left))}px`;
-    pop.style.bottom = `${innerHeight - r.top + 6}px`;
-  };
   const close = (e: MouseEvent) => {
     if (!(e.target as HTMLElement).closest?.(".envpop,.envbar")) setMenu(null);
   };
@@ -478,7 +474,7 @@ function EnvBar(props: { app: AppState; meta: SessionMeta }): JSX.Element {
         )}
       </Show>
       <Show when={menu() === "env"}>
-        <div class="pop menu envpop" ref={(el) => (layer(), requestAnimationFrame(() => place(el, envBtn)))} role="menu" aria-label={t("environment")}>
+        <div class="pop menu envpop" ref={(el) => (layer(), requestAnimationFrame(() => placeAbove(el, envBtn)))} role="menu" aria-label={t("environment")}>
           <div class="h">{t("run this session in")}</div>
           <For each={app.settings().environments}>
             {(e) => (
@@ -512,7 +508,7 @@ function EnvBar(props: { app: AppState; meta: SessionMeta }): JSX.Element {
         </div>
       </Show>
       <Show when={menu() === "base"}>
-        <div class="pop menu envpop" ref={(el) => (layer(), requestAnimationFrame(() => place(el, baseBtn)))} role="menu" aria-label={t("base branch")}>
+        <div class="pop menu envpop" ref={(el) => (layer(), requestAnimationFrame(() => placeAbove(el, baseBtn)))} role="menu" aria-label={t("base branch")}>
           <div class="h">{t("start from")}</div>
           <For each={branches()?.branches ?? []} fallback={<div class="h">{t("No branches found.")}</div>}>
             {(b) => (

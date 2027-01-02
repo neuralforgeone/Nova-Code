@@ -1,10 +1,11 @@
 // The right-click menu for text fields, the editor and terminals (lib/textmenu.ts).
 // Items keep the focus where it was (mousedown is prevented), so the selection survives.
 
-import { For, Show, onCleanup, onMount, type JSX } from "solid-js";
+import { For, Show, createEffect, on, onCleanup, onMount, type JSX } from "solid-js";
 import { t } from "../lib/i18n";
 import { displayCombo } from "../lib/keybindings";
 import { layer } from "../lib/layers";
+import { placeAt } from "../lib/menupos";
 import { closeTextMenu, runTextAction, textMenu, type TextAction } from "../lib/textmenu";
 
 const ITEMS: { a: TextAction; label: string; keys: string }[] = [
@@ -50,13 +51,9 @@ export function TextMenu(): JSX.Element {
   return (
     <Show when={textMenu()}>
       {(m) => {
-        // Kept on screen: flipped left or up near the right and bottom edges.
-        const W = 200;
-        const H = ITEMS.length * 30 + 10;
-        const left = () => Math.max(8, Math.min(m().x, window.innerWidth - W - 8));
-        const top = () => Math.max(8, m().y + H > window.innerHeight - 8 ? m().y - H : m().y);
+        createEffect(on(m, (at) => requestAnimationFrame(() => el?.isConnected && placeAt(el, at.x, at.y))));
         return (
-          <div class="pop menu textmenu" ref={(x) => ((el = x), layer())} role="menu" aria-label={t("text actions")} style={{ left: `${left()}px`, top: `${top()}px`, width: `${W}px` }}>
+          <div class="pop menu textmenu" ref={(x) => ((el = x), layer())} role="menu" aria-label={t("text actions")} style={{ left: "0px", top: "0px", width: "200px", visibility: "hidden" }}>
             <For each={m().kind === "terminal" ? ITEMS.filter((i) => i.a !== "cut") : ITEMS}>
               {(i) => (
                 <button class="it2" role="menuitem" disabled={!enabled(i.a)} onMouseDown={(e) => e.preventDefault()} onClick={() => void runTextAction(m(), i.a)}>

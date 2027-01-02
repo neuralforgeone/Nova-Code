@@ -19,6 +19,7 @@ import type { Chat } from "../../lib/chat";
 import { Icon } from "../Icon";
 import { fmtTokens } from "./StatusLine";
 import { t, tn } from "../../lib/i18n";
+import { placeAbove } from "../../lib/menupos";
 import { displayCombo } from "../../lib/keybindings";
 import { errText } from "../../lib/errtext";
 import { pickPaths } from "../../lib/picker";
@@ -40,15 +41,6 @@ const EFFORT_TIP: Record<string, string> = {
   xhigh: "extra high: best for hard coding tasks",
   max: "deepest thinking, slowest",
 };
-
-/** Places a fixed popover above its anchor, kept inside the window. */
-function placeAbove(pop: HTMLElement, anchor: HTMLElement, alignRight = false) {
-  const r = anchor.getBoundingClientRect();
-  const w = pop.offsetWidth || 280;
-  const left = alignRight ? r.right - w : r.left;
-  pop.style.left = `${Math.max(8, Math.min(innerWidth - w - 8, left))}px`;
-  pop.style.bottom = `${innerHeight - r.top + 6}px`;
-}
 
 interface MenuItem {
   key: string;
