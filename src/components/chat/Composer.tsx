@@ -267,7 +267,7 @@ export function Composer(props: { app: AppState; chat: Chat }): JSX.Element {
         return;
       }
     }
-    if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+    if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
       // While a run is going, Enter steers the agent and Alt+Enter queues for after this turn.
       void submit(e.altKey);

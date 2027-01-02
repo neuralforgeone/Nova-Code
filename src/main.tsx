@@ -18,6 +18,7 @@ import "./styles/sky.css";
 import "./styles/browser.css";
 import "./styles/power.css";
 import "./styles/controls.css";
+import { guardComposing } from "./lib/ime";
 import { installTextMenu } from "./lib/textmenu";
 import { TextMenu } from "./components/TextMenu";
 
@@ -33,6 +34,8 @@ const store = await openSettings(settingsBackend());
   applyMotion(store.current.prefs.motion);
   document.documentElement.dataset.density = store.current.prefs.density;
 }
+// First of all key handlers, so it can keep a key from the others.
+guardComposing();
 // No browser behavior in the app windows: the app's own text menu on right-click, and
 // DevTools on F12 / ctrl shift i in dev builds only (WebView2's own keys are off).
 installTextMenu();
