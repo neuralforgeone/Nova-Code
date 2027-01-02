@@ -68,10 +68,15 @@ pub fn looks_binary(bytes: &[u8]) -> bool {
     bytes.iter().take(8000).any(|&b| b == 0)
 }
 
-pub fn decode_text(bytes: &[u8]) -> Result<FileText, String> {
-    if bytes.len() > MAX_TEXT_BYTES {
-        return Err(format!("file is too large to edit ({} MB)", bytes.len() / (1024 * 1024)));
+fn small_enough(len: u64) -> Result<(), String> {
+    if len > MAX_TEXT_BYTES as u64 {
+        return Err(format!("file is too large to edit ({} MB)", len / (1024 * 1024)));
     }
+    Ok(())
+}
+
+pub fn decode_text(bytes: &[u8]) -> Result<FileText, String> {
+    small_enough(bytes.len() as u64)?;
     if looks_binary(bytes) {
         return Err("binary file".into());
     }
@@ -97,8 +102,10 @@ pub fn encode_text(text: &str, eol: &str, bom: bool) -> Vec<u8> {
 
 pub fn read_text(root: &Path, rel: &str) -> Result<FileText, String> {
     let p = resolve(root, rel)?;
-    let bytes = std::fs::read(&p).map_err(|e| format!("could not read {rel}: {e}"))?;
-    decode_text(&bytes)
+    let failed = |e| format!("could not read {rel}: {e}");
+    // Before reading: a 5 GB log would fill the memory.
+    small_enough(std::fs::metadata(&p).map_err(failed)?.len())?;
+    decode_text(&std::fs::read(&p).map_err(failed)?)
 }
 
 pub fn write_text(root: &Path, rel: &str, text: &str, eol: &str, bom: bool) -> Result<(), String> {

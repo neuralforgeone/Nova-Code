@@ -4,6 +4,7 @@
 
 use serde::Serialize;
 use std::collections::HashMap;
+use std::io::Read;
 use std::path::Path;
 
 use crate::tree::{looks_binary, MAX_TEXT_BYTES};
@@ -122,14 +123,18 @@ pub fn build_status(
 
 fn count_lines(root: &Path, rel: &str) -> (u32, bool) {
     let Ok(p) = resolve(root, rel) else { return (0, false) };
-    match std::fs::read(&p) {
-        Ok(b) if looks_binary(&b) => (0, true),
-        Ok(b) if b.len() <= MAX_TEXT_BYTES => {
-            let n = b.iter().filter(|&&c| c == b'\n').count() + usize::from(!b.is_empty() && !b.ends_with(b"\n"));
-            (n as u32, false)
-        }
-        _ => (0, false),
+    let Ok(f) = std::fs::File::open(&p) else { return (0, false) };
+    let big = f.metadata().is_ok_and(|m| m.len() > MAX_TEXT_BYTES as u64);
+    // Of a big file only the start is read: this runs at every change in the folder.
+    let mut b = Vec::new();
+    if f.take(if big { 8000 } else { MAX_TEXT_BYTES as u64 }).read_to_end(&mut b).is_err() {
+        return (0, false);
     }
+    if big || looks_binary(&b) {
+        return (0, looks_binary(&b));
+    }
+    let n = b.iter().filter(|&&c| c == b'\n').count() + usize::from(!b.is_empty() && !b.ends_with(b"\n"));
+    (n as u32, false)
 }
 
 /// Whether `root` is inside a git work tree. An error when git cannot answer
@@ -288,6 +293,20 @@ pub fn unstage(root: &Path, paths: &[String]) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_huge_new_file_is_not_read_to_count_its_lines() {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::write(d.path().join("a.txt"), "one\ntwo\nthree").unwrap();
+        assert_eq!(count_lines(d.path(), "a.txt"), (3, false));
+        std::fs::write(d.path().join("b.bin"), b"a\0b").unwrap();
+        assert_eq!(count_lines(d.path(), "b.bin"), (0, true));
+        std::fs::File::create(d.path().join("dump.bin")).unwrap().set_len(4 << 30).unwrap();
+        let t = std::time::Instant::now();
+        assert_eq!(count_lines(d.path(), "dump.bin"), (0, true));
+        assert!(crate::tree::read_text(d.path(), "dump.bin").unwrap_err().contains("too large to edit (4096 MB)"));
+        assert!(t.elapsed().as_millis() < 500, "{:?}", t.elapsed());
+    }
 
     #[test]
     fn a_git_failure_is_an_error_not_no_repository() {
