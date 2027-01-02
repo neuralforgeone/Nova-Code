@@ -103,7 +103,7 @@ function RunCol(props: { app: AppState; r: RunView; picked: boolean; canKeep: bo
 export function RunsPanel(props: { app: AppState; parentId: string }): JSX.Element {
   const app = props.app;
   const meta = () => app.sessions.meta(props.parentId);
-  const runs = () => app.multi.runs(props.parentId);
+  const runs = createMemo(() => app.multi.runs(props.parentId));
   const going = createMemo(() => runs().filter((r) => r.running));
   const [fuseModel, setFuseModel] = createSignal("");
   const models = () => modelOptions(app);
@@ -137,7 +137,13 @@ export function RunsPanel(props: { app: AppState; parentId: string }): JSX.Eleme
         </span>
       </div>
       <div class="rgrid">
-        <For each={runs()}>{(r) => <RunCol app={app} r={r} picked={false} canKeep={!going().length} onKeep={() => void app.multi.keep(props.parentId, r.meta.id)} />}</For>
+        {/* By id: a new column for every word would read every diff again. */}
+        <For each={runs().map((r) => r.meta.id)}>
+          {(id) => {
+            const r = createMemo<RunView>((was) => runs().find((x) => x.meta.id === id) ?? was!);
+            return <RunCol app={app} r={r()} picked={false} canKeep={!going().length} onKeep={() => void app.multi.keep(props.parentId, id)} />;
+          }}
+        </For>
       </div>
       <div class="rfuse">
         <b>{t("fusion review")}</b>
