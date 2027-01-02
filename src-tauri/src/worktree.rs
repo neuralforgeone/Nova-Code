@@ -436,6 +436,15 @@ mod tests {
         t
     }
 
+    /// The uninstaller asks before it deletes sessions, so it has to know every folder they live in.
+    #[test]
+    fn the_uninstaller_knows_every_worktree_folder() {
+        let hook = include_str!("../windows/hooks.nsh");
+        for r in ROOTS {
+            assert!(hook.contains(&format!("${{BUNDLEID}}\\{r}")), "{r}");
+        }
+    }
+
     #[test]
     fn slugs_and_unique_names() {
         assert_eq!(slug("Add rate limiting to login, please!"), "rate-limiting-login");
