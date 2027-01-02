@@ -47,6 +47,8 @@ function harness(o: { identity?: boolean; connected?: boolean; checks?: Check[][
   const opened: string[] = [];
   const timers: { f: () => void; ms: number }[] = [];
   let hidden = o.hidden ?? false;
+  /** Lets a test do something while a call is under way. */
+  const during: Partial<Record<"merge" | "pr" | "push" | "draft", () => Promise<unknown>>> = {};
   const api: ShipApi = {
     fileDiff: async (_f, rel, cached) => (calls.push(`diff ${rel} ${cached}`), DIFF),
     apply: async () => {},
@@ -64,6 +66,7 @@ function harness(o: { identity?: boolean; connected?: boolean; checks?: Check[][
     log: async () => ["Add per-IP rate limiting to login"],
     remote: async () => ({ remote: "origin", url: "http://127.0.0.1:5999/nova/nova-api.git", origin: "http://127.0.0.1:5999", owner: "nova", name: "nova-api" }),
     push: async (_f, remote, branch, apiBase) => {
+      await during.push?.();
       calls.push(`push ${remote} ${branch} ${apiBase}`);
       upstream = `${remote}/${branch}`;
       ahead = 0;
@@ -81,8 +84,12 @@ function harness(o: { identity?: boolean; connected?: boolean; checks?: Check[][
       currentPr = pr({ title: p.title, draft: p.draft });
       return currentPr;
     },
-    prGet: async () => currentPr!,
-    prFind: async () => currentPr,
+    prGet: async () => {
+      const mine = m.id === "s2" ? pr({ number: 99, headRef: "nova/other" }) : currentPr!;
+      await during.pr?.();
+      return mine;
+    },
+    prFind: async () => (m.id === "s2" ? pr({ number: 99, headRef: "nova/other" }) : currentPr),
     checks: async () => {
       const rounds = o.checks ?? [[check("tests", "completed", "success")]];
       return rounds[Math.min(checkRound++, rounds.length - 1)];
@@ -91,6 +98,7 @@ function harness(o: { identity?: boolean; connected?: boolean; checks?: Check[][
     comments: async () => [{ id: 9, path: "src/limiter.rs", line: 37, body: "Use a const for the 60 s window.", author: "reviewer", url: "" }],
     merge: async (_a, _o, _r, n, method, sha) => {
       calls.push(`merge #${n} ${method} ${sha}`);
+      await during.merge?.();
       currentPr = { ...currentPr!, merged: true, state: "closed" };
       return { merged: true, sha: "fff", message: "Pull Request successfully merged" };
     },
@@ -110,6 +118,7 @@ function harness(o: { identity?: boolean; connected?: boolean; checks?: Check[][
       draft: async (_p, model, kind) => {
         drafts.push(kind);
         models.push(model);
+        await during.draft?.();
         if (kind === "commit") return "Add per-IP rate limiting to login";
         if (kind === "pr") return "Add per-IP rate limiting to login\n\n## What changed\n- limiter";
         return JSON.stringify([{ file: "src/limiter.rs", start: 1, end: 3, reason: "A new limiter." }]);
@@ -123,13 +132,19 @@ function harness(o: { identity?: boolean; connected?: boolean; checks?: Check[][
       toast: (t) => void toasts.push(t),
       ask: async () => "remove",
       openAt: async (p, l, e) => (opened.push(`${p}:${l}-${e}`), true),
-      retire: async (_id, head) => (calls.push(`retire ${head}`), true),
+      retire: async (id, head) => (calls.push(id === "s1" ? `retire ${head}` : `retired the wrong session ${id}`), true),
       hidden: () => hidden,
       setTimer: (f, ms) => (timers.push({ f, ms }), timers.length),
       clearTimer: () => {},
     }),
   );
-  return { ship, calls, sent, toasts, opened, timers, drafts, models, meta: () => m, setGit: (g: Partial<GitSettings>) => (git = { ...git, ...g }), setHidden: (h: boolean) => (hidden = h) };
+  /** Shows another session, as a click in the list does. */
+  const show = async (id: string) => {
+    m = id === "s1" ? { ...first } : meta({ id, title: "Other", folder: "C:/wt/other", branch: "nova/other" });
+    await ship.refresh();
+  };
+  const first = m;
+  return { ship, calls, sent, toasts, opened, timers, drafts, models, during, show, meta: () => m, setGit: (g: Partial<GitSettings>) => (git = { ...git, ...g }), setHidden: (h: boolean) => (hidden = h) };
 }
 
 describe("git settings", () => {
@@ -353,5 +368,76 @@ describe("drafts channel", () => {
     const q = d.request({ id: "m", kind: "muse" }, "x", "pr", { diff: "" });
     d.onEvent({ sid: "draft", t: "draft", id: (sent[1] as { id: string }).id, error: "cannot" });
     await expect(q).rejects.toThrow("cannot");
+  });
+});
+
+describe("another session is opened while something runs", () => {
+  /** Session s1 with an open pull request, its panel loaded. */
+  async function ready() {
+    const h = harness();
+    await h.ship.refresh();
+    await h.ship.push();
+    h.ship.setPrDraft({ title: "T", body: "B", draft: false });
+    await h.ship.createPr();
+    h.calls.length = 0;
+    return h;
+  }
+
+  it("a merge cleans up its own session, never the one on screen", async () => {
+    const h = await ready();
+    h.during.merge = () => h.show("s2");
+    expect(await h.ship.merge(true)).toBe(true);
+    expect(h.calls).toEqual(["merge #12 squash abc1234", "delete remote nova/rl", "retire abc1234"]);
+    expect(h.ship.pr()?.number).toBe(99);
+    expect(h.ship.pr()?.merged).toBe(false);
+  });
+
+  it("a merge stops when the session changes before it was sent", async () => {
+    const h = await ready();
+    h.during.pr = async () => {
+      h.during.pr = undefined;
+      await h.show("s2");
+    };
+    expect(await h.ship.merge(true)).toBe(false);
+    expect(h.calls.filter((c) => /merge|delete|retire/.test(c))).toEqual([]);
+  });
+
+  it("drafts land in the session that asked for them and come back with it", async () => {
+    const h = harness();
+    await h.ship.refresh();
+    h.during.draft = () => h.show("s2");
+    await h.ship.generateMessage();
+    expect(h.ship.message()).toBe("");
+    await h.show("s1");
+    expect(h.ship.message()).toBe("Add per-IP rate limiting to login");
+    await h.ship.startPr();
+    expect(h.ship.prDraft()).toBeNull();
+    h.ship.setMessage("typed in s2");
+    await h.show("s1");
+    expect(h.ship.prDraft()?.title).toBe("Add per-IP rate limiting to login");
+    h.ship.setMessage("typed in s1");
+    await h.show("s2");
+    expect(h.ship.message()).toBe("typed in s2");
+    expect(h.ship.prDraft()).toBeNull();
+    await h.show("s1");
+    expect(h.ship.message()).toBe("typed in s1");
+  });
+
+  it("each action has its own busy mark: a push cannot start twice", async () => {
+    const h = harness();
+    await h.ship.refresh();
+    let release = () => {};
+    h.during.push = () => new Promise<void>((r) => (release = r));
+    const first = h.ship.push();
+    await h.ship.generateMessage();
+    expect(h.ship.busy("push")).toBe(true);
+    expect(h.ship.busy("message")).toBe(false);
+    expect(await h.ship.push()).toBe(false);
+    await h.show("s2");
+    expect(h.ship.busy("push")).toBe(false);
+    release();
+    expect(await first).toBe(true);
+    expect(h.calls.filter((c) => c.startsWith("push"))).toHaveLength(1);
+    expect(h.ship.pushOut()).toBe("");
   });
 });

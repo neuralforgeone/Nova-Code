@@ -110,6 +110,8 @@ export function commentFollowUp(c: ReviewComment, pr: number): string {
   return `Review comment on pull request #${pr} from @${c.author}, on ${where}:\n\n> ${c.body.replace(/\n/g, "\n> ")}\n\nAddress the comment.`;
 }
 
+type PrDraft = { title: string; body: string; draft: boolean };
+
 const POLL_MIN = 4000;
 const POLL_MAX = 60_000;
 
@@ -125,19 +127,25 @@ export function createShip(d: ShipDeps) {
   const [checks, setChecks] = createSignal<Check[]>([]);
   const [comments, setComments] = createSignal<ReviewComment[]>([]);
   const [logs, setLogs] = createSignal<Record<number, string>>({});
-  const [busy, setBusy] = createSignal<string | null>(null);
+  /** What runs, as "session action". */
+  const [running, setRunning] = createSignal<ReadonlySet<string>>(new Set());
   const [error, setError] = createSignal("");
   const [pushOut, setPushOut] = createSignal("");
   const [message, setMessage] = createSignal("");
-  const [prDraft, setPrDraft] = createSignal<{ title: string; body: string; draft: boolean } | null>(null);
+  const [prDraft, setPrDraft] = createSignal<PrDraft | null>(null);
   const [walk, setWalk] = createSignal<{ steps: WalkStep[]; i: number } | null>(null);
   const [panelOpen, setPanelOpen] = createSignal(false);
 
   let timer: unknown = null;
   let delay = POLL_MIN;
   let sessionId: string | null = null;
+  /** Commit message and pull request text of the sessions that are not on screen. */
+  const kept = new Map<string, { message: string; pr: PrDraft | null }>();
 
   const m = () => d.meta();
+  /** Is this session still the one on screen? Asked after every wait: what belongs to another session must not land here. */
+  const here = (s: { id: string }) => m()?.id === s.id;
+  const busy = (what: string) => running().has(`${m()?.id} ${what}`);
   const base = () => m()?.base ?? "main";
   /** What diffs and counts compare with: the fetched remote base when there is one. */
   const cmp = () => m()?.baseRef ?? base();
@@ -158,17 +166,30 @@ export function createShip(d: ShipDeps) {
     stopPolling();
   }
 
-  async function guard<T>(what: string, f: () => Promise<T>): Promise<T | undefined> {
-    setBusy(what);
+  /** Runs one action of a session. The same one does not start twice. */
+  async function guard<T>(s: { id: string }, what: string, f: () => Promise<T>): Promise<T | undefined> {
+    const key = `${s.id} ${what}`;
+    if (running().has(key)) return undefined;
+    setRunning(new Set([...running(), key]));
     setError("");
     try {
       return await f();
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      const msg = e instanceof Error ? e.message : String(e);
+      if (here(s)) setError(msg);
+      else d.toast(errText(msg));
       return undefined;
     } finally {
-      setBusy(null);
+      setRunning(new Set([...running()].filter((x) => x !== key)));
     }
+  }
+
+  /** Puts a text into its session, on screen or not. */
+  function put(s: { id: string }, text: { message?: string; pr?: PrDraft | null }) {
+    if (here(s)) {
+      if (text.message !== undefined) setMessage(text.message);
+      if (text.pr !== undefined) setPrDraft(text.pr);
+    } else kept.set(s.id, { message: "", pr: null, ...kept.get(s.id), ...text });
   }
 
   /** Reads branch, remote, identity and, when connected, the pull request. */
@@ -176,8 +197,12 @@ export function createShip(d: ShipDeps) {
     const s = m();
     if (!s) return;
     if (s.id !== sessionId) {
+      if (sessionId) kept.set(sessionId, { message: message(), pr: prDraft() });
       reset();
       sessionId = s.id;
+      const k = kept.get(s.id);
+      if (k) put(s, k);
+      kept.delete(s.id);
     }
     const folder = s.folder;
     const [b, id, r, who] = await Promise.all([
@@ -216,7 +241,7 @@ export function createShip(d: ShipDeps) {
       const sum = summarize(p, cs, r.owner, r.name);
       d.patchMeta(s.id, { pr: sum, ...(sum.state === "merged" && s.last !== "running" ? { last: "done", note: `merged #${p.number}` } : {}) });
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      if (here(s)) setError(e instanceof Error ? e.message : String(e));
     }
   }
 
@@ -248,14 +273,14 @@ export function createShip(d: ShipDeps) {
     if (!d.hidden() && timer === null) kick();
   }
 
-  function provider(): { provider: ProviderRef; model: string } | null {
-    const r = resolveModel(d.agent(m()?.id ?? null));
+  function provider(s: { id: string }): { provider: ProviderRef; model: string } | null {
+    const r = resolveModel(d.agent(s.id));
     return r ? { provider: providerRef(r.provider), model: r.model.id } : null;
   }
 
   /** A draft from the session's model; NovaCode's own wording when there is none. */
-  async function draft(kind: DraftKind, input: DraftInput): Promise<string> {
-    const p = provider();
+  async function draft(s: { id: string }, kind: DraftKind, input: DraftInput): Promise<string> {
+    const p = provider(s);
     if (p) {
       try {
         return await d.draft(p.provider, p.model, kind, input);
@@ -269,17 +294,17 @@ export function createShip(d: ShipDeps) {
   async function generateMessage() {
     const s = m();
     if (!s) return;
-    await guard("message", async () => {
+    await guard(s, "message", async () => {
       const diff = await d.api.fileDiff(s.folder, ".", true);
       if (!diff.trim()) throw new Error(t("Stage at least one file."));
-      setMessage(await draft("commit", { diff }));
+      put(s, { message: await draft(s, "commit", { diff }) });
     });
   }
 
   async function saveIdentity(name: string, email: string) {
     const s = m();
     if (!s) return false;
-    const ok = await guard("identity", async () => {
+    const ok = await guard(s, "identity", async () => {
       await d.api.setIdentity(s.folder, name, email);
       return true;
     });
@@ -290,33 +315,37 @@ export function createShip(d: ShipDeps) {
   async function commit() {
     const s = m();
     if (!s) return false;
-    const r = await guard("commit", async () => {
-      const c = await d.api.commit(s.folder, message());
-      return c;
-    });
+    const r = await guard(s, "commit", () => d.api.commit(s.folder, message()));
     if (error() === "identity") {
       setError("");
       setIdentityMissing(true);
       return false;
     }
     if (!r) return false;
-    setMessage("");
+    put(s, { message: "" });
     d.toast(tn(r.files, "Committed {n} file: {summary}", "Committed {n} files: {summary}", { summary: r.summary }));
     await d.refreshStatus();
-    setBranch(await d.api.branchInfo(s.folder, cmp()).catch(() => branch()));
+    if (here(s)) await reread(s);
     return true;
+  }
+
+  /** The branch's state after a commit or a push. */
+  async function reread(s: SessionMeta) {
+    const b = await d.api.branchInfo(s.folder, cmp()).catch(() => null);
+    if (b && here(s)) setBranch(b);
   }
 
   async function push() {
     const s = m();
     const b = branch();
     if (!s || !b?.branch) return false;
-    const out = await guard("push", () => d.api.push(s.folder, d.git().remote, b.branch!, login() ? api() : null));
+    const out = await guard(s, "push", () => d.api.push(s.folder, d.git().remote, b.branch!, login() ? api() : null));
     if (out === undefined) return false;
-    setPushOut(out);
     d.toast(t("Pushed to {remote}/{branch}", { remote: d.git().remote, branch: b.branch }));
-    setBranch(await d.api.branchInfo(s.folder, cmp()).catch(() => b));
-    if (pr()) {
+    if (!here(s)) return true;
+    setPushOut(out);
+    await reread(s);
+    if (pr() && here(s)) {
       await refreshPr();
       kick();
     }
@@ -326,11 +355,12 @@ export function createShip(d: ShipDeps) {
   async function startPr() {
     const s = m();
     if (!s) return;
-    await guard("draft", async () => {
+    const about = { branch: branch()?.branch ?? undefined, base: base() };
+    await guard(s, "draft", async () => {
       const [diff, commits] = await Promise.all([d.api.rangeDiff(s.folder, cmp(), false), d.api.log(s.folder, cmp())]);
-      const text = await draft("pr", { diff, commits, thread: threadText(d.chatOf(s.id)?.thread().items ?? []), branch: branch()?.branch ?? undefined, base: base() });
+      const text = await draft(s, "pr", { diff, commits, thread: threadText(d.chatOf(s.id)?.thread().items ?? []), ...about });
       const [title, ...rest] = text.split("\n");
-      setPrDraft({ title: title.trim(), body: rest.join("\n").trim(), draft: d.git().draftPrs });
+      put(s, { pr: { title: title.trim(), body: rest.join("\n").trim(), draft: d.git().draftPrs } });
     });
   }
 
@@ -340,14 +370,15 @@ export function createShip(d: ShipDeps) {
     const p = prDraft();
     const b = branch();
     if (!s || !r?.owner || !r.name || !p || !b?.branch) return false;
-    const made = await guard("pr", () => d.api.prCreate(api(), r.owner!, r.name!, { title: p.title, body: p.body, head: b.branch!, base: base(), draft: p.draft }));
+    const made = await guard(s, "pr", () => d.api.prCreate(api(), r.owner!, r.name!, { title: p.title, body: p.body, head: b.branch!, base: base(), draft: p.draft }));
     if (!made) return false;
-    setPr(made);
-    setPrDraft(null);
+    put(s, { pr: null });
     d.patchMeta(s.id, { pr: summarize(made, [], r.owner, r.name) });
     d.toast(made.draft ? t("Pull request #{n} opened as a draft", { n: String(made.number) }) : t("Pull request #{n} opened", { n: String(made.number) }));
+    if (!here(s)) return true;
+    setPr(made);
     await refreshPr();
-    kick();
+    if (here(s)) kick();
     return true;
   }
 
@@ -355,8 +386,9 @@ export function createShip(d: ShipDeps) {
     const r = remote();
     if (logs()[c.id] !== undefined) return logs()[c.id];
     if (!r?.owner || !r.name) return "";
+    const s = m();
     const text = await d.api.checkLog(api(), r.owner, r.name, c.id).catch((e) => `Could not read the log: ${e instanceof Error ? e.message : e}`); // also goes to the agent: English
-    setLogs({ ...logs(), [c.id]: text });
+    if (s && here(s)) setLogs({ ...logs(), [c.id]: text });
     return text;
   }
 
@@ -387,30 +419,30 @@ export function createShip(d: ShipDeps) {
     const r = remote();
     if (!s || !r?.owner || !r.name || !pr()) return false;
     await refreshPr();
-    const p = pr();
+    const p = here(s) ? pr() : null;
     if (!p || p.merged) return false;
     const notPassing = checks().filter((c) => checkState(c) === "fail" || checkState(c) === "pending");
     if (notPassing.length && !confirmed) return "confirm";
-    const res = await guard("merge", () => d.api.merge(api(), r.owner!, r.name!, p.number, d.git().mergeMethod, p.headSha));
+    const cs = checks();
+    const res = await guard(s, "merge", () => d.api.merge(api(), r.owner!, r.name!, p.number, d.git().mergeMethod, p.headSha));
     if (!res?.merged) {
-      if (res) setError(res.message || t("GitHub did not merge the pull request."));
+      if (res && here(s)) setError(res.message || t("GitHub did not merge the pull request."));
       return false;
     }
-    stopPolling();
     const merged = { ...p, merged: true, state: "closed" };
-    setPr(merged);
-    d.patchMeta(s.id, { pr: { ...summarize(merged, checks(), r.owner, r.name) }, last: "done", note: `merged #${p.number}` });
-    d.toast(t("Merged #{n} into {base}", { n: String(p.number), base: p.baseRef || base() }));
-    if (d.git().cleanupAfterMerge) await cleanup(p);
+    if (here(s)) {
+      stopPolling();
+      setPr(merged);
+    }
+    d.patchMeta(s.id, { pr: { ...summarize(merged, cs, r.owner, r.name) }, last: "done", note: `merged #${p.number}` });
+    d.toast(t("Merged #{n} into {base}", { n: String(p.number), base: p.baseRef || (s.base ?? "main") }));
+    if (d.git().cleanupAfterMerge) await cleanup(s, r.owner, r.name, p);
     return true;
   }
 
-  async function cleanup(p: Pr) {
-    const s = m();
-    const r = remote();
-    if (!s || !r?.owner || !r.name) return;
+  async function cleanup(s: SessionMeta, owner: string, name: string, p: Pr) {
     try {
-      await d.api.deleteRemoteBranch(api(), r.owner, r.name, p.headRef);
+      await d.api.deleteRemoteBranch(api(), owner, name, p.headRef);
     } catch (e) {
       d.toast(t("The remote branch was kept: {error}", { error: errText(e) }));
     }
@@ -420,10 +452,11 @@ export function createShip(d: ShipDeps) {
   async function startWalk() {
     const s = m();
     if (!s) return;
-    await guard("walk", async () => {
+    await guard(s, "walk", async () => {
       const diff = await d.api.rangeDiff(s.folder, cmp(), true);
       if (!diff.trim()) throw new Error(t("Nothing to walk through in this session yet."));
-      const steps = JSON.parse(await draft("walkthrough", { diff })) as WalkStep[];
+      const steps = JSON.parse(await draft(s, "walkthrough", { diff })) as WalkStep[];
+      if (!here(s)) return;
       if (!steps.length) throw new Error(t("The agent could not point at the changes. Try again."));
       setWalk({ steps, i: 0 });
       await go(0);

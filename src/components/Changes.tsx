@@ -241,11 +241,11 @@ function PrCard(props: { app: AppState }): JSX.Element {
                   </Show>
                   <button
                     class="btn pri"
-                    disabled={!ship.branch()?.upstream || (ship.branch()?.ahead ?? 0) > 0 || !ship.remote()?.owner || ship.busy() === "draft"}
+                    disabled={!ship.branch()?.upstream || (ship.branch()?.ahead ?? 0) > 0 || !ship.remote()?.owner || ship.busy("draft")}
                     data-tip={!ship.branch()?.upstream || (ship.branch()?.ahead ?? 0) > 0 ? t("push first") : ""}
                     onClick={() => void ship.startPr()}
                   >
-                    {ship.busy() === "draft" ? t("writing…") : !ship.branch()?.upstream || (ship.branch()?.ahead ?? 0) > 0 ? t("push first, then create pull request") : t("create pull request")}
+                    {ship.busy("draft") ? t("writing…") : !ship.branch()?.upstream || (ship.branch()?.ahead ?? 0) > 0 ? t("push first, then create pull request") : t("create pull request")}
                   </button>
                 </>
               }
@@ -274,8 +274,8 @@ function PrCard(props: { app: AppState }): JSX.Element {
                       {t("cancel")}
                     </button>
                     <span class="sp" />
-                    <button class="btn pri" disabled={!d().title.trim() || ship.busy() === "pr"} onClick={() => void ship.createPr()}>
-                      {ship.busy() === "pr" ? t("opening…") : t("open pull request")}
+                    <button class="btn pri" disabled={!d().title.trim() || ship.busy("pr")} onClick={() => void ship.createPr()}>
+                      {ship.busy("pr") ? t("opening…") : t("open pull request")}
                     </button>
                   </div>
                 </div>
@@ -336,8 +336,8 @@ function PrCard(props: { app: AppState }): JSX.Element {
                     {t("refresh")}
                   </button>
                   <span class="sp" />
-                  <button class="btn" classList={{ pri: !armed() && !notPassing(), warn: armed() }} disabled={ship.busy() === "merge"} onClick={() => void doMerge()}>
-                    {ship.busy() === "merge" ? t("merging…") : armed() ? t("{status} · merge anyway", { status: notPassingText(ship.checks()) }) : mergeLabel(app.settings().git.mergeMethod)}
+                  <button class="btn" classList={{ pri: !armed() && !notPassing(), warn: armed() }} disabled={ship.busy("merge")} onClick={() => void doMerge()}>
+                    {ship.busy("merge") ? t("merging…") : armed() ? t("{status} · merge anyway", { status: notPassingText(ship.checks()) }) : mergeLabel(app.settings().git.mergeMethod)}
                   </button>
                 </div>
               </Show>
@@ -506,8 +506,8 @@ export function Changes(props: { app: AppState }): JSX.Element {
             </Show>
             <span class="sp" />
             <div class="walkb">
-              <button class="btn" disabled={ship.busy() === "walk"} onClick={() => void ship.startWalk()}>
-                {ship.busy() === "walk" ? t("reading…") : t("walk me through")}
+              <button class="btn" disabled={ship.busy("walk")} onClick={() => void ship.startWalk()}>
+                {ship.busy("walk") ? t("reading…") : t("walk me through")}
               </button>
             </div>
           </div>
@@ -611,16 +611,16 @@ export function Changes(props: { app: AppState }): JSX.Element {
             </div>
           </Show>
           <div class="ca">
-            <button class="btn" disabled={!stagedCount() || ship.busy() === "message"} onClick={() => void ship.generateMessage()}>
-              {ship.busy() === "message" ? t("writing…") : t("generate message")}
+            <button class="btn" disabled={!stagedCount() || ship.busy("message")} onClick={() => void ship.generateMessage()}>
+              {ship.busy("message") ? t("writing…") : t("generate message")}
             </button>
             <span class="sp" />
-            <button class="btn" disabled={!ship.branch()?.branch || ship.busy() === "push" || (ship.branch()?.ahead ?? 0) === 0} onClick={() => void ship.push()}>
-              {ship.busy() === "push" ? t("pushing…") : t("push")}
+            <button class="btn" disabled={!ship.branch()?.branch || ship.busy("push") || (ship.branch()?.ahead ?? 0) === 0} onClick={() => void ship.push()}>
+              {ship.busy("push") ? t("pushing…") : t("push")}
             </button>
             <button
               class="btn pri"
-              disabled={!stagedCount() || !ship.message().trim() || ship.busy() === "commit"}
+              disabled={!stagedCount() || !ship.message().trim() || ship.busy("commit")}
               data-tip={!stagedCount() ? t("Nothing is staged: tick a file or stage a hunk first") : !ship.message().trim() ? t("Write a commit message, or generate one") : t("Commit the staged changes")}
               onClick={() => void ship.commit()}
             >
