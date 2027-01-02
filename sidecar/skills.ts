@@ -140,7 +140,10 @@ export async function loadSkill(
   if (!s) return { ok: false, text: `There is no enabled skill named "${name}". Use one of: ${(skills ?? []).map((x) => x.name).join(", ") || "none"}.` };
   if (file?.trim() && file.trim().replace(/\\/g, "/").replace(/^\.\//, "") !== "SKILL.md") return skillFile(s, file.trim(), window);
   try {
-    const raw = (await readFile(path.join(s.dir, "SKILL.md"), "utf8")).replace(/^﻿/, "").replace(/\r\n/g, "\n");
+    const md = path.join(s.dir, "SKILL.md");
+    // A project's skill lies in <project>/.nova/skills/<name>.
+    if (s.scope === "project" && !inside(await realpath(path.resolve(s.dir, "../../..")), await realpath(md))) throw new Error("it links outside the project.");
+    const raw = (await readFile(md, "utf8")).replace(/^﻿/, "").replace(/\r\n/g, "\n");
     const body = raw.replace(/^---\n[\s\S]*?\n---\n?/, "").trim();
     const { files, more } = await skillFiles(s.dir);
     const list = files.length

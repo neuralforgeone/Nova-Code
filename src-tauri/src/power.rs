@@ -78,10 +78,12 @@ fn unquote(v: &str) -> String {
     v.to_string()
 }
 
-/// The skills in one folder: each subfolder with a SKILL.md.
+/// The skills in one folder: each subfolder with a SKILL.md. A project's own may not link out of
+/// the project (`<project>/.nova/skills`): its text goes to the model.
 pub fn scan(dir: &Path, scope: &'static str) -> Vec<SkillInfo> {
     let mut out = Vec::new();
     let Ok(rd) = fs::read_dir(dir) else { return out };
+    let home = if scope == "project" { dir.ancestors().nth(2).and_then(|p| fs::canonicalize(p).ok()) } else { None };
     for e in rd.flatten() {
         let p = e.path();
         let Ok(meta) = fs::symlink_metadata(&p) else { continue };
@@ -89,6 +91,9 @@ pub fn scan(dir: &Path, scope: &'static str) -> Vec<SkillInfo> {
             continue;
         }
         let md = p.join("SKILL.md");
+        if scope == "project" && !fs::canonicalize(&md).is_ok_and(|real| home.as_ref().is_some_and(|h| real.starts_with(h))) {
+            continue;
+        }
         let Ok(text) = fs::read_to_string(&md) else { continue };
         let folder = e.file_name().to_string_lossy().to_string();
         let (name, description) = parse_skill(&folder, &text);
@@ -441,6 +446,38 @@ mod tests {
         let list = scan(&dest, "global");
         assert_eq!(list.len(), 1);
         assert_eq!(list[0].name, "mine");
+        let _ = fs::remove_dir_all(&t);
+    }
+
+    /// A folder link. Windows allows junctions without special rights, file links it does not.
+    fn link(to: &Path, at: &Path) {
+        #[cfg(windows)]
+        assert!(crate::util::quiet_command("cmd").args(["/c", "mklink", "/J"]).arg(at).arg(to).output().unwrap().status.success());
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(to, at).unwrap();
+    }
+
+    #[test]
+    fn a_project_skill_cannot_be_a_link_out_of_the_project() {
+        let t = std::env::temp_dir().join(format!("nova-skill-link-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&t);
+        let private = t.join("private").join("keys");
+        fs::create_dir_all(&private).unwrap();
+        fs::write(private.join("SKILL.md"), "secret").unwrap();
+        let project = t.join("project");
+        fs::create_dir_all(project.join(".nova")).unwrap();
+        fs::create_dir_all(project.join("docs").join("ours")).unwrap();
+        fs::write(project.join("docs").join("ours").join("SKILL.md"), "ours").unwrap();
+        let skills = project.join(".nova").join("skills");
+        link(&t.join("private"), &skills);
+        assert!(scan(&skills, "project").is_empty());
+        assert_eq!(scan(&skills, "global").len(), 1, "the user's own folder may hold links");
+        #[cfg(windows)]
+        fs::remove_dir(&skills).unwrap();
+        #[cfg(unix)]
+        fs::remove_file(&skills).unwrap();
+        link(&project.join("docs"), &skills);
+        assert_eq!(scan(&skills, "project").len(), 1, "a link inside the project is fine");
         let _ = fs::remove_dir_all(&t);
     }
 

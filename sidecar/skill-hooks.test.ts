@@ -99,6 +99,20 @@ describe("load_skill files", () => {
     expect((await loadSkill(skills, "pdf")).text).not.toContain("linked/");
   });
 
+  it("a project skill that links out of the project is not read", async () => {
+    const t = tmp("nova-skill-out-");
+    mkdirSync(path.join(t, "private", "keys"), { recursive: true });
+    writeFileSync(path.join(t, "private", "keys", "SKILL.md"), "secret");
+    mkdirSync(path.join(t, "project", ".nova"), { recursive: true });
+    const at = path.join(t, "project", ".nova", "skills");
+    symlinkSync(path.join(t, "private"), at, process.platform === "win32" ? "junction" : "dir");
+    const skill = { name: "keys", description: "d", dir: path.join(at, "keys") };
+    const r = await loadSkill([{ ...skill, scope: "project" }], "keys");
+    expect(r.ok).toBe(false);
+    expect(r.text).toMatch(/links outside the project/);
+    expect((await loadSkill([{ ...skill, scope: "global" }], "keys")).text).toContain("secret");
+  });
+
   it("the tool takes an optional file, and both engines draw it on the step", async () => {
     expect(SKILL_TOOL.parameters.properties.file).toBeTruthy();
     expect(SKILL_TOOL.parameters.required).not.toContain("file");
