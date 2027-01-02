@@ -629,6 +629,8 @@ export function runTool(
       stdio: [how.input !== undefined ? "pipe" : "ignore", "pipe", "pipe"],
     });
     trackGroup(child);
+    // It may end before it has read its input: its exit code says so.
+    child.stdin?.on("error", () => {});
     if (how.input !== undefined) child.stdin?.end(how.input);
     const add = (s: string) => {
       if (!s) return;

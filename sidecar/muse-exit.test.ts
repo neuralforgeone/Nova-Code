@@ -15,6 +15,7 @@ class FakeChild extends EventEmitter {
   stderr = new EventEmitter();
   pid = undefined;
   stdin = {
+    on: () => {},
     write: (line: string) => {
       const m = JSON.parse(line) as { id?: number; method?: string };
       if (m.id === undefined) return;

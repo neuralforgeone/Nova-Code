@@ -33,6 +33,8 @@ export const realExec: Exec = (exe, args, o) =>
       o.signal?.removeEventListener("abort", stop);
       resolve({ code, out, err });
     });
+    // It may end before it has read its input: its exit code says so.
+    child.stdin.on("error", () => {});
     child.stdin.end(o.input ?? "");
   });
 

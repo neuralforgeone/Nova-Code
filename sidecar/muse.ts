@@ -69,6 +69,8 @@ export class MspClient {
 
   constructor(exe: string, args: string[], cwd: string) {
     this.child = spawn(exe, args, { cwd, stdio: ["pipe", "pipe", "pipe"], windowsHide: true, env: { ...commandEnv(), GIT_TERMINAL_PROMPT: "0", GCM_INTERACTIVE: "never" } });
+    // Muse may end while something is written to it: "exit" below says so.
+    this.child.stdin!.on("error", () => {});
     this.child.stdout!.on("data", (d: Buffer) => this.feed(this.out.write(d)));
     // The last of what Muse printed on stderr: the reason when it exits on its own.
     this.child.stderr!.on("data", (d: Buffer) => void (this.stderr = (this.stderr + this.err.write(d)).slice(-4000)));
