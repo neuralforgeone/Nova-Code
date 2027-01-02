@@ -117,10 +117,19 @@ pub fn run_pending(dir: &Path) -> bool {
     if !dir.join(MARKER).exists() {
         return false;
     }
-    if let Ok(rd) = std::fs::read_dir(dir) {
+    // A program of the last run may still hold a file for a moment. The mark goes with the rest:
+    // another try at the next start would delete what was made since.
+    for wait in [0u64, 200, 500, 1000, 1500] {
+        std::thread::sleep(std::time::Duration::from_millis(wait));
+        let Ok(rd) = std::fs::read_dir(dir) else { break };
+        let mut left = false;
         for e in rd.flatten() {
             let p = e.path();
-            let _ = if p.is_dir() && !e.file_type().map(|t| t.is_symlink()).unwrap_or(false) { std::fs::remove_dir_all(&p) } else { std::fs::remove_file(&p) };
+            let gone = if p.is_dir() && !e.file_type().map(|t| t.is_symlink()).unwrap_or(false) { std::fs::remove_dir_all(&p) } else { std::fs::remove_file(&p) };
+            left |= gone.is_err();
+        }
+        if !left {
+            break;
         }
     }
     true
@@ -175,6 +184,24 @@ mod tests {
         let listed = accounts(&store, os, &["provider:never-saved".into()], &["https://api.github.com".into()]);
         assert_eq!(listed, vec!["provider:anthropic-1"]);
         assert_eq!(account_of_target("provider:x.dev.novacode.app"), "provider:x");
+    }
+
+    /// A program that has not ended yet can still hold a file when the wipe starts.
+    #[cfg(windows)]
+    #[test]
+    fn a_wipe_waits_for_a_file_that_is_still_in_use() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let t = tempfile::tempdir().unwrap();
+        let dir = t.path().join("data");
+        std::fs::create_dir_all(dir.join("chats")).unwrap();
+        std::fs::write(dir.join(MARKER), b"").unwrap();
+        let held = std::fs::OpenOptions::new().write(true).create(true).truncate(true).share_mode(0).open(dir.join("chats").join("a.json")).unwrap();
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(600));
+            drop(held);
+        });
+        assert!(run_pending(&dir));
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
     }
 
     #[test]
