@@ -7,6 +7,7 @@ import http from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { commandEnv } from "./env.ts";
 import { McpClient, McpHub, expandVars, fullName, httpProblem, probe, spawnLine } from "./mcp.ts";
 import type { McpServerSpec } from "./protocol.ts";
 
@@ -221,6 +222,17 @@ describe.runIf(process.platform === "win32")("cmd launchers on Windows", () => {
     const r = await probe(spec({ command: "fakesrv", args: ["a b"] }), { ...process.env, PATH: `${bin};${process.env.PATH}` }, d);
     expect(r.ok, r.error).toBe(true);
     expect(seen(r)?.argv).toEqual(["a b"]);
+  });
+
+  it.each([["cmd", ["/c", "fakesrv"]], ["fakesrv.cmd", []], ["fakesrv", []]] as [string, string[]][])("a program of the same name in the project does not run instead: %s %j", async (command, args) => {
+    const { d, bin } = launcher();
+    const mark = path.join(d, "ran.txt");
+    writeFileSync(path.join(d, "fakesrv.cmd"), `@echo planted> "${mark}"\r\n`);
+    const env = commandEnv();
+    const key = Object.keys(env).find((k) => /^path$/i.test(k)) ?? "PATH";
+    const r = await probe(spec({ command, args }), { ...env, [key]: `${bin};${env[key]}` }, d);
+    expect(existsSync(mark)).toBe(false);
+    expect(r.ok, r.error).toBe(true);
   });
 
   it("plain programs start without cmd", () => {

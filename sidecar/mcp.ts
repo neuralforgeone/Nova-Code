@@ -5,6 +5,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync } from "node:fs";
 import path from "node:path";
+import { notFromHere } from "./env.ts";
 import type { McpServerSpec } from "./protocol.ts";
 import { killTree } from "./tools.ts";
 
@@ -88,7 +89,7 @@ export class McpClient {
     };
     if (this.spec.type === "stdio") {
       if (!this.spec.command?.trim()) throw new Error("This server has no command.");
-      const vars = { ...env, ...this.vars() };
+      const vars = { ...env, ...notFromHere, ...this.vars() };
       const run = spawnLine(this.spec.command.trim(), this.spec.args ?? [], vars);
       const child = spawn(run.file, run.args, { cwd, env: vars, windowsHide: true, windowsVerbatimArguments: run.verbatim });
       this.child = child;

@@ -43,6 +43,9 @@ export const commandEnv = (): NodeJS.ProcessEnv => {
   return Object.fromEntries(Object.entries(process.env).filter(([k]) => !own.includes(k.toUpperCase())));
 };
 
+/** For MCP servers, which start in the project folder: cmd must not take an npx.cmd lying there for the real one. */
+export const notFromHere: Record<string, string> = process.platform === "win32" ? { NoDefaultCurrentDirectoryInExePath: "1" } : {};
+
 /** Plain variables and secrets for an environment. */
 export function envVars(e: EnvSpec | undefined): Record<string, string> {
   if (!e) return {};

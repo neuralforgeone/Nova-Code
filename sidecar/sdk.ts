@@ -13,7 +13,7 @@ import { Policy, type ToolClass } from "./policy.ts";
 import { answerText, asAnswer, previewOf, type Answer, type Approvals, type Attachment, type ContextPart, type Decision, type Effort, type ImageRef, type StartOptions, type StepDetail } from "./protocol.ts";
 import { anthropicContent, imageNote, imagesOf, keepPicture, readImage, type ImageLoader } from "./images.ts";
 import { SdkMapper } from "./sdkmap.ts";
-import { commandEnv, envVars, makeEnvironment } from "./env.ts";
+import { commandEnv, envVars, makeEnvironment, notFromHere } from "./env.ts";
 import { MEMORY_TOOL, MEMORY_TYPES, memoryFor, memoryPrompt } from "./memory.ts";
 import { noteFiles, notesRow, type Guide } from "./guide.ts";
 import { MAP_TOOL } from "./maptool.ts";
@@ -55,7 +55,7 @@ export function classOf(tool: string): ToolClass {
 /** The SDK's MCP server config for one of the user's servers (secrets from the keychain). */
 export function sdkServer(s: McpServerSpec): Record<string, unknown> {
   const vars = { ...s.env, ...(s.secretValues ?? {}) };
-  return s.type === "http" ? { type: "http", url: s.url ?? "", headers: vars } : { type: "stdio", command: s.command ?? "", args: s.args ?? [], env: { ...envVarsBase(), ...vars } };
+  return s.type === "http" ? { type: "http", url: s.url ?? "", headers: vars } : { type: "stdio", command: s.command ?? "", args: s.args ?? [], env: { ...envVarsBase(), ...notFromHere, ...vars } };
 }
 const envVarsBase = (): Record<string, string> => Object.fromEntries(Object.entries(commandEnv()).filter((e): e is [string, string] => typeof e[1] === "string"));
 

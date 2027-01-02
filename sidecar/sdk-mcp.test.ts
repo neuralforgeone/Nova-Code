@@ -46,7 +46,7 @@ vi.mock("@anthropic-ai/claude-agent-sdk", () => ({
   },
 }));
 
-const { SdkEngine } = await import("./sdk.ts");
+const { SdkEngine, sdkServer } = await import("./sdk.ts");
 
 const result = { type: "result", subtype: "success", is_error: false, result: "", modelUsage: {} };
 const docs = { id: "docs", name: "Docs", type: "http", url: "http://localhost:9/mcp", env: {}, tools: {} };
@@ -62,6 +62,11 @@ const stepEnds = (events: AgentEvent[]) => events.filter((e): e is StepEnd => e.
 const steps = (events: AgentEvent[]) => events.filter((e) => e.t === "step");
 
 describe("MCP connect steps on the SDK path", () => {
+  it.runIf(process.platform === "win32")("does not let cmd take a server's program from the project folder", () => {
+    const env = sdkServer({ id: "x", name: "X", type: "stdio", command: "cmd", args: ["/c", "npx"], env: {}, secrets: [], tools: {} }).env;
+    expect(env).toHaveProperty("NoDefaultCurrentDirectoryInExePath", "1");
+  });
+
   it("shows a failed connect step with its error and a reconnect for a server that failed", async () => {
     state.status = [{ name: "docs", status: "failed", error: "spawn failed" }];
     state.reply = () => [result];
