@@ -38,8 +38,15 @@ export function tn(n: number, one: string, many: string, vars?: Record<string, s
 
 export const locale = () => LOCALES[lang()];
 
+/** Making a format is slow, and every line with a number in it asks for one. */
+const plain = new Map<string, Intl.NumberFormat>();
+
 export function fmtNumber(n: number, opts?: Intl.NumberFormatOptions): string {
-  return new Intl.NumberFormat(locale(), opts).format(n);
+  const l = locale();
+  if (opts) return new Intl.NumberFormat(l, opts).format(n);
+  const f = plain.get(l) ?? new Intl.NumberFormat(l);
+  plain.set(l, f);
+  return f.format(n);
 }
 
 export function fmtDate(t: number | Date, opts: Intl.DateTimeFormatOptions = { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }): string {

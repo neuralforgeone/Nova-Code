@@ -6,6 +6,7 @@ import { createEffect, createRoot, on } from "solid-js";
 import type { Answer, Decision, StatusKind } from "../../sidecar/protocol.ts";
 import { lang, type Lang } from "./i18n";
 import type { Sessions } from "./sessions";
+import type { Item } from "./thread";
 
 export interface MiniSession {
   id: string;
@@ -39,6 +40,23 @@ export type MiniCmd =
 export const MINI_STATE = "nova://mini-state";
 export const MINI_CMD = "nova://mini-cmd";
 
+// Both look from the end: this runs for every word of every chat.
+const lastReply = (items: readonly Item[]): string => {
+  for (let i = items.length - 1; i >= 0; i--) {
+    const it = items[i];
+    if (it.k === "text" && !it.narration) return it.text;
+  }
+  return "";
+};
+/** From the newest message on: cards wait nowhere else. */
+const newestTurn = (items: readonly Item[]): readonly Item[] => {
+  for (let i = items.length - 1; i >= 0; i--) {
+    const it = items[i];
+    if (it.k === "user" && !it.steered) return items.slice(i);
+  }
+  return items;
+};
+
 /** What the mini window shows, from the live sessions. */
 export function snapshot(s: Sessions): MiniSnapshot {
   const now = performance.now();
@@ -51,9 +69,9 @@ export function snapshot(s: Sessions): MiniSnapshot {
       const c = s.chat(m.id);
       const t = c?.thread();
       const items = t?.items ?? [];
-      const lastText = [...items].reverse().find((i) => i.k === "text" && !i.narration) as { text: string } | undefined;
-      const ap = items.find((i) => i.k === "approval") as { id: string; title: string } | undefined;
-      const q = items.find((i) => i.k === "question" && !i.done) as { id: string; question: string; options: { label: string }[]; multi?: boolean } | undefined;
+      const turn = newestTurn(items);
+      const ap = turn.find((i) => i.k === "approval") as { id: string; title: string } | undefined;
+      const q = turn.find((i) => i.k === "question" && !i.done) as { id: string; question: string; options: { label: string }[]; multi?: boolean } | undefined;
       return {
         id: m.id,
         title: m.title,
@@ -63,7 +81,7 @@ export function snapshot(s: Sessions): MiniSnapshot {
         status: t?.status ? { kind: t.status.kind, target: t.status.target, ms: Math.max(0, now - t.status.since) } : null,
         tokens: t?.tokens ?? 0,
         running: !!t?.running,
-        last: lastText?.text.slice(0, 1200) ?? "",
+        last: lastReply(items).slice(0, 1200),
         approval: ap ? { id: ap.id, title: ap.title } : null,
         question: q ? { id: q.id, question: q.question, options: q.options.map((o) => o.label), ...(q.multi ? { multi: true } : {}) } : null,
       };
