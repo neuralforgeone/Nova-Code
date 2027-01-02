@@ -33,6 +33,9 @@ export function FindInFiles(props: { app: AppState }): JSX.Element {
     clearTimeout(timer);
     const text = query();
     if (!text) {
+      // A search still under way must not fill the empty list.
+      seq++;
+      setBusy(false);
       setResults(null);
       setError(null);
       return;
