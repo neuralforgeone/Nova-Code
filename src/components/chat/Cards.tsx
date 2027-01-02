@@ -2,7 +2,7 @@
 // plus the approval and question cards. Clicking a diff line, read line, match or card
 // path opens the real file at that line.
 
-import { For, Match, Show, Switch, createEffect, createSignal, on, onCleanup, onMount, type JSX } from "solid-js";
+import { For, Match, Show, Switch, createEffect, createMemo, createSignal, on, onCleanup, onMount, type JSX } from "solid-js";
 import type { Answer, DiffLine, QuestionOption, StepDetail, SubLine } from "../../../sidecar/protocol.ts";
 import type { Decision } from "../../lib/thread";
 import { esc, renderMarkdown, withLinks } from "../../lib/markdown";
@@ -507,16 +507,31 @@ export function ApprovalCard(props: { title: string; tool: "edit" | "command" | 
   );
 }
 
-export function QuestionCard(props: { question: string; options: QuestionOption[]; multi?: boolean; done: boolean; answer?: string | null; expired?: boolean; onAnswer: (a: Answer | null) => void }): JSX.Element {
+function newDraft() {
   const [own, setOwn] = createSignal(false);
   const [text, setText] = createSignal("");
   const [picked, setPicked] = createSignal<string[]>([]);
-  const toggle = (label: string) => setPicked((p) => (p.includes(label) ? p.filter((l) => l !== label) : [...p, label]));
+  return { own, setOwn, text, setText, picked, setPicked };
+}
+/** What was picked and typed for an open question. It stays when its card leaves the page. */
+const drafts = new WeakMap<object, ReturnType<typeof newDraft>>();
+function draftOf(question: object) {
+  const d = drafts.get(question) ?? newDraft();
+  drafts.set(question, d);
+  return d;
+}
+
+export function QuestionCard(props: { question: string; options: QuestionOption[]; multi?: boolean; done: boolean; answer?: string | null; expired?: boolean; onAnswer: (a: Answer | null) => void }): JSX.Element {
+  // Each question has its own list of options, so a new one starts with nothing picked or typed.
+  const draft = createMemo(() => draftOf(props.options));
+  const own = () => draft().own();
+  const text = () => draft().text();
+  const picked = () => draft().picked();
+  const toggle = (label: string) => draft().setPicked(picked().includes(label) ? picked().filter((l) => l !== label) : [...picked(), label]);
   // The option whose preview shows.
   const [at, setAt] = createSignal(0);
   const previews = () => props.options.some((o) => o.preview);
-  // A new question starts with nothing ticked.
-  createEffect(on(() => props.question, () => (setPicked([]), setAt(0)), { defer: true }));
+  createEffect(on(() => props.question, () => setAt(0), { defer: true }));
   // In the options' order, whatever order they were clicked in.
   const picks = () => props.options.map((o) => o.label).filter((l) => picked().includes(l));
   const sendPicked = () => props.onAnswer({ picks: picks(), text: "" });
@@ -575,7 +590,7 @@ export function QuestionCard(props: { question: string; options: QuestionOption[
             <button
               class="opt2"
               onClick={() => {
-                setOwn(true);
+                draft().setOwn(true);
                 queueMicrotask(() => input?.focus());
               }}
             >
@@ -611,7 +626,7 @@ export function QuestionCard(props: { question: string; options: QuestionOption[
               placeholder={t("Your answer")}
               aria-label={t("your answer")}
               value={text()}
-              onInput={(e) => setText(e.currentTarget.value)}
+              onInput={(e) => draft().setText(e.currentTarget.value)}
               onKeyDown={(e) => e.key === "Enter" && sendOwn()}
             />
             <button class="btn pri" onClick={sendOwn}>
