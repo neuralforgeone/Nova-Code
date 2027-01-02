@@ -50,7 +50,7 @@ import { pathApi, pathError } from "./lib/pathmenu";
 import { sameSession, snapshot, withSession } from "./lib/restore";
 import { activeTab } from "./lib/tabs";
 import { createTerminals } from "./lib/terminals";
-import { createWorkspace } from "./lib/workspace";
+import { createWorkspace, type Clash } from "./lib/workspace";
 import { createMapApi } from "./lib/mapapi";
 import { KeybindingRegistry, effectiveBindings } from "./lib/keybindings";
 import {
@@ -148,7 +148,7 @@ export function createAppState(store: SettingsStore) {
   const setLayout = (l: LayoutState, persist = true) => update({ layout: l }, persist);
 
   // Workspace: project, tree, git, editor documents.
-  const ws = createWorkspace({ api: workspaceApi(), makeState: createEditorState, loadLanguage, onError: (m) => toast(errText(m)) });
+  const ws = createWorkspace({ api: workspaceApi(), makeState: createEditorState, loadLanguage, onError: (m) => toast(errText(m)), onClash: (path) => askClash(path) });
   // With no editor tab open the chat widens into the editor's room.
   const noTabs = createMemo(() => ws.tabs().tabs.length === 0);
   createEffect(() => !noTabs() && setChatPinned(false));
@@ -545,6 +545,21 @@ export function createAppState(store: SettingsStore) {
       },
     ),
   );
+
+  /** Saving over a file that changed on disk in the same lines. */
+  async function askClash(path: string): Promise<Clash> {
+    const id = await ask({
+      title: tx("{file} changed while you were editing it", { file: basename(path) }),
+      body: tx("The agent or another program changed the same lines on disk. Saving your text removes that change."),
+      cancelId: "cancel",
+      options: [
+        { id: "cancel", label: tx("cancel"), primary: true },
+        { id: "disk", label: tx("use the text on disk") },
+        { id: "mine", label: tx("save my text"), danger: true },
+      ],
+    });
+    return id === "mine" || id === "disk" ? id : "cancel";
+  }
 
   /** Asks before dropping unsaved edits. Returns false when the user cancels. */
   async function settleDirty(paths: string[], verb: string): Promise<boolean> {

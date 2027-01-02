@@ -4,8 +4,9 @@
 
 import { createSignal } from "solid-js";
 import { createStore, produce, reconcile } from "solid-js/store";
-import type { EditorState, Text, TransactionSpec } from "@codemirror/state";
+import { Text, Transaction, type EditorState, type TransactionSpec } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
+import { bringIn } from "../editor/bringin";
 import { setOriginal } from "../editor/changeBars";
 import { revealLine } from "../editor/jump";
 import { languageSlot } from "../editor/setup";
@@ -21,7 +22,11 @@ export interface WorkspaceDeps {
   /** Loads syntax support for a path (null for plain text). */
   loadLanguage?: (path: string) => Promise<import("@codemirror/state").Extension | null>;
   onError?: (message: string) => void;
+  /** Saving a file whose same lines changed on disk: keep the user's text, take the disk's, or do nothing. */
+  onClash?: (path: string) => Promise<Clash>;
 }
+
+export type Clash = "mine" | "disk" | "cancel";
 
 interface Doc {
   state: EditorState;
@@ -188,6 +193,12 @@ export function createWorkspace(deps: WorkspaceDeps) {
   async function save(path: string): Promise<boolean> {
     const d = docs.get(path);
     if (!d) return false;
+    // An agent may have written the file since it was read.
+    if ((await catchUp(path)) === "clash") {
+      const pick = (await deps.onClash?.(path)) ?? "cancel";
+      if (pick === "cancel") return false;
+      if (pick === "disk") return catchUp(path, true).then((r) => r === "ok");
+    }
     const snapshot = d.state.doc;
     try {
       await api.writeFile(path, snapshot.toString(), d.eol, d.bom);
@@ -201,27 +212,40 @@ export function createWorkspace(deps: WorkspaceDeps) {
     return true;
   }
 
-  async function reloadFromDisk(path: string) {
-    const d = docs.get(path);
-    if (!d || !d.state.doc.eq(d.saved)) return; // never overwrite unsaved edits
-    let text: string;
+  /**
+   * Brings the text on disk into an open file. Unsaved edits stay: when the same lines changed
+   * on disk nothing is touched ("clash"), unless `over` says to take the disk's text.
+   */
+  async function catchUp(path: string, over = false): Promise<"ok" | "gone" | "clash"> {
+    let ft: Awaited<ReturnType<typeof api.readFile>>;
     try {
-      const ft = await api.readFile(path);
-      text = ft.text;
-      d.eol = ft.eol;
-      d.bom = ft.bom;
-    } catch {
-      return; // deleted or unreadable: keep the buffer
+      ft = await api.readFile(path);
+    } catch (e) {
+      if (over) fail(e);
+      // Gone: saving makes it again. Anything else there now is not ours to write over.
+      return /os error [23]\)/.test(String((e as Error)?.message ?? e)) ? "gone" : "clash";
     }
-    const cur = docs.get(path);
-    if (!cur || !cur.state.doc.eq(cur.saved)) return;
-    const norm = text.replace(/\r\n?/g, "\n");
-    if (cur.saved.toString() === norm) return;
-    dispatchTo(path, { changes: minimalChange(cur.state.doc.toString(), norm) });
-    cur.saved = docs.get(path)!.state.doc;
-    markDirty(path);
-    bump(path);
+    const d = docs.get(path);
+    if (!d) return "gone";
+    const disk = Text.of(ft.text.replace(/\r\n?/g, "\n").split("\n"));
+    const doc = d.state.doc;
+    if (!d.saved.eq(disk)) {
+      if (over || doc.eq(d.saved)) dispatchTo(path, { changes: minimalChange(doc.toString(), disk.toString()) });
+      else if (!doc.eq(disk)) {
+        const changes = bringIn(d.saved, doc, disk);
+        if (!changes) return "clash";
+        // Not in the undo history: undo takes back the user's own edits only.
+        dispatchTo(path, { changes, annotations: Transaction.addToHistory.of(false) });
+      }
+      d.saved = disk;
+      markDirty(path);
+      bump(path);
+    }
+    d.eol = ft.eol;
+    d.bom = ft.bom;
+    return "ok";
   }
+  const reloadFromDisk = (path: string) => catchUp(path);
 
   async function refreshHeads() {
     if (!project()?.repo) return;
