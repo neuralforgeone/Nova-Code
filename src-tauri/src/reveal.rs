@@ -50,8 +50,12 @@ pub(crate) fn checked(path: &str, root: Option<&str>) -> Result<PathBuf, String>
 
 /// Shows a file selected in its folder (a folder opens as itself).
 #[tauri::command]
-pub fn path_reveal(path: String, root: Option<String>) -> Result<(), String> {
-    let p = checked(&path, root.as_deref())?;
+pub async fn path_reveal(path: String, root: Option<String>) -> Result<(), String> {
+    crate::util::blocking(move || reveal(&path, root.as_deref())).await
+}
+
+fn reveal(path: &str, root: Option<&str>) -> Result<(), String> {
+    let p = checked(path, root)?;
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -76,9 +80,13 @@ pub fn path_reveal(path: String, root: Option<String>) -> Result<(), String> {
 
 /// Opens a file or folder in VS Code, or a file in the system's plain text editor.
 #[tauri::command]
-pub fn path_open_in(path: String, app: String, root: Option<String>) -> Result<(), String> {
-    let p = checked(&path, root.as_deref())?;
-    match app.as_str() {
+pub async fn path_open_in(path: String, app: String, root: Option<String>) -> Result<(), String> {
+    crate::util::blocking(move || open_in(&path, &app, root.as_deref())).await
+}
+
+fn open_in(path: &str, app: &str, root: Option<&str>) -> Result<(), String> {
+    let p = checked(path, root)?;
+    match app {
         "vscode" => {
             let code = vscode().ok_or("VS Code was not found on this computer")?;
             Command::new(code).arg(&p).spawn().map_err(|e| e.to_string())?;
@@ -177,6 +185,6 @@ mod tests {
     #[test]
     fn unknown_app_is_refused() {
         let here = std::env::current_dir().unwrap().display().to_string();
-        assert!(path_open_in(here, "calc".into(), None).is_err());
+        assert!(open_in(&here, "calc", None).is_err());
     }
 }

@@ -315,10 +315,13 @@ pub fn save_shot(data: &Path, sid: &str, png: &[u8]) -> Result<Shot, String> {
 
 /// A saved screenshot as a data URL. Only files under app data `shots/`.
 #[tauri::command]
-pub fn shot_read(app: AppHandle, file: String) -> Result<String, String> {
+pub async fn shot_read(app: AppHandle, file: String) -> Result<String, String> {
     let p = shot_path(&data(&app)?, &file)?;
-    let bytes = std::fs::read(p).map_err(|e| e.to_string())?;
-    Ok(format!("data:image/png;base64,{}", b64(&bytes)))
+    crate::util::blocking(move || {
+        let bytes = std::fs::read(p).map_err(|e| e.to_string())?;
+        Ok(format!("data:image/png;base64,{}", b64(&bytes)))
+    })
+    .await
 }
 
 pub fn shot_path(data: &Path, file: &str) -> Result<PathBuf, String> {

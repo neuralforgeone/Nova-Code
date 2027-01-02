@@ -354,9 +354,14 @@ pub async fn review_run_tests(runs: tauri::State<'_, TestRuns>, folder: String, 
 }
 
 #[tauri::command]
-pub fn review_stop_tests(runs: tauri::State<'_, TestRuns>, folder: String) -> Result<(), String> {
-    stop_tests(&runs, &session_folder(&folder)?);
-    Ok(())
+pub async fn review_stop_tests(runs: tauri::State<'_, TestRuns>, folder: String) -> Result<(), String> {
+    let f = session_folder(&folder)?;
+    let runs = runs.inner().clone();
+    blocking(move || {
+        stop_tests(&runs, &f);
+        Ok(())
+    })
+    .await
 }
 
 #[cfg(test)]

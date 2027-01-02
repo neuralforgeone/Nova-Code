@@ -104,13 +104,17 @@ pub fn scan(dir: &Path, scope: &'static str) -> Vec<SkillInfo> {
 }
 
 #[tauri::command]
-pub fn skills_list(app: AppHandle, project: Option<String>) -> Result<Vec<SkillInfo>, String> {
-    let mut out = Vec::new();
-    if let Some(p) = project.filter(|p| !p.is_empty()) {
-        out.extend(scan(&Path::new(&p).join(".nova").join("skills"), "project"));
-    }
-    out.extend(scan(&global_dir(&app)?, "global"));
-    Ok(out)
+pub async fn skills_list(app: AppHandle, project: Option<String>) -> Result<Vec<SkillInfo>, String> {
+    let global = global_dir(&app)?;
+    crate::util::blocking(move || {
+        let mut out = Vec::new();
+        if let Some(p) = project.filter(|p| !p.is_empty()) {
+            out.extend(scan(&Path::new(&p).join(".nova").join("skills"), "project"));
+        }
+        out.extend(scan(&global, "global"));
+        Ok(out)
+    })
+    .await
 }
 
 /// A listed skill's SKILL.md, for the settings view. Only files inside a skills folder.
@@ -196,8 +200,12 @@ pub fn skills_dir(app: AppHandle) -> Result<String, String> {
 /// `AGENTS.md`, `NOVA.md` or `CLAUDE.md`, or None. Read only so the UI can show the exact
 /// text and ask for trust.
 #[tauri::command]
-pub fn repo_config(project: String, kind: String) -> Result<Option<String>, String> {
-    let (dir, file) = match kind.as_str() {
+pub async fn repo_config(project: String, kind: String) -> Result<Option<String>, String> {
+    crate::util::blocking(move || read_config(&project, &kind)).await
+}
+
+fn read_config(project: &str, kind: &str) -> Result<Option<String>, String> {
+    let (dir, file) = match kind {
         "mcp" => (Some(".nova"), "mcp.json"),
         "hooks" => (Some(".nova"), "hooks.json"),
         "agents" => (None, "AGENTS.md"),
@@ -205,7 +213,7 @@ pub fn repo_config(project: String, kind: String) -> Result<Option<String>, Stri
         "claude" => (None, "CLAUDE.md"),
         _ => return Err("unknown config".into()),
     };
-    let base = Path::new(&project);
+    let base = Path::new(project);
     let p = match dir {
         Some(d) => base.join(d).join(file),
         None => base.join(file),

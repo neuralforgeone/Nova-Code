@@ -71,10 +71,30 @@ pub async fn open_project(app: AppHandle, ws: State<'_, Workspace>, path: String
     Ok(info)
 }
 
+/// How long `dirs_exist` waits: a folder on a network drive that is off answers after 20 seconds.
+const DRIVE_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// One answer per path. A path that `check` has not answered in time counts as there.
+fn all_exist(paths: Vec<String>, wait: std::time::Duration, check: fn(&str) -> bool) -> Vec<bool> {
+    let mut ok = vec![true; paths.len()];
+    let (tx, rx) = std::sync::mpsc::channel();
+    for (i, p) in paths.into_iter().enumerate() {
+        let tx = tx.clone();
+        std::thread::spawn(move || tx.send((i, check(&p))));
+    }
+    drop(tx);
+    let end = std::time::Instant::now() + wait;
+    while let Ok((i, there)) = rx.recv_timeout(end.saturating_duration_since(std::time::Instant::now())) {
+        ok[i] = there;
+    }
+    ok
+}
+
 /// Which of these folders still exist (the recent-projects lists hide or mark the rest).
 #[tauri::command]
-pub fn dirs_exist(paths: Vec<String>) -> Vec<bool> {
-    paths.iter().take(100).map(|p| std::path::Path::new(p).is_dir()).collect()
+pub async fn dirs_exist(mut paths: Vec<String>) -> Result<Vec<bool>, String> {
+    paths.truncate(100);
+    blocking(move || Ok(all_exist(paths, DRIVE_WAIT, |p| std::path::Path::new(p).is_dir()))).await
 }
 
 #[tauri::command]
@@ -90,12 +110,9 @@ pub async fn project_branch(ws: State<'_, Workspace>) -> Result<Option<String>, 
 
 /// The project's identity for moved folders (see `git::fingerprint`).
 #[tauri::command]
-pub fn project_print(path: String) -> Option<String> {
+pub async fn project_print(path: String) -> Result<Option<String>, String> {
     let p = std::path::PathBuf::from(path);
-    if !p.is_absolute() || !p.is_dir() {
-        return None;
-    }
-    git::fingerprint(&p)
+    blocking(move || Ok(if p.is_absolute() && p.is_dir() { git::fingerprint(&p) } else { None })).await
 }
 
 #[tauri::command]
@@ -165,8 +182,8 @@ pub async fn find_in_files(ws: State<'_, Workspace>, query: search::Query) -> Re
 }
 
 #[tauri::command]
-pub fn list_shells() -> Vec<pty::Shell> {
-    pty::detect_shells()
+pub async fn list_shells() -> Result<Vec<pty::Shell>, String> {
+    blocking(|| Ok(pty::detect_shells())).await
 }
 
 #[derive(Serialize)]
@@ -245,4 +262,25 @@ pub async fn pty_kill_all(ptys: State<'_, pty::Ptys>) -> Result<(), String> {
 pub async fn list_files(ws: State<'_, Workspace>) -> Result<Vec<String>, String> {
     let root = ws.root()?;
     blocking(move || Ok(search::list_files(&root, 50_000))).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn one_dead_drive_does_not_hold_up_the_folder_check() {
+        let t = Instant::now();
+        let paths = ["here", "dead", "gone"].map(String::from).to_vec();
+        let ok = all_exist(paths, Duration::from_millis(300), |p| {
+            if p == "dead" {
+                std::thread::sleep(Duration::from_secs(5));
+            }
+            p == "here"
+        });
+        assert_eq!(ok, [true, true, false], "no answer counts as there");
+        assert!(t.elapsed() < Duration::from_secs(3));
+        assert!(all_exist(vec![], Duration::from_secs(5), |_| false).is_empty());
+    }
 }

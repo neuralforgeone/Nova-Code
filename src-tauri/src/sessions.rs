@@ -118,14 +118,17 @@ fn on_path(names: &[&str]) -> bool {
 }
 
 #[tauri::command]
-pub fn env_tools() -> Tools {
+pub async fn env_tools() -> Result<Tools, String> {
     let w = cfg!(windows);
-    Tools {
-        git: on_path(if w { &["git.exe"] } else { &["git"] }),
-        docker: on_path(if w { &["docker.exe"] } else { &["docker"] }),
-        devcontainer: on_path(if w { &["devcontainer.cmd", "devcontainer.exe"] } else { &["devcontainer"] }),
-        ssh: on_path(if w { &["ssh.exe"] } else { &["ssh"] }),
-    }
+    blocking(move || {
+        Ok(Tools {
+            git: on_path(if w { &["git.exe"] } else { &["git"] }),
+            docker: on_path(if w { &["docker.exe"] } else { &["docker"] }),
+            devcontainer: on_path(if w { &["devcontainer.cmd", "devcontainer.exe"] } else { &["devcontainer"] }),
+            ssh: on_path(if w { &["ssh.exe"] } else { &["ssh"] }),
+        })
+    })
+    .await
 }
 
 #[derive(Serialize, Default, Debug, PartialEq, Eq, Clone, Copy)]
