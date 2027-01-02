@@ -28,7 +28,7 @@ export function DiffView(props: { app: AppState; path: string }): JSX.Element {
   const [error, setError] = createSignal<string | null>(null);
   let body!: HTMLDivElement;
   let destroy: (() => void) | undefined;
-  let lang: Extension | null = null;
+  let lang: { of: string; ext: Extension | null } = { of: "", ext: null };
   let loadSeq = 0;
 
   async function load(path: string) {
@@ -47,8 +47,9 @@ export function DiffView(props: { app: AppState; path: string }): JSX.Element {
           },
         );
       }
-      lang ??= await loadLanguage(path);
+      const ext = lang.of === path ? lang.ext : await loadLanguage(path);
       if (seq !== loadSeq) return;
+      lang = { of: path, ext };
       setError(null);
       setSides({ head, work, missing });
     } catch (e) {
@@ -86,7 +87,7 @@ export function DiffView(props: { app: AppState; path: string }): JSX.Element {
       },
     });
 
-  const shared = (): Extension[] => [EditorState.readOnly.of(true), EditorView.editable.of(false), novaLook, lang ?? []];
+  const shared = (): Extension[] => [EditorState.readOnly.of(true), EditorView.editable.of(false), novaLook, lang.ext ?? []];
 
   // Build the merge view; keep the scroll position across rebuilds.
   createEffect(
