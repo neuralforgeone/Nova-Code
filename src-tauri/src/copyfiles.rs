@@ -132,6 +132,11 @@ impl Walk {
                 if !take && self.depth.is_some_and(|d| here.matches('/').count() + 1 > d) {
                     continue;
                 }
+                // `**/.env` means the project's own folders, not every package and build folder.
+                let made = here.rsplit('/').next() == Some("node_modules") || path.join("CACHEDIR.TAG").is_file();
+                if !take && made && !self.pats.iter().any(|p| p.contains("node_modules") || p.contains("target")) {
+                    continue;
+                }
                 // A junction or mount point can lead outside the project.
                 if !fs::canonicalize(&path).is_ok_and(|p| p.starts_with(&self.root_canon)) {
                     continue;
@@ -245,6 +250,19 @@ mod tests {
         assert!(!matches("config/*.local.json", "config/x/app.local.json"));
         assert!(!matches("*", "a/b"));
         assert!(matches("node_modules", "node_modules"));
+    }
+
+    #[test]
+    fn a_pattern_for_every_folder_leaves_packages_and_build_folders_out() {
+        let t = repo();
+        let dest = tempfile::tempdir().unwrap();
+        for f in ["packages/a/.env", "node_modules/x/.env", "packages/a/node_modules/y/.env", "out/debug/.env"] {
+            fs_write(t.path(), f, "A=1");
+        }
+        fs_write(t.path(), "out/CACHEDIR.TAG", "Signature: 8a477f597d28d172789f06886806bc55");
+        let paths = |c: Copied| c.copied.into_iter().map(|i| i.path).collect::<Vec<_>>();
+        assert_eq!(paths(copy_into(t.path(), dest.path(), &["**/.env".into()])), ["packages/a/.env"]);
+        assert_eq!(paths(copy_into(t.path(), dest.path(), &["node_modules/**/.env".into()])), ["node_modules/x/.env"]);
     }
 
     #[test]
