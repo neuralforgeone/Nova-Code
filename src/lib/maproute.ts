@@ -63,27 +63,27 @@ function stopsOf(steps: readonly Done[], rel: (p: string) => string | null): Sto
 /** Stops of the last turn that touched files. */
 export function routeOf(items: readonly Item[], root: string): Route {
   const rel = relative(root);
-  // Turns: where each starts, and its steps.
-  const turns: { at: number; steps: Done[] }[] = [];
-  items.forEach((it, i) => {
-    if (!turns.length || begins(it)) turns.push({ at: i, steps: [] });
-    if (it.k !== "step") return;
-    const steps = turns[turns.length - 1].steps;
-    steps.push(it);
-    for (const l of it.log ?? []) if (l.k === "step") steps.push(l);
-  });
-
   const isFile = (s: Done) => FILE_KINDS.includes(s.kind) && rel(s.target) !== null;
-  let k = turns.length - 1;
-  while (k >= 0 && !turns[k].steps.some(isFile)) k--;
-  if (k < 0) return { stops: [], before: sessionFiles(items, root), newest: false };
-
-  const from = turns[k].at;
-  const to = k + 1 < turns.length ? turns[k + 1].at : items.length;
-  const before = sessionFiles(items.slice(0, from), root);
-  // Files from the map count as told before the first stop.
-  for (const p of sessionFiles(items.slice(from, to), root).told) before.told.add(p);
-  return { stops: stopsOf(turns[k].steps, rel), before, newest: k === turns.length - 1 };
+  // Turn by turn from the end.
+  let to = items.length;
+  for (let from = to - 1; from >= 0; from--) {
+    if (from > 0 && !begins(items[from])) continue;
+    const steps: Done[] = [];
+    for (let i = from; i < to; i++) {
+      const it = items[i];
+      if (it.k !== "step") continue;
+      steps.push(it);
+      for (const l of it.log ?? []) if (l.k === "step") steps.push(l);
+    }
+    if (steps.some(isFile)) {
+      const before = sessionFiles(items.slice(0, from), root);
+      // Files from the map count as told before the first stop.
+      for (const p of sessionFiles(items.slice(from, to), root).told) before.told.add(p);
+      return { stops: stopsOf(steps, rel), before, newest: to === items.length };
+    }
+    to = from;
+  }
+  return { stops: [], before: sessionFiles(items, root), newest: false };
 }
 
 /** File states after the first `n` stops. */

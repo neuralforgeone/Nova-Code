@@ -121,4 +121,30 @@ describe("what the session did with the project's files", () => {
     expect(performance.now() - started).toBeLessThan(1000);
     expect(s.opened.size).toBe(300);
   });
+
+  it("does not read the old steps again when a new one comes", () => {
+    let reads = 0;
+    const step = (i: number) =>
+      ({
+        k: "step",
+        id: `s${i}`,
+        kind: i % 3 ? "read" : "edit",
+        get target() {
+          reads++;
+          return `src/f${i % 50}.ts`;
+        },
+        state: "ok",
+        meta: "+2 −1",
+      }) as unknown as Item;
+    const items = Array.from({ length: 3000 }, (_, i) => step(i));
+    const first = sessionFiles(items, "C:/keep");
+    expect(reads).toBeGreaterThanOrEqual(3000);
+    reads = 0;
+    const next = sessionFiles([...items, step(3000)], "C:/keep");
+    expect(reads).toBeLessThan(5);
+    expect(next.opened).toEqual(first.opened);
+    expect(next.changed.get("src/f0.ts")).toEqual([first.changed.get("src/f0.ts")![0] + 2, first.changed.get("src/f0.ts")![1] + 1]);
+    // Another folder is another answer.
+    expect([...sessionFiles([{ k: "step", id: "x", kind: "read", target: "C:/keep/src/a.ts", state: "ok", meta: "" } as Item], "C:/other").opened]).toEqual([]);
+  });
 });

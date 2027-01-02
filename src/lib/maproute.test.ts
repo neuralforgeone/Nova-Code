@@ -160,4 +160,26 @@ describe("the route's turn", () => {
       ["edit", "src/a.ts", "src/a.ts", "fail", 1, [0, 0]],
     ]);
   });
+
+  it("looks only at the last turns of a long chat", () => {
+    let reads = 0;
+    const step = (i: number) =>
+      ({
+        k: "step",
+        id: `s${i}`,
+        kind: "read",
+        get target() {
+          reads++;
+          return `src/f${i}.ts`;
+        },
+        state: "ok",
+        meta: "",
+      }) as unknown as Item;
+    const user = (i: number) => ({ k: "user", id: `u${i}`, text: "go", atts: [] }) as Item;
+    const items = Array.from({ length: 2000 }, (_, i) => (i % 100 ? step(i) : user(i)));
+    routeOf(items, "C:/keep2");
+    reads = 0;
+    expect(routeOf([...items, step(2000)], "C:/keep2").stops).toHaveLength(100);
+    expect(reads).toBeLessThan(400);
+  });
 });
