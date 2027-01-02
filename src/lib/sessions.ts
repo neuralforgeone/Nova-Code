@@ -107,8 +107,8 @@ export function cleanTag(s: string): string {
   return s.trim().replace(/^#+/, "").trim().replace(/\s+/g, "-").slice(0, 24);
 }
 
-/** A message the user sent, or a goal turn NovaCode sent: where a turn starts. */
-export const isTurn = (i: Item) => i.k === "user" || i.k === "goalturn";
+/** A message the user sent, or a goal turn NovaCode sent: where a turn starts. One sent while the agent worked belongs to that turn. */
+export const isTurn = (i: Item) => (i.k === "user" && !i.steered) || i.k === "goalturn";
 
 /** Where the last turn starts, or -1. */
 export function lastTurnIndex(items: Item[]): number {
@@ -839,7 +839,7 @@ export function createSessions(d: SessionsDeps) {
       return false;
     }
     const turn = items[at];
-    const text = turn.k === "user" ? turn.text : "";
+    const text = items.slice(at).flatMap((i) => (i.k === "user" ? [i.text] : [])).join("\n\n");
     if (mode !== "rewind" && turn.k !== "user") return false;
     const sa = snapOf();
     const has = !!sa && !!m.snaps?.includes(turn.id);
@@ -880,7 +880,7 @@ export function createSessions(d: SessionsDeps) {
     void refreshChanges(id);
     d.toast(tr(rewindNote(done)));
     if (mode === "edit") {
-      c.setDraft(text);
+      c.setDraft([text, c.draft().trim()].filter(Boolean).join("\n\n"));
       d.ui.focusComposer?.();
     }
     if (mode === "resend") void c.send(text);
@@ -1190,7 +1190,7 @@ export function createSessions(d: SessionsDeps) {
   }
 
   function rename(id: string, title: string) {
-    const t = title.trim();
+    const t = title.trim().replace(/\s+/g, " ");
     if (t) patch(id, { title: t.slice(0, 80) }, true);
   }
 

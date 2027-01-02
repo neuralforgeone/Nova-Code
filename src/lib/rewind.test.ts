@@ -223,6 +223,22 @@ describe("rewind", () => {
     expect(c.thread().items.filter((i) => i.k === "user").map((i) => (i as { text: string }).text)).toEqual(["Add rate limiting"]);
   });
 
+  it("a message sent while the agent worked belongs to its turn", async () => {
+    const f = fakeSnap();
+    const h = harness({ snap: f.api });
+    const { id, c, folder } = await twoTurns(h, f.disk);
+    h.emit(id, { t: "woke" });
+    h.emit(id, { t: "steered", id: "steer-1", text: "and lint them" });
+    h.emit(id, { t: "done", reason: "end" });
+    c.setDraft("half a thought");
+    h.answers.push("go");
+    expect(await h.s.rewind(id, "edit")).toBe(true);
+    // The whole turn goes, with its files, and nothing the user typed is lost.
+    expect(c.thread().items.filter((i) => i.k === "user").map((i) => (i as { text: string }).text)).toEqual(["Add rate limiting"]);
+    expect(f.disk[folder]["new.txt"]).toBeUndefined();
+    expect(c.draft()).toBe("Now add tests\n\nand lint them\n\nhalf a thought");
+  });
+
   it("the chat routes /rewind and /fork to the session", async () => {
     const f = fakeSnap();
     const h = harness({ snap: f.api });
