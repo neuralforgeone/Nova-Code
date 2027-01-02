@@ -190,6 +190,24 @@ describe("never allowed commands", () => {
     "grep -R x /c/",
     "ls -laR /",
     "du -sh /",
+    'find "/" -name a',
+    'grep -rn "foo" "C:/"',
+    "grep -rn -A 3 foo /",
+    "grep -re foo /",
+    "rg -e foo /",
+    "rg --files /",
+    "fd . /",
+    "fd -e ts foo /",
+    "find \\\n  / -name a",
+    'dir /s "C:\\"',
+    'dir /s "C:\\" && echo "done"',
+    "echo it's & dir /s C:\\",
+    "sh -c 'find / -name a'",
+    'bash -lc "grep -rn foo /"',
+    'cmd /c "dir /s C:\\"',
+    'powershell -NoProfile -Command "Get-ChildItem C:\\ -Recurse"',
+    "echo $(find / -name a)",
+    "bash <<'EOF'\nfind / -name a\nEOF",
   ])("stops a whole-disk search: %j", (cmd) => {
     expect(wholeDiskScan(cmd)).not.toBeNull();
   });
@@ -204,6 +222,17 @@ describe("never allowed commands", () => {
     "Get-ChildItem C:\\Users\\me\\proj -Recurse",
     "rg foo",
     'echo "find /"',
+    'grep -rn "c: \\"limits\\"" src sidecar',
+    'rg -n "c:|Users" src',
+    'grep -rn "c:" src',
+    "grep -rn '/' src",
+    'grep -rn -A 3 "c:" src',
+    'grep -rne "c:" src',
+    'rg -g "*.ts" "c:" src',
+    "rg / src",
+    'fd "c:" src',
+    'git commit -m "docs: a search; find / is slow"',
+    "cat > notes.md <<'EOF'\nfind / -name a\nEOF",
   ])("lets a project search through: %j", (cmd) => {
     expect(wholeDiskScan(cmd)).toBeNull();
   });
@@ -262,6 +291,14 @@ describe("never allowed commands", () => {
     "python3 - <<'EOF'\nd=json.load(open(f\"chats/{f}.json\"))\nEOF",
   ])("lets a headless command through: %j", (cmd) => {
     expect(opensDesktopApp(cmd)).toBeNull();
+  });
+
+  it("reads a long script with odd brackets in no time", () => {
+    const script = "cat > a.sh <<EOF\n" + 'x=$(echo "(" | tr a b)\n'.repeat(600) + "EOF";
+    const t = performance.now();
+    expect(wholeDiskScan(script)).toBeNull();
+    expect(opensDesktopApp(script)).toBeNull();
+    expect(performance.now() - t).toBeLessThan(2000);
   });
 
   it("stops a whole-disk search in every approval mode", () => {

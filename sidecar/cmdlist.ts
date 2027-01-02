@@ -150,6 +150,25 @@ const unixPaths = (args: string[]) => args.filter((a) => !a.startsWith("-"));
 const cmdPaths = (args: string[]) => args.filter((a) => a === "/" || !a.startsWith("/"));
 const psRecurse = (args: string[]) => args.some((a) => /^-r[a-z]*$/i.test(a));
 
+/** Search programs: flags with a value in the next word, and flags that replace the pattern word. */
+const SEARCH: Record<"grep" | "rg" | "fd", { value: RegExp; noPattern: RegExp }> = {
+  grep: {
+    value: /^(-[^-]*[efABCmDd]|--(regexp|file|include|exclude|exclude-dir|after-context|before-context|context|max-count))$/,
+    noPattern: /^(-[^-]*[ef].*|--(regexp|file)(=.*)?)$/,
+  },
+  rg: {
+    value: /^(-[^-]*[efgtTABCmMjErd]|--(regexp|file|i?glob|type|type-not|after-context|before-context|context|max-count|max-columns|max-depth|threads|encoding|replace|sort|sortr|ignore-file))$/,
+    noPattern: /^(-[^-]*[ef].*|--(regexp|file)(=.*)?|--files|--type-list)$/,
+  },
+  fd: { value: /^(-[^-]*[eEtdcSoj]|--(extension|exclude|type|max-depth|min-depth|exact-depth|color|size|owner|threads|changed-within|changed-before))$/, noPattern: /^$/ },
+};
+
+/** The places a search looks in: no flags, no flag values and no pattern. */
+function searched(args: string[], { value, noPattern }: { value: RegExp; noPattern: RegExp }): string[] {
+  const words = unixPaths(args.filter((_, i) => i === 0 || !value.test(args[i - 1])));
+  return args.some((a) => noPattern.test(a)) ? words : words.slice(1);
+}
+
 function scanSegment(words: string[]): string | null {
   const [prog, ...args] = words;
   const name = bare(prog).toLowerCase();
@@ -158,11 +177,17 @@ function scanSegment(words: string[]): string | null {
     // Paths come first; -H, -L and -P may precede them.
     const end = args.findIndex((a) => /^[-(!]/.test(a) && !/^-[hlp]$/i.test(a));
     hit = rootIn((end < 0 ? args : args.slice(0, end)).filter((a) => !/^-[hlp]$/i.test(a)));
-  } else if (name === "fd" || name === "fdfind" || name === "rg" || name === "ag" || name === "du") {
+  } else if (name === "du") {
     hit = rootIn(unixPaths(args));
+  } else if (name === "fd" || name === "fdfind") {
+    hit = rootIn(searched(args, SEARCH.fd));
+  } else if (name === "rg") {
+    hit = rootIn(searched(args, SEARCH.rg));
+  } else if (name === "ag") {
+    hit = rootIn(searched(args, SEARCH.grep));
   } else if (/^e?f?grep$/.test(name)) {
     const recursive = args.some((a) => /^-[^-]/.test(a) && /r/i.test(a)) || args.some((a) => /^--(dereference-)?recursive$/.test(a));
-    if (recursive) hit = rootIn(unixPaths(args));
+    if (recursive) hit = rootIn(searched(args, SEARCH.grep));
   } else if (name === "ls") {
     const recursive = args.some((a) => /^-[^-]*R/.test(a) || /^-(r|recurse)$/i.test(a));
     if (recursive) hit = rootIn(unixPaths(args));
@@ -184,16 +209,12 @@ function scanSegment(words: string[]): string | null {
  * root (find /, grep -r x /c/, dir /s C:\), or null. Each chained part is checked.
  */
 export function wholeDiskScan(command: string): string | null {
-  // A backslash before ( or ) is shell escaping, not a word: keep it from reading as the root \.
-  const c = command.replace(/\\(?=[()])/g, "");
-  for (const text of new Set([c, dropEscapes(c)])) {
-    for (const seg of segments(tokens(text))) {
-      if (!seg.words.length) continue;
-      const hit = scanSegment(seg.words);
-      if (hit) return hit;
-    }
-  }
-  return null;
+  return firstHit(command, scanSegment, (t) => {
+    // A backslash before ( or ) is shell escaping, not a word: keep it from reading as the root \.
+    const c = t.replace(/\\(?=[()])/g, "");
+    // A backslash escapes in bash and is a plain character in cmd and PowerShell: both are read.
+    return [...new Set([c, dropEscapes(c)])].flatMap((x) => [scan(x), scan(x, false)]);
+  });
 }
 
 const GUI_PROGRAMS = new Set(["explorer", "code", "cursor", "notepad", "notepad++", "open", "xdg-open"]);
@@ -203,22 +224,20 @@ const SHELLS = new Set(["sh", "bash", "zsh", "pwsh", "powershell"]);
 /** Shell flags that take a command line as text. */
 const RUN_FLAG = /^-([a-z]*c|command|commandwithargs)$/i;
 
+/** The command line given to a shell (sh -c "…", cmd /c …), or "". */
+function shellText([prog = "", ...args]: string[]): string {
+  const name = bare(prog).toLowerCase();
+  const flag = name === "cmd" ? /^\/[ck]$/i : SHELLS.has(name) ? RUN_FLAG : null;
+  const k = flag ? args.findIndex((a) => flag.test(a)) : -1;
+  return k < 0 ? "" : args.slice(k + 1).join(" ");
+}
+
 function opensIn(words: string[]): string | null {
   const [prog, ...args] = words;
   const name = bare(prog).toLowerCase();
   const text = words.join(" ").slice(0, 120);
   if (name === "invoke-item" || name === "ii" || GUI_PROGRAMS.has(name)) return text;
-  if (name === "cmd" && args.some((a) => /^\/[ck]$/i.test(a))) {
-    const k = args.findIndex((a) => /^\/[ck]$/i.test(a));
-    const inner = args.slice(k + 1);
-    if (inner[0]?.toLowerCase() === "start") return text;
-    return inner.length ? opensAt(inner.join(" ")) : null;
-  }
-  if (SHELLS.has(name)) {
-    // The text given to a shell is checked as a command too.
-    const k = args.findIndex((a) => RUN_FLAG.test(a));
-    return k < 0 ? null : opensAt(args.slice(k + 1).join(" "));
-  }
+  if (name === "cmd" && /^start( |$)/i.test(shellText(words))) return text;
   if (name !== "start-process" && name !== "saps" && name !== "start") return null;
   let file: string | undefined;
   for (let i = 0; i < args.length && file === undefined; i++) {
@@ -243,7 +262,13 @@ function opensIn(words: string[]): string | null {
  * an editor, open, xdg-open), or null. Each chained part is checked.
  */
 export function opensDesktopApp(command: string): string | null {
-  return opensAt(command);
+  return firstHit(command, opensIn, (t) => {
+    // `open(` is a function call in an inline script (python3 -c "json.load(open(f))"): no shell runs the program that way.
+    const c = t.replace(/\bopen(?=\()/g, "open_call");
+    // Drops escapes before letters, digits and dashes, keeps them before operators.
+    const unescaped = c.replace(/(?<=\S)[\\^`](?=[^\s()|;&<>])/g, "");
+    return [...new Set([c, unescaped])].map((x) => scan(x));
+  });
 }
 
 /** Index of the `)` that closes a `$(`, or the text's length. */
@@ -264,7 +289,7 @@ function substitutions(s: string): string[] {
 }
 
 /** Splits into words and keeps quotes together; text given to a shell comes back as nested. */
-function scan(cmd: string): { segs: Seg[]; nested: string[] } {
+function scan(cmd: string, escapes = true): { segs: Seg[]; nested: string[] } {
   const s = lines(cmd);
   const segs: Seg[] = [{ words: [], before: "" }];
   const nested: string[] = [];
@@ -294,14 +319,15 @@ function scan(cmd: string): { segs: Seg[]; nested: string[] } {
       heredocs.push({ delim: doc[3], dash: doc[1] === "-", quoted: doc[2] !== "", seg: segs[segs.length - 1] });
       i += doc[0].length;
     } else if (c === "'") {
+      // Without its partner it is an apostrophe, as in cmd.
       const end = s.indexOf("'", i + 1);
-      w += s.slice(i + 1, end < 0 ? s.length : end);
-      i = end < 0 ? s.length : end + 1;
+      if (end > 0) w += s.slice(i + 1, end);
+      i = end < 0 ? i + 1 : end + 1;
     } else if (c === '"') {
       i++;
       while (i < s.length && s[i] !== '"') {
         const tick = s[i] === "`" ? s.indexOf("`", i + 1) : -1;
-        if (s[i] === "\\") {
+        if (escapes && s[i] === "\\") {
           w += s.slice(i, i + 2);
           i += 2;
         } else if (s.startsWith("$(", i)) {
@@ -314,7 +340,7 @@ function scan(cmd: string): { segs: Seg[]; nested: string[] } {
         } else w += s[i++];
       }
       i++;
-    } else if (c === "\\") {
+    } else if (escapes && c === "\\") {
       // A backslash at a line end joins the lines.
       if (s[i + 1] === "\n") i += 2;
       else {
@@ -358,21 +384,18 @@ function scan(cmd: string): { segs: Seg[]; nested: string[] } {
   return { segs, nested };
 }
 
-/** The part of a command that opens an app or file, or null. */
-function opensAt(command: string): string | null {
-  // `open(` is a function call in an inline script (python3 -c "json.load(open(f))"): no shell runs the program that way.
-  const c = command.replace(/\bopen(?=\()/g, "open_call");
-  // Drops escapes before letters, digits and dashes, keeps them before operators.
-  const unescaped = c.replace(/(?<=\S)[\\^`](?=[^\s()|;&<>])/g, "");
-  for (const text of new Set([c, unescaped])) {
-    const { segs, nested } = scan(text);
-    for (const seg of segs) {
-      const hit = seg.words.length ? opensIn(seg.words) : null;
-      if (hit) return hit;
-    }
-    for (const body of nested) {
-      const hit = opensAt(body);
-      if (hit) return hit;
+/** What `check` finds first in the parts of a command and in the commands inside it, or null. */
+function firstHit(command: string, check: (words: string[]) => string | null, read: (text: string) => ReturnType<typeof scan>[]): string | null {
+  const texts = new Set([command]);
+  // Characters of inner commands still to read: a tangled script must not take long.
+  let left = 1_000_000;
+  for (const t of texts) {
+    for (const { segs, nested } of read(t)) {
+      for (const { words } of segs) {
+        const hit = words.length ? check(words) : null;
+        if (hit) return hit;
+      }
+      for (const n of [...nested, ...segs.map((x) => shellText(x.words))]) if (!texts.has(n) && (left -= n.length) > 0) texts.add(n);
     }
   }
   return null;
