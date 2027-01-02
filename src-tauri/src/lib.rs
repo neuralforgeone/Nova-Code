@@ -86,6 +86,8 @@ pub fn run() {
                 if wipe::run_pending(&dir) {
                     eprintln!("novacode: all NovaCode data was deleted; starting as on first run");
                 }
+                let chats = dir.join("chats");
+                std::thread::spawn(move || chats::drop_old_copies(&chats, std::time::Duration::from_secs(30 * 24 * 3600)));
                 // Opt-in reports of Rust panics: a local file, only while the setting is on.
                 crash::install(dir.clone());
             }
@@ -185,6 +187,7 @@ pub fn run() {
             agent::secret_has,
             chats::chat_load,
             chats::chat_save,
+            chats::chat_drop,
             chats::chat_set_aside,
             images::image_import,
             images::image_paste,

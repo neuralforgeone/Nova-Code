@@ -10,6 +10,7 @@ import type { Power } from "./power";
 import { effectiveRole, roleSpec } from "./powercfg";
 import type { AgentApi } from "./agentapi";
 import { chatKey, createChat, type Chat, type ChatDeps } from "./chat";
+import { dropChat } from "./chatfile";
 import type { EnvConfig } from "./envcfg";
 import type { Providers } from "./providers";
 import { titleOf, type Item } from "./thread";
@@ -1343,7 +1344,7 @@ export function createSessions(d: SessionsDeps) {
     // Its turn snapshots go too (refs are shared by the repo and its worktrees); only once the
     // delete goes through, so a session kept after a failed removal can still rewind.
     await snapOf()?.drop(m.project, id).catch(() => {});
-    await d.api.chatSave(chatKey(id), "{}").catch(() => {});
+    await dropChat(d.api, chatKey(id)).catch(() => {});
     await snapOf()?.dropImages?.(id).catch(() => {});
     chats.delete(id);
     const wasCurrent = !currentId();
@@ -1400,7 +1401,7 @@ export function createSessions(d: SessionsDeps) {
     await d.api.send({ sid: id, c: "close" }).catch(() => {});
     // Images stay: a kept run's thread moves to its parent and still points at them.
     if (project) await snapOf()?.drop(project, id).catch(() => {});
-    await d.api.chatSave(chatKey(id), "{}").catch(() => {});
+    await dropChat(d.api, chatKey(id)).catch(() => {});
     chats.delete(id);
     batch(() => {
       setList((l) => l.filter((s) => s.id !== id));

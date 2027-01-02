@@ -11,9 +11,10 @@ import { providerRef, resolveModel, windowOf, type AgentSettings, type ModelEntr
 import type { AgentApi } from "./agentapi";
 import { widens } from "./powercfg";
 import { NOTHING, carries, enqueue, editQueued, removeQueued, restoreQueued, takeNext, type Carried, type Queued } from "./queue";
+import { createChatFile } from "./chatfile";
 import { mentionedFiles, parseSlash, takesText } from "./slash";
 import { imageApi, imageAttachment, rememberImage, shotRef, type PendingImage } from "./images";
-import { addNote, cacheHitPct, cacheRebuilt, canResume, carryOver, emptyThread, persistable, quietSends, reduce, restore, userSends, type ThreadState } from "./thread";
+import { addNote, cacheHitPct, cacheRebuilt, canResume, carryOver, emptyThread, persistHead, quietSends, reduce, restore, userSends, type ThreadState } from "./thread";
 
 export interface ChatHooks {
   /** Before the first message of a session: creates its worktree and shows the steps. False stops the send. */
@@ -162,6 +163,7 @@ export function createChat(d: ChatDeps) {
   let cacheNoteAt: number | null = null; // when the cache-rebuilt note last showed in this session
   let saveTimer: ReturnType<typeof setTimeout> | undefined;
   let writing: Promise<void> = Promise.resolve();
+  const file = createChatFile(d.api, chatKey(sid));
   let sizeWarned = false;
   let loaded = false;
 
@@ -190,8 +192,9 @@ export function createChat(d: ChatDeps) {
     saveTimer = undefined;
     if (!loaded) return writing;
     // A steer message the agent has not read yet comes back as a queued follow-up after a restart.
-    const data = JSON.stringify({ v: 2, sid, ...persistable(thread()), draft: draft(), queue: [...steers(), ...queue()], ...(goal() ? { goal: goal() } : {}), ...(turnRole() ? { turnRole: turnRole() } : {}) });
-    writing = writing.then(() => d.api.chatSave(chatKey(sid), data)).then(
+    const head = { sid, ...persistHead(thread()), draft: draft(), queue: [...steers(), ...queue()], ...(goal() ? { goal: goal() } : {}), ...(turnRole() ? { turnRole: turnRole() } : {}) };
+    const { items } = thread();
+    writing = writing.then(() => file.save(head, items)).then(
       () => {
         sizeWarned = false;
       },
@@ -220,17 +223,14 @@ export function createChat(d: ChatDeps) {
     return loading;
   }
   async function loadNow(): Promise<boolean> {
-    let s: string | null;
-    try {
-      s = await d.api.chatLoad(chatKey(sid));
-    } catch (e) {
-      console.error("novacode: could not read the chat file", e);
-      return false;
-    }
     let raw: Record<string, unknown> | null = null;
     try {
-      raw = s ? JSON.parse(s) : null;
+      raw = await file.load();
     } catch (e) {
+      if (!(e instanceof SyntaxError)) {
+        console.error("novacode: could not read the chat file", e);
+        return false;
+      }
       console.error("novacode: the chat file does not parse; keeping it aside", e);
       try {
         await d.api.chatSetAside(chatKey(sid));
@@ -242,6 +242,7 @@ export function createChat(d: ChatDeps) {
     }
     batch(() => {
       setThreadRaw(restore(raw));
+      file.adopt(thread().items);
       setDraftRaw(typeof raw?.draft === "string" ? raw.draft : "");
       setTurnRole(typeof raw?.turnRole === "string" ? raw.turnRole : "");
       const q = Array.isArray(raw?.queue) ? raw.queue.map(restoreQueued).filter((q): q is Queued => q !== null) : [];

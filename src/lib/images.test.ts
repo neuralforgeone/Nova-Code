@@ -10,7 +10,7 @@ import type { AgentApi } from "./agentapi";
 import { createChat } from "./chat";
 import { imageAttachment, imageBlock, imageProblem, imageRoom, type PendingImage } from "./images";
 import { createProviders } from "./providers";
-import { carryOver, persistable, restore } from "./thread";
+import { carryOver, persistHead, persistItem, restore } from "./thread";
 
 const BYTES = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
 const IMG: PendingImage = { file: "s-test/1700000000000.png", name: "shot.png", mime: "image/png", size: 68, url: `data:image/png;base64,${BYTES}` };
@@ -91,7 +91,7 @@ describe("chat store with images", () => {
     // The chat file (rewritten on every save) never holds the image bytes.
     expect(saved.length).toBeGreaterThan(0);
     for (const d of saved) expect(d).not.toContain(BYTES);
-    const back = restore(JSON.parse(JSON.stringify(persistable(chat.thread()))));
+    const back = restore(JSON.parse(JSON.stringify({ ...persistHead(chat.thread()), items: chat.thread().items.map(persistItem) })));
     expect(back.items.find((i) => i.k === "user")).toMatchObject({ imgs: [{ file: IMG.file, name: "shot.png" }] });
     expect(carryOver(back.items)).toContain("(images: shot.png)");
   });

@@ -16,7 +16,7 @@ provider path does.
 | Adapters | `sidecar/adapters.ts`, `muse.ts`, `scripted.ts` | OpenAI-compatible, Ollama, the Muse app (MSP) and the scripted demo model. |
 | Policy | `sidecar/policy.ts`, `cmdlist.ts` | Approvals, role limits and the always/never allowed command lists, shared by every path. |
 | Instructions | `sidecar/instructions.ts`, `src/lib/instructions.ts` | AGENTS.md / NOVA.md / CLAUDE.md and global instructions in the system prompt. |
-| Chat | `src/lib/chat.ts`, `thread.ts` | Sends messages and folds events into the thread. Runs the follow-up queue and slash commands, and saves the chat file. |
+| Chat | `src/lib/chat.ts`, `thread.ts` | Sends messages and folds events into the thread. Runs the follow-up queue and slash commands, and saves the chat (`chatfile.ts`). |
 | UI | `src/components/Chat.tsx`, `chat/*` | Thread, tool steps and cards, status line and composer. |
 
 ## Event protocol
@@ -73,6 +73,7 @@ NovaCode never uses credentials from other tools on the machine.
 - **Compaction:** above the threshold, the model writes a summary that replaces the older turns.
 - **Interrupted turns:** tool calls left without results get a "stopped by the user" result, so the next turn is valid for every provider.
 - **What the chat shows:** every engine is told that its text is Markdown with links, paths and local pictures (`instructions.ts: SHOW_PROMPT`). `src/lib/markdown.ts` renders it with the editor's parser and `src/lib/linktext.ts` finds addresses and paths in it; outputs and terminals use the same finder. Links carry data attributes and no `href`, and `src/lib/chatlinks.ts` opens them. A picture from the web stays a link.
+- **Long chats** are saved in parts of about 400 KB (`chatfile.ts`). A finished part is a file of its own (`<chat>#<id>`) and is written once; the chat's own file (`v: 3`) lists the parts and holds the newest items. Short chats stay one file (`v: 2`). The first save in parts keeps the old file as `<name>.json.whole` for a month.
 - **Pictures in tool results** (Read, MCP servers) are written to `chats/images/<session>/` with names of 17 digits, the newest 30 (`images.ts: keepPicture`); the step holds their names.
 - **Images:** image attachments are stored as files next to the chat and read only when a request is built (`sidecar/images.ts`). `sidecar/vision.ts` decides which models take them.
 

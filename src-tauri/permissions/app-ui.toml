@@ -66,6 +66,7 @@ permissions = [
   "allow-secret-has",
   "allow-chat-load",
   "allow-chat-save",
+  "allow-chat-drop",
   "allow-chat-set-aside",
   "allow-image-import",
   "allow-image-paste",

@@ -13,6 +13,8 @@ export interface AgentApi {
   secretHas(provider: string): Promise<boolean>;
   chatLoad(root: string): Promise<string | null>;
   chatSave(root: string, data: string): Promise<void>;
+  /** Removes parts of chats (lib/chatfile.ts). */
+  chatDrop?(roots: string[]): Promise<void>;
   /** Renames the chat file aside (kept, never overwritten) so the chat can start empty. */
   chatSetAside(root: string): Promise<void>;
   listFiles(): Promise<string[]>;
@@ -40,6 +42,7 @@ export const tauriAgentApi: AgentApi = {
   secretHas: (provider) => invoke("secret_has", { provider }),
   chatLoad: (root) => invoke("chat_load", { root }),
   chatSave: (root, data) => invoke("chat_save", { root, data }),
+  chatDrop: (roots) => invoke("chat_drop", { roots }),
   chatSetAside: (root) => invoke("chat_set_aside", { root }),
   listFiles: () => invoke("list_files"),
 };

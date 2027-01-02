@@ -197,10 +197,12 @@ export function reduce(s: ThreadState, e: AgentEvent, now: number, imgs: { file:
 }
 
 /** What goes into the chat file: settled items only. */
-export function persistable(s: ThreadState) {
+/** An item as it is saved. The settle fade is for the moment a reply ends, not for a reload. */
+export const persistItem = (i: Item): Item => (i.k === "text" ? (({ settled: _s, ...t }) => ({ ...t, open: false }))(i) : i.k === "step" && i.state === "run" ? { ...i, state: "fail", meta: "not finished" } : i);
+
+/** What is saved of a thread besides its items. */
+export function persistHead(s: ThreadState) {
   return {
-    // The settle fade is for the moment a reply ends, not for a reload.
-    items: s.items.filter((i) => i.k !== "approval").map((i) => (i.k === "text" ? (({ settled: _s, ...t }) => ({ ...t, open: false }))(i) : i.k === "step" && i.state === "run" ? { ...i, state: "fail" as const, meta: "not finished" } : i)),
     usage: s.usage,
     resume: s.resume,
     /** True while a run was going: a restart shows it as interrupted. */

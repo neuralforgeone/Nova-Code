@@ -99,9 +99,50 @@ pub async fn chat_save(app: AppHandle, root: String, data: String) -> Result<(),
     if data.len() > MAX {
         return Err("the chat is too large to save".into());
     }
-    serde_json::from_str::<serde_json::Value>(&data).map_err(|e| format!("not JSON: {e}"))?;
     let p = dir(&app)?.join(file_name(&root));
-    crate::util::blocking(move || write_atomic(&p, &data)).await
+    crate::util::blocking(move || save(&p, &data)).await
+}
+
+fn save(p: &Path, data: &str) -> Result<(), String> {
+    serde_json::from_str::<serde::de::IgnoredAny>(data).map_err(|e| format!("not JSON: {e}"))?;
+    // The first save in parts: the one file it was before stays as a copy for a while.
+    if data.starts_with("{\"v\":3") && starts_with(p, b"{\"v\":2") {
+        std::fs::copy(p, p.with_extension(WHOLE)).map_err(|e| e.to_string())?;
+    }
+    write_atomic(p, data)
+}
+
+/// Ending of the copy of a chat from before it was saved in parts.
+const WHOLE: &str = "json.whole";
+
+fn starts_with(p: &Path, head: &[u8]) -> bool {
+    use std::io::Read;
+    let mut buf = vec![0; head.len()];
+    std::fs::File::open(p).and_then(|mut f| f.read_exact(&mut buf)).is_ok() && buf == head
+}
+
+/// At startup: removes those copies once they are a month old.
+pub fn drop_old_copies(chats: &Path, age: std::time::Duration) {
+    let Ok(rd) = std::fs::read_dir(chats) else { return };
+    for p in rd.flatten().map(|e| e.path()).filter(|p| p.to_string_lossy().ends_with(WHOLE)) {
+        let old = std::fs::metadata(&p).and_then(|m| m.created().or_else(|_| m.modified())).is_ok_and(|t| t.elapsed().is_ok_and(|e| e > age));
+        if old {
+            let _ = std::fs::remove_file(&p);
+        }
+    }
+}
+
+/// Removes parts of chats. Only names with a `#`: a chat's own file is never removed here.
+#[tauri::command]
+pub async fn chat_drop(app: AppHandle, roots: Vec<String>) -> Result<(), String> {
+    let d = dir(&app)?;
+    crate::util::blocking(move || {
+        for r in roots.iter().filter(|r| r.contains('#')) {
+            let _ = std::fs::remove_file(d.join(file_name(r)));
+        }
+        Ok(())
+    })
+    .await
 }
 
 #[tauri::command]
@@ -121,6 +162,26 @@ mod tests {
         assert_eq!(file_name("C:\\work\\nova-api"), file_name("C:/work/nova-api/"));
         assert_ne!(file_name("/work/a"), file_name("/work/b"));
         assert!(file_name("/x").ends_with(".json"));
+    }
+
+    #[test]
+    fn the_first_save_in_parts_keeps_the_whole_file_for_a_while() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("x.json");
+        let copy = d.path().join("x.json.whole");
+        save(&p, r#"{"v":2,"items":[1]}"#).unwrap();
+        save(&p, r#"{"v":2,"items":[1,2]}"#).unwrap();
+        assert!(!copy.exists());
+        for n in 1..3 {
+            save(&p, &format!(r#"{{"v":3,"parts":["a"],"items":[{n}]}}"#)).unwrap();
+            assert_eq!(std::fs::read_to_string(&copy).unwrap(), r#"{"v":2,"items":[1,2]}"#);
+        }
+        assert!(save(&p, "{\"v\":3,").is_err(), "not JSON");
+        drop_old_copies(d.path(), std::time::Duration::from_secs(3600));
+        assert!(copy.exists());
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        drop_old_copies(d.path(), std::time::Duration::from_millis(10));
+        assert!(!copy.exists() && p.exists());
     }
 
     #[test]

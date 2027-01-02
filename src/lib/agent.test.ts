@@ -9,7 +9,10 @@ import { renderMarkdown } from "./markdown";
 import { chipText, editQueued, enqueue, removeQueued, restoreQueued, takeNext } from "./queue";
 import { sanitizeSettings } from "./settings";
 import { fuzzyFiles, fuzzyScore, mentionAt, mentionedFiles, parseSlash, slashMatches, slashQuery } from "./slash";
-import { SUB_LOG, contextPct, emptyThread, persistable, reduce, restore, titleOf, userSends } from "./thread";
+import { SUB_LOG, contextPct, emptyThread, persistHead, persistItem, reduce, restore, titleOf, userSends, type ThreadState } from "./thread";
+
+/** The thread as its file holds it. */
+const persistable = (s: ThreadState) => ({ ...persistHead(s), items: s.items.filter((i) => i.k !== "approval").map(persistItem) });
 
 describe("thread reducer", () => {
   const run = (events: AgentEvent[]) => events.reduce((s, e) => reduce(s, e, 1000), userSends(emptyThread(), "add rate limiting", [], 0));
