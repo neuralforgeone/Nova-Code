@@ -36,6 +36,7 @@ To check that the installer is the file from the release:
 - Sends one prompt to two to five models, each in its own worktree. Compare the diffs, test results and token counts, keep one run, or ask a model to merge the best parts.
 - Opens a project from a folder or clones one from GitHub.
 - Supports agent roles, skills, MCP servers (each one in every session, or only where you turn it on), hooks, session goals with a turn limit, scheduled tasks, `/fork` and `/rewind`. Project files such as `AGENTS.md`, `.nova/mcp.json` and `.nova/hooks.json` only take effect after you trust the project.
+- Keeps a map of your project, made on your computer without a model: what each file does, what uses it and the notes about it. Each message brings the part that fits, and the Map tab shows the whole project, the agent's route through it and what a change can break.
 - Keeps memory per project and globally, as plain Markdown files on your computer. It refuses to store anything that looks like a key or password.
 - Comes with an editor (CodeMirror), real terminals, find in files, a command palette, three looks (soft, hard, paper) and an English or Turkish interface.
 

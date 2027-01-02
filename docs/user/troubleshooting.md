@@ -107,6 +107,18 @@ Plan and Review cannot edit files or run commands. This cannot be switched off. 
 
 On Linux, the agent cannot drive the browser yet.
 
+## NovaCode asks before it opens a folder
+
+Git can start programs on its own, when the settings inside a repository say so. NovaCode asks the first time you open such a repository and names what would run. Open it only if you trust where it came from. Your own clones from GitHub do not bring such settings with them, so the question is rare.
+
+## A long chat looks cut off in an older version
+
+From 0.1.17 on, long chats are saved in parts. An older NovaCode opens only the newest part of such a chat. Install the new version again and the whole chat is back.
+
+## "changed while you were editing it"
+
+The agent changed a file that you have open with unsaved edits. If you both changed different lines, NovaCode puts the two together. If you changed the same lines, it asks which version to keep.
+
 ## Dev container or SSH session refused
 
 Anthropic models and the Muse app run their tools on this computer, so they refuse dev container and SSH sessions. Pick a model that runs on NovaCode's own loop (an OpenAI-compatible endpoint, Ollama or LM Studio), or run the session in a worktree.
