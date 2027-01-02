@@ -191,6 +191,8 @@ export interface SessionApi {
   /** `copyFiles`: the environment's patterns for ignored files to copy in; `copied` says what came along. */
   worktreeCreate(repo: string, branch: string, base: string, copyFiles?: string[]): Promise<{ path: string; branch: string; base: string; copied?: CopyReport }>;
   worktreeDirty(path: string): Promise<boolean>;
+  /** Ignored files that would go with the worktree, without build output. */
+  ignoredWork?(path: string, project: string): Promise<string[]>;
   worktreeRemove(repo: string, path: string, force: boolean): Promise<void>;
   /** Relinks worktrees of a project that moved here; resolves to the folders that work again. */
   worktreeReconnect?(repo: string, sessions: { project: string; folder: string }[]): Promise<string[]>;
@@ -1213,6 +1215,14 @@ export function createSessions(d: SessionsDeps) {
     else setCurrentId(null);
   }
 
+  /** Names of ignored files that go with a session's worktree, or "". */
+  async function ignoredIn(m: SessionMeta): Promise<string> {
+    const all = (await d.sapi.ignoredWork?.(m.folder, m.project).catch(() => [])) ?? [];
+    const files = all.slice(0, 5).join(", ");
+    return all.length > 5 ? tr("{files} and {n} more", { files, n: all.length - 5 }) : files;
+  }
+  const alsoGone = (files: string) => (files ? ` ${tr("Files that git ignores go too: {files}.", { files })}` : "");
+
   /**
    * After a merge: the session stays (finished, "merged #12") but its worktree
    * and local branch go. Asks first when the worktree has uncommitted changes.
@@ -1222,10 +1232,14 @@ export function createSessions(d: SessionsDeps) {
     const m = meta(id);
     if (!m || !m.worktree) return false;
     const dirty = await d.sapi.worktreeDirty(m.folder).catch(() => false);
-    if (dirty) {
-      const choice = await d.ask(tr('Remove the worktree of "{title}"?', { title: titleText(m.title) }), tr("It has uncommitted changes on {branch}. The pull request is merged; removing the folder throws those changes away.", { branch: m.branch ?? "" }), [
+    const ignored = await ignoredIn(m);
+    if (dirty || ignored) {
+      const text = dirty
+        ? tr("It has uncommitted changes on {branch}. The pull request is merged; removing the folder throws those changes away.", { branch: m.branch ?? "" }) + alsoGone(ignored)
+        : tr("It has files that git ignores: {files}. The pull request is merged; removing the folder deletes them.", { files: ignored });
+      const choice = await d.ask(tr('Remove the worktree of "{title}"?', { title: titleText(m.title) }), text, [
         { id: "keep", label: tr("keep the worktree"), primary: true },
-        { id: "remove", label: tr("remove with changes"), danger: true },
+        { id: "remove", label: dirty ? tr("remove with changes") : tr("remove"), danger: true },
       ]);
       if (choice !== "remove") return false;
     }
@@ -1294,11 +1308,12 @@ export function createSessions(d: SessionsDeps) {
       if (!d.discardRuns || !(await d.discardRuns(m))) return false;
     } else if (m.worktree) {
       const dirty = await d.sapi.worktreeDirty(m.folder).catch(() => false);
+      const text = dirty
+        ? tr("Its worktree has uncommitted changes on {branch}. Deleting removes the folder and those changes. Commits on the branch are kept unless it is fully merged.", { branch: m.branch ?? "" })
+        : tr("Its worktree ({branch}) is removed. The thread is deleted.", { branch: m.branch ?? "" });
       const choice = await d.ask(
         tr('Delete "{title}"?', { title: titleText(m.title) }),
-        dirty
-          ? tr("Its worktree has uncommitted changes on {branch}. Deleting removes the folder and those changes. Commits on the branch are kept unless it is fully merged.", { branch: m.branch ?? "" })
-          : tr("Its worktree ({branch}) is removed. The thread is deleted.", { branch: m.branch ?? "" }),
+        text + alsoGone(await ignoredIn(m)),
         [
           { id: "cancel", label: tr("cancel") },
           { id: "delete", label: dirty ? tr("delete with changes") : tr("delete"), danger: true, primary: !dirty },

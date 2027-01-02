@@ -195,6 +195,7 @@ pub fn run() {
             sessions::branch_name,
             sessions::worktree_create,
             sessions::worktree_dirty,
+            sessions::worktree_ignored,
             sessions::worktree_remove,
             sessions::worktree_reconnect,
             sessions::env_detect,

@@ -60,6 +60,13 @@ pub async fn worktree_create(app: AppHandle, repo: String, branch: String, base:
     .await
 }
 
+/// Ignored files that go with the worktree (the UI names them before deleting).
+#[tauri::command]
+pub async fn worktree_ignored(path: String, project: String) -> Result<Vec<String>, String> {
+    let p = folder(&path)?;
+    blocking(move || worktree::ignored_work(&p, std::path::Path::new(&project))).await
+}
+
 /// True when the worktree has uncommitted changes (the UI asks before deleting).
 #[tauri::command]
 pub async fn worktree_dirty(path: String) -> Result<bool, String> {

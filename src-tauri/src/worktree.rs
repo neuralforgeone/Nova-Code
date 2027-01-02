@@ -249,6 +249,38 @@ pub fn dirty(path: &Path) -> Result<bool, String> {
     Ok(!run(c)?.is_empty())
 }
 
+/// Folders that tools fill, besides the ones that start with a dot.
+const MADE: &[&str] = &["node_modules", "target", "dist", "build", "out", "bin", "obj", "coverage", "venv", "env", "vendor", "__pycache__", "logs", "tmp", "temp", "pods"];
+
+/// Files and folders git ignores that removing a worktree would lose: no build output, and no
+/// file that is the same in the project (NovaCode copied those from there).
+pub fn ignored_work(path: &Path, project: &Path) -> Result<Vec<String>, String> {
+    let mut c = wgit(path);
+    c.args(["status", "--porcelain", "-z", "--ignored", "--ignore-submodules=all"]);
+    let out = run(c)?;
+    let out = String::from_utf8_lossy(&out);
+    let mut names: Vec<String> = out.split('\0').filter_map(|l| l.strip_prefix("!! ")).filter(|n| !made(n) && !same_files(&path.join(n), &project.join(n))).map(String::from).collect();
+    names.sort();
+    Ok(names)
+}
+
+fn made(name: &str) -> bool {
+    let last = name.trim_end_matches('/').rsplit('/').next().unwrap_or_default().to_lowercase();
+    if name.ends_with('/') {
+        return last.starts_with('.') || MADE.contains(&last.as_str()) || last.ends_with(".egg-info");
+    }
+    matches!(last.as_str(), ".ds_store" | "thumbs.db" | "desktop.ini") || matches!(last.rsplit_once('.'), Some((_, "log" | "pyc" | "tsbuildinfo" | "pid" | "tmp")))
+}
+
+/// The same bytes in both places, for a folder in every file of it.
+fn same_files(a: &Path, b: &Path) -> bool {
+    let (Ok(x), Ok(y)) = (std::fs::symlink_metadata(a), std::fs::symlink_metadata(b)) else { return false };
+    if x.is_dir() && y.is_dir() {
+        return std::fs::read_dir(a).is_ok_and(|d| d.flatten().all(|e| same_files(&e.path(), &b.join(e.file_name()))));
+    }
+    x.is_file() && y.is_file() && x.len() == y.len() && x.len() < 8 << 20 && matches!((std::fs::read(a), std::fs::read(b)), (Ok(p), Ok(q)) if p == q)
+}
+
 /// True when no submodule in the worktree has a commit that is on no remote.
 /// Any doubt (git fails) counts as unpushed.
 fn submodules_pushed(path: &Path) -> bool {
@@ -775,6 +807,37 @@ mod tests {
         assert!(!p.exists());
         // The unmerged-but-empty branch was merged (same commit), so it is gone too.
         assert!(!local_branches(r.path()).unwrap().contains(&"nova/add-thing".to_string()));
+    }
+
+    #[test]
+    fn names_ignored_files_that_a_delete_would_lose() {
+        let r = repo();
+        let data = tempfile::tempdir().unwrap();
+        fs::write(r.path().join(".gitignore"), "*.db\n.env*\nnode_modules/\n.next/\ncerts/\nnotes/\n*.log\n").unwrap();
+        for a in [vec!["add", "."], vec!["-c", "user.name=t", "-c", "user.email=t@t.invalid", "commit", "-qm", "ignore"]] {
+            let mut c = git(r.path());
+            c.args(a);
+            run(c).unwrap();
+        }
+        let p = PathBuf::from(create(data.path(), r.path(), "nova/x", "main").unwrap().path);
+        assert!(ignored_work(&p, r.path()).unwrap().is_empty());
+        for (rel, text) in [(".env", "A=1"), ("certs/a.pem", "pem"), ("certs/old/b.pem", "pem")] {
+            for root in [r.path(), &p] {
+                fs::create_dir_all(root.join(rel).parent().unwrap()).unwrap();
+                fs::write(root.join(rel), text).unwrap();
+            }
+        }
+        for rel in ["node_modules/x/index.js", ".next/a.js", "run.log"] {
+            fs::create_dir_all(p.join(rel).parent().unwrap()).unwrap();
+            fs::write(p.join(rel), "x").unwrap();
+        }
+        assert!(ignored_work(&p, r.path()).unwrap().is_empty(), "copies and build output do not count");
+        fs::write(p.join(".env"), "A=2").unwrap();
+        fs::write(p.join("sonuç ı.db"), "rows").unwrap();
+        fs::create_dir_all(p.join("notes")).unwrap();
+        fs::write(p.join("notes").join("a.md"), "x").unwrap();
+        fs::write(p.join("certs").join("new.pem"), "pem").unwrap();
+        assert_eq!(ignored_work(&p, r.path()).unwrap(), [".env", "certs/", "notes/", "sonuç ı.db"]);
     }
 
     #[test]

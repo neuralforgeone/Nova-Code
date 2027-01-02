@@ -10,7 +10,7 @@ import { changesText, createSessions, isRetired, metaLine, restoreList, stateOf,
 
 type Branches = Awaited<ReturnType<SessionApi["branches"]>>;
 
-function harness(o: { dirty?: boolean; repo?: boolean | string; envs?: EnvConfig[]; files?: Record<string, string>; removeFails?: boolean | "unforced"; fetch?: "ok" | "fail" | "noremote" | "nologin"; branches?: Branches; reconnect?: string[]; name?: (id: string, thread: string) => Promise<string>; onRemove?: (id: string) => Promise<void>; snap?: boolean } = {}) {
+function harness(o: { dirty?: boolean; ignored?: string[]; repo?: boolean | string; envs?: EnvConfig[]; files?: Record<string, string>; removeFails?: boolean | "unforced"; fetch?: "ok" | "fail" | "noremote" | "nologin"; branches?: Branches; reconnect?: string[]; name?: (id: string, thread: string) => Promise<string>; onRemove?: (id: string) => Promise<void>; snap?: boolean } = {}) {
   const sent: Envelope<AgentCommand>[] = [];
   const files: Record<string, string> = { ...(o.files ?? {}) };
   let cb: (e: Envelope<AgentEvent>) => void = () => {};
@@ -37,6 +37,7 @@ function harness(o: { dirty?: boolean; repo?: boolean | string; envs?: EnvConfig
       return { path: `${repo}-wt-${++n}`, branch: n > 1 ? `${branch}-${n}` : branch, base };
     },
     worktreeDirty: async () => o.dirty ?? false,
+    ignoredWork: async () => o.ignored ?? [],
     worktreeRemove: async (_r, p, force) => {
       if (o.removeFails === true || (o.removeFails === "unforced" && !force)) {
         calls.push(`remove failed force=${force}`);
@@ -67,6 +68,7 @@ function harness(o: { dirty?: boolean; repo?: boolean | string; envs?: EnvConfig
     providers: [{ id: "scripted", preset: "scripted", kind: "scripted", name: "Scripted demo", hasKey: false, models: [{ id: "scripted-demo", name: "Scripted demo", on: true }] }],
   };
   const answers: string[] = [];
+  const asked: string[] = [];
   const shown: string[] = [];
   const s = createRoot(() =>
     createSessions({
@@ -81,7 +83,7 @@ function harness(o: { dirty?: boolean; repo?: boolean | string; envs?: EnvConfig
       showFolder: async (f) => void shown.push(f),
       fileText: async () => null,
       toast: () => {},
-      ask: async () => answers.shift() ?? "cancel",
+      ask: async (_title, text) => (asked.push(text), answers.shift() ?? "cancel"),
       ui: { openModelPicker: () => {}, openApprovals: () => {}, openHelp: () => {}, openProviders: () => {} },
       now: () => 0,
       ...(o.fetch ? { fetchBase: () => ({ enabled: true, remote: "origin", api: null }) } : {}),
@@ -91,7 +93,7 @@ function harness(o: { dirty?: boolean; repo?: boolean | string; envs?: EnvConfig
       ...(o.snap ? { snap: new Proxy({}, { get: (_t, k) => async (_f: string, sid: string) => void (k === "drop" && calls.push(`drop snapshots ${sid}`)) }) as never } : {}),
     }),
   );
-  return { s, sent, files, calls, answers, shown, emit: (sid: string, e: AgentEvent) => cb({ sid, ...e } as Envelope<AgentEvent>), api, agent: () => agent, setAgent: (a: AgentSettings) => (agent = a) };
+  return { s, sent, files, calls, answers, asked, shown, emit: (sid: string, e: AgentEvent) => cb({ sid, ...e } as Envelope<AgentEvent>), api, agent: () => agent, setAgent: (a: AgentSettings) => (agent = a) };
 }
 
 const tick = (ms = 0) => new Promise((r) => setTimeout(r, ms));
@@ -270,6 +272,17 @@ describe("after merge (retire)", () => {
     h.answers.push("remove");
     expect(await h.s.retire(m.id, "abc1234")).toBe(true);
     expect(h.calls).toContain(`remove ${m.folder} force=true`);
+  });
+
+  it("asks when only ignored files would go", async () => {
+    const h = harness({ ignored: [".env", "a.db"] });
+    const m = await merged(h);
+    h.answers.push("keep");
+    expect(await h.s.retire(m.id, "abc1234")).toBe(false);
+    expect(h.asked.at(-1)).toBe("It has files that git ignores: .env, a.db. The pull request is merged; removing the folder deletes them.");
+    h.answers.push("remove");
+    expect(await h.s.retire(m.id, "abc1234")).toBe(true);
+    expect(h.calls).toContain(`remove ${m.folder} force=false`);
   });
 
   it("a retired session refuses to send: its folder is gone", async () => {
@@ -453,6 +466,17 @@ describe("sessions", () => {
     stopped();
     expect(await removing).toBe(true);
     expect(h.calls.at(-1)).toBe("remove C:/w/nova-wt-1 force=false");
+  });
+
+  it("delete names the files git ignores", async () => {
+    const h = harness({ ignored: ["a.db", "b.db", "c.db", "d.db", "e.db", "f.db", "g.db"] });
+    await h.api.attach(h.s.dispatch);
+    await h.s.load();
+    const m = (await h.s.newSession())!;
+    await h.s.chatFor(m.id).send("make a change");
+    h.emit(m.id, { t: "done", reason: "end" });
+    expect(await h.s.remove(m.id)).toBe(false);
+    expect(h.asked.at(-1)).toMatch(/The thread is deleted\. Files that git ignores go too: a\.db, b\.db, c\.db, d\.db, e\.db and 2 more\.$/);
   });
 
   it("delete asks first, and asks louder for a dirty worktree; cancel keeps everything", async () => {

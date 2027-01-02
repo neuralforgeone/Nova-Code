@@ -71,6 +71,7 @@ export const tauriSessionApi: SessionApi = {
   branches: (repo) => invoke("git_branches", { repo }),
   worktreeCreate: (repo, branch, base, copyFiles) => invoke("worktree_create", { repo, branch, base, copyFiles: copyFiles ?? null }),
   worktreeDirty: (path) => invoke("worktree_dirty", { path }),
+  ignoredWork: (path, project) => invoke("worktree_ignored", { path, project }),
   worktreeRemove: (repo, path, force) => invoke("worktree_remove", { repo, path, force }),
   worktreeReconnect: (repo, sessions) => invoke("worktree_reconnect", { repo, sessions }),
   folderChanges: (path, base) => invoke("folder_changes", { path, base: base ?? null }),

@@ -76,6 +76,7 @@ permissions = [
   "allow-branch-name",
   "allow-worktree-create",
   "allow-worktree-dirty",
+  "allow-worktree-ignored",
   "allow-worktree-remove",
   "allow-worktree-reconnect",
   "allow-env-detect",
