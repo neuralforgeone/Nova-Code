@@ -13,7 +13,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::ship::{merge_base, session_folder};
-use crate::util::{blocking, git, quiet_command, run};
+use crate::util::{blocking, git, quiet_command, shell_command, run};
 
 /// How long a test run may take before its process tree is killed.
 pub const TEST_LIMIT: Duration = Duration::from_secs(10 * 60);
@@ -230,20 +230,7 @@ pub fn run_tests(runs: &TestRuns, folder: &Path, command: &str, limit: Duration)
     if cmd.is_empty() {
         return Err("No test command is set.".into());
     }
-    // cmd reads its command line as given: the quotes in the user's command must not be escaped.
-    #[cfg(windows)]
-    let mut c = {
-        use std::os::windows::process::CommandExt;
-        let mut c = quiet_command("cmd");
-        c.raw_arg(format!("/d /s /c \"{cmd}\""));
-        c
-    };
-    #[cfg(not(windows))]
-    let mut c = {
-        let mut c = quiet_command("sh");
-        c.args(["-c", cmd]);
-        c
-    };
+    let mut c = shell_command(cmd);
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
@@ -280,29 +267,41 @@ pub fn run_tests(runs: &TestRuns, folder: &Path, command: &str, limit: Duration)
     })
 }
 
-/// Reads a pipe on its own thread, sending each chunk as it arrives.
-fn drain<R: Read + Send + 'static>(pipe: Option<R>) -> Receiver<Vec<u8>> {
-    let (tx, rx) = mpsc::channel();
+/// The end of a pipe's output. The sender goes when the pipe closes.
+struct Printed {
+    tail: Arc<Mutex<Vec<u8>>>,
+    closed: Receiver<()>,
+}
+
+/// How much output is kept. Only its last lines are shown, and a test run can print gigabytes.
+const KEEP: usize = 256 * 1024;
+
+/// Reads a pipe on its own thread and keeps the end of it.
+fn drain<R: Read + Send + 'static>(pipe: Option<R>) -> Printed {
+    let (tx, closed) = mpsc::channel();
+    let tail = Arc::new(Mutex::new(Vec::new()));
+    let kept = tail.clone();
     thread::spawn(move || {
+        let _open: mpsc::Sender<()> = tx;
         if let Some(mut p) = pipe {
             let mut buf = [0u8; 8192];
-            while let Ok(n) = p.read(&mut buf) {
-                if n == 0 || tx.send(buf[..n].to_vec()).is_err() {
-                    break;
+            while let Ok(n @ 1..) = p.read(&mut buf) {
+                let mut k = kept.lock().unwrap();
+                k.extend_from_slice(&buf[..n]);
+                if k.len() > 2 * KEEP {
+                    let old = k.len() - KEEP;
+                    k.drain(..old);
                 }
             }
         }
     });
-    rx
+    Printed { tail, closed }
 }
 
-/// Everything read from a pipe until it closes or `deadline` passes, whichever is first.
-fn collect(rx: &Receiver<Vec<u8>>, deadline: Instant) -> String {
-    let mut out = Vec::new();
-    while let Ok(chunk) = rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
-        out.extend(chunk);
-    }
-    crate::util::strip_ansi(&String::from_utf8_lossy(&out))
+/// What a pipe printed last, once it closes or `deadline` passes, whichever is first.
+fn collect(p: &Printed, deadline: Instant) -> String {
+    let _ = p.closed.recv_timeout(deadline.saturating_duration_since(Instant::now()));
+    crate::util::strip_ansi(&String::from_utf8_lossy(&p.tail.lock().unwrap()))
 }
 
 /// Ends a test run and everything it started: its process group on Unix, its process tree on Windows.
@@ -597,6 +596,15 @@ mod tests {
         assert!(pass.ok);
         assert!(pass.tail.contains("novahi"));
         assert!(run_tests(&runs, dir.path(), "   ", TEST_LIMIT).is_err());
+    }
+
+    #[test]
+    fn only_the_end_of_a_long_output_is_kept() {
+        let long: Vec<u8> = (0..400_000).flat_map(|i| format!("line {i}\n").into_bytes()).collect();
+        let p = drain(Some(std::io::Cursor::new(long)));
+        let text = collect(&p, Instant::now() + Duration::from_secs(20));
+        assert!(text.len() <= 2 * KEEP && text.len() >= KEEP, "{}", text.len());
+        assert!(text.ends_with("line 399998\nline 399999\n"));
     }
 
     #[test]
