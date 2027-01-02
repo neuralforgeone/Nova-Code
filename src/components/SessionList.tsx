@@ -2,9 +2,10 @@
 // "Status language"), search and a row menu. The menu floats at window level, so
 // the sidebar never clips it.
 
-import { For, Show, createEffect, createMemo, createSignal, on, onCleanup, onMount, type JSX } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal, on, onCleanup, onMount, untrack, type JSX } from "solid-js";
 import { Portal } from "solid-js/web";
 import { changesText, runState, titleText } from "../lib/sessions";
+import type { RunView } from "../lib/multirun";
 import type { SessionMeta } from "../lib/sessions";
 import type { AppState } from "../state";
 import { t } from "../lib/i18n";
@@ -126,46 +127,53 @@ export function SessionList(props: { app: AppState }): JSX.Element {
       </div>
       <Show when={app.projectRoot()} fallback={<div class="empty sm">{t("Open a folder to start sessions.")}</div>}>
         <Show when={shown().length} fallback={<div class="empty sm">{q() ? t("No session matches.") : t("No sessions in this project yet. Describe a task in the message box to start one.")}</div>}>
-          <For each={shown()}>
-            {(m, i) => {
-              const state = () => s.state(m);
-              const on = () => s.currentId() === m.id;
-              const first = () => i() === 0 || groupOf(shown()[i() - 1]) !== groupOf(m);
+          {/* By id: a name being typed in a row must outlive a change of the session. */}
+          <For each={shown().map((m) => m.id)}>
+            {(id, i) => {
+              const m = createMemo<SessionMeta>((was) => s.meta(id) ?? was!);
+              // A name that was not touched stays as it is: the session may have got a new one meanwhile.
+              const commitName = (el: HTMLInputElement) => {
+                if (renaming() === id && el.value !== el.dataset.was) s.rename(id, el.value);
+                setRenaming(null);
+              };
+              const state = () => s.state(m());
+              const on = () => s.currentId() === m().id;
+              const first = () => i() === 0 || groupOf(shown()[i() - 1]) !== groupOf(m());
               return (
                 <>
                   <Show when={first()}>
-                    <div class="grp">{t(GROUP_NAME[groupOf(m)])}</div>
+                    <div class="grp">{t(GROUP_NAME[groupOf(m())])}</div>
                   </Show>
                   <div
                     class="srow"
                     classList={{ on: on(), working: state() === "working" }}
                     onContextMenu={(e) => {
                       e.preventDefault();
-                      openMenu(m, e.currentTarget, e);
+                      openMenu(m(), e.currentTarget, e);
                     }}
                   >
                     <button
                       class="sopen"
                       aria-current={on()}
-                      aria-label={`${titleText(m.title)}, ${t(state())}, ${s.metaLine(m)}`}
-                      onClick={() => void s.open(m.id)}
+                      aria-label={`${titleText(m().title)}, ${t(state())}, ${s.metaLine(m())}`}
+                      onClick={() => void s.open(m().id)}
                       onKeyDown={(e) => {
-                        if (e.key === "F2") setRenaming(m.id);
-                        if (e.key === "Delete") void s.remove(m.id);
+                        if (e.key === "F2") setRenaming(m().id);
+                        if (e.key === "Delete") void s.remove(m().id);
                       }}
                     />
                     <span class={`st ${state()}`} aria-hidden="true" data-tip={t(state())} />
                     <span class="sinfo">
                       <Show
-                        when={renaming() === m.id}
+                        when={renaming() === m().id}
                         fallback={
                           <span class="strow">
-                            <span class="stitle" data-tip={titleText(m.title)}>
-                              {titleText(m.title)}
+                            <span class="stitle" data-tip={titleText(m().title)}>
+                              {titleText(m().title)}
                             </span>
-                            <Show when={m.changes.added || m.changes.removed}>
-                              <span class="sdelta" data-tip={changesText(m.changes).uncommitted ? t("{n} lines not committed yet", { n: changesText(m.changes).uncommitted }) : t("all committed")}>
-                                <span class="da">+{m.changes.added}</span> <span class="dr">−{m.changes.removed}</span>
+                            <Show when={m().changes.added || m().changes.removed}>
+                              <span class="sdelta" data-tip={changesText(m().changes).uncommitted ? t("{n} lines not committed yet", { n: changesText(m().changes).uncommitted }) : t("all committed")}>
+                                <span class="da">+{m().changes.added}</span> <span class="dr">−{m().changes.removed}</span>
                               </span>
                             </Show>
                           </span>
@@ -173,27 +181,22 @@ export function SessionList(props: { app: AppState }): JSX.Element {
                       >
                         <input
                           class="sin srename"
-                          value={m.title}
+                          value={untrack(() => m().title)}
+                          data-was={untrack(() => m().title)}
                           aria-label={t("session name")}
                           ref={(el) => queueMicrotask(() => (el.focus(), el.select()))}
                           onClick={(e) => e.stopPropagation()}
                           onKeyDown={(e) => {
                             e.stopPropagation();
-                            if (e.key === "Enter") {
-                              s.rename(m.id, e.currentTarget.value);
-                              setRenaming(null);
-                            }
+                            if (e.key === "Enter") commitName(e.currentTarget);
                             if (e.key === "Escape") setRenaming(null);
                           }}
-                          onBlur={(e) => {
-                            s.rename(m.id, e.currentTarget.value);
-                            setRenaming(null);
-                          }}
+                          onBlur={(e) => commitName(e.currentTarget)}
                         />
                       </Show>
-                      <span class="smeta" data-tip={s.metaTip(m)}>
+                      <span class="smeta" data-tip={s.metaTip(m())}>
                         {/* Tags first: the line ends in an ellipsis, and a tag is what the user picked to see. */}
-                        <For each={m.tags ?? []}>{(tg) => <span class="tag2 stag">#{tg}</span>}</For>
+                        <For each={m().tags ?? []}>{(tg) => <span class="tag2 stag">#{tg}</span>}</For>
                         <Show when={state() === "waiting"}>
                           <span class="need">{t("needs you")}</span> ·{" "}
                         </Show>
@@ -203,43 +206,46 @@ export function SessionList(props: { app: AppState }): JSX.Element {
                         <Show when={state() === "failed"}>
                           <span class="fail">{t("failed")}</span> ·{" "}
                         </Show>
-                        {s.metaLine(m)}
-                        <Show when={changesText(m.changes).uncommitted}>
-                          <span class="unc"> · {t("{n} uncommitted", { n: changesText(m.changes).uncommitted })}</span>
+                        {s.metaLine(m())}
+                        <Show when={changesText(m().changes).uncommitted}>
+                          <span class="unc"> · {t("{n} uncommitted", { n: changesText(m().changes).uncommitted })}</span>
                         </Show>
-                        <Show when={m.tag === "scheduled"}>
+                        <Show when={m().tag === "scheduled"}>
                           <span class="tag2">{t("scheduled")}</span>
                         </Show>
-                        <Show when={m.multi && !m.multi.picked}>
-                          <span class="tag2">{t("{n} runs", { n: m.multi!.runs.length })}</span>
+                        <Show when={m().multi && !m().multi!.picked}>
+                          <span class="tag2">{t("{n} runs", { n: m().multi!.runs.length })}</span>
                         </Show>
-                        <Show when={m.branch}>
-                          <span class="sbr"> · {m.branch}</span>
+                        <Show when={m().branch}>
+                          <span class="sbr"> · {m().branch}</span>
                         </Show>
                       </span>
                     </span>
                     <button
                       class="rdots"
-                      aria-label={t("actions for {title}", { title: titleText(m.title) })}
+                      aria-label={t("actions for {title}", { title: titleText(m().title) })}
                       onClick={(e) => {
                         e.stopPropagation();
-                        openMenu(m, e.currentTarget);
+                        openMenu(m(), e.currentTarget);
                       }}
                     >
                       ⋯
                     </button>
                   </div>
-                  <Show when={m.multi && !m.multi.picked}>
-                    <div class="sruns" role="group" aria-label={t("runs of {title}", { title: titleText(m.title) })}>
-                      <For each={app.multi.runs(m.id)}>
-                        {(r) => (
-                          <button class="srun" aria-current={s.currentId() === r.meta.id} data-tip={`${r.label} · ${r.model}`} onClick={() => void s.open(r.meta.id)}>
-                            <span class="g" aria-hidden="true">└</span>
-                            <b>{r.label}</b>
-                            <span class="srm">{r.model}</span>
-                            <span class="srs" classList={{ need: r.running }}>{runState(r.meta, r.chat)}</span>
-                          </button>
-                        )}
+                  <Show when={m().multi && !m().multi!.picked}>
+                    <div class="sruns" role="group" aria-label={t("runs of {title}", { title: titleText(m().title) })}>
+                      <For each={app.multi.runs(m().id).map((r) => r.meta.id)}>
+                        {(run) => {
+                          const r = createMemo<RunView>((was) => app.multi.runs(m().id).find((x) => x.meta.id === run) ?? was!);
+                          return (
+                              <button class="srun" aria-current={s.currentId() === r().meta.id} data-tip={`${r().label} · ${r().model}`} onClick={() => void s.open(r().meta.id)}>
+                                <span class="g" aria-hidden="true">└</span>
+                                <b>{r().label}</b>
+                                <span class="srm">{r().model}</span>
+                                <span class="srs" classList={{ need: r().running }}>{runState(r().meta, r().chat)}</span>
+                              </button>
+                          );
+                        }}
                       </For>
                     </div>
                   </Show>

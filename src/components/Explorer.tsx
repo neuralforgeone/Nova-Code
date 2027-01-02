@@ -27,18 +27,23 @@ export function Explorer(props: { app: AppState }): JSX.Element {
   const [menu, setMenu] = createSignal<{ x: number; y: number; entry: Entry | null } | null>(null);
   let list!: HTMLDivElement;
 
+  // A row that did not change stays the same object, so its elements stay too.
+  let known = new Map<string, Row>();
   const rows = createMemo(() => {
-    const out: Row[] = [];
+    const next = new Map<string, Row>();
     const walk = (dir: string, prefix: string, depth: number) => {
       const kids = ws.tree.children[dir] ?? [];
       kids.forEach((e, i) => {
         const last = i === kids.length - 1;
-        out.push({ entry: e, guide: prefix + (last ? "└ " : "├ "), depth });
+        const guide = prefix + (last ? "└ " : "├ ");
+        const was = known.get(e.path);
+        next.set(e.path, was?.entry === e && was.guide === guide ? was : { entry: e, guide, depth });
         if (e.dir && ws.tree.expanded[e.path]) walk(e.path, prefix + (last ? "  " : "│ "), depth + 1);
       });
     };
     walk("", "", 1);
-    return out;
+    known = next;
+    return [...next.values()];
   });
 
   // Folders that contain changed files get a quiet dot.
@@ -259,51 +264,55 @@ export function Explorer(props: { app: AppState }): JSX.Element {
       >
         <div class="ft root">{ws.project()!.name}/</div>
         <Show when={isNewIn("")}>{(ed) => <EditInput initial="" depth={1} guide="├ " dir={ed().mode === "new-folder"} />}</Show>
-        <For each={rows()}>
-          {(r) => (
-            <>
-              <Show
-                when={editing()?.mode === "rename" && (editing() as { path: string }).path === r.entry.path}
-                fallback={
-                  <div
-                    class="ft"
-                    id={`ft-${r.entry.path}`}
-                    data-path={r.entry.path}
-                    role="treeitem"
-                    aria-level={r.depth}
-                    aria-expanded={r.entry.dir ? !!ws.tree.expanded[r.entry.path] : undefined}
-                    aria-selected={ws.selected() === r.entry.path}
-                    classList={{ on: ws.selected() === r.entry.path, open: ws.tabs().active === `file:${r.entry.path}` }}
-                    onClick={() => activate(r.entry)}
-                    onContextMenu={(e) => {
-                      e.preventDefault();
-                      select(r.entry.path);
-                      setMenu({ x: e.clientX, y: e.clientY, entry: r.entry });
-                    }}
-                  >
-                    <span class="g">{r.guide}</span>
-                    <span class="nm">
-                      {r.entry.name}
-                      {r.entry.dir ? "/" : ""}
-                    </span>
-                    <Show when={r.entry.dir && !ws.tree.expanded[r.entry.path]}>
-                      <span class="g">…</span>
-                    </Show>
-                    <Show when={tag(r.entry)}>
-                      <span class="ftag" classList={{ dim: r.entry.dir }}>
-                        {t(tag(r.entry))}
+        {/* By path: a name being typed in a row must outlive a change in the list. */}
+        <For each={rows().map((r) => r.entry.path)}>
+          {(path) => {
+            const r = createMemo<Row>((was) => (rows(), known.get(path)) ?? was!);
+            return (
+              <>
+                <Show
+                  when={editing()?.mode === "rename" && (editing() as { path: string }).path === r().entry.path}
+                  fallback={
+                    <div
+                      class="ft"
+                      id={`ft-${r().entry.path}`}
+                      data-path={r().entry.path}
+                      role="treeitem"
+                      aria-level={r().depth}
+                      aria-expanded={r().entry.dir ? !!ws.tree.expanded[r().entry.path] : undefined}
+                      aria-selected={ws.selected() === r().entry.path}
+                      classList={{ on: ws.selected() === r().entry.path, open: ws.tabs().active === `file:${r().entry.path}` }}
+                      onClick={() => activate(r().entry)}
+                      onContextMenu={(e) => {
+                        e.preventDefault();
+                        select(r().entry.path);
+                        setMenu({ x: e.clientX, y: e.clientY, entry: r().entry });
+                      }}
+                    >
+                      <span class="g">{r().guide}</span>
+                      <span class="nm">
+                        {r().entry.name}
+                        {r().entry.dir ? "/" : ""}
                       </span>
-                    </Show>
-                  </div>
-                }
-              >
-                <EditInput initial={r.entry.name} depth={r.depth} guide={r.guide} dir={r.entry.dir} />
-              </Show>
-              <Show when={r.entry.dir && ws.tree.expanded[r.entry.path] && isNewIn(r.entry.path)}>
-                {(ed) => <EditInput initial="" depth={r.depth + 1} guide={`${r.guide.slice(0, -2)}${r.guide.endsWith("└ ") ? "  " : "│ "}├ `} dir={ed().mode === "new-folder"} />}
-              </Show>
-            </>
-          )}
+                      <Show when={r().entry.dir && !ws.tree.expanded[r().entry.path]}>
+                        <span class="g">…</span>
+                      </Show>
+                      <Show when={tag(r().entry)}>
+                        <span class="ftag" classList={{ dim: r().entry.dir }}>
+                          {t(tag(r().entry))}
+                        </span>
+                      </Show>
+                    </div>
+                  }
+                >
+                  <EditInput initial={r().entry.name} depth={r().depth} guide={r().guide} dir={r().entry.dir} />
+                </Show>
+                <Show when={r().entry.dir && ws.tree.expanded[r().entry.path] && isNewIn(r().entry.path)}>
+                  {(ed) => <EditInput initial="" depth={r().depth + 1} guide={`${r().guide.slice(0, -2)}${r().guide.endsWith("└ ") ? "  " : "│ "}├ `} dir={ed().mode === "new-folder"} />}
+                </Show>
+              </>
+            );
+          }}
         </For>
       </div>
       <Show when={menu()}>
