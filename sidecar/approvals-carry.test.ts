@@ -1,7 +1,10 @@
 // SDK approvals routed through NovaCode's policy, and context carried across
 // engines when the chat switches provider.
 
-import { describe, expect, it } from "vitest";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { describe, expect, it, vi } from "vitest";
 import { fitCarry } from "./engine.ts";
 import { NativeEngine, type ChatModel, type Msg } from "./native.ts";
 import type { AgentEvent } from "./protocol.ts";
@@ -30,6 +33,40 @@ function make(approvals: "ask" | "auto edits" | "full auto", extra: Record<strin
 }
 const decision = (r: HookOut) => r.hookSpecificOutput?.permissionDecision;
 const tick = () => new Promise((r) => setTimeout(r, 10));
+
+describe("a file that changes while its edit waits for approval", () => {
+  const model = { stream: async function* () {} } as unknown as ChatModel;
+  async function edit(tool: string, args: Record<string, unknown>, meanwhile: string) {
+    const root = mkdtempSync(path.join(tmpdir(), "nova-wait-"));
+    writeFileSync(path.join(root, "a.ts"), "one\ntwo\nthree\n");
+    const events: AgentEvent[] = [];
+    const e = new NativeEngine(model, { model: "m", window: 100_000, effort: "high", approvals: "ask", root, compactAt: 0.85, env: {} }, (x) => events.push(x));
+    const run = (e as unknown as { runTool(c: unknown, s: AbortSignal): Promise<string> }).runTool({ id: "c1", name: tool, args: { path: "a.ts", ...args } }, new AbortController().signal);
+    await vi.waitFor(() => expect(events.some((x) => x.t === "approval")).toBe(true));
+    writeFileSync(path.join(root, "a.ts"), meanwhile);
+    e.approve((events.find((x) => x.t === "approval") as { id: string }).id, "once");
+    const said = await run;
+    const text = readFileSync(path.join(root, "a.ts"), "utf8");
+    e.close();
+    rmSync(root, { recursive: true, force: true });
+    return { said, text, end: events.find((x) => x.t === "step_end") as Extract<AgentEvent, { t: "step_end" }> };
+  }
+
+  it("keeps the user's change next to the edit", async () => {
+    const r = await edit("edit_file", { old_string: "two", new_string: "TWO" }, "one\ntwo\nthree, by the user\n");
+    expect(r.text).toBe("one\nTWO\nthree, by the user\n");
+    expect(r.end.ok).toBe(true);
+  });
+
+  it("refuses an edit whose place is gone, and a write over a newer file", async () => {
+    for (const [tool, args] of [["edit_file", { old_string: "two", new_string: "TWO" }], ["write_file", { content: "all new\n" }]] as const) {
+      const r = await edit(tool, args, "written by the user\n");
+      expect(r.text).toBe("written by the user\n");
+      expect(r.said).toMatch(/^Error: /);
+      expect(r.end.ok).toBe(false);
+    }
+  });
+});
 
 describe("SDK approvals go through NovaCode, never the SDK alone", () => {
   it("asks for a read-only shell command in ask mode, then allows it", async () => {

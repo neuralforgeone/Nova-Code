@@ -942,18 +942,26 @@ export class NativeEngine implements Engine {
     try {
       const cls = CLASS[call.name];
       if (call.name === "edit_file" || call.name === "write_file") {
-        const plan =
+        const make = async () =>
           call.name === "edit_file"
             ? { ...(await planEdit(root, a as never, this.fs)), created: false }
             : await planWrite(root, a as never, this.fs);
+        let plan = await make();
         const replaces = "replaces" in plan ? plan.replaces : undefined;
-        const detail = diffDetail(plan.rel, plan.before, plan.after, plan.created, replaces);
+        let detail = diffDetail(plan.rel, plan.before, plan.after, plan.created, replaces);
         if (this.policy.needsApproval(cls)) {
           const what = replaces ? `replace \`${plan.rel}\` (an existing ${sizeText(replaces.bytes)} file it cannot show)` : `${plan.created ? "create" : "edit"} \`${plan.rel}\``;
           const d = await this.askApproval("edit", `NovaCode wants to ${what}`, detail, signal);
           this.emit({ t: "status", kind: meta.status, target });
           if (d === "deny") return this.denied(id, "Denied by the user. Do not retry this change; ask what they want instead.");
           if (this.policy.remember(d, cls)) this.emit({ t: "remember", tool: "edit" });
+          // The card can wait for hours: the edit goes into the file as it is now.
+          const now = await make();
+          if (now.before !== plan.before || now.created !== plan.created) {
+            if (call.name === "write_file") throw new ToolError("the file changed while this waited for approval; read it again before you write it");
+            plan = now;
+            detail = diffDetail(plan.rel, plan.before, plan.after, false);
+          }
         }
         await commit(plan, this.fs);
         res = editResult(plan.rel, detail, plan.created ? "Created" : replaces ? `Replaced an existing ${sizeText(replaces.bytes)} file:` : call.name === "edit_file" ? "Edited" : "Wrote");
