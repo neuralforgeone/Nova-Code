@@ -101,6 +101,14 @@ fn repo_path(owner: &str, repo: &str) -> Result<String, String> {
 }
 
 
+/// The API path of a branch. `#` and `%` are allowed in names but mean something else in an address.
+fn branch_path(owner: &str, repo: &str, branch: &str) -> Result<String, String> {
+    if branch.is_empty() || branch.contains("..") || branch.starts_with('/') {
+        return Err("not a branch".into());
+    }
+    Ok(format!("{}/git/refs/heads/{}", repo_path(owner, repo)?, branch.replace('%', "%25").replace('#', "%23").replace('?', "%3F")))
+}
+
 #[derive(Serialize)]
 pub struct Connected {
     pub login: String,
@@ -463,10 +471,7 @@ pub async fn gh_merge(api: String, owner: String, repo: String, number: u64, met
 pub async fn gh_delete_branch(api: String, owner: String, repo: String, branch: String) -> Result<(), String> {
     let u = api_base(&api)?;
     let t = token_for(&Keychain, &u)?;
-    if branch.is_empty() || branch.contains("..") || branch.starts_with('/') {
-        return Err("not a branch".into());
-    }
-    match call(&u, &t, Method::DELETE, &format!("{}/git/refs/heads/{branch}", repo_path(&owner, &repo)?), None).await {
+    match call(&u, &t, Method::DELETE, &branch_path(&owner, &repo, &branch)?, None).await {
         Ok(_) => Ok(()),
         // Already gone (deleted on GitHub): fine.
         Err(e) if e.contains("422") || e.contains("Reference does not exist") => Ok(()),
@@ -483,6 +488,16 @@ pub fn push_auth(api: &str) -> Result<Option<(String, String)>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_branch_with_a_hash_is_not_cut_short() {
+        // Cut at the #, the request would delete the branch nova/fix instead.
+        assert_eq!(branch_path("o", "r", "nova/fix#2").unwrap(), "/repos/o/r/git/refs/heads/nova/fix%232");
+        assert_eq!(branch_path("o", "r", "100%-done").unwrap(), "/repos/o/r/git/refs/heads/100%25-done");
+        for bad in ["", "../x", "/x"] {
+            assert!(branch_path("o", "r", bad).is_err());
+        }
+    }
 
     #[test]
     fn api_bases_are_checked() {
