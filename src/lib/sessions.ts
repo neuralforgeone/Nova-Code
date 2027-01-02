@@ -940,13 +940,14 @@ export function createSessions(d: SessionsDeps) {
     // The fork gets its own picture files.
     let items2 = kept;
     const own = (file: string) => (file.startsWith(`${id}/`) ? `${s.id}/${file.slice(id.length + 1)}` : file);
-    if (kept.some((i) => (i.k === "user" && i.imgs?.length) || (i.k === "step" && picsOf(i.detail)))) {
+    if (kept.some((i) => i.k === "shot" || (i.k === "user" && i.imgs?.length) || (i.k === "step" && picsOf(i.detail)))) {
       const copied = await snapOf()
         ?.copyImages?.(id, s.id)
         .then(() => true)
         .catch(() => false);
       if (copied)
         items2 = kept.map((i) => {
+          if (i.k === "shot") return { ...i, file: own(i.file) };
           if (i.k === "user" && i.imgs) return { ...i, imgs: i.imgs.map((g) => ({ ...g, file: own(g.file) })) };
           if (i.k === "step" && picsOf(i.detail)) return { ...i, detail: { ...i.detail, pics: picsOf(i.detail)!.map(own) } as StepDetail };
           return i;

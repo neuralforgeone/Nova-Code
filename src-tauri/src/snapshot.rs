@@ -416,23 +416,25 @@ pub fn fork(data: &Path, repo: &Path, from: &Path, wanted: &str, session: &str, 
 }
 
 
-fn images_dir(data: &Path, sid: &str) -> Result<PathBuf, String> {
+/// Where a session's pictures lie: the ones of its messages and steps, and the browser's screenshots.
+fn images_dirs(data: &Path, sid: &str) -> Result<[PathBuf; 2], String> {
     if !id_ok(sid) {
         return Err("bad session id".into());
     }
-    Ok(data.join("chats").join("images").join(sid))
+    Ok([data.join("chats").join("images").join(sid), data.join("shots").join(sid)])
 }
 
 /// A fork's thread points at its own copies, so deleting the source keeps them working.
 pub fn copy_images(data: &Path, from: &str, to: &str) -> Result<u32, String> {
-    let (a, b) = (images_dir(data, from)?, images_dir(data, to)?);
-    let Ok(rd) = std::fs::read_dir(&a) else { return Ok(0) };
-    std::fs::create_dir_all(&b).map_err(|e| e.to_string())?;
     let mut n = 0;
-    for e in rd.flatten() {
-        if e.file_type().map(|t| t.is_file()).unwrap_or(false) {
-            std::fs::copy(e.path(), b.join(e.file_name())).map_err(|e| e.to_string())?;
-            n += 1;
+    for (a, b) in images_dirs(data, from)?.iter().zip(images_dirs(data, to)?) {
+        let Ok(rd) = std::fs::read_dir(a) else { continue };
+        std::fs::create_dir_all(&b).map_err(|e| e.to_string())?;
+        for e in rd.flatten() {
+            if e.file_type().map(|t| t.is_file()).unwrap_or(false) {
+                std::fs::copy(e.path(), b.join(e.file_name())).map_err(|e| e.to_string())?;
+                n += 1;
+            }
         }
     }
     Ok(n)
@@ -440,12 +442,13 @@ pub fn copy_images(data: &Path, from: &str, to: &str) -> Result<u32, String> {
 
 /// A deleted session's images go with it.
 pub fn drop_images(data: &Path, sid: &str) -> Result<(), String> {
-    let d = images_dir(data, sid)?;
-    match std::fs::remove_dir_all(&d) {
-        Ok(()) => Ok(()),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(e) => Err(e.to_string()),
+    for d in images_dirs(data, sid)? {
+        match std::fs::remove_dir_all(&d) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.to_string()),
+            _ => {}
+        }
     }
+    Ok(())
 }
 
 
@@ -550,12 +553,16 @@ mod tests {
         let src = d.path().join("chats/images/s1");
         fs::create_dir_all(&src).unwrap();
         fs::write(src.join("1.png"), "png").unwrap();
-        assert_eq!(copy_images(d.path(), "s1", "s2").unwrap(), 1);
+        let shots = d.path().join("shots/s1");
+        fs::create_dir_all(&shots).unwrap();
+        fs::write(shots.join("2.png"), "shot").unwrap();
+        assert_eq!(copy_images(d.path(), "s1", "s2").unwrap(), 2);
         assert_eq!(read(d.path().join("chats/images/s2/1.png")), "png");
+        assert_eq!(read(d.path().join("shots/s2/2.png")), "shot");
         assert_eq!(copy_images(d.path(), "none", "s3").unwrap(), 0);
         drop_images(d.path(), "s1").unwrap();
-        assert!(!src.exists());
-        assert!(d.path().join("chats/images/s2/1.png").exists());
+        assert!(!src.exists() && !shots.exists());
+        assert!(d.path().join("chats/images/s2/1.png").exists() && d.path().join("shots/s2/2.png").exists());
         drop_images(d.path(), "s1").unwrap();
         assert!(drop_images(d.path(), "../x").is_err());
         assert!(copy_images(d.path(), "s1", "a/b").is_err());
