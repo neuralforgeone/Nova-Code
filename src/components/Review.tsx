@@ -86,18 +86,22 @@ export function Review(props: { app: AppState }): JSX.Element {
     <div class="rv" role="region" aria-label={t("Review")}>
       <Show when={app.projectRoot()} fallback={<div class="empty sm">{t("Open a folder to start sessions.")}</div>}>
         <Show when={rows().length} fallback={<div class="empty sm">{t("No session waits for review.")}</div>}>
-          <For each={rows()}>
-            {(m) => (
-              <ReviewRow
-                app={app}
-                m={m}
-                overlap={overlap().get(m.id)}
-                changes={changes[m.id]}
-                command={command(m.project)}
-                onCommand={(c) => setDraft({ ...draft(), [m.project]: c })}
-                onSaveCommand={(c) => saveCommand(m.project, c)}
-              />
-            )}
+          {/* By id: a row keeps its test run while the session changes. */}
+          <For each={rows().map((m) => m.id)}>
+            {(id) => {
+              const m = createMemo<SessionMeta>((was) => rows().find((x) => x.id === id) ?? was!);
+              return (
+                <ReviewRow
+                  app={app}
+                  m={m()}
+                  overlap={overlap().get(id)}
+                  changes={changes[id]}
+                  command={command(m().project)}
+                  onCommand={(c) => setDraft({ ...draft(), [m().project]: c })}
+                  onSaveCommand={(c) => saveCommand(m().project, c)}
+                />
+              );
+            }}
           </For>
         </Show>
       </Show>
