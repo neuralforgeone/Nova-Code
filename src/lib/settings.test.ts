@@ -82,6 +82,35 @@ describe("settings persistence", () => {
     expect(pushRecent(Array.from({ length: 10 }, (_, i) => `/${i}`), "/new")).toHaveLength(MAX_RECENTS);
   });
 
+  it("tries again when another program holds the file, and keeps trying", async () => {
+    vi.useFakeTimers();
+    const err = vi.spyOn(console, "error").mockImplementation(() => {});
+    let locked = 2;
+    const saved: string[] = [];
+    const s = await openSettings({ load: async () => ({}), save: async (x) => {
+      if (locked-- > 0) throw new Error("in use");
+      saved.push(x.look);
+    } });
+    const states: string[] = [];
+    s.onState((x) => states.push(x));
+    s.set({ ...s.current, look: "soft" });
+    const done = s.flush();
+    await vi.advanceTimersByTimeAsync(2000);
+    await done;
+    expect(saved).toEqual(["soft"]);
+    expect(states).toEqual(["saving", "saved"]);
+    // Held for longer: the change is not forgotten.
+    locked = 7;
+    s.set({ ...s.current, look: "hard" });
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(states.at(-1)).toBe("error");
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(saved).toEqual(["soft", "hard"]);
+    expect(states.at(-1)).toBe("saved");
+    err.mockRestore();
+    vi.useRealTimers();
+  });
+
   it("reports save errors instead of throwing", async () => {
     const states: string[] = [];
     const s = await openSettings({ load: async () => ({}), save: () => Promise.reject(new Error("disk full")) }, 0);

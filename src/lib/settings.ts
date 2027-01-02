@@ -219,13 +219,19 @@ export async function openSettings(backend: SettingsBackend, debounceMs = 250): 
       return;
     }
     dirty = false;
-    try {
-      await backend.save(current);
-      emit("saved");
-    } catch (e) {
-      console.error("novacode: could not save settings", e);
-      emit("error");
+    for (const wait of [0, 150, 600]) {
+      if (wait) await new Promise((r) => setTimeout(r, wait));
+      try {
+        await backend.save(current);
+        return emit("saved");
+      } catch (e) {
+        console.error("novacode: could not save settings", e);
+      }
     }
+    // Another program still holds the file: the change is kept and tried again.
+    dirty = true;
+    timer ??= setTimeout(write, 5000);
+    emit("error");
   };
 
   return {
