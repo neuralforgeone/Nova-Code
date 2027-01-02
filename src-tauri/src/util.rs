@@ -54,6 +54,24 @@ pub fn quiet_command(program: impl AsRef<std::ffi::OsStr>) -> Command {
     c
 }
 
+/// A command line the user typed, run by cmd on Windows and by sh elsewhere.
+pub fn shell_command(line: &str) -> Command {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let mut c = quiet_command("cmd");
+        // cmd reads its command line as given: the quotes in it must not be escaped.
+        c.raw_arg(format!("/d /s /c \"{line}\""));
+        c
+    }
+    #[cfg(not(windows))]
+    {
+        let mut c = quiet_command("sh");
+        c.args(["-c", line]);
+        c
+    }
+}
+
 /// `git` in `dir`. `--no-optional-locks` keeps background status calls from
 /// rewriting the index, which would wake the file watcher and loop.
 pub fn git(dir: &Path) -> Command {

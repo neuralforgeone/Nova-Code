@@ -12,6 +12,7 @@ use tauri::ipc::Channel;
 use tauri::State;
 
 use crate::redact::redact;
+use crate::util::shell_command;
 
 #[derive(Default, Clone)]
 pub struct DevServers(Arc<Mutex<HashMap<String, Running>>>);
@@ -25,22 +26,6 @@ struct Running {
 
 fn sid_ok(s: &str) -> bool {
     !s.is_empty() && s.len() <= 64 && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
-}
-
-/// The shell command line for `cmd`: `cmd /C` on Windows, `sh -c` elsewhere.
-fn shell(cmd: &str) -> std::process::Command {
-    #[cfg(windows)]
-    {
-        let mut c = crate::util::quiet_command("cmd");
-        c.arg("/C").arg(cmd);
-        c
-    }
-    #[cfg(not(windows))]
-    {
-        let mut c = std::process::Command::new("sh");
-        c.arg("-c").arg(cmd);
-        c
-    }
 }
 
 /// First local address in a line, like "Listening on http://localhost:4317".
@@ -108,7 +93,7 @@ fn start(
     if let Some(mut old) = map.remove(&sid) {
         kill_tree(&mut old.child);
     }
-    let mut c = shell(&command);
+    let mut c = shell_command(&command);
     c.current_dir(&dir).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).env("FORCE_COLOR", "0").env("BROWSER", "none");
     // Plain variables plus the environment's keychain secrets, as terminals get them.
     let names = secrets.unwrap_or_default();
@@ -232,6 +217,16 @@ mod tests {
         // Vite colors the port; the line is cleaned before the address is read.
         let line = clean_line("  \u{1b}[32m➜\u{1b}[39m  Local:   http://localhost:\u{1b}[1m5173\u{1b}[22m/", &[]);
         assert_eq!(local_url(&line).as_deref(), Some("http://localhost:5173"));
+    }
+
+    #[test]
+    fn a_command_with_quotes_runs_as_typed() {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::write(d.path().join("my file.txt"), "it ran").unwrap();
+        for cmd in [if cfg!(windows) { "type \"my file.txt\"" } else { "cat \"my file.txt\"" }, if cfg!(windows) { "\"C:\\Windows\\System32\\cmd.exe\" /c type \"my file.txt\"" } else { "cat 'my file.txt'" }] {
+            let out = shell_command(cmd).current_dir(d.path()).output().unwrap();
+            assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "it ran", "{cmd}: {}", String::from_utf8_lossy(&out.stderr));
+        }
     }
 
     #[test]
